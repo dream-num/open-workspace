@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { notifyEmergencyStopChanged } from "@open-workspace/client-core/EmergencyStopBanner";
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
@@ -103,7 +103,7 @@ export function IncidentsSummary() {
               >
                 <Sparkles size={16} aria-hidden="true"/>{t("admin.aiops.askSecretary")}
               </button>
-              <a className="ad-button" href="#/admin/p/console.alerts">{t("admin.aiops.inspect")}</a>
+              <a className="ad-button" href={`#/admin/p/console.alerts?incident=${encodeURIComponent(incident.id)}`}>{t("admin.aiops.inspect")}</a>
             </div>
           </li>)}
         </ul>}
@@ -135,6 +135,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
   const [detail, setDetail] = useState<IncidentDetailResult>();
   const [diagnosis, setDiagnosis] = useState<IncidentDiagnosisResult>();
   const [remediatingStep, setRemediatingStep] = useState<string>();
+  const openedHashIncidentRef = useRef<string | undefined>(undefined);
 
   const formatDateTime = useCallback(
     (ms: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(ms),
@@ -231,7 +232,7 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     }
   }
 
-  async function openIncidentDetail(id: string) {
+  const openIncidentDetail = useCallback(async (id: string) => {
     setBusy(true);
     setFailure("");
     try {
@@ -246,7 +247,25 @@ export function IncidentsSection({ onOpenIncident }: { onOpenIncident?: (inciden
     } finally {
       setBusy(false);
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    const inspectHashQuery = () => {
+      if (typeof window === "undefined") return;
+      const hash = window.location.hash;
+      const qIdx = hash.indexOf("?");
+      if (qIdx < 0) return;
+      const params = new URLSearchParams(hash.slice(qIdx + 1));
+      const targetId = params.get("incident")?.trim();
+      if (targetId && openedHashIncidentRef.current !== targetId) {
+        openedHashIncidentRef.current = targetId;
+        void openIncidentDetail(targetId);
+      }
+    };
+    inspectHashQuery();
+    window.addEventListener("hashchange", inspectHashQuery);
+    return () => window.removeEventListener("hashchange", inspectHashQuery);
+  }, [openIncidentDetail]);
 
   async function acknowledgeIncident(id: string) {
     setBusy(true);

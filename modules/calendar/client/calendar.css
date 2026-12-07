@@ -483,7 +483,7 @@
 
 /* Part T: Persistent Tasks Side Panel */
 .cal-tp { display: flex; flex-direction: column; height: 100%; background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.cal-tp-head { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-56); padding: 0 12px 0 16px; border-bottom: 1px solid var(--ow-color-outline-variant); }
+.cal-tp-head { display: flex; align-items: center; justify-content: space-between; min-height: var(--ow-control-height-56); padding-block: 0; padding-inline: 16px 12px; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .cal-tp-title { display: flex; align-items: center; gap: 8px; }
 .cal-tp-title h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .cal-tp-head-actions { display: flex; align-items: center; gap: 4px; }

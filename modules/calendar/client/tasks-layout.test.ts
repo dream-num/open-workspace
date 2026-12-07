@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTimeService } from "@open-workspace/intl/time";
-import { dueMarks, movedBlock, movedDue, positionBetween, snapped, tasksPlace } from "./tasks-layout.ts";
+import { dueMarks, extractSelectionAnchor, movedBlock, movedDue, positionBetween, snapped, tasksPlace } from "./tasks-layout.ts";
 import type { Todo } from "./todos.ts";
 
 const time = createTimeService();
@@ -50,4 +50,17 @@ test("dragging a due mark moves only the due date, or the due time in its zone",
 test("drags snap to the quarter hour, and a dropped to-do takes the place between its neighbours", () => {
   assert.deepEqual([snapped(7), snapped(8), snapped(-22)], [0, 15, -15]);
   assert.deepEqual([positionBetween(undefined, undefined), positionBetween(undefined, 0), positionBetween(2, undefined), positionBetween(1, 2)], [0, -1, 3, 1.5]);
+});
+
+test("Part T extractSelectionAnchor handles Univer Docs, Slides, and Sheets selections", () => {
+  // Univer Docs: non-empty range produces anchor; collapsed caret produces undefined.
+  assert.equal(extractSelectionAnchor({ start: 10, end: 42 }), "doc:10-42");
+  assert.equal(extractSelectionAnchor({ start: 5, end: 18, segment: "header-1" }), "doc:header-1:5-18");
+  assert.equal(extractSelectionAnchor({ start: 10, end: 10 }), undefined);
+  // Univer Slides: slide alone or slide + element.
+  assert.equal(extractSelectionAnchor({ slide: "s-3" }), "slide:s-3");
+  assert.equal(extractSelectionAnchor({ slide: "s-3", element: "el-9" }), "slide:s-3:el-9");
+  // Univer Sheets: sheet + range or bare range.
+  assert.equal(extractSelectionAnchor({ sheet: "Budget", range: "B2:D10" }), "Budget!B2:D10");
+  assert.equal(extractSelectionAnchor({ range: "A1:C3" }), "A1:C3");
 });

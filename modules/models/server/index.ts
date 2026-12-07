@@ -1,11 +1,12 @@
 import { allowanceCapabilitiesOf, allowanceLimitFor } from "./allowances.ts";
-import { combinedPolicy, limitsForCall, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
+import { budgetOf, combinedPolicy, limitsForCall, monthStart, organizationPolicy, policyKeys, policySettings, refOfKey, withPrivateConnections } from "./policy.ts";
 import { policyCapabilitiesOf, policyEvents, tellPolicyChanges } from "./policies.ts";
 import { translateSettings } from "@open-workspace/core/configuration";
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import { learningEvents } from "@open-workspace/core/learning";
 import { processOpsEvents } from "@open-workspace/core/process-ops";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
-import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
+import { AIOPS_MODELS_HEALTH_PORT, EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { SECRETS } from "@open-workspace/server-core/config/secrets";
@@ -58,7 +59,7 @@ export const models: ServerModule = {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
     optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER],
-    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -354,6 +355,43 @@ export const models: ServerModule = {
       }, 60_000)
       : undefined;
     guardrailTimer?.unref();
+    services.provide(AIOPS_MODELS_HEALTH_PORT, {
+      async health(workspace: string, nowMs: number) {
+        const month = monthStart(nowMs);
+        const sysCtx = {
+          workspace,
+          role: "owner" as const,
+          actor: SYSTEM_ACTOR,
+          scopes: ["read"],
+          channel: "automation" as const,
+          requestId: `aiops-models-health-${nowMs}`,
+        };
+        const [budget, lines, connections, degradedTraces] = await Promise.all([
+          budgetOf(configuration, repository, sysCtx, nowMs),
+          repository.spentByMeter(workspace, month),
+          repository.connections(),
+          processOpsRepo.listCallTraces(workspace, { status: "degraded_rules_only", from: nowMs - 3_600_000, limit: 20 }),
+        ]);
+        const spentMicros = Object.values(lines).reduce((sum, micros) => sum + micros, 0);
+        const limitMicros = budget.limitMicros;
+        const usageRatio = limitMicros !== undefined && limitMicros > 0
+          ? Number((spentMicros / limitMicros).toFixed(4))
+          : undefined;
+        const enabledConnections = connections.filter((c) => c.enabled);
+        const unhealthyConnectionIds = enabledConnections
+          .filter((c) => c.health && c.health.ok === false)
+          .map((c) => c.id);
+        const degradedProviders = unhealthyConnectionIds.length + (degradedTraces.length > 0 && unhealthyConnectionIds.length === 0 ? 1 : 0);
+        return {
+          spentMicros,
+          ...(limitMicros !== undefined ? { limitMicros } : {}),
+          ...(usageRatio !== undefined ? { usageRatio } : {}),
+          degradedProviders,
+          totalConnections: enabledConnections.length,
+          unhealthyConnectionIds,
+        };
+      },
+    });
     // Each connection's queue is there before a task of it is taken, also one left over from before a restart.
     // Features are introduced before anything is served, followed by Part R's one-time use-to-role reconciliation.
     const ready = repository.connections()

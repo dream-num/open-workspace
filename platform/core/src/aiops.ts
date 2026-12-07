@@ -759,7 +759,8 @@ export const aiopsCapabilities = {
         stepId: { type: "string", minLength: 1, maxLength: 120, description: "Identifier of the proposed remediation step from admin.incident.diagnose." },
         confirmed: { type: "boolean", description: "Must be true after explicit human confirmation of the plan." },
         note: { type: "string", maxLength: 1000, description: "Optional confirmation note or operator remark." },
-        verificationOutcome: { enum: ["auto", "pass", "fail"], description: "Post-action recovery verification mode (default auto checks live state)." },
+        stepInput: { ...freeObject, description: "Optional structured parameters passed to the runbook step's executable capability." },
+        verificationOutcome: { enum: ["auto", "pass", "fail"], description: "Post-action recovery verification mode (default auto executes real capabilities and live probes; explicit pass/fail is honored only in testing mode)." },
       },
     },
     output: {
@@ -978,6 +979,22 @@ export const aiopsEvents = {
         resolvedBy: { type: "string", description: "User ID of the administrator who resolved the incident." },
         resolvedAt: { type: "integer", description: "Resolution epoch timestamp in milliseconds." },
         summary: { type: "string", description: "Resolution summary." },
+      },
+    },
+  } satisfies EventDefinition,
+
+  emergencyStopChanged: {
+    type: "admin.emergencystop.changed",
+    version: 1,
+    resource: ADMIN_EMERGENCY_STOP_RESOURCE,
+    description: "Organization-wide Emergency Stop was activated or lifted by an authorized administrator.",
+    data: {
+      type: "object",
+      additionalProperties: false,
+      required: ["active", "at"],
+      properties: {
+        active: { type: "boolean", description: "Whether Emergency Stop is now active." },
+        at: { type: "integer", description: "Change epoch timestamp in milliseconds." },
       },
     },
   } satisfies EventDefinition,

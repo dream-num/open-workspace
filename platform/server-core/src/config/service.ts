@@ -330,7 +330,7 @@ export function createConfiguration(options: {
     return found;
   }
 
-  function combine(definition: ServerConfigDefinition, found: LayerValue[]): { effective: EffectiveSetting; hardDeploymentCeiling?: { layer: ConfigLayer; value: ConfigValue } } {
+  function combine(definition: ServerConfigDefinition, found: LayerValue[]): { effective: EffectiveSetting; hardDeploymentCeiling?: { layer: ConfigLayer; value: ConfigValue }; changedAt?: number } {
     let effective: EffectiveSetting = { key: definition.key, source: "default" };
     let current: ConfigValue | undefined;
     let hardDeploymentCeiling: { layer: ConfigLayer; value: ConfigValue } | undefined;
@@ -416,7 +416,7 @@ export function createConfiguration(options: {
     if (definition.type === "secret") effective = { ...effective, set: current !== undefined };
     else if (current !== undefined) effective = { ...effective, value: current };
     if (definition.effect === "restart" && changedAt !== undefined && changedAt > startedAt) effective = { ...effective, pending: true };
-    return { effective, hardDeploymentCeiling };
+    return { effective, hardDeploymentCeiling, changedAt };
   }
 
   async function plan(key: string, scope: ConfigScope, at: ConfigContext, request: ChangeRequest, store = repository, transactional = false) {
@@ -461,12 +461,106 @@ export function createConfiguration(options: {
   ): ConfigReader => ({
     async resolve(key, at = {}, below) {
       const definition = known(key);
-      const { effective } = combine(definition, await layers(definition, at, below, store, lookup, deptLookup, orderLookup, transactional));
-      if (effective.value !== undefined || !definition.repeatInterval) return effective;
+      const { effective, changedAt: scheduleChangedAt } = combine(definition, await layers(definition, at, below, store, lookup, deptLookup, orderLookup, transactional));
+      if (!definition.repeatInterval) return effective;
       const fallback = known(definition.repeatInterval.fallbackMinutes);
-      const { effective: minutes } = combine(fallback, await layers(fallback, at, below, store, lookup, deptLookup, orderLookup, transactional));
+      const { effective: minutes, changedAt: minutesChangedAt } = combine(fallback, await layers(fallback, at, below, store, lookup, deptLookup, orderLookup, transactional));
       if (typeof minutes.value !== "number") return effective;
-      return { ...effective, source: minutes.source, value: `FREQ=MINUTELY;INTERVAL=${minutes.value}` };
+
+      const buildFallback = (): EffectiveSetting => {
+        const result: EffectiveSetting = {
+          key: effective.key,
+          source: minutes.source,
+          value: `FREQ=MINUTELY;INTERVAL=${minutes.value}`,
+        };
+        if (minutes.sourceDepartment) result.sourceDepartment = minutes.sourceDepartment;
+        if (minutes.sourceGroups?.length) result.sourceGroups = minutes.sourceGroups;
+        if (minutes.sourceGroupRank !== undefined) result.sourceGroupRank = minutes.sourceGroupRank;
+        if (minutes.locked) result.locked = minutes.locked;
+        if (effective.pending || minutes.pending) result.pending = true;
+        return result;
+      };
+
+      if (effective.value === undefined) return buildFallback();
+
+      // Cross-layer precedence (Part K.7): the highest-specificity scope wins across (agentWakeSchedule, agentWakeMinutes),
+      // respecting upper-layer locks symmetrically on BOTH keys (including ancestor department locks via `deptLookup`)
+      // and using changedAt as tie-breaker at the same scope.
+      const layerRank: Record<ConfigLayer, number> = {
+        default: 0,
+        file: 1,
+        environment: 2,
+        installation: 3,
+        organization: 4,
+        department: 5,
+        group: 6,
+        user: 7,
+      };
+      const schedRank = layerRank[effective.source] ?? 0;
+      const minRank = layerRank[minutes.source] ?? 0;
+      const needsChain = effective.source === "department"
+        || minutes.source === "department"
+        || effective.locked?.by === "department"
+        || minutes.locked?.by === "department";
+      const chain = needsChain ? await deptLookup(at, transactional) : [];
+
+      const lockBeats = (
+        lock: NonNullable<EffectiveSetting["locked"]> | undefined,
+        otherSource: ConfigLayer,
+        otherDept: string | undefined,
+      ): boolean => {
+        if (!lock) return false;
+        const lockRank = layerRank[lock.by] ?? 0;
+        const otherRank = layerRank[otherSource] ?? 0;
+        if (lockRank < otherRank) return true;
+        if (lockRank > otherRank) return false;
+        if (lock.by === "department") {
+          if (!lock.departmentId || lock.departmentId === otherDept) return true;
+          if (otherDept) {
+            const lockIdx = chain.indexOf(lock.departmentId);
+            const otherIdx = chain.indexOf(otherDept);
+            if (lockIdx >= 0 && otherIdx >= 0 && lockIdx <= otherIdx) return true;
+          }
+          return false;
+        }
+        return true;
+      };
+
+      const schedLockBeatsMin = lockBeats(effective.locked, minutes.source, minutes.sourceDepartment);
+      const minLockBeatsSched = lockBeats(minutes.locked, effective.source, effective.sourceDepartment);
+      if (schedLockBeatsMin && !minLockBeatsSched) return effective;
+      if (minLockBeatsSched && !schedLockBeatsMin) return buildFallback();
+      if (schedLockBeatsMin && minLockBeatsSched) {
+        const sLockRank = layerRank[effective.locked!.by] ?? 0;
+        const mLockRank = layerRank[minutes.locked!.by] ?? 0;
+        if (sLockRank < mLockRank) return effective;
+        if (mLockRank < sLockRank) return buildFallback();
+        if (
+          effective.locked!.by === "department"
+          && effective.locked!.departmentId
+          && minutes.locked!.departmentId
+          && effective.locked!.departmentId !== minutes.locked!.departmentId
+        ) {
+          const sIdx = chain.indexOf(effective.locked!.departmentId);
+          const mIdx = chain.indexOf(minutes.locked!.departmentId);
+          if (sIdx >= 0 && mIdx >= 0) {
+            if (sIdx < mIdx) return effective;
+            if (mIdx < sIdx) return buildFallback();
+          }
+        }
+        return (minutesChangedAt ?? 0) > (scheduleChangedAt ?? 0) ? buildFallback() : effective;
+      }
+
+      if (minRank > schedRank) return buildFallback();
+      if (minRank < schedRank) return effective;
+      if (minutes.source === "department" && minutes.sourceDepartment && effective.sourceDepartment && minutes.sourceDepartment !== effective.sourceDepartment) {
+        const minDeptIdx = chain.indexOf(minutes.sourceDepartment);
+        const schedDeptIdx = chain.indexOf(effective.sourceDepartment);
+        if (minDeptIdx > schedDeptIdx) return buildFallback();
+        if (schedDeptIdx > minDeptIdx) return effective;
+      }
+      if ((minutesChangedAt ?? 0) > (scheduleChangedAt ?? 0)) return buildFallback();
+      return effective;
     },
     async stored(key, scope, at) {
       const definition = known(key);

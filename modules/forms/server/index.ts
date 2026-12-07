@@ -215,6 +215,29 @@ export const forms: ServerModule = {
         ],
       },
     ],
+    attentionKinds: [
+      {
+        id: "forms.response.received",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; informational notification that a respondent submitted a form.",
+        description: "A respondent submitted a new response to a form the caller manages.",
+      },
+      {
+        id: "forms.response.receipt",
+        defaultLevel: "P3",
+        decision: false,
+        p0Criteria: "Never P0; personal confirmation receipt of the caller's own form submission.",
+        description: "Confirmation copy of the caller's submitted form response.",
+      },
+      {
+        id: "forms.grade.released",
+        defaultLevel: "P2",
+        decision: false,
+        p0Criteria: "Never P0; notification that quiz scores were released.",
+        description: "A form editor released quiz grades for the caller's submission.",
+      },
+    ],
   },
   async start(context, services) {
     services.find(SERVER_SKILLS)?.add("forms", new URL("../skills/", import.meta.url));

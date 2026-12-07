@@ -94,6 +94,24 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         target.scrollToCell(row, column, 0);
         return true;
       },
+      focusSelectionAnchor(anchor) {
+        const raw = anchor.trim();
+        if (!raw) return false;
+        const bang = raw.lastIndexOf("!");
+        const sheetName = bang > 0 ? raw.slice(0, bang) : undefined;
+        const rangeStr = bang > 0 ? raw.slice(bang + 1) : raw;
+        const target = sheetName ? workbook.getSheetByName(sheetName) : workbook.getActiveSheet();
+        if (!target || target.isSheetHidden()) return false;
+        workbook.setActiveSheet(target);
+        try {
+          const range = target.getRange(rangeStr);
+          range.activate();
+          target.scrollToCell(range.getRow(), range.getColumn(), 0);
+          return true;
+        } catch {
+          return false;
+        }
+      },
       save: () => workbook.save(), dispose: () => { aiFormula.dispose(); univer.dispose(); },
       exchange: {
         imports: ["xlsx", "xls", "csv", "tsv"],

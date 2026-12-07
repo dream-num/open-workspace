@@ -14,6 +14,7 @@ import { placesOf, type ConfigurationService } from "@open-workspace/server-core
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import type { Events } from "@open-workspace/server-core/events";
 import type { PersonalTodoAgent } from "@open-workspace/server-core/agent-runs";
+import type { PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { localParts, workingHours } from "./hours.ts";
 import type { Policy } from "./policy.ts";
 import type { CopilotRepository, RepeatedWork, StoredWork } from "./repository.ts";
@@ -142,6 +143,7 @@ export interface FlowAgentsOptions {
   runs: Pick<Runs, "background">;
   models?: Pick<ModelService, "available">;
   events?: Events;
+  pendingChanges?: Pick<PendingChangesPort, "checkContentSource">;
   now?: () => number;
 }
 
@@ -186,6 +188,21 @@ export function createFlowAgents(options: FlowAgentsOptions) {
 
     // Rules first: a step the agent's rules forbid keeps the flow from running, with no model asked.
     const acting = await actingFor(context, `copilot.flow:${request.flow.id}`);
+    if (options.pendingChanges) {
+      for (const change of request.changes) {
+        const checked = await options.pendingChanges.checkContentSource(acting, {
+          sourceKind: change.resource?.type ?? change.type,
+          sourceId: change.resource?.id ?? change.id,
+          text: change.data,
+          outsideOrg: false,
+        }).catch(() => ({ allowed: true }));
+        if (!checked.allowed) {
+          const reasons = "Content source flagged by prompt-injection detector; review and clear the flag in Admin before automated proposals can run.";
+          const entry = await work.record(context, { capability: RUN_FLOW, effect: "write", outcome: "refused", source, reason: reasons, title: `Run ${request.flow.name}`, resource: flowRef });
+          return { decision: "refused", reasons, sources: [], agent: named, ...(entry ? { activity: entry.id } : {}) };
+        }
+      }
+    }
     const rulings = await Promise.all([RUN_FLOW, ...request.steps].map((capability) => policy.explain(acting, capability)));
     const forbidden = rulings.find((entry) => entry.decision === "forbidden");
     if (forbidden) {

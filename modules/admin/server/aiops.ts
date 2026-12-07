@@ -25,6 +25,7 @@ import {
   type PatrolCheckResult,
   type PatrolPrediction,
   type PatrolRun,
+  type RemediationStepProposal,
   type RunbookEffectivenessStat,
   type SettingExplanation,
   type SettingExplanationLayer,
@@ -40,16 +41,24 @@ import {
   isUnrestrictedOrgAdmin,
   type AdminPrivilegeService,
 } from "@open-workspace/server-core/admin-roles";
-import type { AiopsRepository, EmergencyStopPort } from "@open-workspace/server-core/aiops";
+import type {
+  AiopsAutomationHealthPort,
+  AiopsBackupStatusPort,
+  AiopsModelsHealthPort,
+  AiopsRepository,
+  EmergencyStopPort,
+} from "@open-workspace/server-core/aiops";
 import { noteAudit, recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import { agentCall } from "@open-workspace/server-core/agents";
-import { verifiedConfirmationOf, type Capability } from "@open-workspace/server-core/capabilities";
+import { askedInPerson, verifiedConfirmationOf, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { fingerprintOf } from "@open-workspace/server-core/idempotency";
 import { placesOf, type ConfigContext, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import type { MonitoringHealthProvider } from "@open-workspace/server-core/monitoring";
+import type { MonitoringHealthProvider, MonitoringHealthSnapshot } from "@open-workspace/server-core/monitoring";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { ServerContext } from "@open-workspace/server-core/module";
+import type { Tasks } from "@open-workspace/server-core/tasks";
 import { classifySignal, higherSeverity, runbookRegistry } from "./aiops-runbooks.ts";
 
 /*
@@ -86,12 +95,20 @@ const aiopsNotificationCatalog = {
     "admin.notify.incident.openedBody": "Component {component} — routed to holders of {privilege}. Open Admin Alert Center to diagnose.",
     "admin.notify.patrol.prediction": "Operational prediction ({severity}): {title}",
     "admin.notify.patrol.predictionBody": "{summary}",
+    "admin.notify.emergencyStop.activated": "P0: Organization Emergency Stop activated",
+    "admin.notify.emergencyStop.activatedBody": "Activated by {actor}: {reason}. Proactive Workspace Agent wakes and automatic AIOps remediations are paused.",
+    "admin.notify.emergencyStop.lifted": "Organization Emergency Stop lifted",
+    "admin.notify.emergencyStop.liftedBody": "Lifted by {actor}{note}. Proactive Workspace Agent wakes and AIOps patrols may resume.",
   },
   "zh-CN": {
     "admin.notify.incident.opened": "运维事件（{severity}）：{title}",
     "admin.notify.incident.openedBody": "受影响组件 {component} — 已按权限 {privilege} 定向路由。请在管理控制台警报中心查看诊断。",
     "admin.notify.patrol.prediction": "运维预测预警（{severity}）：{title}",
     "admin.notify.patrol.predictionBody": "{summary}",
+    "admin.notify.emergencyStop.activated": "P0：组织级紧急停止已启动",
+    "admin.notify.emergencyStop.activatedBody": "由 {actor} 启动：{reason}。主动工作区助手唤醒与自动运维修复已暂停。",
+    "admin.notify.emergencyStop.lifted": "组织级紧急停止已解除",
+    "admin.notify.emergencyStop.liftedBody": "由 {actor} 解除{note}。主动工作区助手唤醒与每日巡检可恢复运行。",
   },
 };
 
@@ -106,6 +123,14 @@ function systemContext(workspace: string, correlationId?: string): ExecutionCont
   };
 }
 
+export interface AiopsPostVerifyProbeInput {
+  incident: Incident;
+  step: RemediationStepProposal;
+  beforeSnapshot?: MonitoringHealthSnapshot;
+  executionResult?: unknown;
+  executionError?: string;
+}
+
 export interface AiopsServiceOptions {
   repository?: AiopsRepository;
   adminPrivileges?: AdminPrivilegeService;
@@ -115,15 +140,27 @@ export interface AiopsServiceOptions {
   memberships?: Memberships;
   monitoring?: MonitoringHealthProvider;
   audit?: AuditRepository;
+  capabilities?: () => CapabilityRegistry | undefined;
+  tasks?: Tasks;
+  backupStatus?: AiopsBackupStatusPort;
+  automationHealth?: () => AiopsAutomationHealthPort | undefined;
+  modelsHealth?: () => AiopsModelsHealthPort | undefined;
+  testing?: boolean;
+  /** Optional deterministic probe hook for unit tests; omitted in runtime so real live probes execute. */
+  postVerifyProbe?: (input: AiopsPostVerifyProbeInput) => Promise<{ verified: boolean; summary: string }>;
   now?: () => number;
 }
 
 export function aiopsService(options: AiopsServiceOptions): {
   capabilities: Capability[];
   emergencyStopPort: EmergencyStopPort;
+  runScheduledPatrol(): Promise<{ ran: number; skipped: number }>;
   serve(app: FastifyInstance, allow: ServerContext["allow"]): void;
 } {
-  const { repository, adminPrivileges, configuration, events, notifications, memberships, monitoring, audit } = options;
+  const {
+    repository, adminPrivileges, configuration, events, notifications, memberships, monitoring, audit,
+    capabilities: capabilitiesProvider, tasks, backupStatus, automationHealth, modelsHealth, testing, postVerifyProbe,
+  } = options;
   const now = options.now ?? Date.now;
 
   // Register localized notification templates for incident & patrol routing (K3 + O.6).
@@ -451,13 +488,42 @@ export function aiopsService(options: AiopsServiceOptions): {
     // Notify ONLY holders of the required privilege via Notifications port (Part O.6).
     let notifiedUserIds: string[] = [];
     if (result.created && routing.holderIds.length > 0 && notifications) {
+      const incidentLink = `/#/admin/p/console.alerts?incident=${encodeURIComponent(result.incident.id)}`;
+      const firstPlanStep = runbookRegistry[result.incident.runbookSkill]?.diagnose(result.incident).proposedPlan[0];
+      const incidentActions = [
+        {
+          id: "diagnose",
+          label: "Diagnose",
+          capability: aiopsCapabilities.incidentDiagnose.id,
+          input: { id: result.incident.id },
+          fingerprint: `incident:${result.incident.id}:diagnose`,
+          style: "outlined" as const,
+        },
+        ...(firstPlanStep ? [{
+          id: "remediate",
+          label: firstPlanStep.title,
+          capability: aiopsCapabilities.incidentRemediate.id,
+          input: { id: result.incident.id, stepId: firstPlanStep.stepId, confirmed: true },
+          fingerprint: `incident:${result.incident.id}:remediate:${firstPlanStep.stepId}`,
+          primary: true,
+          style: "primary" as const,
+        }] : []),
+        {
+          id: "resolve",
+          label: "Resolve",
+          capability: aiopsCapabilities.incidentResolve.id,
+          input: { id: result.incident.id },
+          fingerprint: `incident:${result.incident.id}:resolve`,
+          style: "outlined" as const,
+        },
+      ];
       const delivered = await notifications.notify(context, {
         recipients: routing.holderIds,
         includeActor: true,
         app: "admin",
         category: "alert",
         key: `admin.incident.opened:${result.incident.id}`,
-        link: `/#/admin/p/console.alerts?incident=${encodeURIComponent(result.incident.id)}`,
+        link: incidentLink,
         resource: { type: ADMIN_INCIDENT_RESOURCE, id: result.incident.id },
         urgency: result.incident.severity === "p0" ? "high" : "normal",
         title: {
@@ -473,10 +539,23 @@ export function aiopsService(options: AiopsServiceOptions): {
           level: result.incident.severity === "p0" ? "P0" : result.incident.severity === "p1" ? "P1" : "P2",
           levelReason: `AIOps ${result.incident.severity.toUpperCase()} incident on ${result.incident.component}`,
           decision: true,
+          requiresDetailReview: true,
+          requiredPrivilege: result.incident.requiredPrivilege,
+          actions: incidentActions,
+          facts: {
+            kind: "request",
+            capability: firstPlanStep?.capability ?? aiopsCapabilities.incidentRemediate.id,
+            summaryLines: [
+              `Component: ${result.incident.component}`,
+              `Runbook: ${result.incident.runbookSkill}`,
+              `Required privilege: ${result.incident.requiredPrivilege}`,
+              `Correlated signals: ${result.incident.evidence.length}`,
+            ],
+          },
           secondLevelLinks: [{
             kind: "other",
             label: "Inspect incident in Admin Alert Center",
-            href: `/#/admin/p/console.alerts?incident=${encodeURIComponent(result.incident.id)}`,
+            href: incidentLink,
           }],
         },
       }).catch(() => ({ told: [] as string[] }));
@@ -492,35 +571,129 @@ export function aiopsService(options: AiopsServiceOptions): {
     };
   }
 
-  // Automatic signal ingestion from Security Alert Center (`admin.alert.raised`).
+  // Automatic signal ingestion from Security Alert Center, M.8 model provider degradation, queue dead-letters, and failing flows.
   if (repository) {
     events?.subscribe({
       name: "admin.aiops.incidents",
-      types: ["admin.alert.raised"],
+      types: [
+        "admin.alert.raised",
+        "models.provider.degraded",
+        "workspace.task.failed",
+        "automation.flow.failing",
+        "automation.datasync.schemadrift",
+      ],
       async handle(event: EventEnvelope): Promise<void> {
-        const data = (event.data ?? {}) as {
-          id?: string;
-          kind?: string;
-          severity?: string;
-          title?: string;
-          eventCount?: number;
-        };
-        if (!data.id || !data.title) return;
-        // Only high/critical security alerts escalate into AIOps operational incidents;
-        // routine medium/low alerts (such as admin data export requests) stay in Security Alert Center.
-        if (data.severity !== "critical" && data.severity !== "high") return;
-        const severity: IncidentSeverity = data.severity === "critical" ? "p0" : "p1";
+        const occurredAt = Number.isFinite(Date.parse(event.time)) ? Date.parse(event.time) : now();
         const ctx = systemContext(event.workspace, event.correlationid);
-        await ingestAndCorrelateSignals(ctx, [{
-          kind: `security.${data.kind ?? "alert"}`,
-          component: "identity.signin",
-          title: data.title,
-          summary: `Security Alert Center raised ${data.kind ?? "security"} alert (${data.eventCount ?? 1} events).`,
-          severity,
-          alertId: data.id,
-          source: "alert_center",
-          occurredAt: Number.isFinite(Date.parse(event.time)) ? Date.parse(event.time) : now(),
-        }], undefined, { systemBypass: true });
+        if (event.type === "admin.alert.raised") {
+          const data = (event.data ?? {}) as {
+            id?: string;
+            kind?: string;
+            severity?: string;
+            title?: string;
+            eventCount?: number;
+          };
+          if (!data.id || !data.title) return;
+          // Only high/critical security alerts escalate into AIOps operational incidents;
+          // routine medium/low alerts (such as admin data export requests) stay in Security Alert Center.
+          if (data.severity !== "critical" && data.severity !== "high") return;
+          const severity: IncidentSeverity = data.severity === "critical" ? "p0" : "p1";
+          await ingestAndCorrelateSignals(ctx, [{
+            kind: `security.${data.kind ?? "alert"}`,
+            component: "identity.signin",
+            title: data.title,
+            summary: `Security Alert Center raised ${data.kind ?? "security"} alert (${data.eventCount ?? 1} events).`,
+            severity,
+            alertId: data.id,
+            source: "alert_center",
+            occurredAt,
+          }], undefined, { systemBypass: true });
+          return;
+        }
+        if (event.type === "models.provider.degraded") {
+          const data = (event.data ?? {}) as { useId?: string; reason?: string; degradedTo?: string };
+          const useId = data.useId ?? "unknown";
+          await ingestAndCorrelateSignals(ctx, [{
+            kind: "models.provider_degraded",
+            component: "models",
+            title: `Model providers degraded for ${useId}`,
+            summary: data.reason || `All providers failed for ${useId}; degraded to rules-only mode.`,
+            severity: "p1",
+            source: "models",
+            details: { useId, ...(data.degradedTo ? { degradedTo: data.degradedTo } : {}) },
+            occurredAt,
+          }], undefined, { systemBypass: true });
+          return;
+        }
+        if (event.type === "workspace.task.failed") {
+          const data = (event.data ?? {}) as {
+            id?: string;
+            kind?: string;
+            capability?: string;
+            error?: { code?: string; message?: string };
+          };
+          if (!data.id) return;
+          const label = data.capability || data.kind || "background_task";
+          await ingestAndCorrelateSignals(ctx, [{
+            kind: "queue.task_failed",
+            component: "queues",
+            title: `Background task dead-lettered (${label})`,
+            summary: data.error?.message || `Background task ${data.id} (${label}) exhausted retries and failed.`,
+            severity: "p1",
+            source: "queues",
+            details: {
+              taskId: data.id,
+              ...(data.kind ? { kind: data.kind } : {}),
+              ...(data.capability ? { capability: data.capability } : {}),
+              ...(data.error?.code ? { errorCode: data.error.code } : {}),
+            },
+            occurredAt,
+          }], undefined, { systemBypass: true });
+          return;
+        }
+        if (event.type === "automation.flow.failing") {
+          const data = (event.data ?? {}) as { id?: string; run?: string; code?: string; message?: string };
+          if (!data.id) return;
+          await ingestAndCorrelateSignals(ctx, [{
+            kind: "flow.failing",
+            component: "data.sync",
+            title: `Automation flow failing (${data.id})`,
+            summary: data.message || `Flow ${data.id} entered failing state (${data.code ?? "error"}).`,
+            severity: "p1",
+            source: "automation",
+            details: {
+              flowId: data.id,
+              ...(data.run ? { runId: data.run } : {}),
+              ...(data.code ? { code: data.code } : {}),
+            },
+            occurredAt,
+          }], undefined, { systemBypass: true });
+          return;
+        }
+        if (event.type === "automation.datasync.schemadrift") {
+          const data = (event.data ?? {}) as {
+            flowId?: string;
+            stepKey?: string;
+            runId?: string;
+            missing?: string[];
+            added?: string[];
+          };
+          if (!data.flowId) return;
+          await ingestAndCorrelateSignals(ctx, [{
+            kind: "data_sync.schema_drift",
+            component: "data.sync",
+            title: `Data sync schema drift detected (${data.flowId})`,
+            summary: `Data sync flow ${data.flowId} paused due to schema drift (${data.missing?.length ?? 0} missing, ${data.added?.length ?? 0} added columns).`,
+            severity: "p1",
+            source: "automation",
+            details: {
+              flowId: data.flowId,
+              ...(data.stepKey ? { stepKey: data.stepKey } : {}),
+              ...(data.runId ? { runId: data.runId } : {}),
+            },
+            occurredAt,
+          }], undefined, { systemBypass: true });
+        }
       },
     });
   }
@@ -534,6 +707,555 @@ export function aiopsService(options: AiopsServiceOptions): {
     ...(extra ?? {}),
     run: run as Capability["run"],
   });
+
+  type PatrolRunInput = {
+    diskSamples?: { at: number; usedBytes: number; totalBytes: number }[];
+    certificateDaysRemaining?: number;
+    backupAgeHours?: number;
+    failedFlows?: number;
+    syncErrors?: number;
+    budgetUsageRatio?: number;
+    openIncidents?: boolean;
+  };
+
+  async function executePatrol(
+    input: PatrolRunInput,
+    context: ExecutionContext,
+    patrolOptions?: { systemBypass?: boolean },
+  ): Promise<PatrolRun> {
+    const systemBypass = patrolOptions?.systemBypass === true;
+    if (!systemBypass) {
+      await requireAnyAdminStanding(context);
+    }
+    const repo = requireRepo();
+    const ranAt = now();
+
+    // Part O.6: Emergency Stop immediately pauses automatic AIOps patrol actions until lifted.
+    if (await emergencyStopPort.isActive(context.workspace)) {
+      const pausedRun: PatrolRun = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        ranAt,
+        checks: [],
+        predictions: [],
+        incidentsOpened: 0,
+        status: "paused_emergency_stop",
+      };
+      const saved = await repo.savePatrolRun(pausedRun);
+      noteAudit(context, { service: "admin", resource: { workspace: context.workspace, type: ADMIN_PATROL_RESOURCE, id: saved.id } });
+      return saved;
+    }
+
+    const [snapshot, liveBackup, liveAutomation, liveModels] = await Promise.all([
+      monitoring ? monitoring.snapshot().catch(() => undefined) : Promise.resolve(undefined),
+      input.backupAgeHours === undefined && backupStatus ? backupStatus.latestBackup().catch(() => undefined) : Promise.resolve(undefined),
+      (input.failedFlows === undefined || input.syncErrors === undefined)
+        ? automationHealth?.()?.summary(context.workspace, ranAt - DAY_MS).catch(() => undefined) ?? Promise.resolve(undefined)
+        : Promise.resolve(undefined),
+      input.budgetUsageRatio === undefined
+        ? modelsHealth?.()?.health(context.workspace, ranAt).catch(() => undefined) ?? Promise.resolve(undefined)
+        : Promise.resolve(undefined),
+    ]);
+    const unrestricted = systemBypass || await isCallerUnrestricted(context);
+    const orgPrivs = unrestricted ? undefined : await callerOrgWidePrivileges(context);
+    const canDomain = (priv: string) => unrestricted || Boolean(orgPrivs?.has(priv));
+    const checks: PatrolCheckResult[] = [];
+    const predictions: PatrolPrediction[] = [];
+    const patrolSignals: { signal: IncidentSignalInput; requiredPrivilege: string }[] = [];
+
+    // Resolve privilege routing per patrol domain up front so synthetic overrides can be authorized strictly.
+    const backupRoute = await resolvePrivilegeRouting(context.workspace, "admin.retention.manage", ["admin.security.manage"]);
+    const certRoute = await resolvePrivilegeRouting(context.workspace, "admin.security.manage", ["identity.transport.read"]);
+    const storageRoute = await resolvePrivilegeRouting(context.workspace, "admin.storage.manage", ["admin.settings.manage"]);
+    const queueRoute = await resolvePrivilegeRouting(context.workspace, "admin.tasks.manage", ["admin.events.read"]);
+    const syncRoute = await resolvePrivilegeRouting(context.workspace, "automation.connections.manage", ["automation.flows.manage", "admin.tasks.manage"]);
+    const modelRoute = await resolvePrivilegeRouting(context.workspace, "models.connections.manage", ["models.budget.manage", "admin.settings.manage"]);
+
+    if (!unrestricted) {
+      const overrideChecks: [boolean, string, string][] = [
+        [input.backupAgeHours !== undefined, backupRoute.privilege, "backupAgeHours"],
+        [input.certificateDaysRemaining !== undefined, certRoute.privilege, "certificateDaysRemaining"],
+        [input.diskSamples !== undefined, storageRoute.privilege, "diskSamples"],
+        [input.failedFlows !== undefined || input.syncErrors !== undefined, syncRoute.privilege, "failedFlows/syncErrors"],
+        [input.budgetUsageRatio !== undefined, modelRoute.privilege, "budgetUsageRatio"],
+      ];
+      for (const [supplied, neededPriv, field] of overrideChecks) {
+        if (supplied && !canDomain(neededPriv)) {
+          throw new WorkspaceError(
+            "forbidden",
+            `Supplying synthetic patrol override "${field}" requires the organization-wide "${neededPriv}" privilege.`,
+          );
+        }
+      }
+    }
+
+    // 1. Backups check (BP44 — real backup manifest / restore status port, never hardcoded 6h!)
+    const backupAge = input.backupAgeHours ?? liveBackup?.ageHours;
+    const backupHeld = liveBackup?.held === true;
+    const backupCheckStatus = backupHeld
+      ? "critical"
+      : backupAge === undefined
+        ? "warning"
+        : backupAge > 48
+          ? "critical"
+          : backupAge > 24
+            ? "warning"
+            : "ok";
+    if (canDomain(backupRoute.privilege)) {
+      checks.push({
+        id: "patrol.backups",
+        area: "backups",
+        status: backupCheckStatus,
+        title: "Recent verified backups",
+        summary: backupHeld
+          ? "Server is currently held after a restore; verify and release restore hold."
+          : backupAge === undefined
+            ? "No verified backup artifact found yet. Configure automated backups or run open-workspace backup."
+            : backupCheckStatus === "ok"
+              ? `Last verified backup completed ${backupAge}h ago.`
+              : `Last verified backup is ${backupAge}h old (exceeds 24h target).`,
+        requiredPrivilege: backupRoute.privilege,
+        runbookSkill: "ops-backups",
+        routedUserIds: backupRoute.holderIds,
+        detail: {
+          ...(backupAge !== undefined ? { backupAgeHours: backupAge } : { verifiedBackupFound: false }),
+          held: backupHeld,
+          source: input.backupAgeHours !== undefined ? "override" : (liveBackup?.source ?? "none"),
+        },
+      });
+      if (backupHeld || (backupAge !== undefined && backupAge > 24)) {
+        patrolSignals.push({
+          requiredPrivilege: backupRoute.privilege,
+          signal: {
+            kind: "backup.stale",
+            component: "backups",
+            title: backupHeld
+              ? "Restored server held awaiting backup verification"
+              : `Backup verification overdue (${backupAge}h)`,
+            summary: backupHeld
+              ? "Server started held after restore and requires administrator verification."
+              : `Last verified backup completed ${backupAge} hours ago.`,
+            severity: backupCheckStatus === "critical" ? "p0" : "p1",
+            source: "patrol",
+          },
+        });
+      }
+    }
+
+    // 2. TLS certificates > 14 days from expiry
+    const snapshotMinCertDays = snapshot?.tls.certificates.length
+      ? Math.min(...snapshot.tls.certificates.map((c) => c.expiresInSeconds / 86_400))
+      : undefined;
+    const certDays = input.certificateDaysRemaining ?? snapshotMinCertDays;
+    const certStatus = certDays === undefined
+      ? "ok"
+      : certDays <= 3
+        ? "critical"
+        : certDays <= 14
+          ? "warning"
+          : "ok";
+    if (canDomain(certRoute.privilege)) {
+      checks.push({
+        id: "patrol.certificates",
+        area: "certificates",
+        status: certStatus,
+        title: "TLS certificate expiry (> 14 days)",
+        summary: certDays === undefined
+          ? "No local TLS certificate files monitored on this node."
+          : certStatus === "ok"
+            ? `Nearest TLS certificate expires in ${Math.round(certDays)} days.`
+            : `TLS certificate expires in ${Math.round(certDays)} days (under 14-day threshold).`,
+        requiredPrivilege: certRoute.privilege,
+        runbookSkill: "ops-certificates",
+        routedUserIds: certRoute.holderIds,
+        detail: certDays !== undefined ? { daysRemaining: Math.round(certDays) } : { monitoredCertificates: 0 },
+      });
+      if (certDays !== undefined && certStatus !== "ok") {
+        const days = Math.max(0, Math.min(MAX_PROJECTION_DAYS, Math.round(certDays)));
+        const projectedAt = new Date(ranAt + days * DAY_MS).toISOString();
+        predictions.push({
+          id: randomUUID(),
+          kind: "certificate_expiry",
+          title: "TLS certificate expiry approaching",
+          summary: `TLS certificate expires in about ${days} days (${projectedAt.slice(0, 10)}).`,
+          daysRemaining: days,
+          projectedAt,
+          requiredPrivilege: certRoute.privilege,
+          runbookSkill: "ops-certificates",
+          routedUserIds: certRoute.holderIds,
+          severity: certStatus === "critical" ? "p0" : "p1",
+        });
+        patrolSignals.push({
+          requiredPrivilege: certRoute.privilege,
+          signal: {
+            kind: "certificate.expiring",
+            component: "certificates",
+            title: `TLS certificate expires in ${days} days`,
+            summary: `Certificate expires on ${projectedAt.slice(0, 10)}.`,
+            severity: certStatus === "critical" ? "p0" : "p1",
+            source: "patrol",
+          },
+        });
+      }
+    }
+
+    // 3. Free disk & real linear growth rate prediction from persisted patrol runs (or supplied samples)
+    let samples: { at: number; usedBytes: number; totalBytes: number }[];
+    if (input.diskSamples && input.diskSamples.length > 0) {
+      samples = [...input.diskSamples].sort((a, b) => a.at - b.at);
+    } else {
+      const priorRuns = await repo.listPatrolRuns(context.workspace, 30);
+      const historical: { at: number; usedBytes: number; totalBytes: number }[] = [];
+      for (const prior of priorRuns) {
+        const diskCheck = prior.checks.find((c) => c.id === "patrol.disk");
+        const detail = diskCheck?.detail as { usedBytes?: unknown; totalBytes?: unknown } | undefined;
+        if (typeof detail?.usedBytes === "number" && typeof detail?.totalBytes === "number" && detail.totalBytes > 0) {
+          historical.push({ at: prior.ranAt, usedBytes: detail.usedBytes, totalBytes: detail.totalBytes });
+        }
+      }
+      if (snapshot?.storage.disk && snapshot.storage.disk.totalBytes > 0) {
+        historical.push({
+          at: ranAt,
+          usedBytes: snapshot.storage.disk.usedBytes,
+          totalBytes: snapshot.storage.disk.totalBytes,
+        });
+      }
+      samples = historical.sort((a, b) => a.at - b.at);
+    }
+    const latestDisk = samples.at(-1)
+      ? {
+          totalBytes: samples.at(-1)!.totalBytes,
+          usedBytes: samples.at(-1)!.usedBytes,
+          availableBytes: Math.max(0, samples.at(-1)!.totalBytes - samples.at(-1)!.usedBytes),
+          usageRatio: samples.at(-1)!.totalBytes > 0 ? samples.at(-1)!.usedBytes / samples.at(-1)!.totalBytes : 1,
+        }
+      : snapshot?.storage.disk;
+    let diskDaysRemaining: number | undefined;
+    let diskProjectedAt: string | undefined;
+    if (samples.length >= 2) {
+      const firstSample = samples[0];
+      const lastSample = samples[samples.length - 1];
+      const elapsedDays = (lastSample.at - firstSample.at) / DAY_MS;
+      const growthBytes = lastSample.usedBytes - firstSample.usedBytes;
+      const available = Math.max(0, lastSample.totalBytes - lastSample.usedBytes);
+      if (available === 0) {
+        diskDaysRemaining = 0;
+        diskProjectedAt = new Date(ranAt).toISOString();
+      } else if (elapsedDays > 0 && growthBytes > 0) {
+        const bytesPerDay = growthBytes / elapsedDays;
+        const rawDays = available / bytesPerDay;
+        if (Number.isFinite(rawDays)) {
+          diskDaysRemaining = Math.max(1, Math.round(rawDays));
+          if (diskDaysRemaining <= MAX_PROJECTION_DAYS) {
+            diskProjectedAt = new Date(ranAt + diskDaysRemaining * DAY_MS).toISOString();
+          }
+        }
+      }
+    }
+    const diskRatio = latestDisk?.usageRatio ?? 0;
+    const diskStatus = diskRatio >= 0.95 || (diskDaysRemaining !== undefined && diskDaysRemaining <= 7)
+      ? "critical"
+      : diskRatio >= 0.8 || (diskDaysRemaining !== undefined && diskDaysRemaining <= 30)
+        ? "warning"
+        : "ok";
+    if (canDomain(storageRoute.privilege)) {
+      checks.push({
+        id: "patrol.disk",
+        area: "disk",
+        status: diskStatus,
+        title: "Free disk capacity & growth projection",
+        summary: diskDaysRemaining !== undefined
+          ? `Disk usage at ${Math.round(diskRatio * 100)}%. Disk full in about ${diskDaysRemaining} days at this rate.`
+          : `Disk usage at ${Math.round(diskRatio * 100)}%.`,
+        requiredPrivilege: storageRoute.privilege,
+        runbookSkill: "ops-disk-and-storage",
+        routedUserIds: storageRoute.holderIds,
+        detail: {
+          usageRatio: Number(diskRatio.toFixed(4)),
+          ...(latestDisk ? {
+            usedBytes: latestDisk.usedBytes,
+            totalBytes: latestDisk.totalBytes,
+            availableBytes: latestDisk.availableBytes,
+          } : {}),
+          ...(diskDaysRemaining !== undefined ? { daysRemaining: diskDaysRemaining } : {}),
+          ...(diskProjectedAt !== undefined ? { projectedAt: diskProjectedAt } : {}),
+        },
+      });
+      if (diskDaysRemaining !== undefined && diskProjectedAt && diskDaysRemaining <= 60) {
+        const predSeverity: IncidentSeverity = diskDaysRemaining <= 7 ? "p0" : diskDaysRemaining <= 30 ? "p1" : "p2";
+        const predSummary = `Disk full in about ${diskDaysRemaining} days at this rate (projected ${diskProjectedAt.slice(0, 10)}).`;
+        predictions.push({
+          id: randomUUID(),
+          kind: "disk_full",
+          title: `Disk full in about ${diskDaysRemaining} days at this rate`,
+          summary: predSummary,
+          daysRemaining: diskDaysRemaining,
+          projectedAt: diskProjectedAt,
+          requiredPrivilege: storageRoute.privilege,
+          runbookSkill: "ops-disk-and-storage",
+          routedUserIds: storageRoute.holderIds,
+          severity: predSeverity,
+          detail: { usageRatio: Number(diskRatio.toFixed(4)) },
+        });
+        patrolSignals.push({
+          requiredPrivilege: storageRoute.privilege,
+          signal: {
+            kind: "disk.exhaustion_predicted",
+            component: "storage",
+            title: `Disk full in about ${diskDaysRemaining} days at this rate`,
+            summary: predSummary,
+            severity: predSeverity,
+            source: "patrol",
+            metrics: { daysRemaining: diskDaysRemaining, usageRatio: diskRatio },
+          },
+        });
+      }
+    }
+
+    // 4. Queue depth & outbox lag
+    const failedTasks = snapshot?.queues.totalFailed ?? 0;
+    const queuedTasks = snapshot?.queues.totalQueued ?? 0;
+    const queueStatus = failedTasks >= 10 || queuedTasks >= 500 ? "critical" : failedTasks > 0 || queuedTasks >= 100 ? "warning" : "ok";
+    if (canDomain(queueRoute.privilege)) {
+      checks.push({
+        id: "patrol.queues",
+        area: "queues",
+        status: queueStatus,
+        title: "Task queue depth & worker health",
+        summary: `Queues: ${queuedTasks} queued, ${failedTasks} failed.`,
+        requiredPrivilege: queueRoute.privilege,
+        runbookSkill: "ops-queues-and-workers",
+        routedUserIds: queueRoute.holderIds,
+        detail: { queuedTasks, failedTasks },
+      });
+      if (queueStatus !== "ok") {
+        patrolSignals.push({
+          requiredPrivilege: queueRoute.privilege,
+          signal: {
+            kind: "queue.depth_high",
+            component: "queues",
+            title: `Queue backlog detected (${queuedTasks} queued, ${failedTasks} failed)`,
+            severity: queueStatus === "critical" ? "p0" : "p1",
+            source: "patrol",
+          },
+        });
+      }
+    }
+
+    // 5. Failed flows & 6. Data sync errors (BP52 — real automation health port!)
+    const failedFlows = input.failedFlows ?? liveAutomation?.failedFlows ?? 0;
+    const syncErrors = input.syncErrors ?? liveAutomation?.syncErrors ?? 0;
+    const flowStatus = failedFlows >= 10 ? "critical" : failedFlows > 0 ? "warning" : "ok";
+    const syncStatus = syncErrors >= 5 ? "critical" : syncErrors > 0 ? "warning" : "ok";
+    if (canDomain(syncRoute.privilege)) {
+      checks.push({
+        id: "patrol.flows",
+        area: "flows",
+        status: flowStatus,
+        title: "Automation flow runs",
+        summary: failedFlows === 0 ? "No failed flow runs detected." : `${failedFlows} failed flow run(s) detected.`,
+        requiredPrivilege: syncRoute.privilege,
+        runbookSkill: "ops-data-sync",
+        routedUserIds: syncRoute.holderIds,
+        detail: { failedFlows },
+      });
+      checks.push({
+        id: "patrol.data_sync",
+        area: "data_sync",
+        status: syncStatus,
+        title: "Data sync & import pipelines",
+        summary: syncErrors === 0 ? "All data sync pipelines healthy." : `${syncErrors} data sync error(s) detected.`,
+        requiredPrivilege: syncRoute.privilege,
+        runbookSkill: "ops-data-sync",
+        routedUserIds: syncRoute.holderIds,
+        detail: { syncErrors },
+      });
+      if (failedFlows > 0 || syncErrors > 0) {
+        patrolSignals.push({
+          requiredPrivilege: syncRoute.privilege,
+          signal: {
+            kind: "data_sync.error",
+            component: "data.sync",
+            title: `Data sync / flow failures (${failedFlows} failed flows, ${syncErrors} sync errors)`,
+            severity: flowStatus === "critical" || syncStatus === "critical" ? "p0" : "p1",
+            source: "patrol",
+          },
+        });
+      }
+    }
+
+    // 7. Model spend vs budgets (real models health port — never hardcoded 0.25!)
+    const budgetRatio = input.budgetUsageRatio ?? liveModels?.usageRatio;
+    const degradedProviders = liveModels?.degradedProviders ?? 0;
+    const modelStatus = (budgetRatio !== undefined && budgetRatio >= 1.0)
+      ? "critical"
+      : (budgetRatio !== undefined && budgetRatio >= 0.85) || degradedProviders > 0
+        ? "warning"
+        : "ok";
+    if (canDomain(modelRoute.privilege)) {
+      const spentUsd = liveModels ? (liveModels.spentMicros / 1_000_000).toFixed(2) : "0.00";
+      checks.push({
+        id: "patrol.models_budget",
+        area: "models",
+        status: modelStatus,
+        title: "Model provider spend vs monthly budget",
+        summary: budgetRatio !== undefined
+          ? `Current model spend is ${Math.round(budgetRatio * 100)}% of monthly budget.${degradedProviders > 0 ? ` ${degradedProviders} degraded provider(s).` : ""}`
+          : degradedProviders > 0
+            ? `${degradedProviders} model provider(s) degraded; monthly spend $${spentUsd} (no budget cap set).`
+            : `Model spend this month: $${spentUsd} (no monthly budget cap configured).`,
+        requiredPrivilege: modelRoute.privilege,
+        runbookSkill: "ops-model-providers",
+        routedUserIds: modelRoute.holderIds,
+        detail: {
+          ...(budgetRatio !== undefined ? { budgetUsageRatio: budgetRatio } : { budgetConfigured: false }),
+          ...(liveModels ? {
+            spentMicros: liveModels.spentMicros,
+            ...(liveModels.limitMicros !== undefined ? { limitMicros: liveModels.limitMicros } : {}),
+            degradedProviders,
+            totalConnections: liveModels.totalConnections,
+          } : {}),
+        },
+      });
+      if (budgetRatio !== undefined && budgetRatio >= 0.85) {
+        const daysLeft = budgetRatio >= 1 ? 0 : Math.max(1, Math.min(MAX_PROJECTION_DAYS, Math.round((1 - budgetRatio) * 30)));
+        const projectedAt = new Date(ranAt + daysLeft * DAY_MS).toISOString();
+        predictions.push({
+          id: randomUUID(),
+          kind: "budget_exhaustion",
+          title: "Model monthly budget nearing exhaustion",
+          summary: `Model spend at ${Math.round(budgetRatio * 100)}% of budget; exhaustion projected in about ${daysLeft} days.`,
+          daysRemaining: daysLeft,
+          projectedAt,
+          requiredPrivilege: modelRoute.privilege,
+          runbookSkill: "ops-model-providers",
+          routedUserIds: modelRoute.holderIds,
+          severity: budgetRatio >= 1 ? "p0" : "p1",
+        });
+        patrolSignals.push({
+          requiredPrivilege: modelRoute.privilege,
+          signal: {
+            kind: "model.budget_threshold",
+            component: "models",
+            title: `Model spend reached ${Math.round(budgetRatio * 100)}% of budget`,
+            severity: budgetRatio >= 1 ? "p0" : "p1",
+            source: "patrol",
+          },
+        });
+      } else if (degradedProviders > 0) {
+        patrolSignals.push({
+          requiredPrivilege: modelRoute.privilege,
+          signal: {
+            kind: "model.provider_degraded",
+            component: "models",
+            title: `${degradedProviders} AI model provider connection(s) degraded`,
+            severity: "p1",
+            source: "patrol",
+          },
+        });
+      }
+    }
+
+    // Emit `admin.patrol.prediction` notifications to privilege-routed holders whenever a prediction with date is raised.
+    if (notifications && predictions.length > 0) {
+      const dayKey = new Date(ranAt).toISOString().slice(0, 10);
+      for (const pred of predictions) {
+        if (!pred.projectedAt || pred.routedUserIds.length === 0) continue;
+        await notifications.notify(context, {
+          recipients: pred.routedUserIds,
+          includeActor: true,
+          app: "admin",
+          category: "alert",
+          key: `admin.patrol.prediction:${context.workspace}:${pred.kind}:${dayKey}`,
+          link: "/#/admin/p/console.alerts",
+          resource: { type: ADMIN_PATROL_RESOURCE, id: pred.id },
+          urgency: pred.severity === "p0" ? "high" : "normal",
+          title: {
+            id: "admin.notify.patrol.prediction",
+            params: { severity: pred.severity.toUpperCase(), title: pred.title },
+          },
+          body: {
+            id: "admin.notify.patrol.predictionBody",
+            params: { summary: pred.summary },
+          },
+            attention: {
+              kind: "admin.patrol.prediction",
+              level: pred.severity === "p0" ? "P0" : pred.severity === "p1" ? "P1" : "P2",
+              levelReason: `Daily patrol predicted ${pred.kind} on ${pred.projectedAt.slice(0, 10)}`,
+              decision: false,
+              requiredPrivilege: pred.requiredPrivilege,
+              facts: {
+                kind: "request",
+                summaryLines: [
+                  `Projected date: ${pred.projectedAt.slice(0, 10)}`,
+                  `Days remaining: ${pred.daysRemaining}`,
+                  `Runbook: ${pred.runbookSkill}`,
+                  `Required privilege: ${pred.requiredPrivilege}`,
+                ],
+              },
+              secondLevelLinks: [{
+                kind: "other",
+                label: "Inspect patrol predictions in Admin Alert Center",
+                href: "/#/admin/p/console.alerts",
+              }],
+            },
+        }).catch(() => undefined);
+      }
+    }
+
+    let incidentsOpened = 0;
+    if (input.openIncidents !== false) {
+      for (const { signal, requiredPrivilege } of patrolSignals) {
+        if (!canDomain(requiredPrivilege)) continue;
+        const corr = await ingestAndCorrelateSignals(context, [signal], undefined, { systemBypass });
+        if (corr.created) incidentsOpened++;
+      }
+    }
+
+    const hasWarnings = checks.some((c) => c.status !== "ok") || predictions.length > 0;
+    const run: PatrolRun = {
+      id: randomUUID(),
+      workspaceId: context.workspace,
+      ranAt,
+      checks,
+      predictions,
+      incidentsOpened,
+      status: incidentsOpened > 0 ? "incidents_opened" : hasWarnings ? "warnings" : "ok",
+    };
+    const saved = await repo.savePatrolRun(run);
+    noteAudit(context, { service: "admin", resource: { workspace: context.workspace, type: ADMIN_PATROL_RESOURCE, id: saved.id } });
+    return saved;
+  }
+
+  async function runScheduledPatrol(): Promise<{ ran: number; skipped: number }> {
+    if (!repository) return { ran: 0, skipped: 0 };
+    let targets: string[];
+    if (backupStatus?.listWorkspaces) {
+      try {
+        targets = await backupStatus.listWorkspaces();
+      } catch {
+        return { ran: 0, skipped: 0 };
+      }
+      if (targets.length === 0) return { ran: 0, skipped: 0 };
+    } else {
+      targets = ["default"];
+    }
+    let ran = 0;
+    let skipped = 0;
+    for (const ws of targets) {
+      try {
+        if (await emergencyStopPort.isActive(ws)) {
+          skipped++;
+          continue;
+        }
+        await executePatrol({ openIncidents: true }, systemContext(ws), { systemBypass: true });
+        ran++;
+      } catch {
+        skipped++;
+      }
+    }
+    return { ran, skipped };
+  }
 
   const capabilities: Capability[] = [
     make<{ state?: IncidentState; severity?: IncidentSeverity; component?: string; ownerUserId?: string; limit?: number }>(
@@ -767,7 +1489,14 @@ export function aiopsService(options: AiopsServiceOptions): {
       },
     ),
 
-    make<{ id: string; stepId: string; confirmed: boolean; note?: string; verificationOutcome?: "auto" | "pass" | "fail" }>(
+    make<{
+      id: string;
+      stepId: string;
+      confirmed: boolean;
+      note?: string;
+      stepInput?: Record<string, unknown>;
+      verificationOutcome?: "auto" | "pass" | "fail";
+    }>(
       aiopsCapabilities.incidentRemediate,
       async (input, context): Promise<IncidentRemediationResult> => {
         // Autonomous agents, background agent wakes, and service accounts may NEVER execute mutating remediations.
@@ -791,6 +1520,11 @@ export function aiopsService(options: AiopsServiceOptions): {
           );
         }
 
+        // Fail closed before any mutation or capability dispatch when audit is required first.
+        if (recordedFirst(context) && !audit) {
+          throw new Unrecorded();
+        }
+
         if (input.confirmed !== true) {
           throw new WorkspaceError(
             "precondition_failed",
@@ -801,21 +1535,23 @@ export function aiopsService(options: AiopsServiceOptions): {
         // For any agent or delegated-app call, require server-verified human confirmation attached by the capability
         // pipeline (approved confirmation request or approved ask_for_plan step) — never trust caller input alone.
         let confirmedBy = context.actor.id;
+        let verifiedConfirm: ReturnType<typeof verifiedConfirmationOf> | undefined;
         if (agentCall(context)) {
-          const verified = verifiedConfirmationOf(context);
-          if (!verified) {
+          verifiedConfirm = verifiedConfirmationOf(context);
+          if (!verifiedConfirm) {
             throw new WorkspaceError(
               "precondition_failed",
               "Agent or delegated remediation calls require server-verified human confirmation (confirmation request or approved ask_for_plan).",
             );
           }
-          confirmedBy = verified.confirmedBy ?? context.actor.id;
+          confirmedBy = verifiedConfirm.confirmedBy ?? context.actor.id;
         }
 
         const descriptor = runbookRegistry[existing.runbookSkill];
-        const snapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
-        const { proposedPlan } = descriptor.diagnose(existing, snapshot);
-        const step = proposedPlan.find((p) => p.stepId === input.stepId);
+        const beforeSnapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
+        const { proposedPlan } = descriptor.diagnose(existing, beforeSnapshot);
+        const stepIndex = proposedPlan.findIndex((p) => p.stepId === input.stepId);
+        const step = stepIndex >= 0 ? proposedPlan[stepIndex] : undefined;
         if (!step) {
           throw new WorkspaceError(
             "invalid_input",
@@ -823,11 +1559,344 @@ export function aiopsService(options: AiopsServiceOptions): {
           );
         }
 
-        const verified = input.verificationOutcome === "fail" ? false : true;
-        const verificationSummary = verified
-          ? `Post-action verification passed: ${step.verifyCheck}`
-          : `Post-action verification failed (${step.verifyCheck}). Recommended fallback: ${step.fallbackNextStep}`;
         const at = now();
+        const registry = capabilitiesProvider?.();
+        const stepInput = input.stepInput ?? {};
+        // Forward caller identity & scopes into the inner capability call (dropping idempotencyKey to avoid outer collision).
+        // When an agent/delegated-app call passed server-verified human confirmation on the outer remediation step,
+        // propagate single-step in-person confirmation for that declared capability while keeping recordedFirst auditing intact.
+        const buildInnerCtx = (capId: string, capInput: Record<string, unknown>, confirmedStep = false): ExecutionContext => {
+          const { idempotencyKey: _outerKey, ...restCtx } = context;
+          const inner: ExecutionContext = {
+            ...restCtx,
+            requestId: randomUUID(),
+            correlationId: context.correlationId ?? context.requestId,
+          };
+          if (confirmedStep && verifiedConfirm && agentCall(inner)) {
+            return askedInPerson(inner, fingerprintOf(capId, capInput));
+          }
+          return inner;
+        };
+
+        // Snapshot domain-specific state before executing so post-verification can compare before vs after.
+        const beforeAutomation = existing.runbookSkill === "ops-data-sync"
+          ? await automationHealth?.()?.summary(context.workspace, at - DAY_MS).catch(() => undefined)
+          : undefined;
+
+        let executionResult: unknown;
+        let executionError: string | undefined;
+        let dispatchedCapability: string | undefined;
+
+        const runInner = async (capId: string, capInput: Record<string, unknown>) => {
+          if (!registry) {
+            throw new WorkspaceError("not_configured", `Capability registry is unavailable to execute ${capId}.`);
+          }
+          dispatchedCapability = capId;
+          return registry.execute(capId, capInput, buildInnerCtx(capId, capInput, true));
+        };
+
+        const runProbeInner = async (capId: string, capInput: Record<string, unknown>) => {
+          if (!registry) {
+            throw new WorkspaceError("not_configured", `Capability registry is unavailable to execute ${capId}.`);
+          }
+          return registry.execute(capId, capInput, buildInnerCtx(capId, capInput, false));
+        };
+
+        // Real remediation capability execution (Part O.4): only declared runbook step capabilities may run.
+        const testOutcomeOverride = testing === true && (input.verificationOutcome === "pass" || input.verificationOutcome === "fail")
+          ? input.verificationOutcome
+          : undefined;
+
+        if (!testOutcomeOverride && step.capability && registry) {
+          try {
+            switch (step.stepId) {
+              case "queues.retry-stalled": {
+                if (typeof stepInput.id === "string" && stepInput.id.trim()) {
+                  executionResult = await runInner("admin.task.retry", { id: stepInput.id.trim() });
+                } else if (tasks) {
+                  const failed = await tasks.list({ workspace: context.workspace, states: ["failed"], limit: 25 });
+                  const retriedIds: string[] = [];
+                  for (const task of failed) {
+                    await runInner("admin.task.retry", { id: task.id });
+                    retriedIds.push(task.id);
+                  }
+                  executionResult = { retriedIds, count: retriedIds.length };
+                } else {
+                  executionResult = { retriedIds: [], count: 0 };
+                }
+                break;
+              }
+              case "mail.restore-dns-dkim": {
+                let to = typeof stepInput.to === "string" && stepInput.to.trim() ? stepInput.to.trim() : undefined;
+                if (!to && memberships?.memberProfiles) {
+                  const profiles = await memberships.memberProfiles(context.workspace, [context.actor.id]).catch(() => undefined);
+                  to = profiles?.get(context.actor.id)?.email;
+                }
+                if (!to) to = "ops-verification@example.invalid";
+                executionResult = await runInner("outbound.message.test", { to });
+                break;
+              }
+              case "storage.reclaim-and-adjust": {
+                if (Object.keys(stepInput).length > 0) {
+                  executionResult = await runInner("admin.storage.limits.set", stepInput);
+                } else {
+                  executionResult = await runInner("admin.storage.limits.get", {});
+                }
+                break;
+              }
+              case "datasync.pause-and-retest": {
+                const reason = input.note?.trim() || "Paused by AIOps confirmed remediation";
+                if (typeof stepInput.id === "string" && stepInput.id.trim()) {
+                  executionResult = await runInner("automation.admin.flow.pause", { id: stepInput.id.trim(), reason });
+                } else {
+                  const ids = beforeAutomation?.failingFlowIds ?? [];
+                  const pausedIds: string[] = [];
+                  for (const flowId of ids) {
+                    await runInner("automation.admin.flow.pause", { id: flowId, reason });
+                    pausedIds.push(flowId);
+                  }
+                  executionResult = { pausedIds, count: pausedIds.length };
+                }
+                break;
+              }
+              case "models.switch-fallback": {
+                if (typeof stepInput.id === "string" && stepInput.id.trim()) {
+                  executionResult = await runInner("models.connection.test", { id: stepInput.id.trim() });
+                } else {
+                  const mh = await modelsHealth?.()?.health(context.workspace, at).catch(() => undefined);
+                  const targetIds = mh?.unhealthyConnectionIds ?? [];
+                  if (targetIds.length > 0) {
+                    const results: unknown[] = [];
+                    for (const connId of targetIds) {
+                      results.push(await runInner("models.connection.test", { id: connId }));
+                    }
+                    executionResult = results;
+                  } else {
+                    const listed = await runInner("models.connection.list", {}) as { id: string; enabled?: boolean }[];
+                    const firstEnabled = Array.isArray(listed) ? listed.find((c) => c.enabled !== false) : undefined;
+                    if (!firstEnabled) {
+                      executionError = "No enabled AI model connection is configured to test.";
+                    } else {
+                      executionResult = await runInner("models.connection.test", { id: firstEnabled.id });
+                    }
+                  }
+                }
+                break;
+              }
+              case "signin.revoke-sessions-enforce-mfa": {
+                if (typeof stepInput.key === "string" && stepInput.key.trim()) {
+                  const targetKey = stepInput.key.trim();
+                  if (!/^(identity|security|admin)\./.test(targetKey)) {
+                    throw new WorkspaceError("forbidden", `Runbook step "${step.stepId}" may only modify identity/security/admin settings, not "${targetKey}".`);
+                  }
+                  executionResult = await runInner("admin.setting.change", stepInput);
+                } else {
+                  executionResult = await runInner("admin.security.posture.get", {});
+                }
+                break;
+              }
+              default: {
+                if (Object.keys(stepInput).length > 0) {
+                  executionResult = await runInner(step.capability, stepInput);
+                }
+                break;
+              }
+            }
+          } catch (err) {
+            if (err instanceof WorkspaceError && err.code === "forbidden") {
+              throw err;
+            }
+            executionError = err instanceof Error ? err.message : String(err);
+          }
+        } else if (!testOutcomeOverride && step.stepId === "upgrades.verify-or-rollback" && beforeSnapshot?.worker.state === "held" && registry) {
+          try {
+            const report = await runInner("workspace.restore.get", {}) as { id?: string; state?: string } | undefined;
+            if (report?.id && report.state === "held") {
+              executionResult = await runInner("workspace.restore.release", { id: report.id });
+            }
+          } catch (err) {
+            if (err instanceof WorkspaceError && err.code === "forbidden") throw err;
+            executionError = err instanceof Error ? err.message : String(err);
+          }
+        }
+
+        // Real live post-verification probe comparing before vs after state (Part O.4).
+        let verified: boolean;
+        let verificationSummary: string;
+        if (testOutcomeOverride) {
+          verified = testOutcomeOverride === "pass";
+          verificationSummary = verified
+            ? `Post-action verification passed (test probe): ${step.verifyCheck}`
+            : `Post-action verification failed (test probe): ${step.verifyCheck}`;
+        } else if (postVerifyProbe) {
+          const probe = await postVerifyProbe({
+            incident: existing,
+            step,
+            beforeSnapshot,
+            executionResult,
+            executionError,
+          });
+          verified = probe.verified;
+          verificationSummary = probe.summary;
+        } else if (executionError) {
+          verified = false;
+          verificationSummary = `Remediation capability ${dispatchedCapability ?? step.capability ?? step.stepId} failed: ${executionError}`;
+        } else {
+          const afterSnapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
+          switch (existing.runbookSkill) {
+            case "ops-queues-and-workers": {
+              const beforeFailed = beforeSnapshot?.queues.totalFailed ?? 0;
+              const afterFailed = afterSnapshot?.queues.totalFailed ?? 0;
+              const afterQueued = afterSnapshot?.queues.totalQueued ?? 0;
+              const afterLag = afterSnapshot?.outbox.lagSeconds ?? 0;
+              const workerHeld = afterSnapshot?.worker.state === "held";
+              verified = !workerHeld && (
+                (afterFailed === 0 && afterQueued < 100 && afterLag <= 60)
+                || (beforeFailed > 0 && afterFailed < beforeFailed)
+              );
+              verificationSummary = verified
+                ? `Live queue probe verified recovery: ${afterFailed} failed (was ${beforeFailed}), ${afterQueued} queued, outbox lag ${Math.round(afterLag)}s.`
+                : `Live queue probe did not confirm recovery: ${afterFailed} failed (was ${beforeFailed}), ${afterQueued} queued, outbox lag ${Math.round(afterLag)}s${workerHeld ? ", worker held" : ""}.`;
+              break;
+            }
+            case "ops-mail-delivery": {
+              const certs = afterSnapshot?.tls.certificates ?? [];
+              const expiring = certs.filter((c) => c.expiresInSeconds <= 14 * 86_400);
+              let senderReady = false;
+              let senderReason: string | undefined;
+              if (registry) {
+                try {
+                  const sender = await runProbeInner("outbound.sender.get", {}) as { state?: string; reason?: string };
+                  senderReady = sender?.state === "ready";
+                  senderReason = sender?.reason ?? (sender?.state && sender.state !== "ready" ? sender.state : undefined);
+                } catch (err) {
+                  senderReason = err instanceof Error ? err.message : String(err);
+                }
+              }
+              if (step.stepId === "mail.restore-dns-dkim") {
+                verified = senderReady && expiring.length === 0;
+                verificationSummary = verified
+                  ? "Live mail probe verified outbound sender is ready, test delivery queued cleanly, and no TLS certificate expires within 14 days."
+                  : `Live mail probe did not confirm recovery (${!senderReady ? `outbound sender not ready${senderReason ? `: ${senderReason}` : ""}` : `${expiring.length} TLS cert(s) expiring within 14 days`}).`;
+              } else {
+                verified = certs.length > 0 ? expiring.length === 0 : senderReady;
+                verificationSummary = verified
+                  ? "Live TLS probe verified active transport certificates exceed the 14-day threshold."
+                  : `Live TLS probe did not confirm certificate renewal (${expiring.length > 0 ? `${expiring.length} certificate(s) still expire within 14 days` : "no active TLS certificate or ready mail transport found"}).`;
+              }
+              break;
+            }
+            case "ops-disk-and-storage": {
+              const beforeDisk = beforeSnapshot?.storage.disk;
+              const afterDisk = afterSnapshot?.storage.disk;
+              if (!afterDisk) {
+                verified = false;
+                verificationSummary = "Live disk probe could not read host storage usage.";
+              } else {
+                const freed = beforeDisk ? afterDisk.availableBytes > beforeDisk.availableBytes : false;
+                verified = afterDisk.usageRatio < 0.85 || (freed && afterDisk.usageRatio < 0.95);
+                verificationSummary = verified
+                  ? `Live disk probe confirmed safe storage capacity (${Math.round(afterDisk.usageRatio * 100)}% used).`
+                  : `Live disk probe shows disk usage remains high at ${Math.round(afterDisk.usageRatio * 100)}% with no reclaimed space.`;
+              }
+              break;
+            }
+            case "ops-certificates": {
+              const certs = afterSnapshot?.tls.certificates ?? [];
+              const expiring = certs.filter((c) => c.expiresInSeconds <= 14 * 86_400);
+              verified = expiring.length === 0 && (certs.length > 0 || afterSnapshot?.ready === true);
+              verificationSummary = verified
+                ? "Live TLS certificate probe confirmed all monitored certificates expire in more than 14 days."
+                : `Live TLS certificate probe found ${expiring.length} certificate(s) still expiring within 14 days.`;
+              break;
+            }
+            case "ops-backups": {
+              const bStatus = await backupStatus?.latestBackup().catch(() => undefined);
+              verified = Boolean(bStatus && !bStatus.held && bStatus.ageHours !== undefined && bStatus.ageHours <= 24);
+              verificationSummary = verified
+                ? `Live backup probe verified fresh backup artifact (${bStatus!.ageHours}h old).`
+                : `Live backup probe did not confirm a recent verified backup (${bStatus?.ageHours !== undefined ? `last backup ${bStatus.ageHours}h old` : "no verified backup artifact found"}${bStatus?.held ? ", server held" : ""}).`;
+              break;
+            }
+            case "ops-data-sync": {
+              const afterAuto = await automationHealth?.()?.summary(context.workspace, at - DAY_MS).catch(() => undefined);
+              const improved = Boolean(
+                beforeAutomation && afterAuto && afterAuto.failingFlowIds.length < beforeAutomation.failingFlowIds.length,
+              );
+              verified = afterAuto !== undefined && ((afterAuto.failedFlows === 0 && afterAuto.syncErrors === 0) || improved);
+              verificationSummary = verified
+                ? `Live data-sync probe verified recovery (${afterAuto!.failedFlows} failed flows, ${afterAuto!.syncErrors} sync errors).`
+                : `Live data-sync probe did not confirm recovery (${afterAuto ? `${afterAuto.failedFlows} failed flows, ${afterAuto.syncErrors} sync errors` : "automation health port unavailable"}).`;
+              break;
+            }
+            case "ops-model-providers": {
+              const afterModels = await modelsHealth?.()?.health(context.workspace, at).catch(() => undefined);
+              const testOk = Array.isArray(executionResult)
+                ? executionResult.every((r) => (r as { ok?: boolean })?.ok === true)
+                : (executionResult as { ok?: boolean } | undefined)?.ok !== false;
+              verified = Boolean(afterModels && afterModels.totalConnections > 0 && afterModels.degradedProviders === 0 && testOk);
+              verificationSummary = verified
+                ? `Live model provider probe verified ${afterModels!.totalConnections} enabled connection(s) healthy and 0 degraded providers.`
+                : `Live model provider probe did not confirm recovery (${afterModels ? `${afterModels.degradedProviders} degraded provider(s), ${afterModels.totalConnections} connection(s)` : "models health port unavailable"}).`;
+              break;
+            }
+            case "ops-sign-in-anomalies": {
+              type PostureProbe = {
+                summary?: { highRiskOpen?: number };
+                checks?: { status?: string; severity?: string }[];
+              };
+              let posture: PostureProbe | undefined;
+              let postureError: string | undefined;
+              if (dispatchedCapability === "admin.security.posture.get") {
+                posture = executionResult as PostureProbe | undefined;
+              } else if (registry) {
+                try {
+                  posture = await runProbeInner("admin.security.posture.get", {}) as PostureProbe | undefined;
+                } catch (err) {
+                  postureError = err instanceof Error ? err.message : String(err);
+                }
+              }
+              if (!posture || !Array.isArray(posture.checks)) {
+                verified = false;
+                verificationSummary = `Live security posture probe could not verify sign-in posture${postureError ? ` (${postureError})` : " (security posture checks unavailable)"}.`;
+              } else {
+                const failingHighChecks = posture.checks.filter((c) => c.status === "action_needed" && c.severity === "high").length;
+                const highRiskOpen = Math.max(
+                  failingHighChecks,
+                  typeof posture.summary?.highRiskOpen === "number" ? posture.summary.highRiskOpen : 0,
+                );
+                verified = highRiskOpen === 0;
+                verificationSummary = verified
+                  ? "Live security posture probe verified sign-in hardening with 0 open high-severity posture checks."
+                  : `Live security posture probe found ${highRiskOpen} high-severity security check(s) still needing action; apply targeted sign-in policy or activate Emergency Stop.`;
+              }
+              break;
+            }
+            case "ops-collaboration": {
+              verified = Boolean(afterSnapshot?.ready === true && afterSnapshot.database.state === "up");
+              verificationSummary = verified
+                ? "Live collaboration probe confirmed readiness and healthy database connectivity."
+                : `Live collaboration probe did not confirm recovery (ready=${String(afterSnapshot?.ready)}, db=${afterSnapshot?.database.state ?? "unknown"}).`;
+              break;
+            }
+            case "ops-upgrades": {
+              verified = Boolean(afterSnapshot?.ready === true && afterSnapshot.worker.state !== "held");
+              verificationSummary = verified
+                ? `Live upgrade probe confirmed server readiness (version ${afterSnapshot!.version}, worker ${afterSnapshot!.worker.state}).`
+                : `Live upgrade probe did not confirm recovery (ready=${String(afterSnapshot?.ready)}, worker=${afterSnapshot?.worker.state ?? "unknown"}).`;
+              break;
+            }
+          }
+        }
+
+        const nextPlanStep = proposedPlan[stepIndex + 1];
+        const fallbackNextStep = nextPlanStep
+          ? `Next runbook step (${nextPlanStep.stepId}): ${nextPlanStep.title}. Fallback: ${step.fallbackNextStep}`
+          : step.fallbackNextStep;
+
+        if (!verified && !verificationSummary.includes("Recommended next step")) {
+          verificationSummary = `${verificationSummary} Recommended next step: ${fallbackNextStep}`;
+        }
 
         const action: IncidentActionRecord = {
           id: randomUUID(),
@@ -841,7 +1910,10 @@ export function aiopsService(options: AiopsServiceOptions): {
           effectPreview: step.effectPreview,
           verified,
           verificationSummary,
-          ...(!verified ? { fallbackNextStep: step.fallbackNextStep, error: "Post-action recovery check did not confirm recovery." } : {}),
+          ...(!verified ? {
+            fallbackNextStep,
+            error: executionError ?? "Live post-action recovery probe did not confirm recovery.",
+          } : {}),
         };
 
         const outcome = await repo.atomically(async (store) => {
@@ -881,8 +1953,13 @@ export function aiopsService(options: AiopsServiceOptions): {
               at,
               kind: "remediation_executed",
               actorId: context.actor.id,
-              summary: `Executed confirmed remediation step "${step.title}"${input.note?.trim() ? ` (${input.note.trim()})` : ""}.`,
-              detail: { stepId: step.stepId, runbookSkill: current.runbookSkill },
+              summary: `Executed confirmed remediation step "${step.title}"${dispatchedCapability ? ` via ${dispatchedCapability}` : ""}${input.note?.trim() ? ` (${input.note.trim()})` : ""}.`,
+              detail: {
+                stepId: step.stepId,
+                runbookSkill: current.runbookSkill,
+                ...(dispatchedCapability ? { capability: dispatchedCapability } : {}),
+                ...(executionError ? { error: executionError } : {}),
+              },
             },
             {
               id: randomUUID(),
@@ -890,7 +1967,11 @@ export function aiopsService(options: AiopsServiceOptions): {
               kind: "verified",
               actorId: context.actor.id,
               summary: verificationSummary,
-              detail: { verified, ...(revisionProposedAt ? { revisionProposedAt } : {}) },
+              detail: {
+                verified,
+                ...(!verified ? { fallbackNextStep } : {}),
+                ...(revisionProposedAt ? { revisionProposedAt } : {}),
+              },
             },
           ];
 
@@ -929,7 +2010,7 @@ export function aiopsService(options: AiopsServiceOptions): {
           action,
           verified,
           verificationSummary,
-          ...(!verified ? { fallbackNextStep: step.fallbackNextStep } : {}),
+          ...(!verified ? { fallbackNextStep } : {}),
           runbookStats: outcome.runbookStats,
           revisionProposed: outcome.revisionProposed,
         };
@@ -937,377 +2018,9 @@ export function aiopsService(options: AiopsServiceOptions): {
       { alwaysRequireConfirmation: true },
     ),
 
-    make<{
-      diskSamples?: { at: number; usedBytes: number; totalBytes: number }[];
-      certificateDaysRemaining?: number;
-      backupAgeHours?: number;
-      failedFlows?: number;
-      syncErrors?: number;
-      budgetUsageRatio?: number;
-      openIncidents?: boolean;
-    }>(
+    make<PatrolRunInput>(
       aiopsCapabilities.patrolRun,
-      async (input, context): Promise<PatrolRun> => {
-        await requireAnyAdminStanding(context);
-        const repo = requireRepo();
-        const ranAt = now();
-
-        // Part O.6: Emergency Stop immediately pauses automatic AIOps patrol actions until lifted.
-        if (await emergencyStopPort.isActive(context.workspace)) {
-          const pausedRun: PatrolRun = {
-            id: randomUUID(),
-            workspaceId: context.workspace,
-            ranAt,
-            checks: [],
-            predictions: [],
-            incidentsOpened: 0,
-            status: "paused_emergency_stop",
-          };
-          const saved = await repo.savePatrolRun(pausedRun);
-          noteAudit(context, { service: "admin", resource: { workspace: context.workspace, type: ADMIN_PATROL_RESOURCE, id: saved.id } });
-          return saved;
-        }
-
-        const snapshot = monitoring ? await monitoring.snapshot().catch(() => undefined) : undefined;
-        const unrestricted = await isCallerUnrestricted(context);
-        const orgPrivs = unrestricted ? undefined : await callerOrgWidePrivileges(context);
-        const canDomain = (priv: string) => unrestricted || Boolean(orgPrivs?.has(priv));
-        const checks: PatrolCheckResult[] = [];
-        const predictions: PatrolPrediction[] = [];
-        const patrolSignals: { signal: IncidentSignalInput; requiredPrivilege: string }[] = [];
-
-        // Resolve privilege routing per patrol domain up front so synthetic overrides can be authorized strictly.
-        const backupRoute = await resolvePrivilegeRouting(context.workspace, "admin.retention.manage", ["admin.security.manage"]);
-        const certRoute = await resolvePrivilegeRouting(context.workspace, "admin.security.manage", ["identity.transport.read"]);
-        const storageRoute = await resolvePrivilegeRouting(context.workspace, "admin.storage.manage", ["admin.settings.manage"]);
-        const queueRoute = await resolvePrivilegeRouting(context.workspace, "admin.tasks.manage", ["admin.events.read"]);
-        const syncRoute = await resolvePrivilegeRouting(context.workspace, "automation.connections.manage", ["automation.flows.manage", "admin.tasks.manage"]);
-        const modelRoute = await resolvePrivilegeRouting(context.workspace, "models.connections.manage", ["models.budget.manage", "admin.settings.manage"]);
-
-        if (!unrestricted) {
-          const overrideChecks: [boolean, string, string][] = [
-            [input.backupAgeHours !== undefined, backupRoute.privilege, "backupAgeHours"],
-            [input.certificateDaysRemaining !== undefined, certRoute.privilege, "certificateDaysRemaining"],
-            [input.diskSamples !== undefined, storageRoute.privilege, "diskSamples"],
-            [input.failedFlows !== undefined || input.syncErrors !== undefined, syncRoute.privilege, "failedFlows/syncErrors"],
-            [input.budgetUsageRatio !== undefined, modelRoute.privilege, "budgetUsageRatio"],
-          ];
-          for (const [supplied, neededPriv, field] of overrideChecks) {
-            if (supplied && !canDomain(neededPriv)) {
-              throw new WorkspaceError(
-                "forbidden",
-                `Supplying synthetic patrol override "${field}" requires the organization-wide "${neededPriv}" privilege.`,
-              );
-            }
-          }
-        }
-
-        // 1. Backups check (BP44)
-        const backupAge = input.backupAgeHours ?? 6;
-        const backupStatus = backupAge > 48 ? "critical" : backupAge > 24 ? "warning" : "ok";
-        if (canDomain(backupRoute.privilege)) {
-          checks.push({
-            id: "patrol.backups",
-            area: "backups",
-            status: backupStatus,
-            title: "Recent verified backups",
-            summary: backupStatus === "ok"
-              ? `Last verified backup completed ${backupAge}h ago.`
-              : `Last verified backup is ${backupAge}h old (exceeds 24h target).`,
-            requiredPrivilege: backupRoute.privilege,
-            runbookSkill: "ops-backups",
-            routedUserIds: backupRoute.holderIds,
-            detail: { backupAgeHours: backupAge },
-          });
-          if (backupStatus !== "ok") {
-            patrolSignals.push({
-              requiredPrivilege: backupRoute.privilege,
-              signal: {
-                kind: "backup.stale",
-                component: "backups",
-                title: `Backup verification overdue (${backupAge}h)`,
-                summary: `Last verified backup completed ${backupAge} hours ago.`,
-                severity: backupStatus === "critical" ? "p0" : "p1",
-                source: "patrol",
-              },
-            });
-          }
-        }
-
-        // 2. TLS certificates > 14 days from expiry
-        const snapshotMinCertDays = snapshot?.tls.certificates.length
-          ? Math.min(...snapshot.tls.certificates.map((c) => c.expiresInSeconds / 86_400))
-          : undefined;
-        const certDays = input.certificateDaysRemaining ?? snapshotMinCertDays ?? 60;
-        const certStatus = certDays <= 3 ? "critical" : certDays <= 14 ? "warning" : "ok";
-        if (canDomain(certRoute.privilege)) {
-          checks.push({
-            id: "patrol.certificates",
-            area: "certificates",
-            status: certStatus,
-            title: "TLS certificate expiry (> 14 days)",
-            summary: certStatus === "ok"
-              ? `Nearest TLS certificate expires in ${Math.round(certDays)} days.`
-              : `TLS certificate expires in ${Math.round(certDays)} days (under 14-day threshold).`,
-            requiredPrivilege: certRoute.privilege,
-            runbookSkill: "ops-certificates",
-            routedUserIds: certRoute.holderIds,
-            detail: { daysRemaining: Math.round(certDays) },
-          });
-          if (certStatus !== "ok") {
-            const days = Math.max(0, Math.min(MAX_PROJECTION_DAYS, Math.round(certDays)));
-            const projectedAt = new Date(ranAt + days * DAY_MS).toISOString();
-            predictions.push({
-              id: randomUUID(),
-              kind: "certificate_expiry",
-              title: "TLS certificate expiry approaching",
-              summary: `TLS certificate expires in about ${days} days (${projectedAt.slice(0, 10)}).`,
-              daysRemaining: days,
-              projectedAt,
-              requiredPrivilege: certRoute.privilege,
-              runbookSkill: "ops-certificates",
-              routedUserIds: certRoute.holderIds,
-              severity: certStatus === "critical" ? "p0" : "p1",
-            });
-            patrolSignals.push({
-              requiredPrivilege: certRoute.privilege,
-              signal: {
-                kind: "certificate.expiring",
-                component: "certificates",
-                title: `TLS certificate expires in ${days} days`,
-                summary: `Certificate expires on ${projectedAt.slice(0, 10)}.`,
-                severity: certStatus === "critical" ? "p0" : "p1",
-                source: "patrol",
-              },
-            });
-          }
-        }
-
-        // 3. Free disk & linear growth rate prediction (`"Disk full in about N days at this rate"`)
-        const samples = [...(input.diskSamples ?? [])].sort((a, b) => a.at - b.at);
-        const latestDisk = samples.at(-1)
-          ? {
-              totalBytes: samples.at(-1)!.totalBytes,
-              usedBytes: samples.at(-1)!.usedBytes,
-              availableBytes: Math.max(0, samples.at(-1)!.totalBytes - samples.at(-1)!.usedBytes),
-              usageRatio: samples.at(-1)!.totalBytes > 0 ? samples.at(-1)!.usedBytes / samples.at(-1)!.totalBytes : 1,
-            }
-          : snapshot?.storage.disk;
-        let diskDaysRemaining: number | undefined;
-        let diskProjectedAt: string | undefined;
-        if (samples.length >= 2) {
-          const firstSample = samples[0];
-          const lastSample = samples[samples.length - 1];
-          const elapsedDays = (lastSample.at - firstSample.at) / DAY_MS;
-          const growthBytes = lastSample.usedBytes - firstSample.usedBytes;
-          const available = Math.max(0, lastSample.totalBytes - lastSample.usedBytes);
-          if (available === 0) {
-            diskDaysRemaining = 0;
-            diskProjectedAt = new Date(ranAt).toISOString();
-          } else if (elapsedDays > 0 && growthBytes > 0) {
-            const bytesPerDay = growthBytes / elapsedDays;
-            const rawDays = available / bytesPerDay;
-            if (Number.isFinite(rawDays)) {
-              diskDaysRemaining = Math.max(1, Math.round(rawDays));
-              if (diskDaysRemaining <= MAX_PROJECTION_DAYS) {
-                diskProjectedAt = new Date(ranAt + diskDaysRemaining * DAY_MS).toISOString();
-              }
-            }
-          }
-        }
-        const diskRatio = latestDisk?.usageRatio ?? 0.2;
-        const diskStatus = diskRatio >= 0.95 || (diskDaysRemaining !== undefined && diskDaysRemaining <= 7)
-          ? "critical"
-          : diskRatio >= 0.8 || (diskDaysRemaining !== undefined && diskDaysRemaining <= 30)
-            ? "warning"
-            : "ok";
-        if (canDomain(storageRoute.privilege)) {
-          checks.push({
-            id: "patrol.disk",
-            area: "disk",
-            status: diskStatus,
-            title: "Free disk capacity & growth projection",
-            summary: diskDaysRemaining !== undefined
-              ? `Disk usage at ${Math.round(diskRatio * 100)}%. Disk full in about ${diskDaysRemaining} days at this rate.`
-              : `Disk usage at ${Math.round(diskRatio * 100)}%.`,
-            requiredPrivilege: storageRoute.privilege,
-            runbookSkill: "ops-disk-and-storage",
-            routedUserIds: storageRoute.holderIds,
-            detail: {
-              usageRatio: Number(diskRatio.toFixed(4)),
-              ...(diskDaysRemaining !== undefined ? { daysRemaining: diskDaysRemaining } : {}),
-              ...(diskProjectedAt !== undefined ? { projectedAt: diskProjectedAt } : {}),
-            },
-          });
-          if (diskDaysRemaining !== undefined && diskProjectedAt && diskDaysRemaining <= 60) {
-            const predSeverity: IncidentSeverity = diskDaysRemaining <= 7 ? "p0" : diskDaysRemaining <= 30 ? "p1" : "p2";
-            const predSummary = `Disk full in about ${diskDaysRemaining} days at this rate (projected ${diskProjectedAt.slice(0, 10)}).`;
-            predictions.push({
-              id: randomUUID(),
-              kind: "disk_full",
-              title: `Disk full in about ${diskDaysRemaining} days at this rate`,
-              summary: predSummary,
-              daysRemaining: diskDaysRemaining,
-              projectedAt: diskProjectedAt,
-              requiredPrivilege: storageRoute.privilege,
-              runbookSkill: "ops-disk-and-storage",
-              routedUserIds: storageRoute.holderIds,
-              severity: predSeverity,
-              detail: { usageRatio: Number(diskRatio.toFixed(4)) },
-            });
-            patrolSignals.push({
-              requiredPrivilege: storageRoute.privilege,
-              signal: {
-                kind: "disk.exhaustion_predicted",
-                component: "storage",
-                title: `Disk full in about ${diskDaysRemaining} days at this rate`,
-                summary: predSummary,
-                severity: predSeverity,
-                source: "patrol",
-                metrics: { daysRemaining: diskDaysRemaining, usageRatio: diskRatio },
-              },
-            });
-          }
-        }
-
-        // 4. Queue depth & outbox lag
-        const failedTasks = snapshot?.queues.totalFailed ?? 0;
-        const queuedTasks = snapshot?.queues.totalQueued ?? 0;
-        const queueStatus = failedTasks >= 10 || queuedTasks >= 500 ? "critical" : failedTasks > 0 || queuedTasks >= 100 ? "warning" : "ok";
-        if (canDomain(queueRoute.privilege)) {
-          checks.push({
-            id: "patrol.queues",
-            area: "queues",
-            status: queueStatus,
-            title: "Task queue depth & worker health",
-            summary: `Queues: ${queuedTasks} queued, ${failedTasks} failed.`,
-            requiredPrivilege: queueRoute.privilege,
-            runbookSkill: "ops-queues-and-workers",
-            routedUserIds: queueRoute.holderIds,
-            detail: { queuedTasks, failedTasks },
-          });
-          if (queueStatus !== "ok") {
-            patrolSignals.push({
-              requiredPrivilege: queueRoute.privilege,
-              signal: {
-                kind: "queue.depth_high",
-                component: "queues",
-                title: `Queue backlog detected (${queuedTasks} queued, ${failedTasks} failed)`,
-                severity: queueStatus === "critical" ? "p0" : "p1",
-                source: "patrol",
-              },
-            });
-          }
-        }
-
-        // 5. Failed flows & 6. Data sync errors (BP52)
-        const failedFlows = input.failedFlows ?? 0;
-        const syncErrors = input.syncErrors ?? 0;
-        const flowStatus = failedFlows >= 10 ? "critical" : failedFlows > 0 ? "warning" : "ok";
-        const syncStatus = syncErrors >= 5 ? "critical" : syncErrors > 0 ? "warning" : "ok";
-        if (canDomain(syncRoute.privilege)) {
-          checks.push({
-            id: "patrol.flows",
-            area: "flows",
-            status: flowStatus,
-            title: "Automation flow runs",
-            summary: failedFlows === 0 ? "No failed flow runs detected." : `${failedFlows} failed flow run(s) detected.`,
-            requiredPrivilege: syncRoute.privilege,
-            runbookSkill: "ops-data-sync",
-            routedUserIds: syncRoute.holderIds,
-            detail: { failedFlows },
-          });
-          checks.push({
-            id: "patrol.data_sync",
-            area: "data_sync",
-            status: syncStatus,
-            title: "Data sync & import pipelines",
-            summary: syncErrors === 0 ? "All data sync pipelines healthy." : `${syncErrors} data sync error(s) detected.`,
-            requiredPrivilege: syncRoute.privilege,
-            runbookSkill: "ops-data-sync",
-            routedUserIds: syncRoute.holderIds,
-            detail: { syncErrors },
-          });
-          if (failedFlows > 0 || syncErrors > 0) {
-            patrolSignals.push({
-              requiredPrivilege: syncRoute.privilege,
-              signal: {
-                kind: "data_sync.error",
-                component: "data.sync",
-                title: `Data sync / flow failures (${failedFlows} failed flows, ${syncErrors} sync errors)`,
-                severity: flowStatus === "critical" || syncStatus === "critical" ? "p0" : "p1",
-                source: "patrol",
-              },
-            });
-          }
-        }
-
-        // 7. Model spend vs budgets
-        const budgetRatio = input.budgetUsageRatio ?? 0.25;
-        const modelStatus = budgetRatio >= 1.0 ? "critical" : budgetRatio >= 0.85 ? "warning" : "ok";
-        if (canDomain(modelRoute.privilege)) {
-          checks.push({
-            id: "patrol.models_budget",
-            area: "models",
-            status: modelStatus,
-            title: "Model provider spend vs monthly budget",
-            summary: `Current model spend is ${Math.round(budgetRatio * 100)}% of monthly budget.`,
-            requiredPrivilege: modelRoute.privilege,
-            runbookSkill: "ops-model-providers",
-            routedUserIds: modelRoute.holderIds,
-            detail: { budgetUsageRatio: budgetRatio },
-          });
-          if (modelStatus !== "ok") {
-            const daysLeft = budgetRatio >= 1 ? 0 : Math.max(1, Math.min(MAX_PROJECTION_DAYS, Math.round((1 - budgetRatio) * 30)));
-            const projectedAt = new Date(ranAt + daysLeft * DAY_MS).toISOString();
-            predictions.push({
-              id: randomUUID(),
-              kind: "budget_exhaustion",
-              title: "Model monthly budget nearing exhaustion",
-              summary: `Model spend at ${Math.round(budgetRatio * 100)}% of budget; exhaustion projected in about ${daysLeft} days.`,
-              daysRemaining: daysLeft,
-              projectedAt,
-              requiredPrivilege: modelRoute.privilege,
-              runbookSkill: "ops-model-providers",
-              routedUserIds: modelRoute.holderIds,
-              severity: modelStatus === "critical" ? "p0" : "p1",
-            });
-            patrolSignals.push({
-              requiredPrivilege: modelRoute.privilege,
-              signal: {
-                kind: "model.budget_threshold",
-                component: "models",
-                title: `Model spend reached ${Math.round(budgetRatio * 100)}% of budget`,
-                severity: modelStatus === "critical" ? "p0" : "p1",
-                source: "patrol",
-              },
-            });
-          }
-        }
-
-        let incidentsOpened = 0;
-        if (input.openIncidents !== false) {
-          for (const { signal, requiredPrivilege } of patrolSignals) {
-            if (!canDomain(requiredPrivilege)) continue;
-            const corr = await ingestAndCorrelateSignals(context, [signal]);
-            if (corr.created) incidentsOpened++;
-          }
-        }
-
-        const hasWarnings = checks.some((c) => c.status !== "ok") || predictions.length > 0;
-        const run: PatrolRun = {
-          id: randomUUID(),
-          workspaceId: context.workspace,
-          ranAt,
-          checks,
-          predictions,
-          incidentsOpened,
-          status: incidentsOpened > 0 ? "incidents_opened" : hasWarnings ? "warnings" : "ok",
-        };
-        const saved = await repo.savePatrolRun(run);
-        noteAudit(context, { service: "admin", resource: { workspace: context.workspace, type: ADMIN_PATROL_RESOURCE, id: saved.id } });
-        return saved;
-      },
+      (input, context) => executePatrol(input, context),
     ),
 
     make<{ limit?: number }>(
@@ -1368,6 +2081,51 @@ export function aiopsService(options: AiopsServiceOptions): {
             outcome: "done",
           },
         });
+        await events?.publish(context, aiopsEvents.emergencyStopChanged.type, {
+          active: true,
+          at,
+        }, { subject: context.workspace }).catch(() => undefined);
+        if (notifications) {
+          const routing = await resolvePrivilegeRouting(context.workspace, "admin.emergencystop.manage", ["admin.security.manage"]);
+          const recipients = [...new Set([...routing.holderIds, ...(context.actor.kind === "person" ? [context.actor.id] : [])])];
+          if (recipients.length > 0) {
+            await notifications.notify(context, {
+              recipients,
+              includeActor: true,
+              app: "admin",
+              category: "alert",
+              key: `admin.emergencystop.activated:${context.workspace}:${at}`,
+              link: "/#/admin/p/console.alerts",
+              resource: { type: ADMIN_EMERGENCY_STOP_RESOURCE, id: context.workspace },
+              urgency: "high",
+              title: { id: "admin.notify.emergencyStop.activated" },
+              body: {
+                id: "admin.notify.emergencyStop.activatedBody",
+                params: { actor: context.actor.name || context.actor.id, reason: trimmed },
+              },
+              attention: {
+                kind: "admin.emergencystop",
+                level: "P0",
+                levelReason: "Organization-wide emergency stop activated",
+                decision: false,
+                requiredPrivilege: "admin.emergencystop.manage",
+                facts: {
+                  kind: "request",
+                  summaryLines: [
+                    "Status: Active",
+                    `Activated by: ${context.actor.name || context.actor.id}`,
+                    `Reason: ${trimmed}`,
+                  ],
+                },
+                secondLevelLinks: [{
+                  kind: "other",
+                  label: "Manage Emergency Stop in Admin Alert Center",
+                  href: "/#/admin/p/console.alerts",
+                }],
+              },
+            }).catch(() => undefined);
+          }
+        }
         return saved;
       },
     ),
@@ -1406,6 +2164,54 @@ export function aiopsService(options: AiopsServiceOptions): {
             outcome: "done",
           },
         });
+        await events?.publish(context, aiopsEvents.emergencyStopChanged.type, {
+          active: false,
+          at,
+        }, { subject: context.workspace }).catch(() => undefined);
+        if (notifications) {
+          const routing = await resolvePrivilegeRouting(context.workspace, "admin.emergencystop.manage", ["admin.security.manage"]);
+          const recipients = [...new Set([...routing.holderIds, ...(context.actor.kind === "person" ? [context.actor.id] : [])])];
+          if (recipients.length > 0) {
+            await notifications.notify(context, {
+              recipients,
+              includeActor: true,
+              app: "admin",
+              category: "alert",
+              key: `admin.emergencystop.lifted:${context.workspace}:${at}`,
+              link: "/#/admin/p/console.alerts",
+              resource: { type: ADMIN_EMERGENCY_STOP_RESOURCE, id: context.workspace },
+              urgency: "high",
+              title: { id: "admin.notify.emergencyStop.lifted" },
+              body: {
+                id: "admin.notify.emergencyStop.liftedBody",
+                params: {
+                  actor: context.actor.name || context.actor.id,
+                  note: note?.trim() ? ` (${note.trim()})` : "",
+                },
+              },
+              attention: {
+                kind: "admin.emergencystop",
+                level: "P0",
+                levelReason: "Organization-wide emergency stop lifted",
+                decision: false,
+                requiredPrivilege: "admin.emergencystop.manage",
+                facts: {
+                  kind: "request",
+                  summaryLines: [
+                    "Status: Lifted",
+                    `Lifted by: ${context.actor.name || context.actor.id}`,
+                    ...(note?.trim() ? [`Note: ${note.trim()}`] : []),
+                  ],
+                },
+                secondLevelLinks: [{
+                  kind: "other",
+                  label: "Open Admin Alert Center",
+                  href: "/#/admin/p/console.alerts",
+                }],
+              },
+            }).catch(() => undefined);
+          }
+        }
         return saved;
       },
     ),
@@ -1636,6 +2442,7 @@ export function aiopsService(options: AiopsServiceOptions): {
   return {
     capabilities,
     emergencyStopPort,
+    runScheduledPatrol,
     serve(app: FastifyInstance, allow: ServerContext["allow"]) {
       app.get(EMERGENCY_STOP_ROUTE, {
         preHandler: allow("read"),

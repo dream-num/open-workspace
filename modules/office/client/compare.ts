@@ -11,7 +11,43 @@ import type { OfficeKind } from "./kinds";
 interface Cell { v?: unknown; f?: string; si?: string; p?: { body?: { dataStream?: string } } }
 interface Sheet { name?: string; cellData?: Record<string, Record<string, Cell | null> | null> }
 interface Workbook { sheets?: Record<string, Sheet>; sheetOrder?: string[] }
-interface Document { body?: { dataStream?: string } }
+interface TextRun { st: number; ed: number; ts?: Record<string, unknown>; [key: string]: unknown }
+interface ParagraphEntry { startIndex: number; [key: string]: unknown }
+interface SectionBreakEntry { startIndex: number; [key: string]: unknown }
+interface DocumentBody {
+  dataStream?: string;
+  paragraphs?: ParagraphEntry[];
+  sectionBreaks?: SectionBreakEntry[];
+  textRuns?: TextRun[];
+  [key: string]: unknown;
+}
+interface Document { body?: DocumentBody }
+
+interface ParsedParagraph {
+  text: string;
+  start: number;
+  end: number;
+  entry?: ParagraphEntry;
+}
+
+function parseDocParagraphs(doc: Document): ParsedParagraph[] {
+  const raw = doc.body?.dataStream ?? "";
+  if (!raw) return [];
+  const trimmed = raw.replace(/\r?\n$/, "");
+  const texts = trimmed.split("\r");
+  const entriesByIndex = new Map<number, ParagraphEntry>();
+  for (const p of doc.body?.paragraphs ?? []) {
+    entriesByIndex.set(p.startIndex, p);
+  }
+  const parsed: ParsedParagraph[] = [];
+  let cursor = 0;
+  for (const text of texts) {
+    const end = cursor + text.length;
+    parsed.push({ text, start: cursor, end, entry: entriesByIndex.get(end) });
+    cursor = end + 1;
+  }
+  return parsed;
+}
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -76,5 +112,141 @@ function compareDocuments(theirs: Document, mine: Document, limit: number): Draf
 export function comparisonOf(kind: OfficeKind): ((theirs: unknown, mine: unknown, limit: number) => DraftDifference[]) | undefined {
   if (kind === "sheet") return (theirs, mine, limit) => compareSheets(isObject(theirs) ? theirs as Workbook : {}, isObject(mine) ? mine as Workbook : {}, limit);
   if (kind === "doc" || kind === "smartdoc") return (theirs, mine, limit) => compareDocuments(isObject(theirs) ? theirs as Document : {}, isObject(mine) ? mine as Document : {}, limit);
+  return undefined;
+}
+
+function columnIndex(letters: string): number {
+  let idx = 0;
+  for (let i = 0; i < letters.length; i++) {
+    idx = idx * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+/**
+ * Builds a selective snapshot from `theirs` (current main) and `mine` (proposed draft),
+ * reverting any difference whose `place` is in `rejectedPlaces` back to `theirs`.
+ */
+export function buildSelectiveSnapshot(
+  kind: OfficeKind,
+  theirs: unknown,
+  mine: unknown,
+  rejectedPlaces: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  if (!rejectedPlaces.size || !isObject(mine)) return undefined;
+  const cloned = structuredClone(mine) as Record<string, unknown>;
+  if (kind === "sheet") {
+    const beforeBook = isObject(theirs) ? (theirs as Workbook) : {};
+    const afterBook = cloned as Workbook;
+    const beforeSheets = isObject(beforeBook.sheets) ? beforeBook.sheets : {};
+    const afterSheets = isObject(afterBook.sheets) ? afterBook.sheets : {};
+    const sheetByName = new Map<string, string>();
+    for (const [id, sheet] of Object.entries(afterSheets)) {
+      sheetByName.set(sheet?.name ?? id, id);
+    }
+    for (const [id, sheet] of Object.entries(beforeSheets)) {
+      const name = sheet?.name ?? id;
+      if (!sheetByName.has(name)) sheetByName.set(name, id);
+    }
+    for (const place of rejectedPlaces) {
+      const bang = place.lastIndexOf("!");
+      if (bang <= 0) continue;
+      const sheetName = place.slice(0, bang);
+      const cellRef = place.slice(bang + 1);
+      const match = /^([A-Z]+)(\d+)$/.exec(cellRef);
+      if (!match) continue;
+      const col = columnIndex(match[1]);
+      const row = Number(match[2]) - 1;
+      const sheetId = sheetByName.get(sheetName);
+      if (!sheetId) continue;
+      const targetSheet = afterSheets[sheetId];
+      if (!targetSheet) continue;
+      const beforeCell = beforeSheets[sheetId]?.cellData?.[row]?.[col];
+      targetSheet.cellData ??= {};
+      targetSheet.cellData[row] ??= {};
+      if (beforeCell === undefined || beforeCell === null) {
+        delete targetSheet.cellData[row]![col];
+      } else {
+        targetSheet.cellData[row]![col] = structuredClone(beforeCell);
+      }
+    }
+    return cloned;
+  }
+  if (kind === "doc" || kind === "smartdoc") {
+    const beforeDoc = isObject(theirs) ? (theirs as Document) : {};
+    const afterDoc = cloned as Document;
+    const left = parseDocParagraphs(beforeDoc);
+    const right = parseDocParagraphs(afterDoc);
+    const beforeRuns = Array.isArray(beforeDoc.body?.textRuns) ? beforeDoc.body!.textRuns! : [];
+    const afterRuns = Array.isArray(afterDoc.body?.textRuns) ? afterDoc.body!.textRuns! : [];
+    const hasTextRuns = Array.isArray(beforeDoc.body?.textRuns) || Array.isArray(afterDoc.body?.textRuns);
+
+    const chosen: { text: string; source: "before" | "after"; parsed?: ParsedParagraph }[] = [];
+    const total = Math.max(left.length, right.length);
+    for (let i = 0; i < total; i++) {
+      const place = `¶ ${i + 1}`;
+      const rejected = rejectedPlaces.has(place);
+      if (rejected && i >= left.length) continue;
+      if (rejected) {
+        chosen.push({ text: left[i]?.text ?? "", source: "before", parsed: left[i] });
+      } else {
+        chosen.push({ text: right[i]?.text ?? "", source: "after", parsed: right[i] });
+      }
+    }
+    if (chosen.length === 0) {
+      chosen.push({ text: "", source: "before" });
+    }
+
+    if (afterDoc.body && typeof afterDoc.body === "object") {
+      const mergedStream = `${chosen.map((c) => c.text).join("\r")}\r\n`;
+      const newParagraphs: ParagraphEntry[] = [];
+      const newRuns: TextRun[] = [];
+      let dstCursor = 0;
+      for (const item of chosen) {
+        const dstStart = dstCursor;
+        const dstEnd = dstStart + item.text.length;
+        newParagraphs.push(
+          item.parsed?.entry
+            ? { ...structuredClone(item.parsed.entry), startIndex: dstEnd }
+            : { startIndex: dstEnd },
+        );
+        if (hasTextRuns && item.parsed) {
+          const srcStart = item.parsed.start;
+          const srcEnd = item.parsed.end;
+          const srcRuns = item.source === "before" ? beforeRuns : afterRuns;
+          const sliced: TextRun[] = [];
+          for (const run of srcRuns) {
+            const overlapSt = Math.max(run.st, srcStart);
+            const overlapEd = Math.min(run.ed, srcEnd);
+            if (overlapEd > overlapSt) {
+              sliced.push({
+                ...structuredClone(run),
+                st: dstStart + (overlapSt - srcStart),
+                ed: dstStart + (overlapEd - srcStart),
+              });
+            }
+          }
+          sliced.sort((a, b) => a.st - b.st || a.ed - b.ed);
+          newRuns.push(...sliced);
+        }
+        dstCursor = dstEnd + 1;
+      }
+
+      afterDoc.body.dataStream = mergedStream;
+      afterDoc.body.paragraphs = newParagraphs;
+      const firstSectionBreak = Array.isArray(afterDoc.body.sectionBreaks) && afterDoc.body.sectionBreaks.length > 0
+        ? structuredClone(afterDoc.body.sectionBreaks[0]!)
+        : undefined;
+      afterDoc.body.sectionBreaks = [
+        firstSectionBreak
+          ? { ...firstSectionBreak, startIndex: mergedStream.length - 1 }
+          : { startIndex: mergedStream.length - 1 },
+      ];
+      if (hasTextRuns) {
+        afterDoc.body.textRuns = newRuns;
+      }
+    }
+    return cloned;
+  }
   return undefined;
 }

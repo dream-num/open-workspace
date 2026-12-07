@@ -35,6 +35,7 @@ import { createRuns } from "./runs.ts";
 import { secretaryRoutines } from "./secretary.ts";
 import { meetingPreparation, meetingPrepSettings } from "./meeting-prep.ts";
 import { BURST_MS, concerned, createWork, PROPOSAL, QUEUE, validateWakeChange, WAKE, WorkFailure, workSettings } from "./work.ts";
+import { workCapabilities } from "./work-capabilities.ts";
 import { createAgents } from "./workspace-agent.ts";
 
 /*
@@ -485,6 +486,45 @@ test("Part K.7: 1-minute wakes, narrowing enforcement, spend preview, and zero m
   const idleResult = await w.work.wake({ person: "ada", reason: "schedule" }, wakeOf(ada));
   assert.deepEqual(idleResult, { calls: 0 });
   assert.deepEqual(w.calls, []);
+});
+
+test("Part K.7 cross-layer precedence: user/dept agentWakeMinutes beats org agentWakeSchedule and personal wakeSettings/setPersonalWake works", async () => {
+  const w = await world();
+  const place = { organization: "acme" };
+  w.configuration.onChange("copilot", async (scope, at, changes, reader) => {
+    await validateWakeChange(scope, at, changes, reader);
+  });
+  // Org sets legacy agentWakeSchedule = 15 minutes.
+  await w.configuration.change("copilot.agentWakeSchedule", "organization", place, { actor: "admin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=15" });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=15");
+
+  // User sets agentWakeMinutes = 45 via setPersonalWake -> MUST beat org-level agentWakeSchedule!
+  const before = await w.work.wakeSettings(ada);
+  assert.equal(before.effectiveMinutes, 15);
+  assert.equal(before.source, "organization");
+  const updated = await w.work.setPersonalWake(ada, { wakeMinutes: 45, expectedVersion: before.ownVersion });
+  assert.equal(updated.effectiveMinutes, 45);
+  assert.equal(updated.effectiveSchedule, "FREQ=MINUTELY;INTERVAL=45");
+  assert.equal(updated.source, "user");
+  assert.equal(updated.ownMinutes, 45);
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=45");
+
+  // Person cannot pick faster than org parent (15 min) while floor is default.
+  await assert.rejects(
+    w.work.setPersonalWake(ada, { wakeMinutes: 5, expectedVersion: updated.ownVersion }),
+    /less frequent/,
+  );
+
+  // Clearing personal override reverts cleanly to org's 15-minute schedule.
+  const reset = await w.work.setPersonalWake(ada, { wakeMinutes: null, expectedVersion: updated.ownVersion });
+  assert.equal(reset.effectiveMinutes, 15);
+  assert.equal(reset.ownMinutes, undefined);
+  assert.equal(reset.source, "organization");
+
+  // Same-scope newer agentWakeMinutes beats earlier org agentWakeSchedule.
+  w.at(w.now + 5_000);
+  await w.configuration.change("copilot.agentWakeMinutes", "organization", place, { actor: "admin", expectedVersion: 0, value: 25 });
+  assert.equal((await w.work.status(ada)).wakeSchedule, "FREQ=MINUTELY;INTERVAL=25");
 });
 
 test("monthly checks keep the 31st across a short month and stay in local working hours across DST", async () => {
@@ -1230,4 +1270,122 @@ test("a matched proposal rule rings once for its waiting approval; accepting a c
   await w.choose("copilot.agentProactive", false);
   assert.equal((await conversation.read(ada)).invitation?.state, "ended");
   await assert.rejects(conversation.respond(ada, offered.invitation!.id, "accept"), /already changed/);
+});
+
+test("Round 1 Findings #3, #4, #5: guest wake refusal, locked-schedule enforcement, cross-setting ancestor department locks, and dept agentWakeMinMinutes floor guard", async () => {
+  const deptChains: Record<string, string[]> = {
+    "dept-root": ["dept-root"],
+    "dept-child": ["dept-root", "dept-child"],
+  };
+  const configRepository = memoryConfig();
+  const configuration = createConfiguration({
+    now: () => TUESDAY_10,
+    definitions: [...policySettings, ...workSettings, ...meetingPrepSettings],
+    repository: configRepository,
+    secrets: sealedSecrets(configRepository, Buffer.alloc(32)),
+    deployment: { values: new Map(), unknown: [] },
+    departmentChainOf: async (_org, target) => target.department ? (deptChains[target.department] ?? [target.department]) : [],
+  });
+  configuration.onChange("copilot", async (scope, at, changes, reader) => {
+    await validateWakeChange(scope, at, changes, reader);
+  });
+
+  const w = await world();
+  const guest: ExecutionContext = { ...ada, role: "guest", actor: { id: "guest1", name: "Guest", kind: "person" } };
+
+  // Finding #3: Guest is refused wakeSettings, setPersonalWake, and previewWake(scope="person"),
+  // AND copilot.wake.{get,set} availability guards hide them from guests.
+  await assert.rejects(w.work.wakeSettings(guest), /Guests/);
+  await assert.rejects(w.work.setPersonalWake(guest, { wakeMinutes: 30, expectedVersion: 0 }), /Guests/);
+  await assert.rejects(w.work.previewWake(guest, { scope: "person", wakeMinutes: 30 }), /Guests/);
+  const caps = workCapabilities(w.work, {} as never);
+  const wakeGet = caps.find((c) => c.definition.id === "copilot.wake.get")!;
+  const wakeSet = caps.find((c) => c.definition.id === "copilot.wake.set")!;
+  assert.equal((await wakeGet.availability?.(guest))?.state, "not_enabled");
+  assert.equal((await wakeSet.availability?.(guest))?.state, "not_enabled");
+  assert.equal((await wakeGet.availability?.(ada))?.state, "ready");
+  assert.equal((await wakeSet.availability?.(ada))?.state, "ready");
+
+  // Finding #3: setPersonalWake rejects edits when copilot.agentWakeSchedule is locked at organization layer!
+  await w.configuration.change("copilot.agentWakeSchedule", "organization", { organization: "acme" }, {
+    actor: "admin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=30", lock: "Fixed by org policy",
+  });
+  await assert.rejects(
+    w.work.setPersonalWake(ada, { wakeMinutes: 60, expectedVersion: 0 }),
+    /locked/i,
+  );
+
+  // Finding #5: Org sets 60-min cadence while agentWakeMinMinutes remains default (10).
+  // A department or group admin MUST NOT be allowed to write agentWakeMinMinutes = 10 or 20 to undercut org 60-min policy!
+  await configuration.change("copilot.agentWakeMinutes", "organization", { organization: "acme" }, {
+    actor: "admin", expectedVersion: 0, value: 60,
+  });
+  await assert.rejects(
+    configuration.change("copilot.agentWakeMinMinutes", "department", { organization: "acme", department: "dept-root" }, {
+      actor: "deptadmin", expectedVersion: 0, value: 10,
+    }),
+    /cannot be set below/i,
+  );
+  await assert.rejects(
+    configuration.change("copilot.agentWakeMinMinutes", "group", { organization: "acme", group: "grp-1" }, {
+      actor: "admin", expectedVersion: 0, value: 20,
+    }),
+    /cannot be set below/i,
+  );
+  // Once org explicitly opens agentWakeMinMinutes = 15, department may set >= 15 (e.g. 20) and still cannot set < 15.
+  await configuration.change("copilot.agentWakeMinMinutes", "organization", { organization: "acme" }, {
+    actor: "admin", expectedVersion: 0, value: 15,
+  });
+  await configuration.change("copilot.agentWakeMinMinutes", "department", { organization: "acme", department: "dept-root" }, {
+    actor: "deptadmin", expectedVersion: 0, value: 20,
+  });
+  await assert.rejects(
+    configuration.change("copilot.agentWakeMinMinutes", "department", { organization: "acme", department: "dept-child" }, {
+      actor: "deptadmin", expectedVersion: 0, value: 15,
+    }),
+    /cannot be set below|cannot be lowered|floor/i,
+  );
+  await configuration.change("copilot.agentWakeMinutes", "department", { organization: "acme", department: "dept-root" }, {
+    actor: "deptadmin", expectedVersion: 0, value: 25,
+  });
+
+  // Finding #4: Cross-setting lock symmetry & ancestor-vs-descendant department locks!
+  // Child sets agentWakeSchedule = 120 BEFORE ancestor dept-root locks agentWakeMinutes = 45.
+  // Once dept-root locks agentWakeMinutes = 45, resolve() MUST return dept-root's locked 45-min cadence over dept-child's
+  // stored agentWakeSchedule, AND dept-child cannot write agentWakeSchedule = 90!
+  await configuration.change("copilot.agentWakeSchedule", "department", { organization: "acme", department: "dept-child" }, {
+    actor: "childadmin", expectedVersion: 0, value: "FREQ=MINUTELY;INTERVAL=120",
+  });
+  await configuration.change("copilot.agentWakeMinutes", "department", { organization: "acme", department: "dept-root" }, {
+    actor: "deptadmin", expectedVersion: 1, value: 45, lock: "Root department cadence lock",
+  });
+  const resolvedChildFromRootMinLock = await configuration.resolve("copilot.agentWakeSchedule", {
+    organization: "acme", department: "dept-child",
+  });
+  assert.equal(resolvedChildFromRootMinLock.value, "FREQ=MINUTELY;INTERVAL=45", "ancestor dept lock on agentWakeMinutes must beat descendant agentWakeSchedule");
+  assert.equal(resolvedChildFromRootMinLock.locked?.by, "department");
+  assert.equal(resolvedChildFromRootMinLock.locked?.departmentId, "dept-root");
+
+  await assert.rejects(
+    configuration.change("copilot.agentWakeSchedule", "department", { organization: "acme", department: "dept-child" }, {
+      actor: "childadmin", expectedVersion: 1, value: "FREQ=MINUTELY;INTERVAL=90",
+    }),
+    /locked/i,
+  );
+
+  // Symmetrically: org lock on agentWakeMinutes = 60 beats dept-root's agentWakeSchedule and blocks child writes!
+  await configuration.change("copilot.agentWakeMinutes", "organization", { organization: "acme" }, {
+    actor: "admin", expectedVersion: 1, value: 60, lock: "Org cadence lock",
+  });
+  const resolvedOrgMinLock = await configuration.resolve("copilot.agentWakeSchedule", {
+    organization: "acme", department: "dept-child",
+  });
+  assert.equal(resolvedOrgMinLock.value, "FREQ=MINUTELY;INTERVAL=60", "org lock on agentWakeMinutes must beat department overrides");
+  assert.equal(resolvedOrgMinLock.locked?.by, "organization");
+  await assert.rejects(
+    configuration.change("copilot.agentWakeSchedule", "department", { organization: "acme", department: "dept-child" }, {
+      actor: "childadmin", expectedVersion: 1, value: "FREQ=MINUTELY;INTERVAL=120",
+    }),
+    /locked/i,
+  );
 });

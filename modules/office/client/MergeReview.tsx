@@ -9,7 +9,7 @@ import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { readContent } from "@open-workspace/client-core/storage";
-import { comparisonOf } from "./compare";
+import { buildSelectiveSnapshot, comparisonOf } from "./compare";
 import type { OfficeKind } from "./kinds";
 import type { MergeShown } from "./merge-preview";
 import type { EditorSession } from "./session";
@@ -43,6 +43,8 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [rejectedPlaces, setRejectedPlaces] = useState<string[]>([]);
+  const snapshotsRef = useRef<{ theirs?: unknown; mine?: unknown }>({});
   // Asked again after the document moved under the reviewer, so that they look at what they would merge.
   const [round, setRound] = useState(0);
   const user = session?.principal?.user;
@@ -75,7 +77,11 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
       shown = result.session;
       if (!alive) return shown.dispose();
       const compare = comparisonOf(file.kind as OfficeKind);
-      const differences = compare ? compare(await readContent(file.id), shown.save(), SHOWN + 1) : undefined;
+      const beforeSnapshot = compare ? await readContent(file.id) : undefined;
+      const afterSnapshot = compare ? shown.save() : undefined;
+      snapshotsRef.current = { theirs: beforeSnapshot, mine: afterSnapshot };
+      setRejectedPlaces([]);
+      const differences = compare ? compare(beforeSnapshot, afterSnapshot, SHOWN + 1) : undefined;
       if (alive) setPhase({ at: "shown", behind: result.behind, ...(differences ? { differences } : {}) });
     })().catch((cause: unknown) => { if (alive) setError(cause instanceof Error ? cause.message : String(cause)); });
     return () => { alive = false; shown?.dispose(); container.replaceChildren(); };
@@ -109,12 +115,20 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
     }
     await callCapability(ids.review, { id: file.id, worktree: worktree.id, decision: "changes_requested", ...(trimmed ? { note: trimmed } : {}) });
   });
+  const rejectedSet = new Set(rejectedPlaces);
+  const togglePlace = (place: string) => {
+    setRejectedPlaces((prev) => prev.includes(place) ? prev.filter((item) => item !== place) : [...prev, place]);
+  };
   const confirmMerge = () => answer(async () => {
     if (pendingChange) {
+      const editedSnapshot = rejectedSet.size > 0
+        ? buildSelectiveSnapshot(file.kind as OfficeKind, snapshotsRef.current.theirs, snapshotsRef.current.mine, rejectedSet)
+        : undefined;
       const res = await callCapability<{ status: "confirmed" | "conflict"; conflictMessage?: string }>(pcIds.confirm, {
         id: pendingChange.id,
         fromCard: false,
         ...(revision !== undefined ? { expectedRevision: revision } : {}),
+        ...(editedSnapshot ? { editedSnapshot } : {}),
       });
       if (res.status === "conflict") {
         setPhase({ at: "conflict", message: res.conflictMessage ?? "" });
@@ -124,7 +138,9 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
     }
     await callCapability(ids.merge, { id: file.id, worktree: worktree.id, expectedRevision: revision });
   });
-  const ready = phase.at === "shown" && revision !== undefined;
+  const totalShownDiffs = phase.at === "shown" ? (phase.differences?.slice(0, SHOWN).length ?? 0) : 0;
+  const allRejected = totalShownDiffs > 0 && rejectedPlaces.length >= totalShownDiffs && (phase.at === "shown" && (phase.differences?.length ?? 0) <= SHOWN);
+  const ready = phase.at === "shown" && revision !== undefined && !allRejected;
 
   return <Dialog className="office-merge" title={t("office.review.reviewTitle")} onClose={onClose}>
     <div className="office-merge-body">
@@ -148,11 +164,33 @@ export function MergeReview({ file, worktree, pendingChange, who, onBack, onDone
         {phase.at === "shown" && !phase.differences && <p className="office-settings-help">{t("office.review.reviewUncompared")}</p>}
         {phase.at === "shown" && phase.differences?.length === 0 && <p className="office-settings-help">{t("office.review.reviewSame")}</p>}
         {phase.at === "shown" && Boolean(phase.differences?.length) && <table className="office-review-list" aria-labelledby={`${id}-changes`}>
-          <thead><tr><th scope="col">{t("office.review.reviewPlace")}</th><th scope="col">{t("office.review.reviewNow")}</th><th scope="col">{t("office.review.reviewAfter")}</th></tr></thead>
-          <tbody>{phase.differences!.slice(0, SHOWN).map((difference) => <tr key={difference.place}>
-            <th scope="row">{difference.place}</th><td>{difference.theirs || t("office.review.none")}</td><td>{difference.mine || t("office.review.none")}</td>
-          </tr>)}</tbody>
-          {phase.differences!.length > SHOWN && <tfoot><tr><td colSpan={3}>{t("office.review.reviewMore")}</td></tr></tfoot>}
+          <thead><tr>
+            <th scope="col">{t("office.review.reviewPlace")}</th>
+            <th scope="col">{t("office.review.reviewNow")}</th>
+            <th scope="col">{t("office.review.reviewAfter")}</th>
+            {pendingChange && worktree.canMerge && <th scope="col">{t("office.review.reviewDecision")}</th>}
+          </tr></thead>
+          <tbody>{phase.differences!.slice(0, SHOWN).map((difference) => {
+            const rejected = rejectedSet.has(difference.place);
+            return <tr key={difference.place} data-change-decision={rejected ? "reject" : "accept"}>
+              <th scope="row">{difference.place}</th>
+              <td>{difference.theirs || t("office.review.none")}</td>
+              <td style={rejected ? { textDecoration: "line-through", opacity: 0.6 } : undefined}>{difference.mine || t("office.review.none")}</td>
+              {pendingChange && worktree.canMerge && <td>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={busy}
+                  aria-pressed={!rejected}
+                  aria-label={rejected ? t("office.review.acceptChangeFor", { place: difference.place }) : t("office.review.rejectChangeFor", { place: difference.place })}
+                  onClick={() => togglePlace(difference.place)}
+                >
+                  {rejected ? t("office.review.changeRejected") : t("office.review.changeAccepted")}
+                </button>
+              </td>}
+            </tr>;
+          })}</tbody>
+          {phase.differences!.length > SHOWN && <tfoot><tr><td colSpan={pendingChange && worktree.canMerge ? 4 : 3}>{t("office.review.reviewMore")}</td></tr></tfoot>}
         </table>}
         {worktree.canMerge && <label className="office-settings-field">
           <span className="office-settings-help">{t("office.review.revisionNote")}</span>

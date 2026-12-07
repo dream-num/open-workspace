@@ -3,6 +3,7 @@ import { attentionEvents } from "@open-workspace/core/attention";
 import { translateSettings } from "@open-workspace/core/configuration";
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
 import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -55,6 +56,7 @@ export const notifications: ServerModule = {
       { ...CALENDAR_OOO_PORT, lookup: "on-use" },
       { ...AWAY_DELEGATE_PORT, lookup: "on-use" },
       { ...EMERGENCY_STOP_PORT, lookup: "on-use" },
+      { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
     ],
     provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents, ...attentionEvents],
@@ -96,7 +98,7 @@ export const notifications: ServerModule = {
         id: "notifications.request.pending",
         defaultLevel: "P1",
         decision: true,
-        defaultActions: ["notifications.attention.act"],
+        defaultActions: ["workspace.request.decide", "notifications.attention.act"],
         p0Criteria: "Access or confirmation request blocking an urgent release or expiring within one hour.",
         description: "A workspace confirmation, access, grant, or exception request awaiting the caller's decision.",
       },
@@ -164,6 +166,7 @@ export const notifications: ServerModule = {
       calendarOoo: () => services.find(CALENDAR_OOO_PORT),
       awayDelegate: () => services.find(AWAY_DELEGATE_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
       capabilities: () => services.find(CAPABILITIES),
       actionSigningKey: () => cachedActionSigningKey ??= secretKey(config.secretKey, join(config.data, "secret.key")),
       renderNotifications: (workspace, stored, user) => service.renderNotifications!(workspace, stored, user),
@@ -208,7 +211,10 @@ export const notifications: ServerModule = {
       registry: () => services.find(CAPABILITIES),
     });
     const sweepTimer = config.worker !== "off"
-      ? setInterval(() => { void attention.sweepEscalations().catch((error) => app.log.error(error)); }, 60_000)
+      ? setInterval(() => {
+        void attention.sweepEscalations().catch((error) => app.log.error(error));
+        void attention.sweepDigests().catch((error) => app.log.error(error));
+      }, 60_000)
       : undefined;
     sweepTimer?.unref();
     return {

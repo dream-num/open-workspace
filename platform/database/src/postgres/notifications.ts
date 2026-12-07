@@ -196,6 +196,22 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
         [workspace, userId],
       )).rows.map(attentionItemFromRow);
     },
+    listDigestPendingUsers: async (on, workspace, limit = 500) => {
+      const where = [
+        "digested_at IS NULL",
+        "kind <> 'notifications.digest'",
+        "state = 'new'",
+        "(level = 'P3' OR (collapsed_at IS NOT NULL AND opened_at IS NULL))",
+      ];
+      const values: unknown[] = [];
+      if (workspace) { values.push(workspace); where.unshift(`workspace_id = $${values.length}`); }
+      values.push(limit);
+      const rows = (await on.query<{ workspace_id: string; user_id: string }>(
+        `SELECT DISTINCT workspace_id, user_id FROM notifications_attention_items WHERE ${where.join(" AND ")} ORDER BY workspace_id COLLATE "C" ASC, user_id COLLATE "C" ASC LIMIT $${values.length}`,
+        values,
+      )).rows;
+      return rows.map((row) => ({ workspaceId: row.workspace_id, userId: row.user_id }));
+    },
     countP0ForDay: async (on, workspace, userId, dayStartMs, dayEndMs) => {
       const rows = (await on.query<{ kind: string }>(
         "SELECT kind FROM notifications_attention_items WHERE workspace_id = $1 AND user_id = $2 AND level = 'P0' AND created_at >= $3 AND created_at < $4",

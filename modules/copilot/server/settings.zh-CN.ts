@@ -177,7 +177,7 @@ export default {
   },
   "copilot.pendingChanges.autonomous": {
     label: "智能体自主运行的文档修改方式",
-    description: "智能体自主工作（定时任务、例行程序、工作流、提及任务、外部应用）对文档的修改，默认写入工作树等待确认（pending），或在规则允许时直接修改（direct）。组织以下级别只能更严格。",
+    description: "个人秘书或个人工作流对个人文档的自主修改，默认写入工作树等待确认（pending），或在规则允许时直接修改（direct）。外部 MCP/OAuth/浏览器智能体以及共享云端硬盘修改始终进入工作树（pending）。组织以下级别只能更严格。",
     options: { pending: "待确认更改（工作树）", direct: "规则允许时直接修改" },
   },
   "copilot.pendingChanges.detailDeleteCells": {

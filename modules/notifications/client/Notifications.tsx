@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { ATTENTION_FILTER_KINDS, type AttentionPreferencesView } from "@open-workspace/core/attention";
+import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { ATTENTION_FILTER_KINDS, type AttentionKindDeclaration, type AttentionPreferencesView } from "@open-workspace/core/attention";
 import type { DeviceView, NotificationPreferences } from "@open-workspace/core/notification";
 import {
   buildAttentionDigest,
   desktopState,
   getAttentionPreferences,
+  listAttentionKinds,
   mark,
   prefer,
   readDevices,
@@ -80,9 +83,12 @@ function ListView() {
 function SettingsView() {
   const t = useT();
   const locale = useLocale();
+  const who = useSession();
   const version = useVersion();
   const [preferences, setPreferences] = useState<NotificationPreferences>();
   const [attentionPrefs, setAttentionPrefs] = useState<AttentionPreferencesView>();
+  const [declaredKinds, setDeclaredKinds] = useState<AttentionKindDeclaration[]>([]);
+  const [newDigestTime, setNewDigestTime] = useState("12:00");
   const [devices, setDevices] = useState<DeviceView[]>();
   const [savingPreference, setSavingPreference] = useState(false);
   const [desktop, setDesktopState] = useState<DesktopState>(desktopState);
@@ -93,6 +99,7 @@ function SettingsView() {
     let current = true;
     void readPreferences().then((result) => { if (current) setPreferences(result); }, (error: Error) => { if (current) failed(error); });
     void getAttentionPreferences().then((result) => { if (current) setAttentionPrefs(result); }, () => undefined);
+    void listAttentionKinds().then((result) => { if (current) setDeclaredKinds(result.kinds); }, () => undefined);
     void readDevices().then((result) => { if (current) setDevices(result); }, (error: Error) => { if (current) failed(error); });
     return () => { current = false; };
   }, [version, savingPreference]);
@@ -155,6 +162,55 @@ function SettingsView() {
         <input type="checkbox" role="switch" checked={attentionPrefs.digestMail}
           onChange={(event) => void saveAttentionPref({ digestMail: event.target.checked })}/>
       </label>
+      <div className="nt-muted-list">
+        <p className="nt-note"><strong>{t("notifications.attention.digestTimes")}</strong> — {t("notifications.attention.digestTimesHint")}</p>
+        <div className="nt-muted-chips">
+          {attentionPrefs.digestTimes.map((slot) => <button key={slot} type="button" className="nt-text-button"
+            onClick={() => void saveAttentionPref({ digestTimes: attentionPrefs.digestTimes.filter((s) => s !== slot) })}>
+            {t("notifications.attention.removeDigestTime", { time: slot })}
+          </button>)}
+          <input type="time" aria-label={t("notifications.attention.addDigestTimeLabel")} value={newDigestTime}
+            onChange={(event) => setNewDigestTime(event.target.value)}/>
+          <button type="button" className="nt-outline-button" onClick={() => {
+            const clean = newDigestTime.trim();
+            if (!/^\d{2}:\d{2}$/.test(clean) || attentionPrefs.digestTimes.includes(clean)) return;
+            void saveAttentionPref({ digestTimes: [...attentionPrefs.digestTimes, clean].sort() });
+          }}>{t("notifications.attention.addDigestTime")}</button>
+        </div>
+      </div>
+      <div className="nt-muted-list">
+        <p className="nt-note"><strong>{t("notifications.attention.desktopKinds")}</strong> — {t("notifications.attention.desktopKindsHint")}</p>
+        <div className="nt-muted-chips">
+          {(declaredKinds.length ? declaredKinds.map((k) => k.id) : ATTENTION_FILTER_KINDS.map((k) => k.id)).map((kindId) => {
+            const checked = attentionPrefs.desktopKinds.includes(kindId);
+            return <label key={kindId} className="nt-kind-toggle">
+              <input type="checkbox" checked={checked} onChange={(event) => {
+                const next = event.target.checked
+                  ? [...attentionPrefs.desktopKinds, kindId]
+                  : attentionPrefs.desktopKinds.filter((k) => k !== kindId);
+                void saveAttentionPref({ desktopKinds: next });
+              }}/>
+              <span>{kindId}</span>
+            </label>;
+          })}
+        </div>
+      </div>
+      <div className="nt-muted-list">
+        <p className="nt-note"><strong>{t("notifications.attention.delegateHeading")}</strong> — {t("notifications.attention.delegateHint")}</p>
+        {attentionPrefs.delegateUserId && <p className="nt-note">
+          {t("notifications.attention.delegateCurrent", { name: attentionPrefs.delegateUserName ?? attentionPrefs.delegateUserId })}{" "}
+          <button type="button" className="nt-text-button" onClick={() => void saveAttentionPref({ delegateUserId: null })}>
+            {t("notifications.attention.delegateClear")}
+          </button>
+        </p>}
+        <PeoplePicker
+          kinds={["person"]}
+          label={t("notifications.attention.delegatePickerLabel")}
+          placeholder={t("notifications.attention.delegatePlaceholder")}
+          exclude={who?.principal?.user.id ? [who.principal.user.id] : undefined}
+          onPick={(entry) => void saveAttentionPref({ delegateUserId: entry.id })}
+        />
+      </div>
       {attentionPrefs.mutedKinds.length > 0 && <div className="nt-muted-list">
         <p className="nt-note">{t("notifications.attention.mutedKindsHeading")}</p>
         <div className="nt-muted-chips">

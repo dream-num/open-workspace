@@ -350,7 +350,7 @@ async function seeded() {
     provenanceJson: JSON.stringify({ triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }),
     requiresDetailReview: false, requireDetailReasonsJson: "[]", canUndo: true, status: "pending",
     shownSnapshotJson: JSON.stringify({ summary: "Updated Q4 totals", computedFacts: { kind: "document", summaryLines: ["3 cells changed"] }, provenance: { triggerKind: "schedule", outsideOrg: false, suggestedByContent: false }, requiresDetailReview: false, requireDetailReasons: [], canUndo: true, capturedAt: now }),
-    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, createdAt: now, updatedAt: now,
+    fingerprint: "fp-move-1", storageBytes: 4096, changesRequestedCount: 0, editedBeforeConfirm: false, knownAt: now - 500, createdAt: now, updatedAt: now,
   });
   await pending.saveInjectionFlag({
     id: "inj-move-1", workspaceId: "default", sourceKind: "mail.message", sourceId: "msg-ext-1",
@@ -732,11 +732,31 @@ async function seeded() {
   const resource = { workspace: "default", type: "drive.file", id: "sheet" };
   await knowledge.replace(resource, await knowledge.begin(resource), {
     resource, module: "drive", places: [{ ...resource, id: "folder" }],
+    passages: [{ passage: { id: "sheet-cell-v1", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
+      revision: "11", language: "en", updatedAt: now - 10_000, text: "Budget draft" }, words: ["budget", "draft"] }],
+    documentVersion: "11",
+    recordedAt: now - 10_000,
+  });
+  await knowledge.replace(resource, await knowledge.begin(resource), {
+    resource, module: "drive", places: [{ ...resource, id: "folder" }],
     passages: [{ passage: { id: "sheet-cell", resource, anchor: { kind: "cell", sheetId: "budget", row: 1, column: 1 },
       revision: "12", language: "en", updatedAt: now, text: "Budget", people: ["u-ada"] }, words: ["budget"], vector: { model: "small", connection: "c1", values: [1, 0] } }],
     checkpoint: "main:12",
+    documentVersion: "12",
+    recordedAt: now,
     // A fact of the graph taken from the sheet: who made it.
     facts: [{ id: "wrote", type: "authorOf", module: "files", origin: "module", from: { id: "ada", type: "Person", principal: "u-ada" }, to: { id: "budget", type: "Document", resource } }],
+  });
+  await knowledge.insertFact?.({
+    id: "fact-move-1", workspace: "default", factKey: "Document:budget:price", subjectId: "budget", subjectType: "Document",
+    predicate: "price", valueText: "$55/seat", sourceResource: resource, sourceModule: "drive", origin: "module",
+    sourceTime: now, validFrom: now - 5_000, validTo: null, recordedAt: now, supersededAt: null,
+    extracted: false, conflictGroupId: "conf-move-1", inConflict: true, createdBy: "u-ada",
+  });
+  await knowledge.saveConflict?.({
+    id: "conf-move-1", workspace: "default", factKey: "Document:budget:price", entityId: "budget", entityType: "Document",
+    predicate: "price", status: "open", factIds: ["fact-move-1"], overlapStart: now - 5_000, overlapEnd: null,
+    assignedToOwnerId: "u-ada", createdAt: now, updatedAt: now,
   });
   await knowledge.setContribution("default", "u-ada", "ada", "wrote", true, async () => {});
   await knowledge.claimOcr("default", "invoice", "upload-v1", "recognition-worker", Date.now());
@@ -1040,6 +1060,7 @@ function expectedTables() {
     { table: "knowledge_places", rows: 1 }, { table: "knowledge_passages", rows: 1 }, { table: "knowledge_passage_people", rows: 1 },
     { table: "knowledge_entities", rows: 2 }, { table: "knowledge_relations", rows: 1 }, { table: "knowledge_provenance", rows: 1 },
     { table: "knowledge_expertise_exclusions", rows: 1 }, { table: "knowledge_search_checkpoints", rows: 1 },
+    { table: "knowledge_facts", rows: 2 }, { table: "knowledge_passage_versions", rows: 1 }, { table: "knowledge_conflicts", rows: 1 },
     { table: "knowledge_ontology_versions", rows: 2 }, { table: "knowledge_ocr_operations", rows: 1 },
     { table: "knowledge_notebooks", rows: 1 }, { table: "knowledge_notebook_sources", rows: 1 }, { table: "knowledge_notebook_notes", rows: 1 },
     { table: "rtc_calls", rows: 1 }, { table: "rtc_invitations", rows: 0 }, { table: "rtc_participants", rows: 1 }, { table: "rtc_endpoints", rows: 1 },
@@ -1218,6 +1239,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await knowledge.getNotebook("default", "u-ada", "nb-move"), await sqliteKnowledge(source).getNotebook("default", "u-ada", "nb-move"));
   assert.deepEqual(await knowledge.relationsOf("default", ["budget"], { limit: 5 }), await sqliteKnowledge(source).relationsOf("default", ["budget"], { limit: 5 }));
   assert.deepEqual((await knowledge.relationsOf("default", ["ada"], { limit: 5 })).map(relation => [relation.type, relation.to, relation.sources[0].resource.id]), [["authorOf", "budget", "sheet"]]);
+  assert.deepEqual(await knowledge.getFact?.("default", "fact-move-1"), await sqliteKnowledge(source).getFact?.("default", "fact-move-1"));
+  assert.deepEqual(await knowledge.getConflict?.("default", "conf-move-1"), await sqliteKnowledge(source).getConflict?.("default", "conf-move-1"));
+  assert.deepEqual(await knowledge.searchPassageVersions?.({ workspace: "default", words: ["draft"], validAt: now - 5_000, knownAt: now, limit: 5 }),
+    await sqliteKnowledge(source).searchPassageVersions?.({ workspace: "default", words: ["draft"], validAt: now - 5_000, knownAt: now, limit: 5 }));
   assert.deepEqual(await postgresGlossaries(target).get("default", "terms"), await sqliteGlossaries(source).get("default", "terms"));
   assert.deepEqual(await postgresLanguagePacks(target).get("default", "en-US", 1), await sqliteLanguagePacks(source).get("default", "en-US", 1));
   assert.deepEqual(await postgresDataExports(target).get("default", "export-1"), await sqliteDataExports(source).get("default", "export-1"));

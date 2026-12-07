@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
-import { callCapability as capability } from "@open-workspace/client-core/capabilities";
+import { capability, useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type {
@@ -10,7 +10,7 @@ import type {
 interface DeptSummary { id: string; name: string; displayPath?: string }
 interface ModelEntry { connection: string; connectionName: string; model: string; name: string; enabled: boolean }
 
-export default function ReleasesTab() {
+export default function ReleasesTab({ canManageLearning = true }: { canManageLearning?: boolean } = {}) {
   const t = useT();
   const locale = useLocale();
   const [releases, setReleases] = useState<AiReleaseRecord[]>([]);
@@ -55,7 +55,8 @@ export default function ReleasesTab() {
   const [guardrailMinDetailOpen, setGuardrailMinDetailOpen] = useState("");
   const [guardrailMaxBadFeedbackPct, setGuardrailMaxBadFeedbackPct] = useState("");
   const [abEvalNote, setAbEvalNote] = useState("");
-  const feedbackRequestReady = useFeedbackCapabilityReady(["copilot", "feedbackRequest", "create"].join("."));
+  const feedbackRequestReady = useFeedbackCapabilityReady(capability("copilot.feedbackRequest.create"));
+  const canStartRolloutFeedback = canManageLearning && feedbackRequestReady;
   const [rolloutFeedbackOffer, setRolloutFeedbackOffer] = useState<{
     releaseId: string;
     releaseName: string;
@@ -72,10 +73,10 @@ export default function ReleasesTab() {
   const loadAll = useCallback(async () => {
     try {
       const [relRes, assetRes, deptRes, modRes] = await Promise.all([
-        capability<{ releases: AiReleaseRecord[]; replays: ReleaseReplayRecord[]; rollouts: ReleaseRolloutRecord[] }>("models.release.list", {}),
-        capability<{ assets: TrainedAssetSummary[] }>("models.asset.list", {}).catch(() => ({ assets: [] as TrainedAssetSummary[] })),
-        capability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] as DeptSummary[] })),
-        capability<ModelEntry[]>("models.model.list", {}).catch(() => [] as ModelEntry[]),
+        callCapability<{ releases: AiReleaseRecord[]; replays: ReleaseReplayRecord[]; rollouts: ReleaseRolloutRecord[] }>("models.release.list", {}),
+        callCapability<{ assets: TrainedAssetSummary[] }>("models.asset.list", {}).catch(() => ({ assets: [] as TrainedAssetSummary[] })),
+        callCapability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] as DeptSummary[] })),
+        callCapability<ModelEntry[]>("models.model.list", {}).catch(() => [] as ModelEntry[]),
       ]);
       setReleases(relRes.releases ?? []);
       setReplays(relRes.replays ?? []);
@@ -120,7 +121,7 @@ export default function ReleasesTab() {
       if (promptKey.trim() && promptValue.trim()) {
         changes.prompts = { [promptKey.trim()]: promptValue.trim() };
       }
-      const res = await capability<{ release: AiReleaseRecord }>("models.release.propose", {
+      const res = await callCapability<{ release: AiReleaseRecord }>("models.release.propose", {
         name: relName.trim(),
         ...(relDesc.trim() ? { description: relDesc.trim() } : {}),
         ...(Object.keys(changes).length ? { changes } : {}),
@@ -135,7 +136,7 @@ export default function ReleasesTab() {
   async function previewReplay(releaseId: string) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      const res = await capability<{
+      const res = await callCapability<{
         budgetEstimateUsd: number;
         replayBudgetLimitUsd?: number;
         replayBudgetSpentUsd?: number;
@@ -169,7 +170,7 @@ export default function ReleasesTab() {
   async function runReplay(releaseId: string) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      const res = await capability<{ replay: ReleaseReplayRecord }>("models.release.replay", { releaseId });
+      const res = await callCapability<{ replay: ReleaseReplayRecord }>("models.release.replay", { releaseId });
       const rp = res.replay;
       setStatusNote(rp.passed
         ? t("models.releases.replayPassed", {
@@ -187,7 +188,7 @@ export default function ReleasesTab() {
     if (!diffBaseId || !diffCandId) return;
     setBusy(true); setFailure("");
     try {
-      const res = await capability<{ changes: ConfigDiffEntry[] }>("models.release.diff", { baselineId: diffBaseId, candidateId: diffCandId });
+      const res = await callCapability<{ changes: ConfigDiffEntry[] }>("models.release.diff", { baselineId: diffBaseId, candidateId: diffCandId });
       setDiffEntries(res.changes);
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -198,7 +199,8 @@ export default function ReleasesTab() {
     if (!rolloutReleaseId) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      const res = await capability<{
+      const parsedBadFeedbackPct = guardrailMaxBadFeedbackPct.trim() ? Number(guardrailMaxBadFeedbackPct) : Number.NaN;
+      const res = await callCapability<{
         rollout: ReleaseRolloutRecord;
         release: AiReleaseRecord;
         feedbackRequestOffer?: { eligible: boolean; targetKind: string; targetId: string; targetDepartments: string[] };
@@ -220,17 +222,20 @@ export default function ReleasesTab() {
           ...(guardrailMinCardConfirm.trim() ? { minCardConfirmRate: Number(guardrailMinCardConfirm) } : {}),
           ...(guardrailMaxEscalation.trim() ? { maxEscalationRate: Number(guardrailMaxEscalation) } : {}),
           ...(guardrailMinDetailOpen.trim() ? { minDetailOpenRate: Number(guardrailMinDetailOpen) } : {}),
-          ...(guardrailMaxBadFeedbackPct.trim()
-            ? { maxBadFeedbackRate: Math.min(1, Math.max(0, Number(guardrailMaxBadFeedbackPct) / 100)) }
+          ...(Number.isFinite(parsedBadFeedbackPct)
+            ? { maxBadFeedbackRate: Math.min(1, Math.max(0, parsedBadFeedbackPct / 100)) }
             : {}),
         },
       });
-      if (res.feedbackRequestOffer?.eligible) {
+      const offerDepartments = res.feedbackRequestOffer?.targetDepartments ?? res.rollout.departmentIds;
+      if (res.feedbackRequestOffer?.eligible && offerDepartments.length > 0) {
         setRolloutFeedbackOffer({
           releaseId: res.release.id,
           releaseName: res.release.name,
-          departmentIds: res.feedbackRequestOffer.targetDepartments ?? res.rollout.departmentIds,
+          departmentIds: offerDepartments,
         });
+      } else {
+        setRolloutFeedbackOffer(null);
       }
       setStatusNote(t("models.releases.rolloutStarted"));
       await loadAll();
@@ -239,14 +244,15 @@ export default function ReleasesTab() {
   }
 
   async function startRolloutFeedbackRequest(releaseId: string, releaseName: string, departmentIds: string[]) {
+    if (!canStartRolloutFeedback || departmentIds.length === 0) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      await capability("copilot.feedbackRequest.create", {
+      await callCapability("copilot.feedbackRequest.create", {
         askerLabel: t("models.releases.feedbackDefaultAsker"),
         targetKind: "release_rollout",
         targetId: releaseId,
         targetLabel: releaseName,
-        ...(departmentIds.length > 0 ? { targetDepartments: departmentIds } : {}),
+        targetDepartments: departmentIds,
         endsAt: Date.now() + 7 * 86_400_000,
         maxPerPerson: 3,
       });
@@ -259,7 +265,7 @@ export default function ReleasesTab() {
   async function checkGuardrails() {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      const res = await capability<{ breached: number }>("models.release.guardrails.check", {});
+      const res = await callCapability<{ breached: number }>("models.release.guardrails.check", {});
       setStatusNote(res.breached > 0
         ? t("models.releases.guardrailsBreached", { count: res.breached })
         : t("models.releases.guardrailsOk"));
@@ -271,7 +277,7 @@ export default function ReleasesTab() {
   async function evaluateAb(rolloutId: string) {
     setBusy(true); setFailure(""); setAbEvalNote("");
     try {
-      const res = await capability<{ readyToCallWinner: boolean; winner: string; reason: string }>("models.release.ab.evaluate", { rolloutId });
+      const res = await callCapability<{ readyToCallWinner: boolean; winner: string; reason: string }>("models.release.ab.evaluate", { rolloutId });
       setAbEvalNote(`${res.winner}: ${res.reason}`);
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -280,7 +286,7 @@ export default function ReleasesTab() {
   async function promoteRelease(releaseId: string) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      await capability("models.release.promote", { releaseId });
+      await callCapability("models.release.promote", { releaseId });
       setStatusNote(t("models.releases.promoted"));
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
@@ -290,7 +296,7 @@ export default function ReleasesTab() {
   async function rollbackRelease(releaseId: string) {
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      await capability("models.release.rollback", { releaseId });
+      await callCapability("models.release.rollback", { releaseId });
       setStatusNote(t("models.releases.rolledBack"));
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
@@ -302,7 +308,7 @@ export default function ReleasesTab() {
     if (!assetName.trim()) return;
     setBusy(true); setFailure(""); setStatusNote("");
     try {
-      await capability("models.asset.register", {
+      await callCapability("models.asset.register", {
         name: assetName.trim(),
         baseModel: assetBaseModel.trim(),
         baseLicense: assetLicense.trim(),
@@ -319,7 +325,7 @@ export default function ReleasesTab() {
   async function assetAction(id: string, act: "evaluate" | "promote" | "retire") {
     setBusy(true); setFailure("");
     try {
-      await capability(`models.asset.${act}`, act === "evaluate" ? { id, passed: true } : { id });
+      await callCapability(`models.asset.${act}`, act === "evaluate" ? { id, passed: true } : { id });
       await loadAll();
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
@@ -564,7 +570,7 @@ export default function ReleasesTab() {
           </button>
         </div>
       </form>
-      {rolloutFeedbackOffer && feedbackRequestReady && (
+      {rolloutFeedbackOffer && rolloutFeedbackOffer.departmentIds.length > 0 && canStartRolloutFeedback && (
         <div className="md-notice md-offer" role="region" aria-label={t("models.releases.feedbackOfferTitle")} data-testid="rollout-feedback-offer">
           <p>{t("models.releases.feedbackOfferLead", { release: rolloutFeedbackOffer.releaseName })}</p>
           <button
@@ -592,7 +598,7 @@ export default function ReleasesTab() {
           <td>{r.departmentIds.join(", ") || (r.abConfig ? t("models.releases.abMinSamplePerArm", { count: r.abConfig.minSampleSizePerArm }) : "—")}</td>
           <td className="md-row-actions">
             {r.mode === "ab" && <button type="button" className="ad-button" disabled={busy} onClick={() => void evaluateAb(r.id)}>{t("models.releases.evaluateAb")}</button>}
-            {r.status === "active" && feedbackRequestReady && (
+            {r.status === "active" && r.departmentIds.length > 0 && canStartRolloutFeedback && (
               <button
                 type="button"
                 className="ad-button"

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import {
   capability,
-  checkFeedbackCapabilityReady,
+  useFeedbackCapabilityReady,
 } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -36,6 +36,20 @@ function defaultEndDateInput(): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+/** Parses a YYYY-MM-DD `<input type="date">` value as local end-of-day (23:59:59.999) to avoid UTC day shifts. */
+function parseLocalEndOfDay(dateInput: string): number {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateInput.trim());
+  if (!match) return Number.NaN;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const localEnd = new Date(year, month - 1, day, 23, 59, 59, 999);
+  if (localEnd.getFullYear() !== year || localEnd.getMonth() !== month - 1 || localEnd.getDate() !== day) {
+    return Number.NaN;
+  }
+  return localEnd.getTime();
 }
 
 function StatsBucketTable({
@@ -101,15 +115,24 @@ function StatsBucketTable({
 
 /**
  * Admin › Apps › AI models › Learning — AI Output Feedback Dashboard (BP69, Requirement X.1/X.4/X.6/X.7).
- * - Strictly checks capability availability before querying so zero 503 responses happen when no model is configured.
+ * - Strictly checks capability availability and learning-management privilege before querying so
+ *   zero 403/503 responses happen for delegated admins or workspaces without a configured AI model.
  * - Shows aggregate feedback rates & top reasons by task, release, skill, department, and feedback request with S.1 suppression.
- * - Lets administrators create & stop targeted Level 3 feedback requests.
+ * - Lets administrators create & stop targeted Level 3 feedback requests (requiring at least one department or group).
  * - Lists privacy-safe evaluation candidates ("Bad" + note; zero user identity) for M.4 replay acceptance/dismissal.
  */
-export function FeedbackDashboard({ departments }: { departments: readonly DeptSummary[] }) {
+export function FeedbackDashboard({
+  departments,
+  canManageLearning = true,
+}: {
+  departments: readonly DeptSummary[];
+  canManageLearning?: boolean;
+}) {
   const t = useT();
   const locale = useLocale();
-  const [available, setAvailable] = useState(false);
+  const available = useFeedbackCapabilityReady(capability("copilot.feedback.stats"));
+  const enabled = canManageLearning && available;
+
   const [stats, setStats] = useState<FeedbackStats>();
   const [requests, setRequests] = useState<FeedbackRequest[]>([]);
   const [candidates, setCandidates] = useState<FeedbackEvalCandidate[]>([]);
@@ -131,11 +154,28 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [statusNote, setStatusNote] = useState("");
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+    };
+  }, []);
 
   const loadFeedback = useCallback(async (filterState: FeedbackEvalCandidateState) => {
-    const ready = await checkFeedbackCapabilityReady(capability("copilot.feedback.stats"));
-    setAvailable(ready);
-    if (!ready) return;
+    const seq = ++loadSeqRef.current;
+    if (!enabled) {
+      if (mountedRef.current) {
+        setStats(undefined);
+        setRequests([]);
+        setCandidates([]);
+        setGroups([]);
+      }
+      return;
+    }
     try {
       const [statsRes, reqRes, candRes, groupRes] = await Promise.all([
         callCapability<FeedbackStats>("copilot.feedback.stats", {}),
@@ -143,26 +183,35 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
         callCapability<{ candidates: FeedbackEvalCandidate[] }>("copilot.feedback.candidates.list", { state: filterState }),
         callCapability<GroupSummary[]>("organization.group.list", {}).catch(() => [] as GroupSummary[]),
       ]);
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
       setStats(statsRes);
       setRequests(reqRes.requests ?? []);
       setCandidates(candRes.candidates ?? []);
       setGroups(Array.isArray(groupRes) ? groupRes : []);
       setFailure("");
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && loadSeqRef.current === seq) {
+        setFailure(errorText(err));
+      }
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     void loadFeedback(candidateState);
   }, [loadFeedback, candidateState]);
 
-  if (!available) return null;
+  if (!enabled) return null;
+
+  const hasAudience = Boolean(targetDeptId || targetGroupId);
 
   async function createRequest(event: FormEvent) {
     event.preventDefault();
     if (!askerLabel.trim() || !targetId.trim() || !targetLabel.trim() || !endsOn) return;
-    const parsedEnd = Date.parse(`${endsOn}T23:59:59.000Z`);
+    if (!hasAudience) {
+      setFailure(t("models.feedback.audienceRequiredHint"));
+      return;
+    }
+    const parsedEnd = parseLocalEndOfDay(endsOn);
     if (!Number.isFinite(parsedEnd) || parsedEnd <= Date.now()) {
       setFailure(t("models.feedback.endDateFuture"));
       return;
@@ -182,15 +231,16 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
         maxPerPerson: Math.max(1, Math.min(50, Math.trunc(maxPerPerson || 3))),
         ...(questionText.trim() ? { questionText: questionText.trim() } : {}),
       });
+      if (!mountedRef.current) return;
       setAskerLabel("");
       setTargetLabel("");
       setQuestionText("");
       setStatusNote(t("models.feedback.requestCreated"));
       await loadFeedback(candidateState);
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current) setFailure(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -200,12 +250,13 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
     setStatusNote("");
     try {
       await callCapability("copilot.feedbackRequest.stop", { id });
+      if (!mountedRef.current) return;
       setStatusNote(t("models.feedback.requestStopped"));
       await loadFeedback(candidateState);
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current) setFailure(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -220,12 +271,13 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
         decision,
         ...(decision === "accept" && guidance ? { expectedGuidance: guidance } : {}),
       });
+      if (!mountedRef.current) return;
       setStatusNote(t(decision === "accept" ? "models.feedback.candidateAccepted" : "models.feedback.candidateDismissed"));
       await loadFeedback(candidateState);
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current) setFailure(errorText(err));
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }
 
@@ -253,13 +305,14 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
         <p className="md-hint">{t("models.feedback.statsLead")}</p>
 
         {stats && (
-          <>
-            {stats.overall.suppressed ? (
-              <div className="md-suppressed-box" data-suppressed="true">
-                <strong>{t("models.feedback.suppressed", { count: stats.overall.minimumGroupSize })}</strong>
-              </div>
-            ) : (
-              <div className="md-kpi-grid">
+          stats.overall.suppressed ? (
+            <div className="md-suppressed-box" data-testid="learning-feedback-overall" data-suppressed="true">
+              <strong>{t("models.feedback.suppressed", { count: stats.overall.minimumGroupSize })}</strong>
+              <p className="md-hint">{t("models.feedback.suppressedBreakdowns")}</p>
+            </div>
+          ) : (
+            <>
+              <div className="md-kpi-grid" data-testid="learning-feedback-overall" data-suppressed="false">
                 <div className="md-kpi">
                   <span className="md-kpi-label">{t("models.feedback.colGood")}</span>
                   <span className="md-kpi-value">{stats.overall.goodCount ?? 0}</span>
@@ -281,14 +334,14 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
                   </span>
                 </div>
               </div>
-            )}
 
-            <StatsBucketTable title={t("models.feedback.byTask")} buckets={stats.byTask} emptyLabel={t("models.feedback.emptyStats")} dimension="task" />
-            <StatsBucketTable title={t("models.feedback.byRelease")} buckets={stats.byRelease} emptyLabel={t("models.feedback.emptyStats")} dimension="release" />
-            <StatsBucketTable title={t("models.feedback.bySkill")} buckets={stats.bySkill} emptyLabel={t("models.feedback.emptyStats")} dimension="skill" />
-            <StatsBucketTable title={t("models.feedback.byDepartment")} buckets={stats.byDepartment} emptyLabel={t("models.feedback.emptyStats")} dimension="department" />
-            <StatsBucketTable title={t("models.feedback.byRequest")} buckets={stats.byFeedbackRequest} emptyLabel={t("models.feedback.emptyStats")} dimension="request" />
-          </>
+              <StatsBucketTable title={t("models.feedback.byTask")} buckets={stats.byTask} emptyLabel={t("models.feedback.emptyStats")} dimension="task" />
+              <StatsBucketTable title={t("models.feedback.byRelease")} buckets={stats.byRelease} emptyLabel={t("models.feedback.emptyStats")} dimension="release" />
+              <StatsBucketTable title={t("models.feedback.bySkill")} buckets={stats.bySkill} emptyLabel={t("models.feedback.emptyStats")} dimension="skill" />
+              <StatsBucketTable title={t("models.feedback.byDepartment")} buckets={stats.byDepartment} emptyLabel={t("models.feedback.emptyStats")} dimension="department" />
+              <StatsBucketTable title={t("models.feedback.byRequest")} buckets={stats.byFeedbackRequest} emptyLabel={t("models.feedback.emptyStats")} dimension="request" />
+            </>
+          )
         )}
       </section>
 
@@ -345,7 +398,7 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
             <label className="md-field">
               <span>{t("models.feedback.targetDepartment")}</span>
               <select value={targetDeptId} onChange={(e) => setTargetDeptId(e.target.value)}>
-                <option value="">{t("models.learning.allDepartments")}</option>
+                <option value="">{t("models.feedback.selectDepartment")}</option>
                 {departments.map((d) => (
                   <option key={d.id} value={d.id}>{d.displayPath ?? d.name}</option>
                 ))}
@@ -354,7 +407,7 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
             <label className="md-field">
               <span>{t("models.feedback.targetGroup")}</span>
               <select value={targetGroupId} onChange={(e) => setTargetGroupId(e.target.value)}>
-                <option value="">{t("models.feedback.allGroups")}</option>
+                <option value="">{t("models.feedback.selectGroup")}</option>
                 {groups.map((g) => (
                   <option key={g.id} value={g.id}>{g.name}</option>
                 ))}
@@ -375,6 +428,11 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
               />
             </label>
           </div>
+          {!hasAudience && (
+            <p className="md-hint" data-testid="feedback-request-audience-hint">
+              {t("models.feedback.audienceRequiredHint")}
+            </p>
+          )}
           <label className="md-field">
             <span>{t("models.feedback.questionText")}</span>
             <input
@@ -388,7 +446,7 @@ export function FeedbackDashboard({ departments }: { departments: readonly DeptS
             <button
               type="submit"
               className="ad-button primary"
-              disabled={busy || !askerLabel.trim() || !targetId.trim() || !targetLabel.trim() || !endsOn}
+              disabled={busy || !askerLabel.trim() || !targetId.trim() || !targetLabel.trim() || !endsOn || !hasAudience}
               data-testid="create-feedback-request-submit"
             >
               {t("models.feedback.createRequest")}

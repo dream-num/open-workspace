@@ -230,8 +230,8 @@ export default function AiModels({ route }: AdminPageProps) {
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp}/>}
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
-    {reader.administers && tab === "learning" && <LearningDataTab/>}
-    {reader.administers && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab/></Suspense>}
+    {reader.administers && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
+    {reader.administers && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
   </>;
 }
 

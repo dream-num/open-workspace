@@ -17,7 +17,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  opacity: 0.68;
+  opacity: 0.85;
   transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
 
@@ -71,6 +71,11 @@
 .ow-fb-ack {
   color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+}
+
+.ow-fb-more .ow-fb-ack:not(:empty) {
+  margin-inline-start: 6px;
+  white-space: nowrap;
 }
 
 .ow-fb-error {
@@ -174,6 +179,12 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display);
   cursor: pointer;
   white-space: nowrap;
+}
+
+.ow-fb-submit:focus-visible,
+.ow-fb-dismiss:focus-visible {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 2px;
 }
 
 .ow-fb-submit:disabled {
@@ -304,7 +315,7 @@
   background: transparent;
   color: var(--ow-color-on-surface-variant);
   cursor: pointer;
-  opacity: 0.72;
+  opacity: 0.85;
   transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing),
     background var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
@@ -335,6 +346,11 @@
   background: var(--ow-color-surface);
   color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-menu);
+}
+
+.ow-fb-more-menu-above {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 
 .ow-fb-report-item {

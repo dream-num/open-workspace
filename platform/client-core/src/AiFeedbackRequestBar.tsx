@@ -15,6 +15,7 @@ import {
 import { callCapability } from "./capabilities";
 import { useLocale, useT } from "./i18n";
 import { errorText } from "./shell";
+import { composing, embedded } from "./text";
 import { X } from "./ui/icons";
 import "./ai-feedback.css";
 
@@ -35,6 +36,7 @@ export interface AiFeedbackRequestBarProps {
  *   unavailable (no model configured) or returns `{ prompt: null }`.
  * - Clearly names who is asking (`askerLabel`), what is being evaluated, when the request ends,
  *   and the prompt question, with lightweight "Useful" / "Not useful" actions and silent dismiss (×).
+ * - Never calls `delete` on Level 3 submissions so the daily 1/person prompt ledger stays intact.
  */
 export function AiFeedbackRequestBar({
   outputId,
@@ -55,17 +57,26 @@ export function AiFeedbackRequestBar({
   const [busy, setBusy] = useState(false);
   const [ack, setAck] = useState<string>();
   const [failure, setFailure] = useState<string>();
-  const recordedIdRef = useRef<string | undefined>(undefined);
+  const mountedRef = useRef(true);
+  const generationRef = useRef(0);
+  const busyRef = useRef(false);
   const fadeTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
+    generationRef.current += 1;
+    const gen = generationRef.current;
+    busyRef.current = false;
+    if (fadeTimerRef.current !== undefined) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = undefined;
+    }
+    setBusy(false);
     setOffer(null);
     setShowNotUsefulDetails(false);
     setSelectedReasons([]);
     setNote("");
     setAck(undefined);
     setFailure(undefined);
-    recordedIdRef.current = undefined;
     if (!ready || !outputId.trim()) return;
     let live = true;
     void callCapability<{ prompt: FeedbackPromptOffer | null }>("copilot.feedbackRequest.next", {
@@ -77,7 +88,9 @@ export function AiFeedbackRequestBar({
       ...(releaseId ? { releaseId } : {}),
     })
       .then((res) => {
-        if (live && res?.prompt) setOffer(res.prompt);
+        if (live && mountedRef.current && generationRef.current === gen && res?.prompt) {
+          setOffer(res.prompt);
+        }
       })
       .catch(() => {
         // Non-fatal: never interrupt the person if prompt lookup cannot run.
@@ -99,16 +112,29 @@ export function AiFeedbackRequestBar({
     return () => window.removeEventListener(AI_FEEDBACK_SUBMITTED_EVENT, onSubmitted);
   }, [outputId, showNotUsefulDetails]);
 
-  useEffect(() => () => {
-    if (fadeTimerRef.current !== undefined) window.clearTimeout(fadeTimerRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      busyRef.current = false;
+      if (fadeTimerRef.current !== undefined) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = undefined;
+      }
+    };
   }, []);
 
-  function finishWithAck() {
+  function finishWithAck(gen: number) {
+    if (!mountedRef.current || generationRef.current !== gen) return;
     setOffer(null);
     setShowNotUsefulDetails(false);
+    setSelectedReasons([]);
+    setNote("");
     setAck(t("workspace.feedback.thanks"));
     if (fadeTimerRef.current !== undefined) window.clearTimeout(fadeTimerRef.current);
     fadeTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current || generationRef.current !== gen) return;
       setAck(undefined);
       fadeTimerRef.current = undefined;
     }, 3500);
@@ -118,7 +144,12 @@ export function AiFeedbackRequestBar({
 
   if (!offer && ack) {
     return (
-      <div className={`ow-fb-req-bar${className ? ` ${className}` : ""}`} role="status" data-testid="ai-feedback-request-ack">
+      <div
+        className={`ow-fb-req-bar${className ? ` ${className}` : ""}`}
+        role="status"
+        aria-live="polite"
+        data-testid="ai-feedback-request-ack"
+      >
         <span className="ow-fb-ack">{ack}</span>
       </div>
     );
@@ -127,13 +158,24 @@ export function AiFeedbackRequestBar({
   if (!offer) return null;
 
   const endDate = new Intl.DateTimeFormat(locale, { day: "numeric", month: "long" }).format(offer.endsAt);
+  const defaultServerQuestion = `${offer.askerLabel} is asking for feedback on ${offer.targetLabel}. How was this output?`;
   const questionText = offer.question.trim();
-  const promptLine = questionText.startsWith(offer.askerLabel)
-    ? `${t("workspace.feedback.requestPrefix", { asker: offer.askerLabel, target: offer.targetLabel, until: endDate })} ${t("workspace.feedback.requestDefaultQuestion")}`
-    : `${t("workspace.feedback.requestPrefix", { asker: offer.askerLabel, target: offer.targetLabel, until: endDate })} ${questionText}`;
+  const prefix = t("workspace.feedback.requestPrefix", {
+    asker: embedded(offer.askerLabel),
+    target: embedded(offer.targetLabel),
+    until: endDate,
+  });
+  const promptLine = !questionText || questionText === defaultServerQuestion
+    ? `${prefix} ${t("workspace.feedback.requestDefaultQuestion")}`
+    : `${prefix} ${embedded(questionText)}`;
 
-  async function answerUseful() {
-    if (!offer || busy) return;
+  async function submitVerdict(verdict: "good" | "bad", includeDetails: boolean) {
+    if (!offer || busyRef.current) return;
+    const gen = generationRef.current;
+    const requestId = offer.requestId;
+    const trimmedNote = includeDetails ? note.trim() : "";
+    const reasons = includeDetails ? selectedReasons : [];
+    busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
@@ -142,88 +184,44 @@ export function AiFeedbackRequestBar({
         ...(outputKind ? { outputKind } : {}),
         level: 3,
         channel: "page",
-        verdict: "good",
-        requestId: offer.requestId,
-      });
-      finishWithAck();
-    } catch (err) {
-      setFailure(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function answerNotUseful() {
-    if (!offer || busy) return;
-    setBusy(true);
-    setFailure(undefined);
-    try {
-      const record = await callCapability<FeedbackRecord>("copilot.feedback.submit", {
-        outputId,
-        ...(outputKind ? { outputKind } : {}),
-        level: 3,
-        channel: "page",
-        verdict: "bad",
-        requestId: offer.requestId,
-      });
-      recordedIdRef.current = record.id;
-      setShowNotUsefulDetails(true);
-    } catch (err) {
-      setFailure(errorText(err));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function saveNotUsefulDetails() {
-    if (!offer || busy) return;
-    const trimmedNote = note.trim();
-    if (selectedReasons.length === 0 && !trimmedNote) {
-      finishWithAck();
-      return;
-    }
-    setBusy(true);
-    setFailure(undefined);
-    try {
-      if (recordedIdRef.current) {
-        const prev = recordedIdRef.current;
-        recordedIdRef.current = undefined;
-        await callCapability("copilot.feedback.delete", { id: prev }).catch(() => undefined);
-      }
-      await callCapability<FeedbackRecord>("copilot.feedback.submit", {
-        outputId,
-        ...(outputKind ? { outputKind } : {}),
-        level: 3,
-        channel: "page",
-        verdict: "bad",
-        reasons: selectedReasons,
+        verdict,
+        ...(reasons.length > 0 ? { reasons } : {}),
         ...(trimmedNote ? { note: trimmedNote } : {}),
-        requestId: offer.requestId,
+        requestId,
       });
-      finishWithAck();
+      finishWithAck(gen);
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && generationRef.current === gen) {
+        setFailure(errorText(err));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
   async function dismiss() {
-    if (!offer || busy) return;
+    if (!offer || busyRef.current) return;
+    const gen = generationRef.current;
+    const requestId = offer.requestId;
+    busyRef.current = true;
     setBusy(true);
     try {
       await callCapability("copilot.feedbackRequest.dismiss", {
-        requestId: offer.requestId,
+        requestId,
         outputId,
       });
-      setOffer(null);
-      setShowNotUsefulDetails(false);
     } catch {
       // Disappear silently even if the request already ended.
-      setOffer(null);
-      setShowNotUsefulDetails(false);
     } finally {
-      setBusy(false);
+      if (mountedRef.current && generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+        setOffer(null);
+        setShowNotUsefulDetails(false);
+      }
     }
   }
 
@@ -249,7 +247,7 @@ export function AiFeedbackRequestBar({
               className="ow-fb-req-btn"
               disabled={busy}
               data-testid="ai-feedback-request-useful"
-              onClick={() => void answerUseful()}
+              onClick={() => void submitVerdict("good", false)}
             >
               {t("workspace.feedback.useful")}
             </button>
@@ -258,7 +256,10 @@ export function AiFeedbackRequestBar({
               className="ow-fb-req-btn"
               disabled={busy}
               data-testid="ai-feedback-request-not-useful"
-              onClick={() => void answerNotUseful()}
+              onClick={() => {
+                setFailure(undefined);
+                setShowNotUsefulDetails(true);
+              }}
             >
               {t("workspace.feedback.notUseful")}
             </button>
@@ -304,12 +305,18 @@ export function AiFeedbackRequestBar({
               aria-label={t("workspace.feedback.noteLabel")}
               placeholder={t("workspace.feedback.notePlaceholder")}
               onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !composing(event)) {
+                  event.preventDefault();
+                  void submitVerdict("bad", true);
+                }
+              }}
             />
             <button
               type="button"
               className="ow-fb-submit"
               disabled={busy}
-              onClick={() => void saveNotUsefulDetails()}
+              onClick={() => void submitVerdict("bad", true)}
             >
               {t("workspace.feedback.submitDetails")}
             </button>
@@ -317,7 +324,7 @@ export function AiFeedbackRequestBar({
               type="button"
               className="ow-fb-dismiss"
               disabled={busy}
-              onClick={() => finishWithAck()}
+              onClick={() => void submitVerdict("bad", false)}
             >
               {t("workspace.feedback.skip")}
             </button>

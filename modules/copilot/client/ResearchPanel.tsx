@@ -100,7 +100,7 @@ export function ResearchPanel() {
           >
             {t("copilot.answer.copy")}
           </button>
-          {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`} onClick={() => void recordImplicitFeedbackSignal(active.id, "inserted", "research_report")}>{t("copilot.bp29.research.openDoc")}</a>}
+          {active.exportedFileId && <a className="cp-link" href={`#/d/${active.exportedFileId}`}>{t("copilot.bp29.research.openDoc")}</a>}
         </div>
       </div>
       <p>{active.summary}</p>

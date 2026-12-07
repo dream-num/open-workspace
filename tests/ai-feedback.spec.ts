@@ -225,6 +225,13 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     await expect(badPanel).toBeHidden();
     await expect(secondControls.getByTestId("ai-feedback-ack")).toContainText("Thanks for the feedback");
 
+    // Re-clicking "Bad" reopens the details strip cleanly WITHOUT wiping the saved note/reasons!
+    await secondControls.getByTestId("ai-feedback-bad").click();
+    await expect(secondControls.getByTestId("ai-feedback-bad-panel")).toBeVisible();
+    await expect(secondControls.getByTestId("ai-feedback-note")).toHaveValue(badNote);
+    await secondControls.getByTestId("ai-feedback-bad").click();
+    await expect(secondControls.getByTestId("ai-feedback-bad-panel")).toHaveCount(0);
+
     // Verify strictly 2 explicit records (1 good, 1 refined bad with note — zero double-counting!) + 1 implicit copied signal.
     const adaExplicit = await accountsCall<{ items: { id: string; verdict?: string; reasons: string[]; note?: string }[] }>(
       ada,
@@ -252,13 +259,14 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     const learningRegion = hedy.getByRole("region", { name: "Learning data" });
     await expect(learningRegion).toBeVisible();
 
-    // Feedback Quality & Reasons card displays S.1 suppression for org (< 10) & Sales dept (1 person < 5) with NO raw counts!
+    // Feedback Quality & Reasons card displays S.1 suppression for org (< 10) with NO raw counts or misleading empty breakdown tables!
     const fbStatsCard = learningRegion.getByTestId("learning-feedback-stats");
     await expect(fbStatsCard).toBeVisible();
-    await expect(fbStatsCard.locator('[data-suppressed="true"]')).toContainText(/Hidden \(fewer than \d+ people\)/i);
-    const salesRow = fbStatsCard.getByTestId("learning-feedback-by-department").locator("tbody tr", { hasText: salesDeptName });
-    await expect(salesRow).toHaveAttribute("data-bucket-suppressed", "true");
-    await expect(salesRow).toContainText(/Hidden \(fewer than \d+ people\)/i);
+    const overallBox = fbStatsCard.getByTestId("learning-feedback-overall");
+    await expect(overallBox).toHaveAttribute("data-suppressed", "true");
+    await expect(overallBox).toContainText(/Hidden \(fewer than \d+ people\)/i);
+    await expect(fbStatsCard.getByTestId("learning-feedback-by-department")).toHaveCount(0);
+    await expect(fbStatsCard.getByTestId("learning-feedback-by-task")).toHaveCount(0);
 
     // Candidate Evaluation Cases section shows Ada's "Bad" + note WITHOUT exposing reporter identity ("Ada Lovelace")!
     const candidatesCard = learningRegion.getByTestId("learning-feedback-candidates");
@@ -268,13 +276,17 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     await expect(candItem).not.toContainText("Ada Lovelace");
 
     // Admin creates a targeted Level 3 feedback request naming "IT" for Sales on feature "copilot"!
+    // Submit button stays disabled until at least one target department or group is selected.
     const requestsCard = learningRegion.getByTestId("learning-feedback-requests");
     await expect(requestsCard).toBeVisible();
     await requestsCard.getByLabel("Who is asking").fill("IT");
     await requestsCard.getByLabel("Target type").selectOption("feature");
     await requestsCard.getByLabel("Target ID").fill("copilot");
     await requestsCard.getByLabel("Target name").fill("Copilot assistant");
+    await expect(requestsCard.getByTestId("feedback-request-audience-hint")).toBeVisible();
+    await expect(requestsCard.getByTestId("create-feedback-request-submit")).toBeDisabled();
     await requestsCard.getByLabel("Target department").selectOption(salesDept.id);
+    await expect(requestsCard.getByTestId("create-feedback-request-submit")).toBeEnabled();
     await requestsCard.getByLabel("Question (optional)").fill("Was this assistant response useful?");
     await requestsCard.getByTestId("create-feedback-request-submit").click();
     await expect(learningRegion.getByRole("status")).toContainText("Targeted feedback request started.");
@@ -519,12 +531,29 @@ test("BP69: quiet Level 2 feedback controls and Level 3 inline banner work on Me
     };
     await configureMinutes(callLocal, stub);
 
-    // Create an active Level 3 feedback request targeting "minutes" naming "Operations".
+    // Ensure 24/7 working hours and a target department so Level 3 prompt targeting is deterministic.
+    await callLocal("calendar.workinghours.save", {
+      workingHours: {
+        timeZone: "UTC",
+        entries: [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({ dayOfWeek, start: "00:00", end: "23:59" })),
+      },
+    });
+    const opsDeptRes = await callLocal("organization.department.create", { name: "Operations" });
+    expect(opsDeptRes.status, JSON.stringify(opsDeptRes.body)).toBe(200);
+    const opsDeptId = (opsDeptRes.body as { id: string }).id;
+    const assignDeptRes = await callLocal("organization.member.departments.set", {
+      userId: principal.user.id,
+      primaryDepartmentId: opsDeptId,
+    });
+    expect(assignDeptRes.status, JSON.stringify(assignDeptRes.body)).toBe(200);
+
+    // Create an active Level 3 feedback request targeting "minutes" for Operations naming "Operations".
     const reqMade = await callLocal("copilot.feedbackRequest.create", {
       askerLabel: "Operations",
       targetKind: "feature",
       targetId: "minutes",
       targetLabel: "meeting minutes",
+      targetDepartments: [opsDeptId],
       endsAt: Date.now() + 7 * 86_400_000,
       questionText: "Was this summary accurate?",
     });

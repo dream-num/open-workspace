@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { capability as feedbackCap, checkFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { capability as feedbackCap, useFeedbackCapabilityReady } from "@open-workspace/client-core/ai-feedback";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
@@ -55,37 +55,55 @@ export default function MyLearningPage({ app }: AppPageProps) {
   const [statusNote, setStatusNote] = useState("");
   const [acceptedOutcome, setAcceptedOutcome] = useState<DecideResponse | null>(null);
   const [hideBadgesOwnView, setHideBadgesOwnView] = useState(false);
-  const [feedbackAvailable, setFeedbackAvailable] = useState(false);
+  const feedbackAvailable = useFeedbackCapabilityReady(capability("copilot.feedback.list"));
   const [feedbackRequestsEnabled, setFeedbackRequestsEnabled] = useState(true);
   const [myFeedback, setMyFeedback] = useState<FeedbackRecord[]>([]);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const feedbackSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      loadSeqRef.current += 1;
+      feedbackSeqRef.current += 1;
+    };
+  }, []);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeqRef.current;
     try {
-      const [res, prefRes, fbReady] = await Promise.all([
+      const [res, prefRes] = await Promise.all([
         callCapability<MineResponse>("models.learning.mine", {}),
         callCapability<{ preferences?: { hideBadgesOwnView?: boolean } }>("models.disclosure.preferences.get", {}).catch(() => undefined),
-        checkFeedbackCapabilityReady(capability("copilot.feedback.list")),
       ]);
+      if (!mountedRef.current || loadSeqRef.current !== seq) return;
       setData(res);
       setStructureOptOut(Boolean(res.optOut?.structureOptOut));
       setContentOptOut(Boolean(res.optOut?.contentOptOut));
       if (prefRes?.preferences) setHideBadgesOwnView(Boolean(prefRes.preferences.hideBadgesOwnView));
-      setFeedbackAvailable(fbReady);
-      if (fbReady) {
-        const [fbPrefs, fbList] = await Promise.all([
-          callCapability<FeedbackUserPreferences>("copilot.feedback.preferences.get", {}).catch(() => undefined),
-          callCapability<{ items: FeedbackRecord[] }>("copilot.feedback.list", { limit: 100 }).catch(() => ({ items: [] as FeedbackRecord[] })),
-        ]);
-        if (fbPrefs) setFeedbackRequestsEnabled(Boolean(fbPrefs.requestsEnabled));
-        setMyFeedback(fbList.items ?? []);
-      } else {
-        setMyFeedback([]);
-      }
       setFailure("");
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && loadSeqRef.current === seq) setFailure(errorText(err));
     }
   }, []);
+
+  useEffect(() => {
+    const seq = ++feedbackSeqRef.current;
+    if (!feedbackAvailable) {
+      setMyFeedback([]);
+      return;
+    }
+    void Promise.all([
+      callCapability<FeedbackUserPreferences>("copilot.feedback.preferences.get", {}).catch(() => undefined),
+      callCapability<{ items: FeedbackRecord[] }>("copilot.feedback.list", { limit: 100 }).catch(() => ({ items: [] as FeedbackRecord[] })),
+    ]).then(([fbPrefs, fbList]) => {
+      if (!mountedRef.current || feedbackSeqRef.current !== seq) return;
+      if (fbPrefs) setFeedbackRequestsEnabled(Boolean(fbPrefs.requestsEnabled));
+      setMyFeedback(fbList.items ?? []);
+    });
+  }, [feedbackAvailable]);
 
   async function toggleFeedbackRequests(next: boolean) {
     setFeedbackRequestsEnabled(next);
@@ -379,7 +397,7 @@ export default function MyLearningPage({ app }: AppPageProps) {
                     <th>{t("models.disclosure.auditColTime")}</th>
                     <th>{t("models.mine.feedbackColOutput")}</th>
                     <th>{t("models.mine.feedbackColVerdict")}</th>
-                    <th>{t("models.feedback.colReasons")}</th>
+                    <th>{t("models.mine.feedbackColReasons")}</th>
                     <th>{t("models.mine.feedbackColNote")}</th>
                     <th>{t("models.actions")}</th>
                   </tr>

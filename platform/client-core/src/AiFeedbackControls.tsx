@@ -9,13 +9,13 @@ import {
 import {
   capability,
   notifyFeedbackSubmitted,
-  ThumbDown,
-  ThumbUp,
   useFeedbackCapabilityReady,
 } from "./ai-feedback";
 import { callCapability } from "./capabilities";
 import { useT } from "./i18n";
 import { errorText } from "./shell";
+import { composing } from "./text";
+import { ThumbDown, ThumbUp } from "./ui/icons";
 import "./ai-feedback.css";
 
 export { AiReportProblemItem, AiReportProblemMenu } from "./AiReportProblemItem";
@@ -33,8 +33,8 @@ export interface AiFeedbackControlsProps {
  * - Visually low-emphasis until hovered, focused, or actively rated.
  * - Clicking "Good" records immediately, asks nothing more, and fades a short acknowledgement.
  * - Clicking "Bad" records immediately on first click and opens a compact inline strip with the
- *   7 one-tap reason chips and an optional note field; saving details replaces the bare initial
- *   record cleanly so feedback is never double-counted.
+ *   7 one-tap reason chips and an optional note field; saving details submits the refined record
+ *   first and deletes the prior bare record only after success so data is never lost.
  */
 export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedbackControlsProps) {
   const t = useT();
@@ -46,10 +46,20 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
   const [busy, setBusy] = useState(false);
   const [ack, setAck] = useState<string>();
   const [failure, setFailure] = useState<string>();
+  const mountedRef = useRef(true);
+  const generationRef = useRef(0);
+  const busyRef = useRef(false);
   const recordedIdRef = useRef<string | undefined>(undefined);
   const fadeTimerRef = useRef<number | undefined>(undefined);
 
   useEffect(() => {
+    generationRef.current += 1;
+    busyRef.current = false;
+    if (fadeTimerRef.current !== undefined) {
+      window.clearTimeout(fadeTimerRef.current);
+      fadeTimerRef.current = undefined;
+    }
+    setBusy(false);
     setVerdict(undefined);
     setShowBadStrip(false);
     setSelectedReasons([]);
@@ -59,8 +69,17 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
     recordedIdRef.current = undefined;
   }, [outputId]);
 
-  useEffect(() => () => {
-    if (fadeTimerRef.current !== undefined) window.clearTimeout(fadeTimerRef.current);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      generationRef.current += 1;
+      busyRef.current = false;
+      if (fadeTimerRef.current !== undefined) {
+        window.clearTimeout(fadeTimerRef.current);
+        fadeTimerRef.current = undefined;
+      }
+    };
   }, []);
 
   if (!ready || !outputId.trim()) return null;
@@ -68,72 +87,100 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
   function showFadingAck(text: string) {
     if (fadeTimerRef.current !== undefined) window.clearTimeout(fadeTimerRef.current);
     setAck(text);
+    const gen = generationRef.current;
     fadeTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current || generationRef.current !== gen) return;
       setAck(undefined);
       fadeTimerRef.current = undefined;
     }, 4000);
   }
 
-  async function replacePreviousRecordIfAny(): Promise<void> {
+  async function submitAndReplace(
+    payload: {
+      verdict: "good" | "bad";
+      reasons?: FeedbackReason[];
+      note?: string;
+    },
+    gen: number,
+  ): Promise<FeedbackRecord | undefined> {
     const prevId = recordedIdRef.current;
-    if (!prevId) return;
-    recordedIdRef.current = undefined;
-    await callCapability("copilot.feedback.delete", { id: prevId }).catch(() => undefined);
+    const record = await callCapability<FeedbackRecord>("copilot.feedback.submit", {
+      outputId,
+      outputKind,
+      level: 2,
+      channel: "page",
+      verdict: payload.verdict,
+      ...(payload.reasons ? { reasons: payload.reasons } : {}),
+      ...(payload.note ? { note: payload.note } : {}),
+    });
+    if (prevId && prevId !== record.id) {
+      await callCapability("copilot.feedback.delete", { id: prevId }).catch(() => undefined);
+    }
+    if (!mountedRef.current || generationRef.current !== gen) return undefined;
+    recordedIdRef.current = record.id;
+    return record;
   }
 
   async function onGood() {
-    if (busy) return;
+    if (busyRef.current) return;
+    if (verdict === "good") {
+      setShowBadStrip(false);
+      setFailure(undefined);
+      showFadingAck(t("workspace.feedback.thanks"));
+      return;
+    }
+    const gen = generationRef.current;
+    busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     setShowBadStrip(false);
     setSelectedReasons([]);
     setNote("");
     try {
-      await replacePreviousRecordIfAny();
-      const record = await callCapability<FeedbackRecord>("copilot.feedback.submit", {
-        outputId,
-        outputKind,
-        level: 2,
-        channel: "page",
-        verdict: "good",
-      });
-      recordedIdRef.current = record.id;
+      const record = await submitAndReplace({ verdict: "good" }, gen);
+      if (!record) return;
       setVerdict("good");
       notifyFeedbackSubmitted(outputId);
       showFadingAck(t("workspace.feedback.thanks"));
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && generationRef.current === gen) {
+        setFailure(errorText(err));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
   async function onBad() {
-    if (busy) return;
-    if (verdict === "bad" && showBadStrip) {
-      setShowBadStrip(false);
+    if (busyRef.current) return;
+    if (verdict === "bad") {
+      setFailure(undefined);
+      setShowBadStrip((prev) => !prev);
       return;
     }
+    const gen = generationRef.current;
+    busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
-      await replacePreviousRecordIfAny();
-      const record = await callCapability<FeedbackRecord>("copilot.feedback.submit", {
-        outputId,
-        outputKind,
-        level: 2,
-        channel: "page",
-        verdict: "bad",
-      });
-      recordedIdRef.current = record.id;
+      const record = await submitAndReplace({ verdict: "bad" }, gen);
+      if (!record) return;
       setVerdict("bad");
       setShowBadStrip(true);
       notifyFeedbackSubmitted(outputId);
       showFadingAck(t("workspace.feedback.recorded"));
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && generationRef.current === gen) {
+        setFailure(errorText(err));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -142,35 +189,37 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
   }
 
   async function submitBadDetails() {
-    if (busy) return;
+    if (busyRef.current) return;
     const trimmedNote = note.trim();
     if (selectedReasons.length === 0 && !trimmedNote) {
       setShowBadStrip(false);
       showFadingAck(t("workspace.feedback.thanks"));
       return;
     }
+    const gen = generationRef.current;
+    busyRef.current = true;
     setBusy(true);
     setFailure(undefined);
     try {
-      await replacePreviousRecordIfAny();
-      const record = await callCapability<FeedbackRecord>("copilot.feedback.submit", {
-        outputId,
-        outputKind,
-        level: 2,
-        channel: "page",
+      const record = await submitAndReplace({
         verdict: "bad",
         reasons: selectedReasons,
         ...(trimmedNote ? { note: trimmedNote } : {}),
-      });
-      recordedIdRef.current = record.id;
+      }, gen);
+      if (!record) return;
       setVerdict("bad");
       setShowBadStrip(false);
       notifyFeedbackSubmitted(outputId);
       showFadingAck(t("workspace.feedback.thanks"));
     } catch (err) {
-      setFailure(errorText(err));
+      if (mountedRef.current && generationRef.current === gen) {
+        setFailure(errorText(err));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && generationRef.current === gen) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   }
 
@@ -208,11 +257,9 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
           <ThumbDown size={15} aria-hidden="true" />
           <span>{t("workspace.feedback.bad")}</span>
         </button>
-        {ack && (
-          <span className="ow-fb-ack" role="status" data-testid="ai-feedback-ack">
-            {ack}
-          </span>
-        )}
+        <span className="ow-fb-ack" role="status" aria-live="polite" data-testid="ai-feedback-ack">
+          {ack ?? ""}
+        </span>
       </div>
 
       {showBadStrip && (
@@ -249,6 +296,12 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
               placeholder={t("workspace.feedback.notePlaceholder")}
               data-testid="ai-feedback-note"
               onChange={(event) => setNote(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !composing(event)) {
+                  event.preventDefault();
+                  void submitBadDetails();
+                }
+              }}
             />
             <button
               type="button"

@@ -42,7 +42,7 @@ interface LearningStatsResponse {
   byDepartment?: DeptStatRow[];
 }
 
-export default function LearningDataTab() {
+export default function LearningDataTab({ canManageLearning = true }: { canManageLearning?: boolean } = {}) {
   const t = useT();
   const locale = useLocale();
   const [policies, setPolicies] = useState<LearningCapturePolicy[]>([]);
@@ -427,7 +427,7 @@ export default function LearningDataTab() {
     </section>
 
     {/* 0b. AI Output Feedback Quality, Level 3 Requests & Candidate Evaluation Cases (BP69, Requirement X) */}
-    <FeedbackDashboard departments={departments} />
+    <FeedbackDashboard departments={departments} canManageLearning={canManageLearning} />
 
     {/* 1. Capture Policy Section (with L.6 Regional Duty Confirmation Gate) */}
     <section className="ad-card md-learning-card" aria-label={t("models.learning.policyTitle")}>

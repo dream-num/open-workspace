@@ -435,7 +435,7 @@ export function CaptionBand({ captions, names, targetLanguage, interpretation, i
           <span className="mc-caption-name">
             {name}
             {caption.byAgent && <span className="mc-caption-ai">{t("meet.captions.ai")}</span>}
-            {caption.final && <AiReportProblemMenu outputId={caption.id} outputKind={translated ? "live_translation" : "caption"}/>}
+            {caption.final && <AiReportProblemMenu outputId={caption.id} outputKind={translated ? "live_translation" : "caption"} placement="top"/>}
           </span>
           {translated ? <>
             <p className="mc-caption-text" lang={translated.language}>{translated.text}</p>

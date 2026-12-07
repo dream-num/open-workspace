@@ -79,6 +79,6 @@ test("a Calendar user chooses a repeat interval and changes their private remind
     await page.goto(server.origin + "/#/notifications");
     await expect.poll(async () => (await call("notifications.notification.list", { app: "calendar" })).notifications
       .filter((row: { resource?: { id: string }; category: string }) => row.resource?.id === item.id && row.category === "reminder").length, { timeout: 20_000 }).toBe(1);
-    await expect(page.getByText("Starting soon", { exact: true })).toBeVisible();
+    await expect(page.getByRole("main").getByText("Starting soon", { exact: true })).toBeVisible();
   } finally { await server.stop(); }
 });

@@ -347,6 +347,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   halt(workspace: string, person: string, reason: string): number;
   /** What the agent is doing on its own now. */
   current(workspace: string, person: string): CurrentWork[];
+  /** Active run model/provider metadata for a given correlation id. */
+  modelSourceFor(workspace: string, correlationId?: string): { modelId?: string; provider?: string } | undefined;
   close(): Promise<void>;
 } {
   const { repository, registry, provider, contexts, profiles, events, memberships } = options;
@@ -1891,6 +1893,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     current(workspace: string, person: string): CurrentWork[] {
       return [...lives.values()].filter((live) => live.background && !live.ended && live.record.workspace === workspace && live.record.user === person)
         .map((live) => ({ run: live.record.id, prompt: live.record.prompt, startedAt: live.record.startedAt, state: live.record.state === "waiting" ? "waiting" : "running" }));
+    },
+
+    modelSourceFor(workspace: string, correlationId?: string): { modelId?: string; provider?: string } | undefined {
+      if (!correlationId?.startsWith("copilot.run:")) return undefined;
+      const runId = correlationId.slice("copilot.run:".length);
+      const live = lives.get(runKey(workspace, runId));
+      return live?.modelSource ? { modelId: live.modelSource.model, provider: live.modelSource.provider } : undefined;
     },
 
     async recover() {

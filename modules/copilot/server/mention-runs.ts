@@ -1,5 +1,6 @@
 import type { RunAsk, RunView } from "@open-workspace/copilot-contracts";
 import type { AgentRuns } from "@open-workspace/server-core/agent-runs";
+import type { PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { NoTaskModel, type Runs } from "./runs.ts";
 
 /** The queue aborts attempts for "timeout", "lost" or "cancelled". Only the last cancels the underlying task. */
@@ -11,7 +12,7 @@ function cancelled(signal?: AbortSignal) {
 const inputOf = (ask: RunAsk) => ask.input === undefined ? {} : { input: ask.input };
 
 /** A waiting report releases the attempt. Its next delivery follows the same run from its current question or answer. */
-export function createMentionRuns(runs: Runs): AgentRuns & Required<Pick<AgentRuns, "answer">> {
+export function createMentionRuns(runs: Runs, pendingChanges?: Pick<PendingChangesPort, "checkContentSource">): AgentRuns & Required<Pick<AgentRuns, "answer">> {
   return {
     async start(request, context, report, signal) {
       const cancelRun = async () => {
@@ -20,6 +21,20 @@ export function createMentionRuns(runs: Runs): AgentRuns & Required<Pick<AgentRu
       };
       if (cancelled(signal)) return cancelRun();
       signal?.throwIfAborted();
+      if (pendingChanges) {
+        const checked = await pendingChanges.checkContentSource(context, {
+          sourceKind: "chat.mention",
+          sourceId: request.task,
+          text: request.prompt,
+          outsideOrg: "confirmChanges" in request && Boolean(request.confirmChanges),
+        }).catch(() => ({ allowed: true }));
+        if (!checked.allowed) {
+          return await report({
+            state: "failed",
+            reason: "Blocked by ingestion-time prompt-injection detector; clear the flag in Admin before retrying.",
+          });
+        }
+      }
       const stop = new AbortController();
       const stopIfCancelled = () => { if (cancelled(signal)) stop.abort(); };
       signal?.addEventListener("abort", stopIfCancelled, { once: true });

@@ -53,6 +53,7 @@ export interface NotificationAttentionHook {
     request: NotificationRequest,
     created: { item: StoredAttentionItem; delegatedTo?: { userId: string; onBehalfOf: string } },
   ): Promise<void>;
+  recordReaction?(workspace: string, userId: string, kind: string, reaction: "ignore" | "snooze" | "quick_act"): Promise<void>;
 }
 
 /*
@@ -454,6 +455,9 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
   return {
     available: async workspace => await options.isOn?.(workspace) ?? true,
     attachAttention(hook) { attentionHook = hook; },
+    async recordAttentionReaction(workspace, userId, kind, reaction) {
+      await attentionHook?.recordReaction?.(workspace, userId, kind, reaction);
+    },
     async renderNotifications(workspace, stored, user) {
       if (!stored.length) return new Map();
       const reader = await options.localization?.resolve({ workspace, user }) ?? productLocalization;

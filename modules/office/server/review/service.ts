@@ -706,6 +706,7 @@ export function documentReviews(options: ReviewOptions) {
             decisionLabel: { kind: "expired", weight: "low", recordedAt: asOfMs },
           }).catch(() => undefined);
         }
+        const actorLabel = wt.written.by.agent?.name ?? wt.written.by.app?.name ?? wt.written.by.name;
         await notifications?.notify(systemCtx, {
           recipients: [ownerId],
           includeActor: true,
@@ -715,6 +716,33 @@ export function documentReviews(options: ReviewOptions) {
           title: { id: "office.review.staleDiscardedTitle" },
           body: { id: "office.review.staleDiscardedBody", params: { days: discardDays } },
           link: `/#/file/${encodeURIComponent(wt.file)}`,
+          resource: wt.pendingChangeId ? { type: "copilot.pending_change", id: wt.pendingChangeId } : { type: WORKTREE, id: wt.id },
+          attention: {
+            kind: "copilot.worktree.stale",
+            level: "P3",
+            decision: false,
+            requiresDetailReview: false,
+            account: `Unconfirmed agent draft by ${actorLabel} expired after ${discardDays} days and was discarded without changing the document.`,
+            facts: {
+              kind: "document",
+              summaryLines: [`Expired after ${discardDays} days without confirmation`, "Draft discarded cleanly; main document unchanged"],
+            },
+            provenance: {
+              triggerKind: "routine",
+              sourceKind: WORKTREE,
+              sourceId: wt.id,
+              sourceLabel: actorLabel,
+              outsideOrg: false,
+              suggestedByContent: false,
+            },
+            effect: {
+              summary: `Draft discarded after ${discardDays} days of inactivity.`,
+              canUndo: false,
+              undoNote: "Expired drafts cannot be restored; ask the agent to generate a fresh draft if needed.",
+            },
+            secondLevelLinks: [{ kind: "document", label: "Open document", href: `/#/file/${encodeURIComponent(wt.file)}` }],
+            canUndo: false,
+          },
         }).catch(() => undefined);
         discarded += 1;
         discardedIds.push(wt.id);
@@ -746,6 +774,13 @@ export function documentReviews(options: ReviewOptions) {
         if (firstReminder) {
           await record(systemCtx, reviewEvents.staleReminded, wt.file, wt.id);
           await tell(systemCtx, reviewEvents.staleReminded, next);
+          const actorLabel = wt.written.by.agent?.name ?? wt.written.by.app?.name ?? wt.written.by.name;
+          const actions = wt.pendingChangeId
+            ? [
+              { id: "confirm", label: "Confirm", capability: "copilot.pendingchange.confirm", input: { id: wt.pendingChangeId }, fingerprint: "pending", primary: true, style: "primary" as const },
+              { id: "discard", label: "Discard", capability: "copilot.pendingchange.discard", input: { id: wt.pendingChangeId }, fingerprint: "pending", destructive: true, style: "destructive" as const },
+            ]
+            : [];
           await notifications?.notify(systemCtx, {
             recipients: [ownerId],
             includeActor: true,
@@ -755,6 +790,40 @@ export function documentReviews(options: ReviewOptions) {
             title: { id: "office.review.staleReminderTitle" },
             body: { id: "office.review.staleReminderBody", params: { days: resyncDays } },
             link: `/#/file/${encodeURIComponent(wt.file)}`,
+            resource: wt.pendingChangeId ? { type: "copilot.pending_change", id: wt.pendingChangeId } : { type: WORKTREE, id: wt.id },
+            attention: {
+              kind: "copilot.worktree.stale",
+              level: "P2",
+              decision: true,
+              requiresDetailReview: Boolean(conflictMessage),
+              actions,
+              account: conflictMessage
+                ? `Agent draft by ${actorLabel} has waited ${resyncDays} days and now conflicts with main: ${conflictMessage}`
+                : `Agent draft by ${actorLabel} has waited ${resyncDays} days and was re-synced against main; it will expire after ${discardDays} days.`,
+              facts: {
+                kind: "document",
+                summaryLines: [
+                  conflictMessage ? `Merge conflict: ${conflictMessage}` : `Re-synced against main after ${resyncDays} days`,
+                  `Automatically discarded after ${discardDays} days if unconfirmed`,
+                ],
+              },
+              provenance: {
+                triggerKind: "routine",
+                sourceKind: WORKTREE,
+                sourceId: wt.id,
+                sourceLabel: actorLabel,
+                outsideOrg: false,
+                suggestedByContent: false,
+              },
+              effect: {
+                summary: conflictMessage ?? `Pending agent draft expires after ${discardDays} days.`,
+                ...(conflictMessage ? { conflicts: [conflictMessage] } : {}),
+                canUndo: true,
+                undoNote: "Confirmed document changes can be undone in one step.",
+              },
+              secondLevelLinks: [{ kind: "diff", label: "Review draft", href: `/#/file/${encodeURIComponent(wt.file)}` }],
+              canUndo: true,
+            },
           }).catch(() => undefined);
           reminded += 1;
           remindedIds.push(wt.id);
@@ -807,6 +876,32 @@ export function documentReviews(options: ReviewOptions) {
       .map(([driveId, stat]) => ({ driveId, bytes: stat.bytes, count: stat.count }))
       .sort((a, b) => b.bytes - a.bytes || a.driveId.localeCompare(b.driveId));
     return { totalBytes, activeCount: active.length, staleCount, byOwner, byDrive };
+  }
+
+  /** Gives a worktree up: its author, or a person who may merge. Nothing of it reaches the main document. */
+  async function discardInternal(context: ExecutionContext, id: string, syncPending: boolean): Promise<DocumentWorktree> {
+    const kept = await found(context, id);
+    const setting = await repository.review(context.workspace, kept.file);
+    if (kept.author !== authorOf(context) && !await merges(context, kept.file, setting)) {
+      throw new WorkspaceError("forbidden", "A worktree is discarded by whoever wrote it, or by a person who may merge it.", { detail: { resolution: "ask_resource_owner" } });
+    }
+    if (kept.state !== "written" && kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state} already.`);
+    await needEngine().discard(callerOf(context), kept.id);
+    const next = await moved({ ...kept, state: "discarded", discarded: { by: partyOf(context), at: now() }, updatedAt: now() }, ["written", "submitted"]);
+    await record(context, reviewEvents.discarded, kept.file, kept.id);
+    await tell(context, reviewEvents.discarded, next);
+    if (syncPending) {
+      const pendingPort = options.pendingChanges?.();
+      if (pendingPort?.recordDirectWorktreeDiscard) {
+        await pendingPort.recordDirectWorktreeDiscard(context, kept.id).catch(() => undefined);
+      } else {
+        await pendingPort?.syncWorktreeStatus(context.workspace, kept.id, {
+          status: "discarded",
+          discardedAt: now(),
+        }).catch(() => undefined);
+      }
+    }
+    return view(context, next, setting);
   }
 
   const service = {
@@ -951,23 +1046,8 @@ export function documentReviews(options: ReviewOptions) {
       return outcome.worktree;
     },
 
-    /** Gives a worktree up: its author, or a person who may merge. Nothing of it reaches the main document. */
     async discard(context: ExecutionContext, id: string): Promise<DocumentWorktree> {
-      const kept = await found(context, id);
-      const setting = await repository.review(context.workspace, kept.file);
-      if (kept.author !== authorOf(context) && !await merges(context, kept.file, setting)) {
-        throw new WorkspaceError("forbidden", "A worktree is discarded by whoever wrote it, or by a person who may merge it.", { detail: { resolution: "ask_resource_owner" } });
-      }
-      if (kept.state !== "written" && kept.state !== "submitted") throw new WorkspaceError("conflict", `This worktree is ${kept.state} already.`);
-      await needEngine().discard(callerOf(context), kept.id);
-      const next = await moved({ ...kept, state: "discarded", discarded: { by: partyOf(context), at: now() }, updatedAt: now() }, ["written", "submitted"]);
-      await record(context, reviewEvents.discarded, kept.file, kept.id);
-      await tell(context, reviewEvents.discarded, next);
-      await options.pendingChanges?.()?.syncWorktreeStatus(context.workspace, kept.id, {
-        status: "discarded",
-        discardedAt: now(),
-      }).catch(() => undefined);
-      return view(context, next, setting);
+      return discardInternal(context, id, true);
     },
 
     /** Marks a worktree as edited directly by a person (preference-pair signal when confirmed). */
@@ -1014,7 +1094,7 @@ export function documentReviews(options: ReviewOptions) {
           }
         },
         async discardWorktree(context, worktreeId) {
-          await service.discard(context, worktreeId);
+          await discardInternal(context, worktreeId, false);
         },
         async previewWorktree(context, worktreeId, includeContent = false) {
           const kept = await found(context, worktreeId);

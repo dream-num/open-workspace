@@ -22,19 +22,34 @@ import type { ReviewRepository } from "./records.ts";
  *      it was turned off — ALWAYS holds EVERY agent/autonomous/flow call, including the person's own secretary.
  *      If the organization does not offer worktrees, that strict hold fails closed with `not_enabled`.
  *   3. When the document-level strict setting is OFF and the organization offers worktrees (`features.worktree.enabled`):
+ *      - Outside MCP/OAuth/browser agents (`context.delegation`, external `actor.kind === "agent"`, service accounts,
+ *        or non-own-secretary agent calls) are PERMANENTLY forced to `pending` (worktree) even if an organization sets
+ *        `copilot.pendingChanges.autonomous = "direct"` (Owner Decision A1).
+ *      - Shared Drive documents ALWAYS route agent/autonomous edits to worktrees (`pending`) for safety (Owner Decision A1).
  *      - Verified own-conversation secretary call (`isOwnSecretaryConversationCall`, strictly backed by the
  *        server-only `ownConversation` symbol) editing the actor's OWN personal document: follows
  *        `copilot.pendingChanges.ownRequests` (default `"direct"` -> writes to main with `"by your secretary"`
  *        attribution and one-step undo; `"pending"` -> writes to a worktree).
- *      - Autonomous work (mention task, schedule, routine, personal/org flow, another person's personal document,
- *        Shared Drive agent edit, outside app, service account, or unverified context): follows
- *        `copilot.pendingChanges.autonomous` (default `"pending"` -> ALWAYS writes to a worktree;
+ *      - Autonomous work by the person's own secretary or personal flow on a personal document: follows
+ *        `copilot.pendingChanges.autonomous` (default `"pending"` -> writes to a worktree;
  *        `"direct"` -> writes directly only where agent rules already allow without asking).
  */
 
 /** Whether this call is a verified conversation with the person's own Workspace Agent (never a mention task, flow, or forged context). */
 export function isOwnSecretaryConversationCall(context: ExecutionContext): boolean {
   return isInOwnConversation(context) || isInQueuedOwnConversation(context);
+}
+
+/**
+ * Whether this call comes from an outside MCP/OAuth/browser agent or non-own-secretary agent
+ * (`context.delegation`, external `actor.kind === "agent"`, service account, or unverified/non-own-secretary agent).
+ * Permanently forced to `pending` under Owner Decision A1 regardless of `copilot.pendingChanges.autonomous`.
+ */
+export function isOutsideAgentCall(context: ExecutionContext): boolean {
+  if (context.delegation) return true;
+  if (context.actor.kind === "agent" || context.actor.kind === "service") return true;
+  if (context.actor.agent && !context.actor.agent.onItsOwn && !isOwnSecretaryConversationCall(context)) return true;
+  return false;
 }
 
 /** Whether this call is made by an agent, outside app, service account, or automated flow step. */
@@ -96,22 +111,27 @@ export function reviewHolds(
       }
     };
     const places = placesOf(context.workspace, context.actor.kind === "person" ? context.actor.id : undefined);
+    const autoMode = await readMode(PENDING_CHANGES_AUTONOMOUS_SETTING, places, "pending");
+    if (autoMode === "unregistered") return false;
+
+    // Owner Decision A1: outside MCP/OAuth/browser agents & non-own-secretary agents are permanently forced to pending,
+    // even when an organization sets `copilot.pendingChanges.autonomous = "direct"`.
+    if (isOutsideAgentCall(context)) return true;
+
+    const docs = resolveDocuments();
+    const entry = docs ? await docs.entry(context.workspace, file).catch(() => undefined) : undefined;
+    // Owner Decision A1: keep Shared Drive edits routing to worktrees (`pending`) for safety.
+    if (entry?.sharedDriveId) return true;
+
     if (isOwnSecretaryConversationCall(context)) {
-      const docs = resolveDocuments();
-      let isOwnPersonalDoc = true;
-      if (docs) {
-        const entry = await docs.entry(context.workspace, file).catch(() => undefined);
-        // Only treat as ownRequests when the file is unambiguously the actor's own personal document (never another person's or Shared Drive).
-        isOwnPersonalDoc = Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id);
-      }
+      // Only treat as ownRequests when the file is unambiguously the actor's own personal document (never another person's or Shared Drive).
+      const isOwnPersonalDoc = docs ? Boolean(entry && !entry.sharedDriveId && (entry.owner ?? entry.accessOwner) === context.actor.id) : true;
       if (isOwnPersonalDoc) {
         const mode = await readMode(PENDING_CHANGES_OWN_REQUESTS_SETTING, places, "direct");
         if (mode === "unregistered") return false;
         return mode === "pending";
       }
     }
-    const mode = await readMode(PENDING_CHANGES_AUTONOMOUS_SETTING, places, "pending");
-    if (mode === "unregistered") return false;
-    return mode === "pending";
+    return autoMode === "pending";
   };
 }

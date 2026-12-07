@@ -130,7 +130,9 @@ function PolicyControlsPanel({
 }) {
   const t = useT();
   const locale = useLocale();
-  const [scope, setScope] = useState<"organization" | "group">("organization");
+  const [scope, setScope] = useState<"organization" | "department" | "group">("organization");
+  const [departments, setDepartments] = useState<DepartmentItem[]>([]);
+  const [departmentId, setDepartmentId] = useState("");
   const [groups, setGroups] = useState<GroupItem[]>([]);
   const [groupId, setGroupId] = useState("");
   const [settings, setSettings] = useState<SettingEntry[]>();
@@ -142,6 +144,9 @@ function PolicyControlsPanel({
   const [savedNotice, setSavedNotice] = useState("");
 
   useEffect(() => {
+    void callCapability<{ departments?: DepartmentItem[] } | DepartmentItem[]>("organization.department.list", {})
+      .then((res) => setDepartments(Array.isArray(res) ? res : res.departments ?? []))
+      .catch(() => setDepartments([]));
     void callCapability<{ groups?: GroupItem[] } | GroupItem[]>("organization.group.list", {})
       .then((res) => setGroups(Array.isArray(res) ? res : res.groups ?? []))
       .catch(() => setGroups([]));
@@ -151,11 +156,12 @@ function PolicyControlsPanel({
   }, [featureIds]);
 
   const load = useCallback(async () => {
-    if (scope === "group" && !groupId) { setSettings([]); return; }
+    if ((scope === "group" && !groupId) || (scope === "department" && !departmentId)) { setSettings([]); return; }
     setError("");
     try {
       const all = await callCapability<SettingEntry[]>("admin.setting.list", {
-        scope, ...(scope === "group" ? { groupId } : {}),
+        scope,
+        ...(scope === "department" ? { departmentId } : scope === "group" ? { groupId } : {}),
       });
       const wanted = new Set([...ruleKeys, ...(scope === "organization" ? limitKeys : [])]);
       const filtered = all.filter((entry) => wanted.has(entry.key));
@@ -168,7 +174,7 @@ function PolicyControlsPanel({
     } catch (failure) {
       setError(errorText(failure));
     }
-  }, [scope, groupId, ruleKeys, limitKeys]);
+  }, [scope, departmentId, groupId, ruleKeys, limitKeys]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -181,7 +187,7 @@ function PolicyControlsPanel({
     try {
       await callCapability("admin.setting.change", {
         key: entry.key,
-        ...(scope === "group" ? { groupId } : {}),
+        ...(scope === "department" ? { departmentId } : scope === "group" ? { groupId } : {}),
         expectedVersion: entry.own?.version ?? 0,
         ...(value !== undefined ? { value } : {}),
         ...(lock !== undefined ? { lock } : {}),
@@ -268,11 +274,18 @@ function PolicyControlsPanel({
     <p className="ad-lead">{t(`copilot.adminControls.${area}.lead`)}</p>
     <div className="ad-filters">
       <label className="ad-field">{t("copilot.adminControls.scope")}
-        <select className="ad-input" aria-label={t("copilot.adminControls.scope")} value={scope} onChange={(event) => setScope(event.target.value as "organization" | "group")}>
+        <select className="ad-input" aria-label={t("copilot.adminControls.scope")} value={scope} onChange={(event) => setScope(event.target.value as "organization" | "department" | "group")}>
           <option value="organization">{t("copilot.adminControls.scope.organization")}</option>
+          {departments.length > 0 && <option value="department">{t("copilot.adminControls.cadence.scopeDepartment")}</option>}
           {groups.length > 0 && <option value="group">{t("copilot.adminControls.scope.group")}</option>}
         </select>
       </label>
+      {scope === "department" && <label className="ad-field">{t("copilot.adminControls.cadence.department")}
+        <select className="ad-input" aria-label={t("copilot.adminControls.cadence.department")} value={departmentId} onChange={(event) => setDepartmentId(event.target.value)}>
+          <option value="">{t("copilot.adminControls.cadence.chooseDepartment")}</option>
+          {departments.map((dept) => <option key={dept.id} value={dept.id}>{dept.displayPath ?? dept.name}</option>)}
+        </select>
+      </label>}
       {scope === "group" && <label className="ad-field">{t("copilot.adminControls.group")}
         <select className="ad-input" aria-label={t("copilot.adminControls.group")} value={groupId} onChange={(event) => setGroupId(event.target.value)}>
           <option value="">{t("copilot.adminControls.chooseGroup")}</option>

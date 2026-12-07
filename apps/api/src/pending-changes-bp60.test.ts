@@ -1111,3 +1111,111 @@ dualDb("Round 2 regressions: DOCUMENT_REVIEW.holds on-use lookup, non-owner revi
   const approvedByCarol = await ok<{ state: string }>("workspace.request.decide", { id: multiReq.id, decision: "approve" }, carol);
   assert.equal(approvedByCarol.state, "approved");
 });
+
+dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention wiring & detail unlock, direct worktree discard, BP54 org-wide preference pair + modelId/provider, sampled review", async (context, _engine, vars) => {
+  const { module, held } = probePending();
+  const server = await accountsServer(context, vars, [...installed, module]);
+  const { ok, mcpTool } = helpers(server);
+  const ada = await server.person("ada", "admin");
+  const assistant = await server.app("Outside MCP Agent", ada);
+  await ok("admin.setting.change", { key: "features.worktree.enabled", value: true, expectedVersion: 0 }, ada);
+
+  // 1. Owner Decision A1: even when org sets copilot.pendingChanges.autonomous = "direct",
+  // outside MCP/OAuth/browser agents MUST still route writes to a worktree (pending)!
+  await ok("admin.setting.change", { key: PENDING_CHANGES_AUTONOMOUS_SETTING, value: "direct", expectedVersion: 0 }, ada);
+  const a1Sheet = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "A1 Outside Agent Sheet",
+    rows: [["Item", "Qty"], ["Widgets", 5]],
+  }, ada)).id;
+  await mcpTool("office.range.write", { id: a1Sheet, range: "B2:B2", values: [[99]] }, assistant.headers);
+  const a1Pending = (await ok<{ items: PendingChangeView[] }>(pcIds.list, { targetId: a1Sheet }, ada)).items;
+  assert.equal(a1Pending.length, 1, "Owner Decision A1: outside MCP agent write MUST route to pending worktree even with autonomous=direct");
+  assert.ok(a1Pending[0].worktreeId, "Pending change must back a real worktree");
+  // Main document remains untouched at Qty = 5.
+  const mainValues = await ok<{ values: unknown[][] }>("office.range.read", { id: a1Sheet, range: "B2:B2" }, ada);
+  assert.equal(mainValues.values[0][0], 5, "Main sheet must stay unchanged while outside agent edit is held pending");
+
+  // 2. Pending change creation published a structured copilot.pending_change attention notification with actions & facts.
+  const attList = await ok<{ items: Array<{ id: string; kind: string; resource?: { type: string; id: string }; actions: Array<{ id: string; capability: string }>; facts?: { summaryLines: string[] }; secondLevelLinks: Array<{ kind: string; href: string }> }> }>(
+    "notifications.attention.list",
+    { status: "todo", kind: "copilot.pending_change", limit: 20 },
+    ada,
+  );
+  const pcAtt = attList.items.find((entry) => entry.resource?.type === "copilot.pending_change" && entry.resource.id === a1Pending[0].id);
+  assert.ok(pcAtt, `Expected copilot.pending_change attention notification for ${a1Pending[0].id}: ${JSON.stringify(attList.items)}`);
+  assert.ok(pcAtt.actions.some((a) => a.capability === pcIds.confirm), "Attention item must carry confirm action");
+  assert.ok(pcAtt.actions.some((a) => a.capability === pcIds.discard), "Attention item must carry discard action");
+  assert.ok((pcAtt.facts?.summaryLines.length ?? 0) > 0, "Attention item must carry computed facts");
+  assert.ok(pcAtt.secondLevelLinks.some((lnk) => lnk.kind === "diff"), "Attention item must carry diff link");
+
+  // 3. Opening an attention item backed by copilot.pending_change unlocks detailOpenedAt (fixing invalid surface: "detail" param).
+  await ok("notifications.attention.open", { id: pcAtt.id }, ada);
+  const afterAttOpen = (await ok<{ item: PendingChangeView }>(pcIds.get, { id: a1Pending[0].id }, ada)).item;
+  assert.ok(afterAttOpen.detailOpenedAt !== undefined, "notifications.attention.open MUST unlock copilot.pendingchange.markopened");
+
+  // 4. Direct office.worktree.discard records negative/high decision label + shown-snapshot audit!
+  await ok("office.worktree.discard", { id: a1Sheet, worktree: a1Pending[0].worktreeId }, ada);
+  const afterDiscard = (await ok<{ item: PendingChangeView }>(pcIds.get, { id: a1Pending[0].id }, ada)).item;
+  assert.equal(afterDiscard.status, "discarded");
+  assert.equal(afterDiscard.decisionLabel?.kind, "negative");
+  assert.equal(afterDiscard.decisionLabel?.weight, "high");
+  const discardAudits = await ok<AuditRecord[]>("admin.audit.list", { resource: a1Pending[0].id }, ada);
+  assert.ok(discardAudits.some((a) => a.capability === "office.worktree.discard" && a.operation?.pendingChange?.decisionLabel?.kind === "negative"), JSON.stringify(discardAudits));
+
+  // 5. BP54 org-wide audience + modelId/provider propagation + sampledForReview attention routing!
+  await ok("models.learning.policy.update", { scopeType: "organization", app: "office", structureCapture: true, contentCapture: true, expectedVersion: 0 }, ada);
+  const orgSheet = (await ok<{ id: string }>("office.document.create", {
+    kind: "sheet",
+    name: "Org Wide Budget",
+    rows: [["Region", "Amount"], ["East", 100]],
+  }, ada)).id;
+  await ok("drive.access.grant", { id: orgSheet, subject: { kind: "members" }, role: "viewer" }, ada);
+  const adaCtx = {
+    workspace: "default",
+    actor: { id: "ada", name: "Ada", kind: "person" as const },
+    scopes: ["read", "write"] as ("read" | "write")[],
+    channel: "http" as const,
+    requestId: "f1-model-prop",
+  };
+  const proposal = await held.port!.createContentTriggeredProposal!(adaCtx, {
+    ownerUserId: "ada",
+    sourceKind: "mail.message",
+    sourceId: "f1-mail-1",
+    sourceText: "Update East amount to 120.",
+    outsideOrg: false,
+    targetKind: DRIVE_FILE_TARGET_KIND,
+    targetId: orgSheet,
+    targetLabel: "Org Wide Budget",
+    summary: "Update East budget row",
+    priority: "P1",
+    capability: "office.range.write",
+    effect: "write",
+    modelId: "gpt-4.1-mini",
+    provider: "openai",
+  });
+  assert.equal(proposal.blocked, false);
+  assert.equal(proposal.pendingChange?.modelId, "gpt-4.1-mini");
+  assert.equal(proposal.pendingChange?.provider, "openai");
+  assert.equal(proposal.pendingChange?.provenance.modelId, "gpt-4.1-mini");
+  assert.equal(proposal.pendingChange?.provenance.provider, "openai");
+
+  // Confirm from card with sampleForReview: true -> routes to human review attention item + captures org_wide learning signal with modelId/provider!
+  const sampledConfirm = await ok<{ status: string; decisionLabel?: { kind: string; sampledForReview?: boolean } }>(pcIds.confirm, {
+    id: proposal.pendingChange!.id,
+    fromCard: true,
+    sampleForReview: true,
+  }, ada);
+  assert.equal(sampledConfirm.status, "confirmed");
+  assert.equal(sampledConfirm.decisionLabel?.sampledForReview, true);
+
+  const sampledAtt = await ok<{ items: Array<{ id: string; level: string; levelReason?: string; resource?: { type: string; id: string } }> }>(
+    "notifications.attention.list",
+    { status: "todo", kind: "copilot.pending_change", limit: 20 },
+    ada,
+  );
+  assert.ok(
+    sampledAtt.items.some((entry) => entry.resource?.id === proposal.pendingChange!.id && entry.level === "P2" && /sampled/i.test(entry.levelReason ?? "")),
+    `Expected P2 sampled-review attention item: ${JSON.stringify(sampledAtt.items)}`,
+  );
+});

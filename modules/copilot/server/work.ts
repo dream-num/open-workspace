@@ -29,6 +29,7 @@ import { actedResource, reversibleAct } from "@open-workspace/server-core/undo";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { MeetingMinutesSource } from "@open-workspace/server-core/call-permissions";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
+import type { PendingChangesPort } from "@open-workspace/server-core/pending-changes";
 import { firstDayNoteTexts, issuedFirstHourRequest, personalUpload, withinFirstHour } from "./first-hour.ts";
 import { invitationEntered, type InvitationDestination } from "@open-workspace/core/organization";
 import { fileSavedEvent } from "@open-workspace/core/files";
@@ -213,6 +214,7 @@ export interface WorkOptions {
   localize?: LocalizationResolver;
   time?: ITimeService;
   emergencyStop?: EmergencyStopPort;
+  pendingChanges?: Pick<PendingChangesPort, "checkContentSource">;
   ensureConversationAgent?(context: ExecutionContext): Promise<{ id: string }>;
   now?: () => number;
 }
@@ -698,6 +700,16 @@ export function createWork(options: WorkOptions) {
       if (!agent || !file) return;
       const ruled = await registry.agentDecision(acting, { id: "drive.file.update", effect: "write" });
       if (ruled.decision === "forbidden" || !withinFirstHour(agent.createdAt, input.happened, now())) return;
+      if (options.pendingChanges) {
+        const checked = await options.pendingChanges.checkContentSource(acting, {
+          sourceKind: FILE_RESOURCE,
+          sourceId: file.id,
+          text: file.name,
+          outsideOrg: false,
+          sourceLabel: file.name,
+        }).catch(() => ({ allowed: true }));
+        if (!checked.allowed) return;
+      }
       title = `Star “${file.name}”`;
     }
     const source = { workspace: context.workspace, type: FILE_RESOURCE, id: input.id };
@@ -870,7 +882,27 @@ export function createWork(options: WorkOptions) {
       const minutes = items.filter(item => item.source.kind === "event" && item.source.name === "minutes.summary.ready");
       const highlights = items.filter(item => item.source.kind === "event" && item.source.name === chatNotification);
       await deliverHighlights(context, highlights, agent, work, input.reason === "person");
-      const changed = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
+      const rawChanged = items.filter(item => item.source.kind !== "person" && item.source.name !== "minutes.summary.ready" && item.source.name !== chatNotification);
+      const changed: StoredInboxItem[] = [];
+      const blockedInboxIds: string[] = [];
+      for (const item of rawChanged) {
+        if (options.pendingChanges) {
+          const checked = await options.pendingChanges.checkContentSource(context, {
+            sourceKind: item.source.resource?.type ?? item.source.name ?? item.source.kind,
+            sourceId: item.source.resource?.id ?? item.source.id ?? item.id,
+            text: item.text,
+            outsideOrg: false,
+          }).catch(() => ({ allowed: true }));
+          if (!checked.allowed) {
+            blockedInboxIds.push(item.id);
+            continue;
+          }
+        }
+        changed.push(item);
+      }
+      if (blockedInboxIds.length) {
+        await repository.takeInbox(workspace, person, blockedInboxIds);
+      }
       // Each piece of work is let go once it was dealt with, so that a wake cut short does none of it twice.
       const prompts: { prompt: string; source: WorkSource; items: string[] }[] = asked.map((item) => ({ prompt: item.text, source: item.source, items: [item.id] }));
       for (const item of minutes) {

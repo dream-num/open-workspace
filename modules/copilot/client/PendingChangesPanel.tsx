@@ -31,6 +31,8 @@ export function PendingChangesPanel() {
   const [noteForId, setNoteForId] = useState<string>();
   const [revisionNote, setRevisionNote] = useState("");
   const [busyId, setBusyId] = useState<string>();
+  const [snoozedIds, setSnoozedIds] = useState<string[]>([]);
+  const [showSnoozed, setShowSnoozed] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
 
@@ -99,6 +101,19 @@ export function PendingChangesPanel() {
     await callCapability(pcIds.discard, { id: item.id });
   }, t("copilot.pending.discardedNotice"));
 
+  const snoozeItem = (item: PendingChangeView) => runAction(item.id, async () => {
+    const attList = await callCapability<{ items?: Array<{ id: string; resource?: { type: string; id: string } }> }>("notifications.attention.list", {
+      status: "todo",
+      kind: "copilot.pending_change",
+      limit: 100,
+    }).catch(() => undefined);
+    const matching = attList?.items?.find((entry) => entry.resource?.type === "copilot.pending_change" && entry.resource.id === item.id);
+    if (matching) {
+      await callCapability("notifications.attention.snooze", { id: matching.id, minutes: 30 }).catch(() => undefined);
+    }
+    setSnoozedIds((prev) => prev.includes(item.id) ? prev : [...prev, item.id]);
+  }, t("copilot.pending.snoozedNotice"));
+
   const undoPending = (item: PendingChangeView) => runAction(item.id, async () => {
     await callCapability(pcIds.undo, { id: item.id, kind: "pending_change" });
   }, t("copilot.pending.undoneNotice"));
@@ -107,13 +122,19 @@ export function PendingChangesPanel() {
     await callCapability(pcIds.undo, { id: edit.id, kind: "direct_edit" });
   }, t("copilot.pending.undoneNotice"));
 
-  const activeItems = items.filter((i) => i.status === "pending" || i.status === "changes_requested");
+  const allActiveItems = items.filter((i) => i.status === "pending" || i.status === "changes_requested");
+  const snoozedSet = new Set(snoozedIds);
+  const activeItems = showSnoozed ? allActiveItems : allActiveItems.filter((i) => !snoozedSet.has(i.id));
+  const snoozedCount = allActiveItems.filter((i) => snoozedSet.has(i.id)).length;
   const undoableConfirmed = items.filter((i) => i.status === "confirmed" && i.canUndo && !i.undoneAt).slice(0, 5);
 
   return <section className="ag-section" aria-labelledby="ag-pending-changes">
     <h2 id="ag-pending-changes">
       {t("copilot.pending.title")}
       {activeItems.length > 0 && <span className="ag-count">{activeItems.length}</span>}
+      {snoozedCount > 0 && <button type="button" className="secondary" style={{ marginInlineStart: 8 }} onClick={() => setShowSnoozed((prev) => !prev)}>
+        {showSnoozed ? t("copilot.pending.hideSnoozed") : t("copilot.pending.showSnoozed", { count: snoozedCount })}
+      </button>}
     </h2>
     {error && <p className="cp-error" role="alert">{error}</p>}
     {statusMsg && <p className="cp-bp-ok" role="status">{statusMsg}</p>}
@@ -187,6 +208,9 @@ export function PendingChangesPanel() {
               onClick={() => setNoteForId((prev) => prev === item.id ? undefined : item.id)}>
               {t("copilot.pending.askForChanges")}
             </button>}
+            <button type="button" className="secondary" disabled={isBusy} onClick={() => void snoozeItem(item)}>
+              {t("copilot.pending.later")}
+            </button>
             <button type="button" className="secondary" disabled={isBusy} onClick={() => void discardItem(item)}>
               <X size={16}/>{t("copilot.pending.discard")}
             </button>

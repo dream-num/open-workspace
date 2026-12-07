@@ -78,3 +78,82 @@ export function comparisonOf(kind: OfficeKind): ((theirs: unknown, mine: unknown
   if (kind === "doc" || kind === "smartdoc") return (theirs, mine, limit) => compareDocuments(isObject(theirs) ? theirs as Document : {}, isObject(mine) ? mine as Document : {}, limit);
   return undefined;
 }
+
+function columnIndex(letters: string): number {
+  let idx = 0;
+  for (let i = 0; i < letters.length; i++) {
+    idx = idx * 26 + (letters.charCodeAt(i) - 64);
+  }
+  return idx - 1;
+}
+
+/**
+ * Builds a selective snapshot from `theirs` (current main) and `mine` (proposed draft),
+ * reverting any difference whose `place` is in `rejectedPlaces` back to `theirs`.
+ */
+export function buildSelectiveSnapshot(
+  kind: OfficeKind,
+  theirs: unknown,
+  mine: unknown,
+  rejectedPlaces: ReadonlySet<string>,
+): Record<string, unknown> | undefined {
+  if (!rejectedPlaces.size || !isObject(mine)) return undefined;
+  const cloned = structuredClone(mine) as Record<string, unknown>;
+  if (kind === "sheet") {
+    const beforeBook = isObject(theirs) ? (theirs as Workbook) : {};
+    const afterBook = cloned as Workbook;
+    const beforeSheets = isObject(beforeBook.sheets) ? beforeBook.sheets : {};
+    const afterSheets = isObject(afterBook.sheets) ? afterBook.sheets : {};
+    const sheetByName = new Map<string, string>();
+    for (const [id, sheet] of Object.entries(afterSheets)) {
+      sheetByName.set(sheet?.name ?? id, id);
+    }
+    for (const [id, sheet] of Object.entries(beforeSheets)) {
+      const name = sheet?.name ?? id;
+      if (!sheetByName.has(name)) sheetByName.set(name, id);
+    }
+    for (const place of rejectedPlaces) {
+      const bang = place.lastIndexOf("!");
+      if (bang <= 0) continue;
+      const sheetName = place.slice(0, bang);
+      const cellRef = place.slice(bang + 1);
+      const match = /^([A-Z]+)(\d+)$/.exec(cellRef);
+      if (!match) continue;
+      const col = columnIndex(match[1]);
+      const row = Number(match[2]) - 1;
+      const sheetId = sheetByName.get(sheetName);
+      if (!sheetId) continue;
+      const targetSheet = afterSheets[sheetId];
+      if (!targetSheet) continue;
+      const beforeCell = beforeSheets[sheetId]?.cellData?.[row]?.[col];
+      targetSheet.cellData ??= {};
+      targetSheet.cellData[row] ??= {};
+      if (beforeCell === undefined || beforeCell === null) {
+        delete targetSheet.cellData[row]![col];
+      } else {
+        targetSheet.cellData[row]![col] = structuredClone(beforeCell);
+      }
+    }
+    return cloned;
+  }
+  if (kind === "doc" || kind === "smartdoc") {
+    const beforeDoc = isObject(theirs) ? (theirs as Document) : {};
+    const afterDoc = cloned as Document;
+    const split = (doc: Document) => (doc.body?.dataStream ?? "").replace(/\r?\n$/, "").split("\r");
+    const left = split(beforeDoc);
+    const right = split(afterDoc);
+    const merged: string[] = [];
+    const total = Math.max(left.length, right.length);
+    for (let i = 0; i < total; i++) {
+      const place = `¶ ${i + 1}`;
+      const chosen = rejectedPlaces.has(place) ? (left[i] ?? "") : (right[i] ?? "");
+      if (rejectedPlaces.has(place) && i >= left.length && chosen === "") continue;
+      merged.push(chosen);
+    }
+    if (afterDoc.body && typeof afterDoc.body === "object") {
+      afterDoc.body.dataStream = `${merged.join("\r")}\r\n`;
+    }
+    return cloned;
+  }
+  return undefined;
+}

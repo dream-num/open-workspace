@@ -231,6 +231,7 @@ export interface AttentionEngine {
   guardrailSummary(input: { workspace: string; from: number; to: number; departmentIds?: readonly string[] }): Promise<AttentionGuardrailSummary | undefined>;
   capAlerts(context: ExecutionContext, input?: { unacknowledgedOnly?: boolean; limit?: number }): Promise<AttentionP0CapAlertView[]>;
   acknowledgeCapAlert(context: ExecutionContext, id: string): Promise<AttentionP0CapAlertView>;
+  recordReaction(workspace: string, userId: string, kind: string, reaction: "ignore" | "snooze" | "quick_act"): Promise<void>;
 }
 
 const personOf = (context: ExecutionContext): string => {
@@ -1071,11 +1072,13 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         await publishInbox(context, "notifications.attention.updated", userId, { itemId: next.id, state: next.state, level: next.level, via: "panel" });
         return next;
       });
-      // If backed by a pending change, unlock its detail-review gate too.
+      // If backed by a pending change or AP3 request, unlock its detail-review gate too.
       const notif = await repository.get(context.workspace, id);
       const registry = options.capabilities?.();
       if (notif?.resource?.type === "copilot.pending_change" && registry?.definitions().some((d) => d.id === "copilot.pendingchange.markopened")) {
-        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id, surface: "detail" }, context).catch(() => undefined);
+        await registry.execute("copilot.pendingchange.markopened", { id: notif.resource.id }, context).catch(() => undefined);
+      } else if (notif?.resource?.type === "workspace.request" && registry?.definitions().some((d) => d.id === "workspace.request.get")) {
+        await registry.execute("workspace.request.get", { id: notif.resource.id }, context).catch(() => undefined);
       }
       return (await hydrateItems(context.workspace, userId, [updated]))[0];
     },
@@ -1231,6 +1234,9 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       try {
         if (willExecuteChosen && chosen && registry?.definitions().some((d) => d.id === chosen.capability)) {
           const capInput: Record<string, unknown> = { ...(chosen.input ?? {}) };
+          if (chosen.capability === "copilot.pendingchange.confirm" && capInput.fromCard === undefined) {
+            capInput.fromCard = input.via === "card";
+          }
           if (input.note) {
             if (chosen.capability === "copilot.pendingchange.requestchanges") capInput.note = input.note;
             else if (!("note" in capInput) && !("reason" in capInput) && chosen.requiresNote) capInput.note = input.note;
@@ -1553,6 +1559,7 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
             await store.addAttentionHistory({
               workspaceId: item.workspaceId, id: randomUUID(), itemId: item.id, at, event: "expired",
             });
+            await adjustKindReaction(store, item.workspaceId, item.userId, item.kind, "ignore", at);
             await recordMetric(store, exp, "expired", at, { departmentId: itemDeptId });
             await publishInbox(ctx, "notifications.attention.updated", item.userId, { itemId: item.id, state: "expired", level: item.level });
             return true;
@@ -1908,6 +1915,13 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
         ...(updated.acknowledgedAt !== undefined ? { acknowledgedAt: updated.acknowledgedAt } : {}),
         ...(updated.acknowledgedBy ? { acknowledgedBy: updated.acknowledgedBy } : {}),
       };
+    },
+
+    async recordReaction(workspace, userId, kind, reaction) {
+      const at = now();
+      await repository.atomically(async (store) => {
+        await adjustKindReaction(store, workspace, userId, kind, reaction, at);
+      });
     },
   };
 }

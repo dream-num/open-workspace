@@ -231,7 +231,7 @@ export const copilot: ServerModule = {
         id: "copilot.pending_change",
         defaultLevel: "P1",
         decision: true,
-        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.requestchanges", "copilot.pendingchange.discard"],
+        defaultActions: ["copilot.pendingchange.confirm", "copilot.pendingchange.requestchanges", "copilot.pendingchange.discard", "copilot.pendingchange.undo"],
         p0Criteria: "Never P0 from outside content; only P0 if explicitly escalated for urgent internal action.",
         description: "A pending document worktree or external action proposed by the Workspace Agent awaiting confirmation.",
       },
@@ -414,6 +414,7 @@ export const copilot: ServerModule = {
     const copilotImages = createCopilotImages({ models, events });
     const copilotDecks = createCopilotDecks({ registry, models, connectors: workspaceConnectors.port });
     const appsStatus = createAppsStatus({ registry, models, configuration, connectors: workspaceConnectors.port });
+    let runsRef: ReturnType<typeof createRuns> | undefined;
     const pendingChanges = createPendingChangesService({
       repository: services.find(PENDING_CHANGES_REPOSITORY),
       configuration,
@@ -421,16 +422,18 @@ export const copilot: ServerModule = {
       requests,
       audit: services.find(AUDIT_LOG),
       events,
+      notifications,
       learningCapture: services.find(LEARNING_CAPTURE),
       learningGovernance: () => services.find(LEARNING_GOVERNANCE),
       worktrees: () => services.find(PENDING_CHANGE_WORKTREE_PORT),
       trustedDomains: () => services.find(TRUSTED_DOMAINS),
+      resolveModelSource: (workspace, correlationId) => runsRef?.modelSourceFor(workspace, correlationId),
     });
     services.provide(PENDING_CHANGES_PORT, pendingChanges.port);
     const tasks = services.find(TASKS);
     // The agent at work on its own (WA2): its wakes are tasks, its model calls held to its budget.
     const time = services.find(TIME) ?? createTimeService();
-    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, emergencyStop: services.find(EMERGENCY_STOP_PORT), documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
+    const work = createWork({ repository, registry, models, configuration, agents, ensureConversationAgent: agents.ensure, tasks, events, notifications, memberships, time, emergencyStop: services.find(EMERGENCY_STOP_PORT), pendingChanges: pendingChanges.port, documents: services.find(DOCUMENTS), minutes: () => services.find(MEETING_MINUTES_SOURCE), localize: services.find(LOCALIZATION)?.resolve, ...(requests ? { requests } : {}) });
     // The skills people write (WA6): files in Drive, chosen for each run, and applied by flows through SKILLS.
     const skills = createSkills({ repository, documents: services.find(DOCUMENTS), authorization, registry, configuration, models, events, draftUse: CHAT_USE });
     services.provide(SKILLS, skills.port);
@@ -468,8 +471,9 @@ export const copilot: ServerModule = {
         };
       },
     });
+    runsRef = runs;
     services.provide(COPILOT_RUNS, runs);
-    services.provide(AGENT_RUNS, createMentionRuns(runs));
+    services.provide(AGENT_RUNS, createMentionRuns(runs, pendingChanges.port));
     // Register the hosting & attending agent live call loop with RTC's voice sessions (MA3, MA10, AX3) and grounded Q&A port (MA6).
     services.find(CALL_VOICE_SESSIONS)?.loop(callAgentLoop({
       runs, registry, models, configuration,
@@ -556,7 +560,7 @@ export const copilot: ServerModule = {
     const distribution = meetingDistribution({ registry, repository, work, notifications, requests, memberships, minutes: () => services.find(MEETING_MINUTES_SOURCE) });
     const meetingPrep = meetingPreparation({ registry, repository, configuration, work, tasks, documents: services.find(DOCUMENTS), events, time, origin: config.url, localize: services.find(LOCALIZATION)?.resolve });
     // With flows (WA4): deciding when a flow runs, a flow's step, proposing flows, approvals by rule.
-    const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, models, events });
+    const flows = createFlowAgents({ repository, registry, configuration, policy, agents, work, runs, models, events, pendingChanges: pendingChanges.port });
     services.provide(FLOW_AGENTS, flows.provider);
     services.provide(PERSONAL_TODO_AGENT, flows.todoAgent);
     flows.define();

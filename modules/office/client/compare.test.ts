@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { columnName, comparisonOf } from "./compare.ts";
+import { buildSelectiveSnapshot, columnName, comparisonOf } from "./compare.ts";
 
 /* A draft kept on a conflict is compared with the file before the person chooses what to keep (EN1, ENT-001). */
 const book = (cells: Record<number, Record<number, object>>, name = "Sheet1") => ({ sheetOrder: ["s1"], sheets: { s1: { id: "s1", name, cellData: cells } } });
@@ -31,4 +31,20 @@ test("a document's draft differs from the file by paragraph", () => {
     { place: "¶ 3", theirs: "", mine: "Three" },
   ]);
   assert.equal(comparisonOf("slide"), undefined);
+});
+
+test("buildSelectiveSnapshot keeps accepted changes and reverts rejected cells and paragraphs", () => {
+  const theirsSheet = book({ 0: { 0: { v: "Keep" }, 1: { v: 1 } }, 1: { 0: { v: 10 } } });
+  const mineSheet = book({ 0: { 0: { v: "Keep" }, 1: { v: 2 } }, 1: { 0: { v: 20 }, 1: { v: 99 } } });
+  const selectiveSheet = buildSelectiveSnapshot("sheet", theirsSheet, mineSheet, new Set(["Sheet1!B1", "Sheet1!B2"]))!;
+  assert.deepEqual(comparisonOf("sheet")!(theirsSheet, selectiveSheet, 10), [
+    { place: "Sheet1!A2", theirs: "10", mine: "20" },
+  ]);
+
+  const theirsDoc = { body: { dataStream: "Intro\rOld second\r\n" } };
+  const mineDoc = { body: { dataStream: "Intro\rNew second\rAdded third\r\n" } };
+  const selectiveDoc = buildSelectiveSnapshot("doc", theirsDoc, mineDoc, new Set(["¶ 2"]))!;
+  assert.deepEqual(comparisonOf("doc")!(theirsDoc, selectiveDoc, 10), [
+    { place: "¶ 3", theirs: "", mine: "Added third" },
+  ]);
 });

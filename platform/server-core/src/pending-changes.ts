@@ -198,6 +198,8 @@ export interface UpsertWorktreePendingChangeInput {
   afterSnapshot: unknown;
   storageBytes: number;
   provenance: PendingChangeProvenance;
+  modelId?: string;
+  provider?: string;
   editedBeforeConfirm?: boolean;
   conflictMessage?: string;
 }
@@ -236,6 +238,8 @@ export interface PendingChangesPort {
   ): Promise<void>;
   /** Marks a stale worktree's linked pending change expired with low-weight label, audit metadata, and discarded/expired event. */
   recordWorktreeExpired?(context: ExecutionContext, worktreeId: string, at: number): Promise<void>;
+  /** Records negative/high decision label, shown-snapshot audit metadata, event, and learning signal for a direct `office.worktree.discard`. */
+  recordDirectWorktreeDiscard?(context: ExecutionContext, worktreeId: string, reason?: string): Promise<void>;
   /** Records that an authorized human reviewer/manager opened full merge comparison details for a worktree. */
   markWorktreeDetailOpened?(context: ExecutionContext, worktreeId: string, comparisonOpened?: boolean): Promise<void>;
   /** Records that a signed-in human decider opened full details of an AP3 request (e.g. via `workspace.request.get` or live Copilot `run.ask`). */
@@ -264,6 +268,8 @@ export interface PendingChangesPort {
       sourceText: string;
       outsideOrg: boolean;
       requestId?: string;
+      modelId?: string;
+      provider?: string;
     },
   ): Promise<{ blocked: true; flag: PromptInjectionFlagView } | { blocked: false; pendingChange: PendingChangeView }>;
 }
@@ -317,6 +323,8 @@ export function pendingChangeViewFromRecord(
     ...(extra?.siblingWorktreeCount !== undefined ? { siblingWorktreeCount: extra.siblingWorktreeCount } : {}),
     ...(extra?.siblingConflict !== undefined || record.conflictMessage ? { siblingConflict: Boolean(extra?.siblingConflict || record.conflictMessage) } : {}),
     ...(record.conflictMessage ? { conflictMessage: record.conflictMessage } : {}),
+    ...(provenance.modelId ? { modelId: provenance.modelId } : {}),
+    ...(provenance.provider ? { provider: provenance.provider } : {}),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };

@@ -25,6 +25,10 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "copilot.notify.failure.monthlyBudget": "A monthly AI budget paused a task. {agent} will retry it on schedule.",
     "copilot.notify.failure.moduleOff": "{agent} cannot use an app that is turned off",
     "copilot.notify.failure.other": "{agent} could not finish its work",
+    "copilot.notify.pendingChange.title": "{summary}",
+    "copilot.notify.pendingChange.body": "{facts}",
+    "copilot.notify.sampledReview.title": "Sampled review: {summary}",
+    "copilot.notify.sampledReview.body": "This card-only confirmation was sampled for human verification.",
   },
   "zh-CN": {
     "copilot.notify.attendeeHighlights": "组织者分享了本场会议重点",
@@ -46,5 +50,9 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "copilot.notify.failure.monthlyBudget": "{agent}的自主工作受到本月 AI 预算限制，将在下次计划检查时重试。",
     "copilot.notify.failure.moduleOff": "{agent}无法使用已关闭的应用",
     "copilot.notify.failure.other": "{agent}未能完成工作",
+    "copilot.notify.pendingChange.title": "{summary}",
+    "copilot.notify.pendingChange.body": "{facts}",
+    "copilot.notify.sampledReview.title": "抽样复核：{summary}",
+    "copilot.notify.sampledReview.body": "此卡片直接确认已被抽样复核，请查看变更详情。",
   },
 };

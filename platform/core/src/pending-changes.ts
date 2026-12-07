@@ -71,6 +71,8 @@ export interface PendingChangeProvenance {
   sourceLabel?: string;
   outsideOrg: boolean;
   suggestedByContent: boolean;
+  modelId?: string;
+  provider?: string;
 }
 
 export interface PendingChangeComputedFacts {
@@ -160,6 +162,8 @@ export interface PendingChangeView {
   siblingWorktreeCount?: number;
   siblingConflict?: boolean;
   conflictMessage?: string;
+  modelId?: string;
+  provider?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -214,6 +218,8 @@ export const pendingChangeProvenanceSchema: JsonSchema = {
     sourceLabel: { type: "string", description: "Human-readable label for the triggering source." },
     outsideOrg: { type: "boolean", description: "True when the triggering source came from outside the organization." },
     suggestedByContent: { type: "boolean", description: "True when the proposal was triggered by reading external or untrusted content." },
+    modelId: { type: "string", description: "Model identifier that produced the proposed change when known." },
+    provider: { type: "string", description: "Model provider identifier that produced the proposed change when known." },
   },
 };
 
@@ -328,6 +334,8 @@ export const pendingChangeViewSchema: JsonSchema = {
     siblingWorktreeCount: { type: "integer", minimum: 0 },
     siblingConflict: { type: "boolean" },
     conflictMessage: { type: "string" },
+    modelId: { type: "string" },
+    provider: { type: "string" },
     createdAt: { type: "number" },
     updatedAt: { type: "number" },
   },

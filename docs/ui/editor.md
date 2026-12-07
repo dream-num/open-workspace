@@ -19,7 +19,7 @@ The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/e
 | --- | --- | --- |
 | Entry | 32px high; an 18px icon at x=13; text from x=38 in 14px type | The same |
 | Icons | Most first-level entries have one; a submenu is marked by a small solid triangle | Icons are assigned by entry id in [menuIcons.ts](../../platform/client-core/src/ui/menuIcons.ts), so a product's menu definition needs no change. They are Material Symbols; submenus have the same triangle |
-| Panel | White, radius 0 4px 4px 4px, shadow `0 2px 6px 2px rgba(0,0,0,.15)` | The same, at least 280px wide |
+| Panel | White, radius 0 4px 4px 4px, shadow `0 2px 6px 2px rgba(0,0,0,.15)` | The same, at least 280px wide (`--ow-color-surface-tonal` with a 1px `--ow-color-divider-soft` border in dark mode). **File › Share › Share with others** opens the Share dialog when connected to a workspace server, and **File › Version history** opens the collaboration history panel when permitted |
 
 ## Toolbar
 
@@ -33,7 +33,7 @@ On 2026-11-19, in a window 2152px wide, the sizes and the order of the toolbar w
 | Font size | Minus 24×24, field 34×24, plus 24×24, 3px apart, 88px in all | The same. A typed number takes effect on Enter |
 | Space beside an arrow | A dropdown arrow never touches the edge: 13px to the right edge in toolbar dropdowns, about 6px in buttons with an icon and a triangle, 12px in the editing mode | The same. Every control with an arrow in the application was measured by this rule: the language dropdown in Settings draws its own arrow 12px from the edge; "Owned by anyone" on the home page has 8px; the editing mode has 12px |
 | Buttons with a menu | Color, border, function and "123" more formats: 32px, no triangle. Align, wrap and rotate: icon and triangle, 39px. Lists and merge cells are split buttons: 30px plus a 12px triangle | The same, except split-button triangles are 24px wide (`--ow-control-height-24`) to meet WCAG 2.2 SC 2.5.8 target size ([accessibility.md](accessibility.md)) |
-| Pressed button | `#d3e3fd` | The same |
+| Pressed button | `#d3e3fd` | The same (`--ow-color-primary-container` background with `--ow-color-on-primary-container` foreground in light and dark themes) |
 | Open list | White, radius 4px, entries 32px high | The same; it uses the measures of the menus |
 | Ends | On the left, a 100×38 "Menus" search box (Alt+/) that lists matching menu entries as you type. On the right, Docs has the editing mode ("Editing"), and all three have the arrow that hides the menus (Ctrl+Shift+F) | The same. The search box lists up to 8 matching entries with the menu each is in; Enter runs one; an unavailable entry is disabled. In the editing mode only Editing can be chosen; Suggesting and Viewing are disabled (the SDK has no suggesting mode, and the read-only view is not connected). Hiding the menus hides title and menu bar and leaves the toolbar |
 | Order | Zoom is in the first group with no separator before it. In Docs, align through clear formatting is one group. In Slides, Background, Theme and Transition are each set apart by separators | The same |
@@ -45,6 +45,12 @@ Entries by product, with · between groups:
 | Docs | Undo, redo, print, spell check, paint format, zoom · style · font · size · bold, italic, underline, text color, highlight color · link, comment, image · align, line spacing, checklist, bullets, numbering, decrease indent, increase indent, clear formatting · input tools | The same, without spell check and input tools (the SDK has neither). Strikethrough is only in Format › Text |
 | Sheets | Undo, redo, print, paint format, zoom · currency, percent, fewer decimals, more decimals, 123 · font · size · bold, italic, strikethrough, text color · fill color, borders, merge · horizontal align, vertical align, wrap, rotate · link, comment, chart, filter, filter views, functions | The same, without filter views. Underline is only in Format › Text |
 | Slides | New slide · undo, redo, print, paint format, zoom in, zoom · select, text box, shape, line · comment · Background · Layout · Theme · Transition | Tools show icons only; the last three are text. Select, line and Layout are absent (the SDK has no command for them). Text formatting (font, size, bold and so on) is always shown; Google shows it only while a text box is selected |
+
+### Live Univer theme synchronization and custom Office dialogs
+
+All mounted Univer editors (Docs, Smart Docs, Sheets, Slides, Smart Tables, Whiteboard, PDF) subscribe to the active interface pack via `syncEditorTheme` ([theme.ts](../../modules/office/client/theme.ts)): toggling `data-theme="dark"` or updating the organization brand ramp (`TOKENS_CHANGED`) updates Univer's theme palette and dark mode live (`setTheme` / `toggleDarkMode`) without reloading the editor.
+
+Custom Office dialogs and Admin pages ([DocumentSettingsDialog.tsx](../../modules/office/client/DocumentSettingsDialog.tsx), [AgentReviewDialog.tsx](../../modules/office/client/AgentReviewDialog.tsx), [MergeReview.tsx](../../modules/office/client/MergeReview.tsx), [TranslateDialog.tsx](../../modules/office/client/TranslateDialog.tsx), [PhoneFeaturesDialog.tsx](../../modules/office/client/PhoneFeaturesDialog.tsx), [AdminCollaboration.tsx](../../modules/office/client/AdminCollaboration.tsx), [AdminDocumentManagement.tsx](../../modules/office/client/AdminDocumentManagement.tsx)) read 100% of their colors, radii, typography and control heights from `--ow-*` tokens (enforced by `interfaces/tools/tokens.mjs`), use logical RTL properties, and automatically adapt across light/dark contexts and future interface packs.
 
 ### Components
 

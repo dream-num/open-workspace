@@ -93,7 +93,7 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       "separator",
       { id: "file.share", label: "Share", children: [
         { id: "file.share.people", label: "Share with others",
-          blocked: ({ session, app }) => session.agent ? "agent" : app.share ? false : "offline",
+          blocked: ({ session, app }) => session.agent ? "agent" : app?.share ? false : "offline",
           run: ({ app }) => app.share?.() },
         // On a browser agent's page the person's own actions are left to the person (AGP-053).
         { id: "file.share.link", label: "Copy link", run: ({ app }) => app.copyLink(), blocked: ({ session }) => session.agent ? "agent" : false },
@@ -110,7 +110,7 @@ export function fileMenu<S extends EditorSession>({ downloads = [], extras = [],
       { id: "file.trash", label: "Move to trash", run: ({ app }) => app.trash() },
       "separator",
       { id: "file.history", label: "Version history",
-        blocked: ({ session, file }) => session.agent ? "agent" : !session.collaboration?.history ? "offline" : can(file, "canReadHistory") ? false : "access",
+        blocked: ({ session, file }) => session.agent ? "agent" : !session.collaboration?.history ? "offline" : file && !can(file, "canReadHistory") ? "access" : false,
         run: ({ session }) => session.collaboration?.history?.() },
       // A local workspace is always available offline; the entry stays where the reference product has it.
       { id: "file.offline", label: "Make available offline", checked: () => true, reason: "local" },

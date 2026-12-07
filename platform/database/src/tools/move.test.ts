@@ -39,6 +39,7 @@ import type { ModelBudgetReservation } from "@open-workspace/models-server/repos
 import { postgresModels } from "../postgres/models.ts";
 import { postgresLearning } from "../postgres/learning.ts";
 import { postgresProcessOps } from "../postgres/process-ops.ts";
+import { postgresAiDisclosure } from "../postgres/ai-disclosure.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
@@ -69,6 +70,8 @@ import { sqliteKnowledge } from "../sqlite/knowledge.ts";
 import { sqliteModels } from "../sqlite/models.ts";
 import { sqliteLearning } from "../sqlite/learning.ts";
 import { sqliteProcessOps } from "../sqlite/process-ops.ts";
+import { sqliteAiDisclosure } from "../sqlite/ai-disclosure.ts";
+import { cloneDefaultStyles } from "@open-workspace/core/ai-disclosure";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
@@ -570,6 +573,25 @@ async function seeded() {
     baseLicense: "Apache-2.0", sensitivityLabelId: "label-restricted", encryptedRef: "enc://models/asset-move-1",
     status: "evaluated", registeredBy: "u-ada", evaluatedBy: "u-ada", evaluatedAt: now + 5, evaluationRef: "rep-move-1", createdAt: now,
   });
+  // BP65 AI disclosure tables (migrations 675-676): policies, own-view prefs, provenance records, editor text marks.
+  const aiDisclosure = sqliteAiDisclosure(database);
+  await aiDisclosure.putPolicy({
+    workspace: "default", explicitEnabled: true, implicitEnabled: true, interactionEnabled: true,
+    styles: cloneDefaultStyles(), serviceProviderCode: "OW-MOVE-2026", updatedAt: now, updatedBy: "u-ada",
+  });
+  await aiDisclosure.putUserPreferences({
+    workspace: "default", userId: "u-ada", hideBadgesOwnView: false, updatedAt: now,
+  });
+  await aiDisclosure.putRecord({
+    id: "disc-move-1", workspace: "default", resourceType: "drive.file", resourceId: "sheet",
+    contentKind: "media", modelUse: "office.illustration", standards: ["c2pa", "gb45438"],
+    humanEdited: false, sourceOrigin: "generated", explicitLabel: "AI-generated",
+    serviceProviderCode: "OW-MOVE-2026", createdAt: now, updatedAt: now,
+  });
+  await aiDisclosure.putTextMark("default", {
+    id: "mark-move-1", fileId: "sheet", blockKey: "p-1", excerpt: "Generated summary",
+    modelUse: "office.draft", generatedAt: new Date(now).toISOString(), humanEdited: false, revision: 1,
+  }, { createdAt: now, updatedAt: now });
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -1022,6 +1044,8 @@ function expectedTables() {
     { table: "models_call_traces", rows: 1 }, { table: "models_tasks", rows: 1 }, { table: "models_process_catalog", rows: 1 },
     { table: "models_process_instances", rows: 1 }, { table: "models_learning_proposals", rows: 1 },
     { table: "models_learning_consent_acks", rows: 1 }, { table: "models_trained_assets", rows: 1 },
+    { table: "models_ai_disclosure_policies", rows: 1 }, { table: "models_ai_disclosure_user_prefs", rows: 1 },
+    { table: "models_ai_disclosure_records", rows: 1 }, { table: "models_ai_text_marks", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
@@ -1303,6 +1327,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await poMoved.listProposals("default"), await poBefore.listProposals("default"));
   assert.deepEqual(await poMoved.listConsentAcks("default"), await poBefore.listConsentAcks("default"));
   assert.deepEqual(await poMoved.listTrainedAssets("default"), await poBefore.listTrainedAssets("default"));
+  const [discBefore, discMoved] = [sqliteAiDisclosure(source), postgresAiDisclosure(target)];
+  assert.deepEqual(await discMoved.getPolicy("default"), await discBefore.getPolicy("default"));
+  assert.deepEqual(await discMoved.getUserPreferences("default", "u-ada"), await discBefore.getUserPreferences("default", "u-ada"));
+  assert.deepEqual(await discMoved.listRecords("default"), await discBefore.listRecords("default"));
+  assert.deepEqual(await discMoved.listTextMarks("default", "sheet"), await discBefore.listTextMarks("default", "sheet"));
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));

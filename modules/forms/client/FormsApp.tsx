@@ -359,7 +359,7 @@ export function FormWorkspace({
             <a className="fm-btn fm-btn-sm" href={backHref}>
               <ChevronLeft size={14} /> {t("forms.action.allForms")}
             </a>
-            <ClipboardList size={22} color={form.theme.accentColor || "#673ab7"} />
+            <ClipboardList size={22} className="fm-topbar-icon" />
             <strong style={{ fontSize: 16 }}>{form.title}</strong>
             <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>
           </div>

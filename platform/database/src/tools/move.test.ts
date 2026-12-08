@@ -44,6 +44,7 @@ import { postgresAiDisclosure } from "../postgres/ai-disclosure.ts";
 import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
+import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -75,6 +76,7 @@ import { sqliteProcessOps } from "../sqlite/process-ops.ts";
 import { sqliteAiDisclosure } from "../sqlite/ai-disclosure.ts";
 import { cloneDefaultStyles } from "@open-workspace/core/ai-disclosure";
 import { sqliteApprovals } from "../sqlite/approvals.ts";
+import { sqliteDecisions } from "../sqlite/decisions.ts";
 import { sqliteSites } from "../sqlite/sites.ts";
 import { sqliteNotifications } from "../sqlite/notifications.ts";
 import { startTestPostgres, type TestPostgres } from "../testing/postgres.ts";
@@ -728,6 +730,59 @@ async function seeded() {
     allowApprove: true, allowDecline: false, maxAmount: 500, currency: "USD", expiresAt: now + 86_400_000,
     active: true, createdAt: now, updatedAt: now,
   });
+  // BP73 decisions tables (migrations 705-707): decisions, options, option versions, materials, actions, source links, proposals.
+  const decisions = sqliteDecisions(database);
+  const decNowIso = new Date(now).toISOString();
+  await decisions.putDecision({
+    id: "dec-move-1", workspaceId: "default", question: "Choose supplier A or B for Q1?", typeId: "supplier_selection",
+    state: "open", sourcePath: "manual", source: { path: "manual", module: "decisions" }, ownerId: "u-ada",
+    deciderIds: ["u-ada"], consultedIds: ["u-grace"], informedIds: [], deadlineAt: new Date(now + 86_400_000).toISOString(),
+    chosenOptionId: null, chosenOptionVersion: null, decidedBy: null, decidedByKind: null, decidedAt: null,
+    rationale: null, rationaleDraftedByAi: false, conditions: [], scope: "this_case_only", reversibility: "reversible",
+    departmentId: "dept-eng", projectId: "project", sensitivityLabelId: null, expectedOutcome: "On-time Q1 supply",
+    time: { deadlineAt: new Date(now + 86_400_000).toISOString() },
+    contextCompleteness: { score: 0.8, workspaceItemsCount: 1, outsideReferencesCount: 0, bySourcePath: { manual: 1 }, knownGaps: [], partialOutsideWorkspace: false },
+    reopenCount: 0, recommendations: [], agentDecision: null, policiesApplied: [], exceptions: [], assumptions: [],
+    dependsOnIds: [], outcomeSteps: [], fields: { quarter: "Q1" }, version: 1, createdBy: "u-ada", createdAt: now, updatedAt: now,
+  });
+  await decisions.putOption({
+    id: "dopt-move-1", workspaceId: "default", decisionId: "dec-move-1", title: "Supplier B",
+    currentVersion: 2, createdAt: now, updatedAt: now + 2,
+  });
+  await decisions.putOptionVersion({
+    id: "doptv-move-1", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1",
+    version: 1, summary: "80% SLA guarantee", cost: "$10,000", createdAt: now,
+  });
+  await decisions.putOptionVersion({
+    id: "doptv-move-2", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1",
+    version: 2, summary: "85% SLA guarantee with rush clause", risks: ["Lead time"], cost: "$10,500", needs: ["Legal sign-off"], createdAt: now + 2,
+  });
+  await decisions.putMaterial({
+    id: "dmat-move-1", workspaceId: "default", decisionId: "dec-move-1", kind: "sheet", title: "Budget",
+    knownAt: decNowIso, sourceResourceType: "drive.file", sourceResourceId: "sheet", sourcePath: "manual",
+    stale: false, addedBy: "u-ada", addedAt: now + 3,
+  });
+  await decisions.putAction({
+    id: "dact-move-1", workspaceId: "default", decisionId: "dec-move-1", kind: "approval", title: "Q4 Travel",
+    resource: { workspace: "default", type: "approvals.request", id: "areq-move-1" },
+    driver: "workspace", driverName: "approvals", status: "pending", gradedOutcome: "unknown",
+    linkedBy: "u-ada", linkedAt: now + 4,
+  });
+  await decisions.putSourceLink({
+    id: "dsrc-move-1", workspaceId: "default", decisionId: "dec-move-1", sourceKind: "approval",
+    sourceModule: "approvals", sourceType: "approvals.request", sourceId: "areq-move-1",
+    externalSourceKey: "approval:areq-move-1", createdAt: now + 4, updatedAt: now + 4,
+  });
+  await decisions.putProposal({
+    id: "dprop-move-1", workspaceId: "default", status: "pending", sourceKind: "minutes",
+    sourceModule: "minutes", sourcePath: "model",
+    sourceRef: { workspace: "default", type: "minutes.summary", id: "sum-move-1" },
+    externalSourceKey: "minutes:sum-move-1:0", question: "Adopt quarterly vendor audits?",
+    ownerId: "u-ada", deciderIds: ["u-ada"], consultedIds: ["u-grace"], informedIds: [],
+    participantIds: ["u-ada", "u-grace"], options: [{ title: "Approve", summary: "Run audits every quarter" }],
+    materials: [{ kind: "minutes", title: "Meeting minutes", knownAt: decNowIso }],
+    confirmAsDecided: true, createdBy: "u-ada", createdAt: now + 5, updatedAt: now + 5,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1272,6 +1327,13 @@ function expectedTables() {
     { table: "approvals_chat_cards", rows: 1 },
     { table: "approvals_away_delegates", rows: 1 },
     { table: "approvals_agent_delegations", rows: 1 },
+    { table: "decisions", rows: 1 },
+    { table: "decision_options", rows: 1 },
+    { table: "decision_option_versions", rows: 2 },
+    { table: "decision_materials", rows: 1 },
+    { table: "decision_actions", rows: 1 },
+    { table: "decision_source_links", rows: 1 },
+    { table: "decision_proposals", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1477,6 +1539,14 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await approvalsMoved.listChatCardsForRequest("default", "areq-move-1"), await approvalsBefore.listChatCardsForRequest("default", "areq-move-1"));
   assert.deepEqual(await approvalsMoved.listAwayDelegates("default"), await approvalsBefore.listAwayDelegates("default"));
   assert.deepEqual(await approvalsMoved.listAgentDelegations("default"), await approvalsBefore.listAgentDelegations("default"));
+  const [decisionsBefore, decisionsMoved] = [sqliteDecisions(source), postgresDecisions(target)];
+  assert.deepEqual(await decisionsMoved.listDecisions("default"), await decisionsBefore.listDecisions("default"));
+  assert.deepEqual(await decisionsMoved.listOptions("default", "dec-move-1"), await decisionsBefore.listOptions("default", "dec-move-1"));
+  assert.deepEqual(await decisionsMoved.listOptionVersions("default", "dec-move-1"), await decisionsBefore.listOptionVersions("default", "dec-move-1"));
+  assert.deepEqual(await decisionsMoved.listMaterials("default", "dec-move-1"), await decisionsBefore.listMaterials("default", "dec-move-1"));
+  assert.deepEqual(await decisionsMoved.listActions("default", "dec-move-1"), await decisionsBefore.listActions("default", "dec-move-1"));
+  assert.deepEqual(await decisionsMoved.listSourceLinksForDecision("default", "dec-move-1"), await decisionsBefore.listSourceLinksForDecision("default", "dec-move-1"));
+  assert.deepEqual(await decisionsMoved.listProposals("default"), await decisionsBefore.listProposals("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

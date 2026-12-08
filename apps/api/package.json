@@ -26,6 +26,7 @@
     "@open-workspace/copilot-server": "workspace:*",
     "@open-workspace/core": "workspace:*",
     "@open-workspace/database": "workspace:*",
+    "@open-workspace/decisions-server": "workspace:*",
     "@open-workspace/drive-server": "workspace:*",
     "@open-workspace/forms-server": "workspace:*",
     "@open-workspace/identity-server": "workspace:*",

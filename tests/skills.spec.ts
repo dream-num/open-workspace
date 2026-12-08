@@ -110,8 +110,8 @@ test("WAT-30: a template is customized into Ada's own skill; she publishes it fo
   await openSkills(page);
   await page.getByRole("button", { name: "From a template" }).click();
   const templates = page.getByRole("region", { name: "Templates" });
-  for (const template of ["Quick overview", "Shorten text", "Team celebration", "Project summary"]) await expect(templates.getByText(template, { exact: true })).toBeVisible();
-  await templates.getByRole("button", { name: "Customize Shorten text" }).click();
+  for (const template of ["Project summary", "Meeting notes & actions", "Draft external reply", "Shorten & polish"]) await expect(templates.getByText(template, { exact: true })).toBeVisible();
+  await templates.getByRole("button", { name: "Customize Shorten & polish" }).click();
   const draft = page.getByRole("form", { name: "New skill" });
   const name = `Brand voice ${Date.now()}`;
   await draft.getByRole("textbox", { name: "Name" }).fill(name);

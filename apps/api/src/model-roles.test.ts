@@ -354,7 +354,8 @@ scenario("R.2 #3: upgrade migration preserves every organization's serving model
     "ALTER TABLE models_uses DROP COLUMN override_reason;",
     "ALTER TABLE models_uses DROP COLUMN override_by;",
     "ALTER TABLE models_uses DROP COLUMN override_at;",
-    "DELETE FROM schema_migrations WHERE id IN (650, 651, 652);",
+    "ALTER TABLE models_uses DROP COLUMN reasoning_effort;",
+    "DELETE FROM schema_migrations WHERE id IN (650, 651, 652, 699);",
   ].join("\n");
 
   if (kind === "postgres") {

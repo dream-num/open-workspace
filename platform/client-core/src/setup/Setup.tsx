@@ -106,6 +106,9 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   // Before the administrator exists, only whoever opened the link has a session: that is who goes on (SET-002).
   const holder = Boolean(principal && !state.administrator);
   const openWorkspace = () => { window.location.assign(`${window.location.pathname}#/`); };
+  // BP70: keep AI help and agent setup controls strictly hidden when no model is configured.
+  const connectionDone = steps.some((step) => step.id === platformSteps.connection && step.state === "done");
+  const modelReady = alive || (connectionDone && who?.modelsConfigured !== false);
 
   let body;
   if (!state.administrator && !token && !holder) {
@@ -133,7 +136,10 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
       {adminPages().map(({ id, setupCompletion: Complete }) => Complete &&
         <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={null}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
-      <div className="setup-actions"><button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button></div>
+      <div className="setup-actions">
+        <a href="#/onboarding">{t(modelReady ? "workspace.setup.personalize" : "workspace.setup.personalizeProfile")}</a>
+        <button type="button" className="primary" autoFocus onClick={openWorkspace}>{t("workspace.setup.open")}</button>
+      </div>
     </section>;
   } else {
     const Step = pages.get(shown.id);
@@ -162,9 +168,6 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     : step.waitingFor.length ? "setup-step-waiting"
     : undefined;
 
-  // BP70: keep AI help controls strictly hidden when no model is configured.
-  const connectionDone = steps.some((step) => step.id === platformSteps.connection && step.state === "done");
-  const modelReady = alive || (connectionDone && who?.modelsConfigured !== false);
   const canAsk = Boolean(Help && view && modelReady);
   const showingHelp = canAsk && helpOpen;
 

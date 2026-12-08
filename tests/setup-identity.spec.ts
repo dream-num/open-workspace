@@ -35,7 +35,7 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     };
     await chooseAgent();
     const initial = await read("copilot.agent.get");
-    await expect(page.getByText("Choose a main model to talk to your agent.")).toBeVisible();
+    await expect(page.getByText(/Live introduction chat becomes available once an AI model is connected\./)).toBeVisible();
     await page.getByRole("button", { name: "Skip", exact: true }).click();
     expect((await read("copilot.agent.get")).version).toBe(initial.version);
     await steps.getByRole("button", { name: "A model that works" }).click();
@@ -56,6 +56,7 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
       await saved.promise;
       await chooseAgent();
     } finally { release.resolve(); }
+    await page.locator(".cp-hello-summary").click();
     const greet = page.getByRole("button", { name: "Introduce yourself" });
     await expect(greet).toHaveCount(0);
     await page.getByRole("button", { name: "Turn on Copilot for this organization" }).click();
@@ -113,12 +114,13 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     await test.info().attach("first-run-identity-confirmation", { body: await page.locator(".setup-step").screenshot(), contentType: "image/png" });
     await confirm.click();
     await expect(page.getByText("I'm Acorn. I'll take it one step at a time.")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Acorn" })).toBeVisible();
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Acorn");
     expect(await read("copilot.agent.get")).toMatchObject({ name: "Acorn", persona: "calm", version: initial.version + 1 });
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
-    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
 
     await chooseAgent();
+    await page.locator(".cp-hello-summary").click();
     await fetch(`http://127.0.0.1:${stub.port}/stub/script`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ model: "gpt-4.1", responses: [{ text: "I am Acorn. Keep my name?" },
         { toolCalls: [{ name: "give_answer", arguments: { name: "Birch", persona: "direct" } }] }, { text: "Should I keep Birch?" }] }) });
@@ -129,7 +131,7 @@ test("SUT-05: the administrator introduces, renames and confirms their agent in 
     await expect(page.getByRole("button", { name: "Use Birch · Direct" })).toBeEnabled();
     await reply.fill("skip");
     await reply.press("Enter");
-    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
     expect(await read("copilot.agent.get")).toMatchObject({ name: "Acorn", persona: "calm", version: initial.version + 1 });
   } finally {
     await server.stop();

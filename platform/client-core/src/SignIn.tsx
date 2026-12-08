@@ -31,12 +31,10 @@ interface ActivationLookupResponse extends ActivationLookupResult {
   canEditName?: boolean;
 }
 
-const takeActivationHashToken = (): string | undefined => {
+const readActivationHashToken = (): string | undefined => {
   if (typeof window === "undefined") return undefined;
   const match = /^#\/activate\/([\w-]{20,100})$/.exec(window.location.hash);
-  if (!match) return undefined;
-  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/`);
-  return match[1];
+  return match ? match[1] : undefined;
 };
 
 async function discoverOrgSso(email: string): Promise<PublicSsoProvider[]> {
@@ -63,7 +61,7 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const [error, setError] = useState<string>(() => takeSignInError() ?? "");
   const own = methods.some((method) => method.id === OWN_ACCOUNTS);
   const ways = methods.filter((method) => method.start);
-  const [initialActivationToken] = useState<string | undefined>(() => (own ? takeActivationHashToken() : undefined));
+  const [initialActivationToken] = useState<string | undefined>(() => (own ? readActivationHashToken() : undefined));
   const [step, setStep] = useState<Step>(() => (initialActivationToken ? "activateLookup" : "address"));
   const [email, setEmail] = useState("");
   const [orgProviders, setOrgProviders] = useState<PublicSsoProvider[]>([]);
@@ -100,6 +98,9 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
 
   useEffect(() => {
     if (!own || !initialActivationToken) return;
+    if (/^#\/activate\/([\w-]{20,100})$/.test(window.location.hash)) {
+      window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/`);
+    }
     let live = true;
     setBusy(true);
     setError("");

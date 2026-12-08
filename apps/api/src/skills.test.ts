@@ -174,9 +174,13 @@ copilotScenario("Ada describes a skill to her agent, reads the draft, names it a
 
   // Templates of the workspace start a skill too, off; each change was an event naming the skill, never its text.
   const templates = await ok<SkillTemplate[]>("copilot.skill.template.list", {}, ada);
-  assert.deepEqual(templates.map((entry) => entry.id), ["quick-overview", "shorten-text", "team-celebration", "project-summary"]);
+  assert.deepEqual(templates.map((entry) => entry.id), [
+    "project-summary", "meeting-actions", "external-reply", "shorten-polish",
+    "expense-quote-check", "contract-risk-brief", "deal-review", "support-triage",
+    "jd-interview-kit", "weekly-rollup", "incident-8d-postmortem", "change-announcement",
+  ]);
   const fromTemplate = await ok<SkillView>("copilot.skill.create", { template: "shorten-text" }, ada);
-  assert.deepEqual([fromTemplate.name, fromTemplate.template, fromTemplate.state], ["Shorten text", "shorten-text", "off"]);
+  assert.deepEqual([fromTemplate.name, fromTemplate.template, fromTemplate.state], ["Shorten & polish", "shorten-text", "off"]);
   const events = (await ok<{ type: string; data: Record<string, unknown> }[]>("admin.event.list", { limit: 200 }, ada)).filter((event) => event.type.startsWith("copilot.skill."));
   assert.deepEqual(events.map((event) => `${event.type} ${String(event.data.change ?? "")}`.trim()).sort(),
     ["copilot.skill.changed edited", "copilot.skill.changed off", "copilot.skill.changed on", "copilot.skill.created", "copilot.skill.created"]);

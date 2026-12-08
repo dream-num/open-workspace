@@ -17,12 +17,15 @@
 @media (max-width: 769px) { .ph { --ph-columns: 2; } }
 @media (max-width: 539px) { .ph { --ph-pitch: calc((100vw - 8px) / 2); } .ph-width { margin-inline: 8px 0; } }
 
-/* Bar */
+/* Bar — frosted backdrop sits on ::before so .ph-bar never creates a containing block for position:fixed overlays like AttentionCard. */
 .ph-bar { position: sticky; top: 0; z-index: 20; box-sizing: border-box; height: var(--ow-control-height-64); padding-block: 8px; padding-inline: 12px;
-  background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); backdrop-filter: blur(16px) saturate(1.1);
+  background: transparent;
   border-bottom: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 68%, transparent);
   display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, 720px) minmax(max-content, 1fr); align-items: center; column-gap: 28px; }
-:root[data-theme="dark"] .ph-bar { background: color-mix(in srgb, var(--ow-color-surface) 88%, transparent); border-bottom-color: color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent); }
+.ph-bar::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); backdrop-filter: blur(16px) saturate(1.1); }
+:root[data-theme="dark"] .ph-bar { border-bottom-color: color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent); }
+:root[data-theme="dark"] .ph-bar::before { background: color-mix(in srgb, var(--ow-color-surface) 88%, transparent); }
 .ph-bar-start, .ph-bar-end { display: flex; align-items: center; }
 .ph-bar-end { justify-content: flex-end; gap: 6px; padding-inline-end: 4px; }
 .ph-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }

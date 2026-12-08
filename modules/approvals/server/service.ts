@@ -59,6 +59,7 @@ import { fingerprintOf } from "@open-workspace/server-core/capabilities";
 import type { DriveApprovalsPort } from "@open-workspace/server-core/drive-approvals";
 import type { Events } from "@open-workspace/server-core/events";
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
+import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { OrganizationRolesPort } from "@open-workspace/server-core/org-roles";
@@ -113,6 +114,7 @@ export interface ApprovalsServiceOptions {
   calendarOoo?: () => CalendarOooPort | undefined;
   todos?: () => ApprovalTodosPort | undefined;
   learning?: () => LearningCapturePort | undefined;
+  decisionSources?: () => DecisionSourcePort | undefined;
   now?: () => number;
 }
 
@@ -1624,6 +1626,30 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       resourceRevision: lockedVersion,
     });
 
+    // Z.2 / BP73: Register this approval request as a structured decision without copying the approval record.
+    const chainApproverIds = [...new Set(steps.flatMap((s) => s.assignedUserIds).filter(Boolean))];
+    await options.decisionSources?.()?.propose(context, {
+      sourceKind: "approval",
+      sourceModule: "approvals",
+      sourceRef: { workspace: context.workspace, type: APPROVAL_REQUEST_RESOURCE, id: request.id },
+      sourcePath: "structured",
+      question: request.title,
+      typeId: template.slug,
+      typeSlug: template.slug,
+      ownerId: request.requesterId,
+      deciderIds: chainApproverIds,
+      informedIds: copyToUserIds,
+      ...(primaryDeptId ? { departmentId: primaryDeptId } : {}),
+      fields: {
+        approvalRequestId: request.id,
+        templateId: template.id,
+        templateSlug: template.slug,
+        templateName: template.name,
+        ...(preview.amount !== undefined ? { amount: preview.amount } : {}),
+        ...(preview.currency ? { currency: preview.currency } : {}),
+      },
+    }).catch(() => undefined);
+
     const freshSteps = await repository.listSteps(context.workspace, request.id);
     return buildRequestDetail(context, request, freshSteps, template);
   }
@@ -1983,6 +2009,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     const freshSteps = await repository.listSteps(context.workspace, request.id);
     if (updatedRequest.status === "approved" || updatedRequest.status === "declined") {
       await recordLearningTrajectory(context, updatedRequest, updatedRequest.status, freshSteps);
+      // Z.2 / BP73: Transition the linked decision to decided when the approval completes.
+      await options.decisionSources?.()?.syncResolution(context, {
+        sourceKind: "approval",
+        sourceRef: { workspace: context.workspace, type: APPROVAL_REQUEST_RESOURCE, id: updatedRequest.id },
+        state: "decided",
+        chosenOptionId: updatedRequest.status === "approved" ? "Approve" : "Decline",
+        decidedBy: context.actor.id,
+        decidedByKind: decidedByAgent ? "agent" : "person",
+        rationale: input.comment?.trim() || `Approval ${updatedRequest.status} by ${nameOf(people, context.actor.id)}.`,
+        gradedOutcome: "completed_in_business_terms",
+      }).catch(() => undefined);
     }
 
     noteAudit(context, {
@@ -2340,6 +2377,13 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       await withdrawStepAp3Requests(context.workspace, s, "Withdrawn by submitter.");
       await completeTodosForUsers(context.workspace, request.id, s.assignedUserIds);
     }
+
+    await options.decisionSources?.()?.syncResolution(context, {
+      sourceKind: "approval",
+      sourceRef: { workspace: context.workspace, type: APPROVAL_REQUEST_RESOURCE, id: updated.id },
+      state: "withdrawn",
+      rationale: input.reason?.trim() || "Approval request withdrawn.",
+    }).catch(() => undefined);
 
     return buildRequestDetail(context, updated, steps, template);
   }

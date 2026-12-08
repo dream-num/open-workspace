@@ -13,6 +13,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { RegionPolicyService } from "@open-workspace/server-core/region";
 import type { TaskRun, Tasks } from "@open-workspace/server-core/tasks";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
+import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import { meetingDay, suggestedDeadline } from "./deadline.ts";
 import { anchorActions, retainOwners, suggestedOwner, type QuotedName } from "./action-todos.ts";
 import { summaryMarkdown } from "./markdown.ts";
@@ -60,7 +61,8 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
   ownerSearch?: (context: ExecutionContext) => Promise<((context: ExecutionContext, name: string) => Promise<PeopleSearchResult>) | undefined>,
   agendaNotes?: () => CallAgendaNotes | undefined,
   openQuestions?: () => CallOpenQuestions | undefined,
-  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput"> | undefined) {
+  aiFeedback?: () => Pick<AiFeedbackPort, "registerOutput"> | undefined,
+  decisionSources?: () => DecisionSourcePort | undefined) {
   const time = createTimeService();
   permissions.register("minutes.summary", { async get(workspace, id) {
     const row = await store.get(workspace, id);
@@ -284,6 +286,58 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
       recipientUserId: row.owner,
       outputText: items.map((point) => point.text).join("\n").slice(0, 4_000),
     }).catch(() => undefined);
+    // Z.2 / BP73 (AC 2): Every decision item extracted in meeting minutes becomes a proposed decision
+    // awaiting the host's confirmation — never auto-decided.
+    const sources = decisionSources?.();
+    if (sources) {
+      const pinnedAt = new Date().toISOString();
+      for (const [index, point] of items.entries()) {
+        if (point.kind !== "decision" || !point.text.trim()) continue;
+        const firstEvidence = point.evidence[0];
+        const href = `#/meet/minutes/${encodeURIComponent(id)}/${index}/${next.revision}`;
+        const minutesAnchor = {
+          resource: ref(context.workspace, id),
+          anchor: {
+            kind: "minutes" as const,
+            item: index,
+            revision: next.revision,
+            segmentId: firstEvidence?.segmentId ?? "0",
+            startMs: firstEvidence?.startMs ?? 0,
+            endMs: firstEvidence?.endMs ?? 0,
+            href,
+          },
+          pinnedAt,
+        };
+        await sources.propose(context, {
+          sourceKind: "minutes",
+          sourceModule: "minutes",
+          sourceRef: row.call ? { workspace: context.workspace, type: "meet.meeting", id: row.call } : ref(context.workspace, id),
+          sourcePath: "model",
+          question: point.text.trim(),
+          ownerId: row.owner,
+          deciderIds: [row.owner],
+          requiresConfirmation: true,
+          externalSourceKey: `minutes:${id}:${index}`,
+          options: [{ title: point.text.trim(), summary: `Proposed from meeting minutes (${id}).` }],
+          anchor: minutesAnchor,
+          materials: [
+            {
+              kind: "minutes",
+              title: `Meeting minutes (${id})`,
+              pinned: minutesAnchor,
+              knownAt: pinnedAt,
+              sourcePath: "model",
+            },
+          ],
+          fields: {
+            confirmAsDecided: true,
+            summaryId: id,
+            itemIndex: index,
+            ...(row.call ? { meetingId: row.call } : {}),
+          },
+        }).catch(() => undefined);
+      }
+    }
     return { summary: id };
   }
   return { get, find, generate, authorizeGeneration, edit, exportText, process, enrich };

@@ -2,11 +2,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { adminPages, setupStepPages } from "../admin";
-import { homeApp } from "../apps";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "../atmosphere";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
-import { ProductIcon } from "../shell";
+import { WorkspaceMark } from "../shell";
 import { Administrator } from "./Administrator";
 import { stillness } from "./Typed";
 import "./setup.css";
@@ -229,17 +228,9 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     <div className="setup-frame">
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
         <div className="setup-rail-bar">
-          <div className="setup-rail-top">
-            <div className="setup-rail-head">
-              <ProductIcon kind={homeApp().id} size={28}/>
-              <p className="setup-product">{t("workspace.setup.title")}</p>
-            </div>
-            {totalSteps > 0 && <div className="setup-progress">
-              <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
-              <div className="setup-progress-track" aria-hidden="true">
-                <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
-              </div>
-            </div>}
+          <div className="setup-rail-head">
+            <WorkspaceMark size={28}/>
+            <p className="setup-product">{t("workspace.setup.title")}</p>
           </div>
           <div className="setup-tracks">
             {tracks.map((track) => (
@@ -248,24 +239,33 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
                 <ol>
                   {track.steps.map((step) => {
                     const index = steps.findIndex((entry) => entry.id === step.id) + 1;
-                    return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
+                    const title = named(step);
+                    const clickable = Boolean(view && step.state !== "dismissed" && step.id !== ADMINISTRATOR);
+                    const content = <>
                       <span className="setup-step-dot" aria-hidden="true">
                         {step.state === "done"
-                          ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                          ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>
                           : index}
                       </span>
-                      <div className="setup-step-meta">
-                        {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-                          ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
-                          : <span>{named(step)}</span>}
-                        <small>{label(step)}</small>
-                      </div>
+                      <span className="setup-step-meta">{title}</span>
+                    </>;
+                    const status = label(step);
+                    return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined} aria-description={status} data-tip={`${index}. ${title} · ${status}`}>
+                      {clickable
+                        ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{content}</button>
+                        : <span>{content}</span>}
                     </li>;
                   })}
                 </ol>
               </div>
             ))}
           </div>
+          {totalSteps > 0 && <div className="setup-progress">
+            <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
+            <div className="setup-progress-track" aria-hidden="true">
+              <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+            </div>
+          </div>}
         </div>
       </nav>
       <div className="setup-stage">

@@ -63,7 +63,7 @@ export const skinClasses: readonly string[] = [
   "setup-capabilities", "setup-content", "setup-done", "setup-error", "setup-facts", "setup-field", "setup-fold", "setup-frame",
   "setup-hero", "setup-hero-kicker", "setup-hero-lead", "setup-hero-pillars",
   "setup-lead", "setup-list", "setup-note", "setup-page", "setup-product", "setup-progress", "setup-progress-fill",
-  "setup-progress-track", "setup-rail", "setup-rail-bar", "setup-rail-head", "setup-rail-stage", "setup-rail-top", "setup-spotlight", "setup-stage", "setup-step",
+  "setup-progress-track", "setup-rail", "setup-rail-bar", "setup-rail-head", "setup-rail-stage", "setup-spotlight", "setup-stage", "setup-step",
   "setup-step-dot", "setup-step-form", "setup-step-later", "setup-step-meta", "setup-step-waiting", "setup-tabs",
   "setup-text", "setup-track", "setup-track-label", "setup-tracks", "setup-typed",
   "setup-typed-rest", "sh-add", "sh-avatar", "sh-check", "sh-chip",

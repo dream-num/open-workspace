@@ -49,12 +49,14 @@
   width: 100%;
 }
 
-/* Full-bleed top editorial stepper header separated by a crisp 1px architectural hairline. */
+/* Full-bleed single-row 64px top bar with a centered expanding frosted capsule stepper. */
 .setup-rail {
   width: 100%;
   border-block-end: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 76%, transparent);
-  background: color-mix(in srgb, var(--ow-color-surface) 74%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface) 76%, transparent);
   backdrop-filter: blur(20px) saturate(1.15);
+  position: relative;
+  z-index: 10;
 }
 :root[data-theme="dark"] .setup-rail {
   border-block-end-color: color-mix(in srgb, var(--ow-color-on-surface) 11%, transparent);
@@ -62,33 +64,33 @@
 }
 .setup-rail-bar {
   max-width: 1220px;
+  min-height: var(--ow-control-height-64);
   margin-inline: auto;
-  padding-block: 12px 10px;
+  padding-block: 10px;
   padding-inline: 32px;
-  display: grid;
-  gap: 10px;
-}
-.setup-rail-top {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 20px;
+  box-sizing: border-box;
 }
 .setup-rail-head {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
 }
 .setup-product {
   margin: 0;
-  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
   letter-spacing: -0.015em;
+  white-space: nowrap;
 }
 .setup-progress {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  flex: none;
 }
 .setup-progress small {
   font-size: var(--ow-font-size-12);
@@ -99,7 +101,7 @@
 }
 .setup-progress-track {
   position: relative;
-  width: 120px;
+  width: 84px;
   height: 3px;
   border-radius: var(--ow-radius-pill);
   background: color-mix(in srgb, var(--ow-color-outline-variant) 72%, transparent);
@@ -118,89 +120,115 @@
   transform-origin: 100% 50%;
 }
 
-/* Horizontal multi-track stepper with crisp 1px vertical hairline divider between tracks. */
+/* Single-row expanding frosted capsule tray (Vercel / Clerk / Linear style) */
 .setup-tracks {
-  display: flex;
-  align-items: stretch;
-  gap: 20px;
-  padding-block-start: 8px;
-  border-block-start: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 56%, transparent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--ow-radius-pill);
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 78%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface-tonal) 62%, transparent);
+  min-width: 0;
 }
 :root[data-theme="dark"] .setup-tracks {
-  border-block-start-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent);
+  border-color: color-mix(in srgb, var(--ow-color-on-surface) 12%, transparent);
+  background: color-mix(in srgb, var(--ow-color-on-surface) 5%, transparent);
 }
 .setup-track {
-  display: grid;
-  gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   min-width: 0;
-  flex: 1 1 0;
-}
-.setup-track:first-child:not(:only-child) {
-  flex: 5 1 0;
 }
 .setup-track:last-child:not(:only-child) {
-  flex: 1.35 1 0;
-  padding-inline-start: 20px;
-  border-inline-start: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 68%, transparent);
+  margin-inline-start: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 80%, transparent);
 }
 :root[data-theme="dark"] .setup-track:last-child:not(:only-child) {
-  border-inline-start-color: color-mix(in srgb, var(--ow-color-on-surface) 11%, transparent);
+  border-inline-start-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent);
 }
 .setup-track-label {
   margin: 0;
-  padding-inline: 2px;
+  padding-inline: 8px 4px;
   font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--ow-color-on-surface-muted);
+  white-space: nowrap;
 }
 
 .setup-rail ol {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  gap: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .setup-rail li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
-  padding-block: 7px;
-  padding-inline: 9px;
-  border-radius: var(--ow-radius-12);
+}
+.setup-rail li > button,
+.setup-rail li > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  height: var(--ow-control-height-30);
+  padding-block: 0;
+  padding-inline: 6px;
+  border-radius: var(--ow-radius-pill);
   border: 1px solid transparent;
+  background: transparent;
+  color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body);
+  box-sizing: border-box;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing),
     border-color var(--ow-motion-duration-short) var(--ow-motion-easing),
+    color var(--ow-motion-duration-short) var(--ow-motion-easing),
+    padding var(--ow-motion-duration-medium) var(--ow-motion-easing),
+    gap var(--ow-motion-duration-medium) var(--ow-motion-easing),
     box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
-.setup-rail li:hover {
-  background: color-mix(in srgb, var(--ow-color-surface) 64%, transparent);
+.setup-rail li > button {
+  cursor: pointer;
 }
-.setup-rail li[aria-current="step"] {
-  border-color: color-mix(in srgb, var(--ow-color-outline-variant) 84%, transparent);
+.setup-rail li > button:hover {
+  color: var(--ow-color-on-surface);
+  background: color-mix(in srgb, var(--ow-color-surface) 76%, transparent);
+}
+.setup-rail li > button:focus-visible {
+  outline: 2px solid var(--ow-color-primary);
+  outline-offset: 2px;
+}
+.setup-rail li[aria-current="step"] > button,
+.setup-rail li[aria-current="step"] > span {
+  gap: 8px;
+  padding-inline: 6px 14px;
+  border-color: color-mix(in srgb, var(--ow-color-outline-variant) 88%, transparent);
   background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-control);
 }
-:root[data-theme="dark"] .setup-rail li[aria-current="step"] {
-  border-color: color-mix(in srgb, var(--ow-color-on-surface) 16%, transparent);
-  background: color-mix(in srgb, var(--ow-color-surface) 92%, transparent);
+:root[data-theme="dark"] .setup-rail li[aria-current="step"] > button,
+:root[data-theme="dark"] .setup-rail li[aria-current="step"] > span {
+  border-color: color-mix(in srgb, var(--ow-color-on-surface) 18%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface) 96%, transparent);
 }
 
-/* Numbered / checkmark stepper node */
+/* Compact numbered / checkmark node inside the pill */
 .setup-step-dot {
   display: inline-grid;
   place-items: center;
   width: var(--ow-control-height-20);
   height: var(--ow-control-height-20);
-  margin-block-start: 1px;
   border-radius: var(--ow-radius-circle);
-  border: 1px solid color-mix(in srgb, var(--ow-color-outline) 78%, transparent);
-  background: color-mix(in srgb, var(--ow-color-surface) 74%, transparent);
+  border: 1px solid transparent;
+  background: transparent;
   color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display);
   font-variant-numeric: tabular-nums;
@@ -208,17 +236,13 @@
   box-sizing: border-box;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing),
     border-color var(--ow-motion-duration-short) var(--ow-motion-easing),
-    color var(--ow-motion-duration-short) var(--ow-motion-easing),
-    box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing);
+    color var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
 .setup-rail li[aria-current="step"] .setup-step-dot {
-  border-color: var(--ow-color-primary);
   background: var(--ow-color-primary);
   color: var(--ow-color-on-primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-color-primary) 18%, transparent);
 }
 .setup-rail .setup-done .setup-step-dot {
-  border-color: var(--ow-color-primary);
   background: color-mix(in srgb, var(--ow-color-primary) 14%, transparent);
   color: var(--ow-color-primary);
 }
@@ -231,31 +255,57 @@
   color: var(--ow-color-warning);
 }
 .setup-rail .setup-step-waiting .setup-step-dot {
-  border-color: color-mix(in srgb, var(--ow-color-outline-variant) 90%, transparent);
   color: var(--ow-color-on-surface-muted);
+  opacity: 0.68;
 }
 
+/* Expanding active step title; compact inactive steps reveal full name via hover tooltip */
 .setup-step-meta {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-  overflow-wrap: anywhere;
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  transition: max-width var(--ow-motion-duration-medium) var(--ow-motion-easing),
+    opacity var(--ow-motion-duration-short) var(--ow-motion-easing);
 }
-.setup-rail li button {
-  all: unset;
-  cursor: pointer;
-  font-size: var(--ow-font-size-12);
-  line-height: var(--ow-font-line-16);
-  font-weight: var(--ow-font-weight-medium);
-  color: var(--ow-color-on-surface);
-  overflow-wrap: anywhere;
+.setup-rail li[aria-current="step"] .setup-step-meta {
+  max-width: 280px;
+  opacity: 1;
 }
-.setup-rail li button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; border-radius: var(--ow-radius-4); }
-.setup-rail li span { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); overflow-wrap: anywhere; }
-.setup-rail li[aria-current="step"] span,
-.setup-rail li[aria-current="step"] button { color: var(--ow-color-on-surface); }
-.setup-rail small { font-size: var(--ow-font-size-11); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-muted); overflow-wrap: anywhere; }
-.setup-rail .setup-done small { color: var(--ow-color-primary); }
+
+.setup-rail li:not([aria-current="step"])::after {
+  content: attr(data-tip);
+  position: absolute;
+  inset-block-start: calc(100% + 10px);
+  inset-inline-start: 50%;
+  transform: translate(-50%, -4px);
+  padding-block: 5px;
+  padding-inline: 10px;
+  border-radius: var(--ow-radius-8);
+  background: var(--ow-color-on-surface);
+  color: var(--ow-color-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: var(--ow-elevation-popup);
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing),
+    transform var(--ow-motion-duration-short) var(--ow-motion-easing);
+}
+[dir="rtl"] .setup-rail li:not([aria-current="step"])::after {
+  transform: translate(50%, -4px);
+}
+.setup-rail li:not([aria-current="step"]):hover::after,
+.setup-rail li:not([aria-current="step"]):focus-within::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+[dir="rtl"] .setup-rail li:not([aria-current="step"]):hover::after,
+[dir="rtl"] .setup-rail li:not([aria-current="step"]):focus-within::after {
+  transform: translate(50%, 0);
+}
 
 /* Grand 2-column gallery editorial stage: Left borderless Hairline showcase + Right 680px Spotlight card. */
 .setup-stage {
@@ -457,6 +507,19 @@
 .setup-field select:focus { border-color: var(--ow-color-focus-ring); box-shadow: inset 0 0 0 1px var(--ow-color-focus-ring); outline: 2px solid transparent; outline-offset: -2px; }
 
 @media (max-width: 1080px) {
+  .setup-rail-bar {
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    padding-block: 12px;
+    padding-inline: 24px;
+  }
+  .setup-tracks {
+    order: 3;
+    width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    border-radius: var(--ow-radius-16);
+  }
   .setup-stage {
     grid-template-columns: minmax(0, 1fr);
     align-items: start;
@@ -466,30 +529,28 @@
   }
   .setup-hero { display: none; }
   .setup-content { max-width: 680px; margin-inline: auto; }
-  .setup-tracks { flex-direction: column; gap: 10px; }
-  .setup-track:last-child:not(:only-child) {
-    padding-inline-start: 0;
-    border-inline-start: 0;
-  }
-  .setup-rail ol {
-    grid-auto-flow: row;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
-  }
 }
 
 @media (max-width: 720px) {
-  .setup-rail-bar { padding-block: 12px; padding-inline: 16px; gap: 10px; }
-  .setup-progress-track { width: 80px; }
-  .setup-stage { padding-block: 16px 24px; padding-inline: 16px; }
-  .setup-rail ol { grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.5rem), 1fr)); }
-  .setup-rail li {
+  .setup-rail-bar { padding-block: 10px; padding-inline: 16px; gap: 8px 12px; }
+  .setup-progress-track { width: 64px; }
+  .setup-tracks {
+    justify-content: flex-start;
+    padding: 6px 8px;
     gap: 6px;
-    padding-block: 6px;
-    padding-inline: 8px;
-    border-radius: var(--ow-radius-8);
-    overflow: hidden;
+    border-radius: var(--ow-radius-12);
   }
+  .setup-track { flex-wrap: wrap; }
+  .setup-track:last-child:not(:only-child) {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+  .setup-rail ol { flex-wrap: wrap; }
+  .setup-rail li[aria-current="step"] .setup-step-meta { max-width: 185px; }
+  .setup-rail li::after { display: none; }
   .setup-step-dot { width: var(--ow-control-height-18); height: var(--ow-control-height-18); }
+  .setup-stage { padding-block: 16px 24px; padding-inline: 16px; }
   .setup-spotlight { border-radius: var(--ow-radius-20); }
   .setup-step { padding-block: 24px; padding-inline: 16px; }
   .setup-facts { grid-template-columns: minmax(0, 1fr); }
@@ -498,5 +559,5 @@
 @media (prefers-reduced-motion: reduce) {
   .setup::before, .setup-alive::before { transition: none; animation: none; }
   .setup-page { animation: none; }
-  .setup-progress-fill, .setup-rail li, .setup-step-dot, .setup-tabs button { transition: none; }
+  .setup-progress-fill, .setup-rail li > button, .setup-rail li > span, .setup-rail li::after, .setup-step-dot, .setup-step-meta, .setup-tabs button { transition: none; }
 }

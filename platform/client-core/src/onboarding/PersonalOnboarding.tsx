@@ -17,13 +17,13 @@ import {
 } from "@open-workspace/core/setup";
 import { refreshSession } from "../account";
 import { Avatar } from "../AccountMenu";
-import { apps, homeApp, personalOnboardingSteps as contributedOnboardingSteps, turnedOff } from "../apps";
+import { apps, personalOnboardingSteps as contributedOnboardingSteps, turnedOff } from "../apps";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface } from "../atmosphere";
 import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "../avatar";
 import { callCapability } from "../capabilities";
 import { useT } from "../i18n";
 import { forgetCards } from "../people/directory";
-import { errorText, ProductIcon } from "../shell";
+import { errorText, WorkspaceMark } from "../shell";
 import { stillness } from "../setup/Typed";
 import { Building, ImagePlus, Info, Lock, Trash2 } from "../ui/icons";
 import "../setup/setup.css";
@@ -680,19 +680,9 @@ export default function PersonalOnboarding({
       <div className="setup-frame">
         <nav className="setup-rail" aria-label={t("workspace.onboarding.stepsLabel")}>
           <div className="setup-rail-bar">
-            <div className="setup-rail-top">
-              <div className="setup-rail-head">
-                <ProductIcon kind={homeApp().id} size={28}/>
-                <p className="setup-product">{t("workspace.onboarding.title")}</p>
-              </div>
-              {visibleSteps.length > 1 && (
-                <div className="setup-progress">
-                  <small>{t("workspace.setup.progress", { done: doneCount, total: visibleSteps.length })}</small>
-                  <div className="setup-progress-track" aria-hidden="true">
-                    <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
-                  </div>
-                </div>
-              )}
+            <div className="setup-rail-head">
+              <WorkspaceMark size={28}/>
+              <p className="setup-product">{t("workspace.onboarding.title")}</p>
             </div>
             <div className="setup-tracks">
               <div className="setup-track">
@@ -700,29 +690,38 @@ export default function PersonalOnboarding({
                 <ol>
                   {visibleSteps.map((step, index) => {
                     const done = completedSet.has(step);
+                    const title = t(`workspace.onboarding.step.${step}`);
+                    const status = done ? t("workspace.setup.state.done") : t("workspace.setup.state.todo");
                     return (
                       <li
                         key={step}
                         className={done ? "setup-done" : undefined}
                         aria-current={step === activeStep ? "step" : undefined}
+                        aria-description={status}
+                        data-tip={`${index + 1}. ${title} · ${status}`}
                       >
-                        <span className="setup-step-dot" aria-hidden="true">
-                          {done
-                            ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                            : index + 1}
-                        </span>
-                        <div className="setup-step-meta">
-                          <button type="button" onClick={() => selectStep(step)}>
-                            {t(`workspace.onboarding.step.${step}`)}
-                          </button>
-                          <small>{done ? t("workspace.setup.state.done") : t("workspace.setup.state.todo")}</small>
-                        </div>
+                        <button type="button" onClick={() => selectStep(step)}>
+                          <span className="setup-step-dot" aria-hidden="true">
+                            {done
+                              ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                              : index + 1}
+                          </span>
+                          <span className="setup-step-meta">{title}</span>
+                        </button>
                       </li>
                     );
                   })}
                 </ol>
               </div>
             </div>
+            {visibleSteps.length > 1 && (
+              <div className="setup-progress">
+                <small>{t("workspace.setup.progress", { done: doneCount, total: visibleSteps.length })}</small>
+                <div className="setup-progress-track" aria-hidden="true">
+                  <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+                </div>
+              </div>
+            )}
           </div>
         </nav>
 

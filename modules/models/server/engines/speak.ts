@@ -2,17 +2,19 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { experimental_generateSpeech as generateSpeech } from "ai";
 import type { SpokenFormat } from "@open-workspace/server-core/models";
 import { failureOf, ProviderFailure, retryAfterOf, type Endpoint } from "../providers/index.ts";
+import { pcmOf, wavOf } from "./audio.ts";
 
 /*
  * The engines that read text aloud (V5, MA3; docs/design/voice-input.md, sections 4 and 7; docs/design/agent-host.md,
- * section 3): speech synthesis, the other way round from index.ts. One kind of service so far, OpenAI's
- * `/audio/speech`, which many providers and a company's own servers speak too. A connection's key goes to its own
- * address and nowhere else, and never to a page; the text reaches a provider only through here. No engine keeps the
- * text or the audio.
+ * section 3): speech synthesis, the other way round from index.ts. Supports OpenAI and OpenAI-compatible
+ * `/audio/speech` endpoints (including OpenRouter's unified speech endpoint) as well as Google Gemini's native
+ * `:generateContent` audio modality (`responseModalities: ["AUDIO"]`). A connection's key goes to its own address
+ * and nowhere else, and never to a page; the text reaches a provider only through here. No engine keeps the text
+ * or the audio.
  *
  * `speak` answers one whole file in memory (V5). `speakStream` asks `/audio/speech` for `opus` or `pcm` directly
- * over `fetch` and yields the bytes as they arrive, so a call's agent starts speaking without waiting for the whole
- * utterance (MA3; AGH-120, AGH-300).
+ * over `fetch` (or extracts PCM from Gemini TTS) and yields bytes as they arrive, so a call's agent starts speaking
+ * without waiting for the whole utterance (MA3; AGH-120, AGH-300).
  */
 
 export interface SynthesisRequest {
@@ -62,12 +64,87 @@ function httpFailure(response: Response): ProviderFailure {
   return new ProviderFailure("failed", `The provider failed (${status}).`, { status, temporary: status >= 500 });
 }
 
+function parsePcmRate(mimeType: string | undefined): number {
+  const match = mimeType && /(?:^|;)\s*rate\s*=\s*(\d+)/i.exec(mimeType);
+  const parsed = match ? Number(match[1]) : OPENAI_PCM_RATE;
+  return Number.isInteger(parsed) && parsed >= 8000 && parsed <= 192_000 ? parsed : OPENAI_PCM_RATE;
+}
+
+/** Synthesizes audio via Google Gemini `:generateContent` with `responseModalities: ["AUDIO"]`. */
+async function googleGenerateAudio(
+  endpoint: Endpoint,
+  request: SynthesisRequest,
+  send: typeof fetch,
+): Promise<{ wav: Uint8Array; pcm: Uint8Array; sampleRate: number }> {
+  const modelName = request.model.replace(/^models\//, "");
+  const url = `${trimmed(endpoint.address)}/models/${encodeURIComponent(modelName)}:generateContent`;
+  let response: Response;
+  try {
+    response = await send(url, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(endpoint.key ? { "x-goog-api-key": endpoint.key } : {}),
+      },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text: request.text }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: request.voice ?? "Zephyr",
+              },
+            },
+          },
+        },
+      }),
+      signal: request.signal,
+    });
+  } catch (error) {
+    throw failureOf(error, request.signal);
+  }
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw httpFailure(response);
+  }
+  const body = await response.json() as {
+    candidates?: Array<{
+      content?: {
+        parts?: Array<{
+          inlineData?: { mimeType?: string; data?: string };
+          inline_data?: { mime_type?: string; data?: string };
+        }>;
+      };
+    }>;
+  };
+  const parts = body.candidates?.flatMap((candidate) => candidate.content?.parts ?? []) ?? [];
+  const audioPart = parts.find((part) => part.inlineData?.data || part.inline_data?.data);
+  const encoded = audioPart?.inlineData?.data ?? audioPart?.inline_data?.data;
+  const mimeType = audioPart?.inlineData?.mimeType ?? audioPart?.inline_data?.mime_type;
+  if (!encoded) throw new ProviderFailure("failed", "The provider answered without audio.");
+  const raw = new Uint8Array(Buffer.from(encoded, "base64"));
+  if (!raw.byteLength) throw new ProviderFailure("failed", "The provider answered without audio.");
+  const parsedWav = pcmOf(raw);
+  if (parsedWav) {
+    return { wav: raw, pcm: parsedWav.pcm, sampleRate: parsedWav.sampleRate };
+  }
+  const sampleRate = parsePcmRate(mimeType);
+  return { wav: wavOf(raw, sampleRate), pcm: raw, sampleRate };
+}
+
 export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetch): SynthesisEngine {
-  const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible";
+  const google = endpoint.family === "google";
+  const speaks = endpoint.family === "openai" || endpoint.family === "openai-compatible" || google;
   const isGeminiTts = (model: string) => endpoint.preset === "openrouter" && /^google\/gemini-.*-tts(?:[-:]|$)/.test(model);
+  const unsupported = () => new ProviderFailure("refused", "This kind of connection offers no speech synthesis the workspace can call: use an OpenAI, Google Gemini, or OpenAI-compatible one.");
   return {
     async speak(request) {
-      if (!speaks) throw new ProviderFailure("refused", "This kind of connection offers no speech synthesis the workspace can call: use an OpenAI or OpenAI-compatible one.");
+      if (!speaks) throw unsupported();
+      if (google) {
+        const result = await googleGenerateAudio(endpoint, request, send);
+        return { bytes: result.wav, mediaType: "audio/wav" };
+      }
       try {
         // OpenRouter's Gemini speech models offer PCM and WAV. WAV carries the header a browser needs.
         const gemini = isGeminiTts(request.model);
@@ -83,7 +160,17 @@ export function synthesisEngineFor(endpoint: Endpoint, send: typeof fetch = fetc
     },
 
     async speakStream(request) {
-      if (!speaks) throw new ProviderFailure("refused", "This kind of connection offers no speech synthesis the workspace can call: use an OpenAI or OpenAI-compatible one.");
+      if (!speaks) throw unsupported();
+      if (google) {
+        if (!request.formats.includes("pcm")) {
+          throw new ProviderFailure("refused", `This model does not speak in any of the requested formats (${request.formats.join(", ")}).`);
+        }
+        const result = await googleGenerateAudio(endpoint, request, send);
+        async function* oneChunk(): AsyncIterable<Uint8Array> {
+          yield result.pcm;
+        }
+        return { format: "pcm", sampleRate: result.sampleRate, audio: oneChunk() };
+      }
       const gemini = isGeminiTts(request.model);
       const offered: readonly SpokenFormat[] = gemini ? ["pcm"] : ["opus", "pcm"];
       const format = request.formats.find((entry) => offered.includes(entry));

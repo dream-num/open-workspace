@@ -12,7 +12,12 @@ test("the catalog knows the families it keeps, through a relay's prefix, and tak
   assert.deepEqual(of("anthropic/claude-sonnet-4"), ["chat", "tools", "structured-output", "images-in"]);
   assert.deepEqual(of("text-embedding-3-small"), ["embedding"]);
   assert.deepEqual(of("whisper-1"), ["transcription"]);
+  assert.deepEqual(of("qwen3-asr-flash"), ["transcription"]);
+  assert.deepEqual(of("deepgram/nova-3"), ["transcription"]);
   assert.deepEqual(of("tts-1-hd"), ["speech"]);
+  for (const id of ["gpt-4o-mini-tts", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "google/gemini-3.8-flash-tts", "microsoft/mai-voice-2.1-flash", "elevenlabs/eleven-v4-turbo", "fish-audio/s3-pro", "kokoro"]) {
+    assert.deepEqual(of(id), ["speech"], id);
+  }
   for (const id of ["gpt-image-1", "openai/dall-e-3", "imagen-4.0-generate-001", "stable-diffusion-3.5-large", "sdxl-turbo", "flux.1-schnell"]) assert.deepEqual(of(id), ["image"], id);
   // A chat model that also reads images is not one that draws them.
   assert.deepEqual(of("gemini-2.5-flash"), ["chat", "tools", "structured-output", "images-in"]);

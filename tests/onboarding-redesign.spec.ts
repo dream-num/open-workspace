@@ -359,9 +359,11 @@ test("Redesigned agent identity card and SkillPickerModal search, category filte
 
     const modal = page.getByRole("dialog", { name: "Choose agent skills" });
     await expect(modal).toBeVisible();
-    await expect(modal.getByRole("tab", { name: "Enterprise templates (12)" })).toHaveAttribute("aria-selected", "true");
+    await expect(modal.getByRole("tab", { name: "Enterprise templates (28)" })).toHaveAttribute("aria-selected", "true");
+    await expect(modal.getByRole("tab", { name: "Import SKILL.md" })).toBeVisible();
 
     const categories = modal.getByRole("group", { name: "Template categories" });
+    await expect(categories.getByRole("button", { name: "Marketing & Data", exact: true })).toBeVisible();
     await categories.getByRole("button", { name: "Finance & Legal", exact: true }).click();
     const skillList = modal.getByRole("region", { name: "Available skills" });
     await expect(skillList).toContainText("Expense & quote check");
@@ -379,10 +381,29 @@ test("Redesigned agent identity card and SkillPickerModal search, category filte
 
     await skillList.getByRole("switch", { name: "Turn on Contract risk brief" }).click();
     await expect(modal.getByRole("status")).toContainText("1 skill active");
+
+    // Verify 1-click open-source SKILL.md import tab parses and activates a pasted SKILL.md.
+    await modal.getByRole("tab", { name: "Import SKILL.md" }).click();
+    await modal.getByRole("textbox").fill([
+      "---",
+      "name: vendor-sla-check",
+      "description: >-",
+      "  Review vendor SLAs for uptime, penalty credits, and escalation paths.",
+      "metadata:",
+      '  title: "Vendor SLA check"',
+      "---",
+      "",
+      "List uptime target, response SLA, service credits, and termination clauses.",
+    ].join("\n"));
+    await modal.getByRole("button", { name: "Import & turn on" }).click();
+    await expect(modal.locator(".cp-picker-import-ok")).toContainText('Imported and turned on "Vendor SLA check".');
+    await expect(modal.locator(".cp-picker-count")).toContainText("2 skills active");
+
     await modal.getByRole("button", { name: "Done", exact: true }).click();
     await expect(modal).toHaveCount(0);
 
     await expect(prefRegion.getByRole("list", { name: "Active agent skills" })).toContainText("Contract risk brief");
+    await expect(prefRegion.getByRole("list", { name: "Active agent skills" })).toContainText("Vendor SLA check");
 
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
     await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();

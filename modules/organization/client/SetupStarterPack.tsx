@@ -29,33 +29,35 @@ type StarterPackCategory =
   | "all"
   | "general"
   | "finance-legal"
-  | "manufacturing"
-  | "engineering"
-  | "sales-retail"
-  | "hr-admin"
+  | "operations"
+  | "industry"
   | "demo";
 
 const CATEGORIES: readonly StarterPackCategory[] = [
   "all",
   "general",
   "finance-legal",
-  "manufacturing",
-  "engineering",
-  "sales-retail",
-  "hr-admin",
+  "operations",
+  "industry",
   "demo",
 ];
 
 const PACK_CATEGORY: Record<StarterPackId, Exclude<StarterPackCategory, "all">> = {
   blank: "general",
   "small-team": "general",
+  "hr-admin": "general",
   finance: "finance-legal",
   "legal-procurement": "finance-legal",
-  manufacturing: "manufacturing",
-  engineering: "engineering",
-  "sales-support": "sales-retail",
-  "retail-ops": "sales-retail",
-  "hr-admin": "hr-admin",
+  engineering: "operations",
+  "sales-support": "operations",
+  "consulting-agency": "operations",
+  "marketing-brand": "operations",
+  manufacturing: "industry",
+  "retail-ops": "industry",
+  "logistics-supply": "industry",
+  "construction-engineering": "industry",
+  "healthcare-clinic": "industry",
+  "education-training": "industry",
   "simulated-company": "demo",
 };
 
@@ -135,6 +137,7 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
   const [packs, setPacks] = useState<StarterPackSummaryRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [category, setCategory] = useState<StarterPackCategory>("all");
+  const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useState<StarterPackId>("blank");
   const [components, setComponents] = useState<StarterPackComponent[]>([]);
   const [preview, setPreview] = useState<StarterPackPreview>();
@@ -272,10 +275,27 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
     }
   }
 
-  const visiblePacks = useMemo(
-    () => (category === "all" ? catalogPacks : catalogPacks.filter((pack) => PACK_CATEGORY[pack.id] === category)),
-    [catalogPacks, category],
-  );
+  const visiblePacks = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return catalogPacks.filter((pack) => {
+      const packCategory = PACK_CATEGORY[pack.id];
+      if (category !== "all" && packCategory !== category) return false;
+      if (!needle) return true;
+      const categoryLabel = t(`organization.starterPack.category.${packCategory}`).toLowerCase();
+      const haystack = [
+        localizeStarterPackText(pack.name, locale),
+        pack.name.en,
+        pack.name["zh-CN"],
+        localizeStarterPackText(pack.tagline, locale),
+        localizeStarterPackText(pack.description, locale),
+        localizeStarterPackText(pack.audience, locale),
+        categoryLabel,
+        packCategory,
+        pack.id,
+      ].join(" ").toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [catalogPacks, category, query, locale, t]);
 
   const appliedPacks = useMemo(
     () => catalogPacks.filter((pack) => pack.applied?.status === "applied"),
@@ -333,6 +353,25 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
         </section>
       )}
 
+      <div className="og-sp-toolbar">
+        <input
+          type="search"
+          className="og-sp-search"
+          value={query}
+          aria-label={t("organization.starterPack.searchLabel")}
+          placeholder={t("organization.starterPack.searchPlaceholder")}
+          onChange={(event) => setQuery(event.target.value)}
+        />
+        <span className="og-sp-count" aria-live="polite">
+          {visiblePacks.length === catalogPacks.length
+            ? t("organization.starterPack.countAll", { count: catalogPacks.length })
+            : t("organization.starterPack.countFiltered", {
+              visible: visiblePacks.length,
+              total: catalogPacks.length,
+            })}
+        </span>
+      </div>
+
       <div className="og-sp-categories" role="group" aria-label={t("organization.starterPack.filterLabel")}>
         {CATEGORIES.map((cat) => (
           <button
@@ -349,6 +388,20 @@ export function StarterPackManager({ onApplied, later, inSetup = false }: Starte
 
       {loading && packs.length === 0 ? (
         <p className="ad-message" role="status">{t("organization.loading")}</p>
+      ) : visiblePacks.length === 0 ? (
+        <div className="og-sp-empty" role="status">
+          <span>{t("organization.starterPack.noMatches")}</span>
+          <button
+            type="button"
+            className="ad-button"
+            onClick={() => {
+              setQuery("");
+              setCategory("all");
+            }}
+          >
+            {t("organization.starterPack.clearFilters")}
+          </button>
+        </div>
       ) : (
         <div className="og-sp-grid" role="list" aria-label={t("organization.starterPack.catalogLabel")}>
           {visiblePacks.map((pack) => {

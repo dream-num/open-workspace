@@ -374,13 +374,25 @@ test("starterPackStep registers organization.starterPack with order 35 and organ
   ]);
 });
 
-test("list returns all 10 starter packs and refuses non-administrator callers", async () => {
+test("list returns all 16 starter packs and refuses non-administrator callers", async () => {
   const { registry } = await createHarness();
   const listed = await registry.execute(starterPackCapabilities.list.id, {}, ctx("u-owner", "owner")) as { packs: StarterPackSummary[] };
   assert.equal(listed.packs.length, STARTER_PACKS.length);
-  assert.equal(listed.packs.length, 10);
+  assert.equal(listed.packs.length, 16);
   assert.equal(listed.packs[0].id, "blank");
   assert.equal(listed.packs[0].applied, undefined);
+  const ids = new Set(listed.packs.map((pack) => pack.id));
+  for (const expectedId of [
+    "consulting-agency",
+    "marketing-brand",
+    "logistics-supply",
+    "construction-engineering",
+    "healthcare-clinic",
+    "education-training",
+    "simulated-company",
+  ] as const) {
+    assert.ok(ids.has(expectedId), `missing starter pack ${expectedId}`);
+  }
 
   await assert.rejects(
     () => registry.execute(starterPackCapabilities.list.id, {}, ctx("u-member", "member")),
@@ -405,7 +417,7 @@ test("preview returns deterministic localized dry-run items without mutating wor
   assert.equal(preview.counts.departments, 5);
   assert.equal(preview.counts.orgRoles, 3);
   assert.equal(preview.counts.policiesDrive, 1);
-  assert.equal(preview.counts.policyDocs, 2);
+  assert.equal(preview.counts.policyDocs, 3);
   assert.equal(preview.counts.skills, 0);
   assert.equal(preview.counts.approvals, 0);
   assert.equal(preview.counts.samples, 0);
@@ -452,7 +464,7 @@ test("applying finance creates departments, roles, Policies Drive (Z.16), skills
   assert.equal(applied.resources.departmentIds.length, 5);
   assert.equal(applied.resources.orgRoleIds.length, 3);
   assert.ok(applied.resources.policiesDriveId, "should create Policies Team Drive");
-  assert.equal(applied.resources.policyFileIds.length, 2);
+  assert.equal(applied.resources.policyFileIds.length, 3);
   assert.equal(applied.resources.skillIds.length, 3);
   assert.equal(applied.resources.approvalTemplateIds.length, 3);
   assert.equal(applied.resources.sampleFileIds.length, 1);
@@ -536,7 +548,7 @@ test("component subsetting creates only chosen components and reuses pre-existin
   assert.equal(applied.resources.departmentIds.length, 4);
   assert.equal(applied.resources.orgRoleIds.length, 2);
   assert.equal(applied.resources.policiesDriveId, undefined, "pre-existing Policies drive must not be claimed by the pack");
-  assert.equal(applied.resources.policyFileIds.length, 2);
+  assert.equal(applied.resources.policyFileIds.length, 3);
   assert.equal(applied.resources.skillIds.length, 0);
   assert.equal(applied.resources.approvalTemplateIds.length, 0);
   assert.equal(applied.resources.sampleFileIds.length, 0);
@@ -589,7 +601,7 @@ test("apply reuses existing Organization Library, 公司制度, and 组织共享
     assert.equal(applied.resources.policiesDriveId, undefined, `${existingName} should be reused without claiming ownership`);
     assert.equal(h.drives.size, 1, `${existingName} should not cause a duplicate drive`);
     assert.equal(h.governanceUpdates.length, 0, `${existingName} governance should not be overwritten on reuse`);
-    assert.equal(applied.resources.policyFileIds.length, 2);
+    assert.equal(applied.resources.policyFileIds.length, 3);
   }
 });
 
@@ -609,7 +621,7 @@ test("simulated-company (M.9) applies and removes 100% deterministically with NO
   assert.equal(applied.resources.orgRoleIds.length, 4);
   assert.ok(applied.resources.policiesDriveId);
   assert.equal(h.drives.get(applied.resources.policiesDriveId!)?.name, "制度与规范");
-  assert.equal(applied.resources.policyFileIds.length, 2);
+  assert.equal(applied.resources.policyFileIds.length, 3);
   assert.equal(applied.resources.skillIds.length, 3, "SKILLS port fallback seeds org skills even with no model");
   assert.equal(applied.resources.approvalTemplateIds.length, 2);
   assert.equal(applied.resources.sampleFileIds.length, 2);
@@ -712,6 +724,92 @@ test("parseStarterSheetRows parses headers and numeric cells cleanly", () => {
     ["Acme, Inc", 250, 55.5],
     ["Globex", 100, 40],
   ]);
+});
+
+test("all 6 new enterprise industry packs preview, apply deterministically without a model (BP70), and remove cleanly", async () => {
+  const newIndustryIds = [
+    "consulting-agency",
+    "marketing-brand",
+    "logistics-supply",
+    "construction-engineering",
+    "healthcare-clinic",
+    "education-training",
+  ] as const;
+
+  for (let index = 0; index < newIndustryIds.length; index++) {
+    const packId = newIndustryIds[index];
+    const locale = index % 2 === 0 ? "en-US" : "zh-CN";
+    const h = await createHarness({ noModel: true });
+    const owner = ctx("u-owner", "owner", locale);
+
+    const preview = await h.registry.execute(
+      starterPackCapabilities.preview.id,
+      { packId, locale },
+      owner,
+    ) as StarterPackPreview;
+    assert.equal(preview.packId, packId);
+    assert.ok(preview.counts.departments >= 4, `${packId}: expected >= 4 departments`);
+    assert.ok(preview.counts.orgRoles >= 2, `${packId}: expected >= 2 roles`);
+    assert.equal(preview.counts.policiesDrive, 1);
+    assert.equal(preview.counts.policyDocs, 3);
+    assert.ok(preview.counts.skills >= 2);
+    assert.ok(preview.counts.approvals >= 3);
+    assert.equal(preview.counts.samples, 2);
+
+    // Preview does not mutate state.
+    assert.equal((await h.repository.departments("default")).length, 0);
+    assert.equal(h.drives.size, 0);
+    assert.equal(h.files.size, 0);
+
+    // Apply with zero AI models configured.
+    const applied = await h.registry.execute(
+      starterPackCapabilities.apply.id,
+      { packId, locale },
+      owner,
+    ) as AppliedStarterPack;
+    assert.equal(applied.packId, packId);
+    assert.equal(applied.status, "applied");
+    assert.equal(applied.resources.departmentIds.length, preview.counts.departments);
+    assert.equal(applied.resources.orgRoleIds.length, preview.counts.orgRoles);
+    assert.ok(applied.resources.policiesDriveId, `${packId}: expected governed Policies Drive`);
+    assert.equal(applied.resources.policyFileIds.length, preview.counts.policyDocs);
+    assert.equal(applied.resources.skillIds.length, preview.counts.skills);
+    assert.equal(applied.resources.approvalTemplateIds.length, preview.counts.approvals);
+    assert.equal(applied.resources.sampleFileIds.length, preview.counts.samples);
+
+    // Verify structured sample sheet has real parsed rows and sample doc has non-empty text.
+    const createdSamples = applied.resources.sampleFileIds.map((id) => h.files.get(id)!);
+    const sheetSample = createdSamples.find((entry) => entry.kind === "sheet");
+    const docSample = createdSamples.find((entry) => entry.kind === "doc");
+    assert.ok(sheetSample && Array.isArray(sheetSample.rows) && sheetSample.rows.length >= 5, `${packId}: sheet sample should have header + 4 rows`);
+    assert.ok(docSample && typeof docSample.text === "string" && docSample.text.length > 60, `${packId}: doc sample should have template content`);
+
+    // Re-applying is strictly idempotent.
+    const reapplied = await h.registry.execute(
+      starterPackCapabilities.apply.id,
+      { packId, locale },
+      owner,
+    ) as AppliedStarterPack;
+    assert.deepEqual(reapplied.resources, applied.resources);
+
+    // 1-click removal cleans up every tracked resource cleanly.
+    const removed = await h.registry.execute(
+      starterPackCapabilities.remove.id,
+      { packId },
+      owner,
+    ) as AppliedStarterPack;
+    assert.equal(removed.status, "removed");
+    assert.ok(h.drives.get(applied.resources.policiesDriveId!)?.trashedAt !== undefined);
+    for (const fileId of [...applied.resources.policyFileIds, ...applied.resources.sampleFileIds]) {
+      assert.ok(h.files.get(fileId)?.trashedAt !== undefined);
+    }
+    assert.equal(h.orgSkills.size, 0);
+    for (const tmplId of applied.resources.approvalTemplateIds) {
+      assert.equal(h.approvalTemplates.get(tmplId)?.status, "archived");
+    }
+    assert.equal((await h.repository.departments("default", { includeArchived: false })).length, 0);
+    assert.equal((await h.repository.orgRoles("default")).length, 0);
+  }
 });
 
 test("memberIntroduction filters welcome skills by department targeting while keeping unmapped skills global", async () => {

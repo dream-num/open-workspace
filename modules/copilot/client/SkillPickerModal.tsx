@@ -1,13 +1,16 @@
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { AtSign, Building, Search, Sparkles, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Building, FileUp, Import, Search, Sparkles, X } from "@open-workspace/client-core/ui/icons";
 import {
+  readSkillMarkdown,
   SKILL_LIMITS,
   skillCapabilities as skillIds,
   skillMarkdown,
+  skillProblem,
+  skillSlug,
   skillTemplateCategories,
   type SkillTemplate,
   type SkillTemplateCategory,
@@ -18,11 +21,11 @@ import { loadSkills, localizedSkillTemplate, matchesTemplateId } from "./skill-s
 
 /*
  * Lazy-loadable reusable skill picker modal (onboarding & personal setup):
- * scales cleanly from 4 to 100+ skills with live search, Organization / Enterprise templates / Create tabs,
- * category filter pills, and a split list + live SKILL.md preview pane.
+ * scales cleanly from 4 to 100+ skills with live search, Organization / Enterprise templates / Create / Import SKILL.md
+ * tabs, category filter pills, and a split list + live SKILL.md preview pane.
  */
 
-type PickerTab = "organization" | "templates" | "create";
+type PickerTab = "organization" | "templates" | "create" | "import";
 type CategoryFilter = "all" | SkillTemplateCategory;
 
 export interface SkillPickerModalProps {
@@ -83,6 +86,31 @@ export default function SkillPickerModal({
   const [drafted, setDrafted] = useState<SkillText>();
   const [drafting, setDrafting] = useState(false);
   const [creating, setCreating] = useState(false);
+
+  // Open-source SKILL.md import state (paste or .md file upload with live parse preview).
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [importText, setImportText] = useState("");
+  const [importFileName, setImportFileName] = useState("");
+  const [importing, setImporting] = useState(false);
+  const [importNotice, setImportNotice] = useState("");
+
+  const parsedImport = useMemo<{ skill?: SkillText; error?: string }>(() => {
+    if (!importText.trim()) return {};
+    try {
+      const skill = readSkillMarkdown(importText);
+      const problem = skillProblem(skill);
+      if (problem) return { error: problem };
+      return { skill };
+    } catch (failure) {
+      return { error: failure instanceof Error ? failure.message : String(failure) };
+    }
+  }, [importText]);
+
+  const importExcerpt = useMemo(() => {
+    const body = parsedImport.skill?.instructions ?? "";
+    if (body.length <= 400) return body;
+    return `${body.slice(0, 400).trimEnd()}…`;
+  }, [parsedImport.skill?.instructions]);
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
 
@@ -224,6 +252,46 @@ export default function SkillPickerModal({
     }
   }
 
+  async function handleImportFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setError("");
+    setImportNotice("");
+    try {
+      const content = await file.text();
+      setImportText(content);
+      setImportFileName(file.name);
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+
+  async function importAndEnable(event: FormEvent) {
+    event.preventDefault();
+    if (!parsedImport.skill || importing || !personalSkillsAllowed) return;
+    setError("");
+    setImportNotice("");
+    setImporting(true);
+    try {
+      const { name, description, instructions } = parsedImport.skill;
+      const made = await callCapability<SkillView>(skillIds.create, {
+        name: name.trim(),
+        description: description.trim(),
+        instructions: instructions.trim(),
+      });
+      await callCapability(skillIds.turnOn, { id: made.id });
+      await Promise.all([onChanged(), loadSkills(true)]);
+      setImportText("");
+      setImportFileName("");
+      setImportNotice(t("copilot.skillPicker.importSuccess", { name: made.name }));
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const categoryLabel = (value: CategoryFilter) =>
     value === "all" ? t("copilot.skillPicker.category.all") : t(`copilot.skillPicker.category.${value}`);
 
@@ -263,9 +331,18 @@ export default function SkillPickerModal({
           <Sparkles size={15} aria-hidden="true"/>
           <span>{t("copilot.skillPicker.tab.create")}</span>
         </button>}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "import"}
+          onClick={() => { setTab("import"); setError(""); }}
+        >
+          <Import size={15} aria-hidden="true"/>
+          <span>{t("copilot.skillPicker.tab.import")}</span>
+        </button>
       </div>
 
-      {tab !== "create" && <div className="cp-skill-modal-filters">
+      {(tab === "organization" || tab === "templates") && <div className="cp-skill-modal-filters">
         <div className="cp-skill-search">
           <Search size={16} aria-hidden="true"/>
           <input
@@ -362,6 +439,97 @@ export default function SkillPickerModal({
           </button>
         </div>
       </form>}
+    </div> : tab === "import" ? <div className="cp-picker-import">
+      <p className="cp-picker-import-intro">{t("copilot.skillPicker.importIntro")}</p>
+      {importNotice && <p className="cp-picker-import-ok" role="status">{importNotice}</p>}
+
+      <form className="cp-picker-import-form" onSubmit={(event) => void importAndEnable(event)}>
+        <div className="cp-picker-import-bar">
+          <label htmlFor="cp-import-markdown" className="cp-picker-prompt-label">{t("copilot.skillPicker.importLabel")}</label>
+          <div className="cp-picker-import-upload">
+            {importFileName && <span className="cp-picker-file-name">{t("copilot.skillPicker.importLoadedFile", { file: importFileName })}</span>}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".md,.markdown,text/markdown,text/plain"
+              className="cp-sr-only"
+              aria-label={t("copilot.skillPicker.importChooseFile")}
+              disabled={importing || !personalSkillsAllowed}
+              onChange={(event) => void handleImportFile(event)}
+            />
+            <button
+              type="button"
+              className="secondary cp-picker-file-btn"
+              disabled={importing || !personalSkillsAllowed}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <FileUp size={15} aria-hidden="true"/>
+              <span>{t("copilot.skillPicker.importChooseFile")}</span>
+            </button>
+          </div>
+        </div>
+
+        <textarea
+          id="cp-import-markdown"
+          className="cp-picker-import-textarea"
+          rows={8}
+          maxLength={SKILL_LIMITS.instructions + SKILL_LIMITS.description + 1000}
+          value={importText}
+          disabled={importing || !personalSkillsAllowed}
+          placeholder={t("copilot.skillPicker.importPlaceholder")}
+          onChange={(event) => {
+            setImportText(event.target.value);
+            setImportNotice("");
+          }}
+        />
+
+        {parsedImport.error && <p className="cp-picker-import-invalid" role="alert">
+          {t("copilot.skillPicker.importInvalid", { reason: parsedImport.error })}
+        </p>}
+
+        {parsedImport.skill && <section className="cp-picker-import-preview" aria-label={t("copilot.skillPicker.importPreviewTitle")}>
+          <div className="cp-picker-import-preview-head">
+            <h4>{t("copilot.skillPicker.importPreviewTitle")}</h4>
+            <code className="cp-picker-tag">{skillSlug(parsedImport.skill.name)}</code>
+          </div>
+          <dl className="cp-picker-import-dl">
+            <div className="cp-picker-import-row">
+              <dt>{t("copilot.skillPicker.importParsedName")}</dt>
+              <dd>{parsedImport.skill.name}</dd>
+            </div>
+            <div className="cp-picker-import-row">
+              <dt>{t("copilot.skillPicker.importParsedApplies")}</dt>
+              <dd>{parsedImport.skill.description}</dd>
+            </div>
+            <div className="cp-picker-import-row">
+              <dt>{t("copilot.skillPicker.importParsedExcerpt")}</dt>
+              <dd><pre className="cp-picker-md cp-picker-import-excerpt">{importExcerpt}</pre></dd>
+            </div>
+          </dl>
+        </section>}
+
+        <div className="cp-picker-draft-actions">
+          <p className="cp-picker-security">{t("copilot.skillPicker.neverWidens")}</p>
+          <div className="cp-picker-import-buttons">
+            {importText && <button
+              type="button"
+              className="secondary"
+              disabled={importing}
+              onClick={() => { setImportText(""); setImportFileName(""); setImportNotice(""); setError(""); }}
+            >
+              {t("copilot.skillPicker.importClear")}
+            </button>}
+            <button
+              type="submit"
+              className="primary"
+              disabled={!parsedImport.skill || importing || !personalSkillsAllowed}
+            >
+              <Import size={15} aria-hidden="true"/>
+              <span>{t(importing ? "copilot.skillPicker.importing" : "copilot.skillPicker.importAction")}</span>
+            </button>
+          </div>
+        </div>
+      </form>
     </div> : <div className="cp-skill-modal-body">
       <div className="cp-picker-list-col" role="region" aria-label={t("copilot.skillPicker.listLabel")}>
         {items.length === 0 ? <div className="cp-picker-empty">

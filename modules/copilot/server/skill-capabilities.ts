@@ -47,6 +47,7 @@ const template: JsonSchema = {
     id: { type: "string" },
     source: { type: "string", enum: ["workspace", "organization"], description: "workspace: offered by Open Workspace; organization: published by its administrators." },
     category: { type: "string", enum: [...skillTemplateCategories], description: "Category grouping the template for browsing." },
+    featured: { type: "boolean", description: "Whether this template is highlighted as one of the core onboarding defaults." },
     outcomeSummary: { type: "string", description: "One-line summary of the concrete output this skill produces." },
     examplePrompt: { type: "string", description: "Example prompt demonstrating how to invoke the skill with @." },
     translations: { type: "object", additionalProperties: templateTranslation, description: "Localized template text keyed by BCP 47 language tag (for example zh-CN)." },

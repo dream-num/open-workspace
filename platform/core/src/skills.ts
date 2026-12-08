@@ -108,11 +108,12 @@ export interface SkillView extends SkillText {
 
 /** Categories grouping skill templates for browsing during onboarding and in Copilot Skills. */
 export const skillTemplateCategories = [
-  "featured",
+  "general",
   "finance-legal",
-  "sales-support",
-  "hr-management",
-  "engineering-ops",
+  "sales-customer",
+  "hr-operations",
+  "engineering-product",
+  "marketing-data",
 ] as const;
 export type SkillTemplateCategory = (typeof skillTemplateCategories)[number];
 
@@ -130,6 +131,7 @@ export interface SkillTemplate extends SkillText {
   id: string;
   source: "workspace" | "organization";
   category?: SkillTemplateCategory;
+  featured?: boolean;
   outcomeSummary?: string;
   examplePrompt?: string;
   translations?: Record<string, SkillTemplateTranslation>;
@@ -209,21 +211,38 @@ export function skillProblem(skill: Partial<SkillText>): string | undefined {
  * slug is only how the format writes it.
  */
 export function readSkillMarkdown(text: string): SkillText {
-  const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^﻿/, ""));
+  const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^\uFEFF/, "").trimStart());
   if (!found) throw new Error("A SKILL.md starts with its frontmatter between --- lines.");
   const values: Record<string, string> = {};
+  const lines = found[1].split(/\r?\n/);
   let section = "";
-  for (const line of found[1].split(/\r?\n/)) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const pair = /^(\s*)([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
     if (!pair) continue;
     const [, indent, key, rest] = pair;
     if (!indent) section = rest.trim() ? "" : key;
     const raw = rest.trim();
     if (!raw) continue;
+    const fullKey = indent && section ? `${section}.${key}` : key;
+    if (/^[>|][+-]?$/.test(raw)) {
+      const folded = raw.startsWith(">");
+      const block: string[] = [];
+      while (index + 1 < lines.length) {
+        const next = lines[index + 1];
+        if (!next.trim()) { block.push(""); index += 1; continue; }
+        const nextIndent = /^(\s*)/.exec(next)?.[1].length ?? 0;
+        if (nextIndent <= indent.length) break;
+        block.push(next.trim());
+        index += 1;
+      }
+      values[fullKey] = folded ? block.filter(Boolean).join(" ") : block.join("\n").trim();
+      continue;
+    }
     let value = raw;
     if (/^".*"$/.test(raw)) { try { value = JSON.parse(raw) as string; } catch { value = raw.slice(1, -1); } }
     else if (/^'.*'$/.test(raw)) value = raw.slice(1, -1).replaceAll("''", "'");
-    values[indent && section ? `${section}.${key}` : key] = value;
+    values[fullKey] = value;
   }
   return { name: (values["metadata.title"] ?? values.name ?? "").trim(), description: (values.description ?? "").trim(), instructions: found[2].trim() };
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { approvalStarterTemplates } from "./approvals.ts";
+import { approvalStarterTemplates, validateApprovalFormStructure } from "./approvals.ts";
 import { actConditionProblems, actTargetProblems, CAPABILITY_ID } from "./capability.ts";
 import { EVENT_TYPE } from "./event.ts";
 import { grantVocabularyProblems } from "./grant.ts";
@@ -19,18 +19,42 @@ import {
 } from "./starter-packs.ts";
 
 const BUILTIN_APPROVAL_SLUGS = new Set(approvalStarterTemplates.map((template) => template.slug));
+const APPROVAL_SLUG_RE = /^[a-z0-9][a-z0-9_-]{1,79}$/;
+const EXISTING_10_IDS = [
+  "blank",
+  "small-team",
+  "finance",
+  "manufacturing",
+  "engineering",
+  "sales-support",
+  "hr-admin",
+  "legal-procurement",
+  "retail-ops",
+  "simulated-company",
+] as const;
+const NEW_INDUSTRY_6_IDS = [
+  "consulting-agency",
+  "marketing-brand",
+  "logistics-supply",
+  "construction-engineering",
+  "healthcare-clinic",
+  "education-training",
+] as const;
 
 function assertBilingual(text: StarterPackLocalizedText, label: string) {
   assert.ok(text.en.trim().length > 0, `${label}: missing English text`);
   assert.ok(text["zh-CN"].trim().length > 0, `${label}: missing zh-CN text`);
 }
 
-test("starter packs define all 10 unique enterprise packs with bilingual content", () => {
-  assert.equal(STARTER_PACKS.length, 10);
+test("starter packs define all 16 unique enterprise packs with bilingual content", () => {
+  assert.equal(STARTER_PACKS.length, 16);
   assert.deepEqual(
     STARTER_PACKS.map((pack) => pack.id),
     [...starterPackIds],
   );
+  for (const id of [...EXISTING_10_IDS, ...NEW_INDUSTRY_6_IDS]) {
+    assert.ok(starterPackById(id), `expected starter pack ${id}`);
+  }
 
   for (const pack of STARTER_PACKS) {
     assert.equal(starterPackById(pack.id), pack);
@@ -86,13 +110,15 @@ test("starter packs define all 10 unique enterprise packs with bilingual content
     assert.match(pack.description["zh-CN"], /公司制度.*组织共享盘/, `${pack.id}: zh-CN description must describe governed 公司制度 组织共享盘`);
     assert.match(pack.description["zh-CN"], /受控发布/, `${pack.id}: zh-CN description must mention 受控发布`);
     assert.ok(
-      pack.policiesDrive.documents.length >= 1 && pack.policiesDrive.documents.length <= 2,
-      `${pack.id}: expected 1-2 starter policy docs`,
+      pack.policiesDrive.documents.length >= 2 && pack.policiesDrive.documents.length <= 4,
+      `${pack.id}: expected 2-4 mature handbook policy docs`,
     );
     for (const doc of pack.policiesDrive.documents) {
       assertBilingual(doc.title, `${pack.id}.policy.${doc.key}.title`);
       assertBilingual(doc.summary, `${pack.id}.policy.${doc.key}.summary`);
       assertBilingual(doc.body, `${pack.id}.policy.${doc.key}.body`);
+      assert.ok(doc.body.en.length >= 160, `${pack.id}.policy.${doc.key}.body.en should be handbook-grade`);
+      assert.ok(doc.body["zh-CN"].length >= 80, `${pack.id}.policy.${doc.key}.body.zh-CN should be handbook-grade`);
     }
 
     assert.ok(
@@ -120,11 +146,35 @@ test("starter packs define all 10 unique enterprise packs with bilingual content
       assert.ok(BUILTIN_APPROVAL_SLUGS.has(slug), `${pack.id}: unknown approval slug ${slug}`);
     }
 
+    const customSlugs = new Set<string>();
+    for (const custom of pack.customApprovals ?? []) {
+      assert.match(custom.slug, APPROVAL_SLUG_RE, `${pack.id}: invalid custom approval slug ${custom.slug}`);
+      assert.ok(!BUILTIN_APPROVAL_SLUGS.has(custom.slug), `${pack.id}: custom approval slug collides with built-in ${custom.slug}`);
+      assert.ok(!customSlugs.has(custom.slug), `${pack.id}: duplicate custom approval slug ${custom.slug}`);
+      customSlugs.add(custom.slug);
+      assertBilingual(custom.name, `${pack.id}.customApproval.${custom.slug}.name`);
+      assertBilingual(custom.description, `${pack.id}.customApproval.${custom.slug}.description`);
+      assert.ok(custom.formSchema.fields.length >= 1, `${pack.id}.customApproval.${custom.slug}: needs fields`);
+      assert.deepEqual(
+        validateApprovalFormStructure(custom.formSchema),
+        [],
+        `${pack.id}.customApproval.${custom.slug}: invalid form structure`,
+      );
+      assert.ok(custom.chainSpec.nodes.length >= 1, `${pack.id}.customApproval.${custom.slug}: needs approval nodes`);
+    }
+
     assert.ok(pack.samples.length >= 1, `${pack.id}: expected at least 1 starter sample`);
     for (const sample of pack.samples) {
       assertBilingual(sample.title, `${pack.id}.sample.${sample.key}.title`);
       assertBilingual(sample.summary, `${pack.id}.sample.${sample.key}.summary`);
       assertBilingual(sample.body, `${pack.id}.sample.${sample.key}.body`);
+    }
+
+    if ((NEW_INDUSTRY_6_IDS as readonly string[]).includes(pack.id)) {
+      assert.ok(pack.departments.length >= 4, `${pack.id}: industry pack expects >= 4 departments`);
+      assert.ok((pack.customApprovals?.length ?? 0) >= 1, `${pack.id}: industry pack expects >= 1 custom approval`);
+      assert.ok(pack.samples.some((s) => s.kind === "sheet"), `${pack.id}: industry pack expects a structured sheet sample`);
+      assert.ok(pack.samples.some((s) => s.kind === "doc"), `${pack.id}: industry pack expects a template doc sample`);
     }
   }
 });
@@ -154,7 +204,7 @@ test("previewStarterPack respects selected components and locale", () => {
   assert.equal(fullEn.counts.departments, finance.departments.length);
   assert.equal(fullEn.counts.orgRoles, finance.orgRoles.length);
   assert.equal(fullEn.counts.policiesDrive, 1);
-  assert.equal(fullEn.counts.policyDocs, 2);
+  assert.equal(fullEn.counts.policyDocs, 3);
   assert.equal(fullEn.items.policiesDriveName, "Policies");
 
   const subsetZh = previewStarterPack(finance, ["policiesDrive", "skills"], "zh-CN");
@@ -168,6 +218,16 @@ test("previewStarterPack respects selected components and locale", () => {
   assert.equal(subsetZh.counts.samples, 0);
   assert.equal(localizeStarterPackText(finance.name, "zh-CN"), "财务、费用与内控合规");
   assert.equal(localizeStarterPackText(finance.name, "en-US"), "Finance, Expense & Compliance");
+
+  const consulting = starterPackById("consulting-agency")!;
+  const consultingZh = previewStarterPack(consulting, consulting.defaultComponents, "zh-CN");
+  assert.equal(consultingZh.counts.departments, 4);
+  assert.equal(consultingZh.counts.orgRoles, 3);
+  assert.equal(consultingZh.counts.policyDocs, 3);
+  assert.equal(consultingZh.counts.skills, 2);
+  assert.equal(consultingZh.counts.approvals, consulting.approvals.length + (consulting.customApprovals?.length ?? 0));
+  assert.equal(consultingZh.counts.samples, 2);
+  assert.ok(consultingZh.items.approvals.includes("项目立项与折扣审批"));
 });
 
 test("starter pack capabilities and events satisfy platform naming and grant rules", () => {

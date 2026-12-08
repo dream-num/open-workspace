@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { approvalStarterTemplates } from "@open-workspace/core/approvals";
+import { approvalStarterTemplates, defaultSpecialCases } from "@open-workspace/core/approvals";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { departmentCapabilities } from "@open-workspace/core/departments";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
@@ -562,7 +562,8 @@ export function createStarterPacks(options: {
     context: ExecutionContext,
     resources: StarterPackAppliedResources,
   ): Promise<void> {
-    if (!pack.approvals.length || !hasCapability("approvals.template.create")) return;
+    const customApprovals = pack.customApprovals ?? [];
+    if ((!pack.approvals.length && !customApprovals.length) || !hasCapability("approvals.template.create")) return;
     const isZh = Boolean(locale && locale.toLowerCase().startsWith("zh"));
 
     const starterResult = await tryExecute<{ starters?: typeof approvalStarterTemplates }>(
@@ -609,6 +610,37 @@ export function createStarterPacks(options: {
           }
           resources.approvalTemplateIds.push(created.id);
           existingSlugs.add(slug);
+        }
+      } catch (error) {
+        if (!isWorkspaceError(error) || error.code !== "conflict") {
+          log?.(error);
+        }
+      }
+    }
+
+    for (const custom of customApprovals) {
+      if (existingSlugs.has(custom.slug)) continue;
+      try {
+        const created = await tryExecute<{ id?: string; status?: string }>(
+          "approvals.template.create",
+          {
+            slug: custom.slug,
+            name: localizeStarterPackText(custom.name, locale),
+            description: localizeStarterPackText(custom.description, locale),
+            category: custom.category,
+            formSchema: custom.formSchema,
+            chainSpec: custom.chainSpec,
+            specialCases: custom.specialCases ?? defaultSpecialCases(),
+            publish: true,
+          },
+          context,
+        );
+        if (created?.id) {
+          if (created.status !== "published" && hasCapability("approvals.template.publish")) {
+            await safeBestEffort(() => tryExecute("approvals.template.publish", { id: created.id }, context));
+          }
+          resources.approvalTemplateIds.push(created.id);
+          existingSlugs.add(custom.slug);
         }
       } catch (error) {
         if (!isWorkspaceError(error) || error.code !== "conflict") {

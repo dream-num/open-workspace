@@ -509,14 +509,14 @@ for (const engine of ENGINES) {
     // Non-admins are refused.
     assert.equal((await ws.capability("organization.starterpack.list", {}, member)).status, 403);
 
-    // List returns all 10 starter packs including blank, finance, and simulated-company over HTTP and MCP.
+    // List returns all 16 starter packs including blank, finance, simulated-company, and vertical industry packs over HTTP and MCP.
     const listedHttp = await ws.ok<{ packs: { id: string; applied?: AppliedStarterPack }[] }>("organization.starterpack.list", {}, admin);
     const listedMcp = await ws.tool<{ packs: { id: string; applied?: AppliedStarterPack }[] }>("organization_starterpack_list", {}, admin);
     assert.equal(listedMcp.error, false, String(listedMcp.body));
-    assert.equal(listedHttp.packs.length, 10);
-    assert.equal(listedMcp.body.packs.length, 10);
+    assert.equal(listedHttp.packs.length, 16);
+    assert.equal(listedMcp.body.packs.length, 16);
     const packIds = listedHttp.packs.map((pack) => pack.id);
-    for (const id of ["blank", "finance", "simulated-company"]) {
+    for (const id of ["blank", "finance", "simulated-company", "consulting-agency", "marketing-brand", "logistics-supply", "construction-engineering", "healthcare-clinic", "education-training"]) {
       assert.ok(packIds.includes(id), `pack ${id} present`);
     }
 

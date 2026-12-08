@@ -4,6 +4,7 @@ import { toolName, type Availability, type CatalogEntry, type Channel, type Json
 import { CALLS, OPERATIONS, outsideSource, outsideTools, requireMentionConnector, type OutsideTool } from "./connections.ts";
 import { DATA_NODE_CALLS, dataNodeTools } from "./data-nodes.ts";
 import type { DataNodesPort, FileLabelsPort } from "@open-workspace/server-core/data-sync";
+import type { DecisionProposalOptionInput, DecisionSourcePort } from "@open-workspace/server-core/decisions";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { mentionTaskCapabilities } from "@open-workspace/core/mention";
@@ -268,6 +269,8 @@ export interface RunsOptions {
   placeMemory?: PlaceMemoryService;
   /** Published data sync nodes (BP52 section 4.2): discovered and executed under caller permissions. */
   dataNodes?: () => DataNodesPort | undefined;
+  /** Decision source port (BP73 Z.14 Path 2): offers a decision proposal when a person asks a decision question with a model configured. */
+  decisionSources?: () => DecisionSourcePort | undefined;
   /** The agent's work on its own: its stop, its proposals and its activity (WA2). */
   work?: Pick<Work, "halted" | "propose" | "record"> & Partial<Pick<Work, "conversation">>;
   /** The provider of runs of the agent on its own, whose model calls are held to the agent's budget. */
@@ -330,6 +333,41 @@ const DECISION_POLL_MS = 2_000;
  * The waiting request a refusal carries (AGP-034), when it is one its person decides themselves: a confirmation. A
  * request for access goes to whoever may grant it, and a run does not wait for someone else's decision.
  */
+function extractDecisionProposalOptions(prompt: string): DecisionProposalOptionInput[] | undefined {
+  const cleaned = prompt.trim();
+  if (!cleaned || cleaned.length > 600) return undefined;
+  // Pattern 1: "supplier A or B for the Q1 order?" / "option X or option Y?"
+  const orMatch = /(?:^|[\s,:(])([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s_-]{0,32}?)\s+(?:or|vs\.?|versus|还是)\s+([A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff\s_-]{0,32}?)(?:\s+(?:for|on|in|to|about|with|before|regarding)\b|[?.!？。]|$)/iu.exec(cleaned);
+  if (orMatch) {
+    let left = orMatch[1].trim().replace(/^(?:choose|pick|select|between|use|go\s+with|should\s+we\s+(?:choose|pick|use|go\s+with))\s+/i, "").trim();
+    let right = orMatch[2].trim();
+    if (left && right) {
+      // Carry shared noun prefix ("supplier A or B" -> "Supplier A", "Supplier B").
+      const leftWords = left.split(/\s+/);
+      if (leftWords.length >= 2 && right.split(/\s+/).length === 1 && right.length <= 16) {
+        right = `${leftWords.slice(0, -1).join(" ")} ${right}`;
+      }
+      const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+      left = cap(left);
+      right = cap(right);
+      if (left.toLowerCase() !== right.toLowerCase()) {
+        return [
+          { title: left, summary: `Option ${left} considered for: ${cleaned}` },
+          { title: right, summary: `Option ${right} considered for: ${cleaned}` },
+        ];
+      }
+    }
+  }
+  // Pattern 2: explicit yes/no decision questions ("should we accept this discount?", "decide whether...")
+  if (/^\s*(?:should\s+we|do\s+we\s+(?:accept|approve|proceed)|can\s+we\s+approve|decide\s+whether|是否应该|要不要)\b/iu.test(cleaned)) {
+    return [
+      { title: "Proceed", summary: `Proceed with: ${cleaned}` },
+      { title: "Hold / Decline", summary: `Do not proceed with: ${cleaned}` },
+    ];
+  }
+  return undefined;
+}
+
 function waitingRequest(error: unknown): RequestRef | undefined {
   if (!isWorkspaceError(error) || error.code !== "forbidden") return undefined;
   const detail = error.toBody().detail as { resolution?: string; request?: Partial<RequestRef> } | undefined;
@@ -1347,6 +1385,43 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     record.answer = result.answer || answerOf(live);
     record.endedAt = now();
     if (result.error) record.error = result.error;
+    // Z.14 Path 2 / BP73 (AC 9b): When a model answered a decision question in a person's conversation,
+    // offer a proposed decision (never recorded until the person confirms; declining leaves zero decision).
+    if (!closed && record.state === "done" && !live.background && live.base.actor.kind === "person" && live.base.role !== "guest") {
+      const decisionSources = options.decisionSources?.();
+      const extractedOptions = decisionSources ? extractDecisionProposalOptions(record.prompt) : undefined;
+      if (decisionSources && extractedOptions) {
+        const materials: Array<{ kind: "document" | "other"; title: string; knownAt: string; sourcePath: "model" }> = [];
+        const knownAt = new Date(record.endedAt).toISOString();
+        if (record.target?.resource) {
+          materials.push({
+            kind: record.target.resource.type === "drive.file" ? "document" : "other",
+            title: record.target.name ?? record.target.resource.id,
+            knownAt,
+            sourcePath: "model",
+          });
+        }
+        await decisionSources.propose(live.base, {
+          sourceKind: "chat_thread",
+          sourceModule: "copilot",
+          sourceRef: { workspace: record.workspace, type: "copilot.run", id: record.id },
+          sourcePath: "model",
+          question: record.prompt.trim(),
+          ownerId: record.user,
+          deciderIds: [record.user],
+          requiresConfirmation: true,
+          externalSourceKey: `copilot_run:${record.id}`,
+          options: extractedOptions,
+          materials,
+          fields: {
+            confirmAsDecided: false,
+            copilotRunId: record.id,
+            copilotSessionId: record.session,
+            rationale: record.answer.slice(0, 2000),
+          },
+        }).catch(() => undefined);
+      }
+    }
     for (const step of record.steps) {
       delete step.pendingRequest;
       if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });

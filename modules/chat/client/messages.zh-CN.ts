@@ -915,4 +915,5 @@ export default {
   "chat.policy.takeBack.helpModes": "“移除”模式与 Google Chat 一致：作者可随时删除自己的消息，其他人看到“消息已移除”。“撤回”模式与微信、飞书和钉钉一致：作者只能在时限内撤回消息，所有人都能看到撤回者，切换模式不会改变此前的消息记录。",
   "chat.policy.takeBack.helpDefaults": "默认值参考常见办公习惯：24 小时（1,440 分钟）与飞书组织默认时限一致，最短 2 分钟撤回时限与 5 分钟重新编辑窗口与微信一致，最长可设为 7 天（10,080 分钟）。",
   "chat.policy.takeBack.helpGuide": "有关保留规则、法律保全与跨平台桥接撤回行为，请参阅聊天管理员指南。",
+  "chat.makeDecision": "转为决策",
 } satisfies Record<string, string>;

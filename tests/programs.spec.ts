@@ -306,6 +306,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "approvals_approver_add", "approvals_request_comment", "approvals_request_summarize", "approvals_request_remind",
     "approvals_template_starters", "approvals_template_list", "approvals_template_get",
     "approvals_delegate_get", "approvals_agent_delegation_list",
+    // BP73: Working decisions, versioned options, pinned materials, recommendations, rationale, linked actions, and human-confirmed proposals (model-free ready).
+    "decisions_decision_create", "decisions_decision_get", "decisions_decision_list", "decisions_decision_update", "decisions_decision_withdraw", "decisions_decision_reopen",
+    "decisions_option_add", "decisions_option_update", "decisions_option_remove",
+    "decisions_material_attach", "decisions_material_detach",
+    "decisions_recommend", "decisions_decide", "decisions_action_link",
+    "decisions_proposal_list", "decisions_proposal_confirm", "decisions_proposal_decline",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -319,7 +325,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "copilot running", "agui running", "a2a running",
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "decisions running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.

@@ -120,7 +120,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const pg = engine === "postgres" ? await startTestPostgres() : undefined;
     if (pg) t.after(() => pg.stop());
     const matrix = await homeserver(t);
-    let clockMs = Date.UTC(2026, 11, 5, 10, 0, 0);
+    // Anchor the injectable clock to wall-clock time so +10 day advances always
+    // clear the 7-day expiry window for messages stamped by the Matrix stand-in.
+    let clockMs = Date.now();
     const models = standInModels();
     const published: { type: string; data: unknown }[] = [];
     const fixture = bp33Fixture({ models, now: () => clockMs, published });
@@ -262,8 +264,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Enable 7-day automatic message expiry
     await okHttp<ChatPolicyView>("chat.policy.update", { messageExpiryDays: 7 }, ada);
 
-    // Advance injectable TIME clock by 10 days
-    clockMs += 10 * DAY_MS;
+    // Advance injectable TIME clock by 10 days past the Matrix stand-in's wall clock
+    clockMs = Math.max(clockMs, Date.now()) + 10 * DAY_MS;
 
     // Preview sweep via MCP (dryRun: true) does not delete anything
     const preview = await okMcp<RetentionSweepResult>("chat.retention.sweep", { dryRun: true }, adminApp.headers);
@@ -476,7 +478,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       retentionDays: 7,
       enabled: true,
     }, ada);
-    clockMs += 10 * DAY_MS;
+    clockMs = Math.max(clockMs, Date.now()) + 10 * DAY_MS;
     const scopedSweep = await okHttp<RetentionSweepResult>("chat.retention.sweep", { dryRun: false }, ada);
     assert.equal(scopedSweep.checked, 1, `scoped expire rule must only check in-scope message, got ${JSON.stringify(scopedSweep)}`);
     assert.equal(scopedSweep.removed, 1, `scoped expire rule must only remove in-scope message, got ${JSON.stringify(scopedSweep)}`);

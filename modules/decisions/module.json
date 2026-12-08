@@ -1,0 +1,11 @@
+{
+  "name": "Decisions",
+  "description": "System of record for working decisions: questions, versioned options, pinned materials, recommendations, rationale, linked actions, and proposed decisions.",
+  "order": 63,
+  "translations": {
+    "zh-CN": {
+      "name": "决策",
+      "description": "工作区决策记录、版本化选项、固定依据材料、建议与待确认提案。"
+    }
+  }
+}

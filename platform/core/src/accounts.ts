@@ -239,6 +239,8 @@ export interface IssueActivationBatchInput {
   expiresInHours?: number;
   /** Default `requireEmployeeId` applied to batch items that omit it. */
   requireEmployeeId?: boolean;
+  /** Whether to also deliver activation emails automatically when outbound mail is configured. */
+  sendEmail?: boolean;
 }
 
 /** One issued activation entry returned ONCE at issuance; plaintext code and link are never persisted. */
@@ -367,6 +369,7 @@ export const issueActivationBatchInputSchema: JsonSchema & { type: "object" } = 
     },
     expiresInHours: { type: "integer", minimum: 1, maximum: 720, description: "Hours until the activation codes expire (1 to 720)." },
     requireEmployeeId: { type: "boolean", description: "Default employee-id verification requirement for items that omit it." },
+    sendEmail: { type: "boolean", description: "Whether to send activation emails automatically when outbound mail is configured." },
   },
 };
 

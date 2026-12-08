@@ -10,7 +10,7 @@ import { appointmentPlace } from "@open-workspace/server-core/agent-delegations"
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import {
   spokenFormats, type AgentMeter, type DrawInput, type DrawnImage, type ImageShape, type ModelAllowance, type TranslateInput, type EmbedInput, type Embeddings, type GenerateInput, type GenerateResult,
-  type ModelNeed, type ModelService, type ModelUseDeclaration, type ResolvedModelBinding, type SpeakInput, type SpeakStreamInput, type SpokenAudio, type SpokenStream, type TranscribeInput, type TranscriptResult, type TranscriptStream,
+  type ModelNeed, type ModelService, type ModelUseDeclaration, type ReasoningEffort, type ResolvedModelBinding, type SpeakInput, type SpeakStreamInput, type SpokenAudio, type SpokenStream, type TranscribeInput, type TranscriptResult, type TranscriptStream,
 } from "@open-workspace/server-core/models";
 import type { QueueDefinition, Tasks } from "@open-workspace/server-core/tasks";
 import { allowanceDenied, allowanceRefused } from "./allowances.ts";
@@ -214,6 +214,8 @@ interface Call {
   stepName?: string;
   /** Optional explicit usage meter override (e.g. `"replay"` for Part M.4 sandbox replay calls). */
   meterOverride?: ModelMeter;
+  /** Effective reasoning effort resolved from caller input, per-use setting, or model role binding. */
+  reasoningEffort?: ReasoningEffort;
   selected?: (candidate: Candidate) => void;
   /** Text has reached the caller: the call can no longer fall back. */
   delivered: boolean;
@@ -404,6 +406,7 @@ export function createCalls(options: CallsOptions): Calls {
     let resolvedTaskId: string | undefined;
     let minConfidence: number | undefined;
     let constraintReason: string | undefined;
+    let reasoningEffort: ReasoningEffort | undefined = setting?.reasoningEffort;
     if (options.resolveBinding) {
       const bound = await options.resolveBinding(context.workspace, id, context, hints);
       primary = bound.primary;
@@ -413,6 +416,9 @@ export function createCalls(options: CallsOptions): Calls {
       resolvedTaskId = bound.taskId;
       minConfidence = bound.minConfidence;
       constraintReason = bound.constraintReason;
+      reasoningEffort = bound.reasoningEffort ?? setting?.reasoningEffort;
+    } else if (!reasoningEffort) {
+      reasoningEffort = (await repository.role(context.workspace, kind))?.reasoningEffort;
     }
     const wanted = [...use.declaration.needs ?? [], ...needs];
     const explicitBinding = bindingSource === "flow_step" || bindingSource === "task_override";
@@ -431,6 +437,7 @@ export function createCalls(options: CallsOptions): Calls {
     }
     return {
       use, setting, list,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(releaseId ? { releaseId } : {}),
       ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),
       ...(minConfidence !== undefined ? { minConfidence } : {}),
@@ -464,7 +471,7 @@ export function createCalls(options: CallsOptions): Calls {
     needs: ModelNeed[] = [],
     how: { priority?: "interactive" | "batch"; check?: boolean; asking?: boolean; durable?: boolean; allowance?: ModelAllowance; hints?: { taskId?: string; flowStepModel?: ModelRef } } = {},
   ) {
-    const { use, setting, list, notice, releaseId, taskId, minConfidence, constraintReason } = await resolve(id, context, needs, how.hints);
+    const { use, setting, list, notice, reasoningEffort, releaseId, taskId, minConfidence, constraintReason } = await resolve(id, context, needs, how.hints);
     // The feature's switch first (A6, decision 0054), then the use's own, then task constraints, then the policy for every model it could try (A2).
     const off = await options.feature?.(use, context.workspace);
     if (off) throw new WorkspaceError("not_enabled", off, { detail: { state: "off" } });
@@ -479,6 +486,7 @@ export function createCalls(options: CallsOptions): Calls {
       if (use.declaration.privateConnectionSetting) throw new WorkspaceError("forbidden", "This use needs its organization model policy.");
       return {
         use, list, notices, kept: [] as string[],
+        ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(releaseId ? { releaseId } : {}),
         ...(taskId ? { taskId } : {}),
         ...(minConfidence !== undefined ? { minConfidence } : {}),
@@ -518,6 +526,7 @@ export function createCalls(options: CallsOptions): Calls {
     }
     return {
       use, list: allowed, notices, kept,
+      ...(reasoningEffort ? { reasoningEffort } : {}),
       ...(releaseId ? { releaseId } : {}),
       ...(taskId ? { taskId } : {}),
       ...(minConfidence !== undefined ? { minConfidence } : {}),
@@ -702,9 +711,11 @@ export function createCalls(options: CallsOptions): Calls {
         return { ok: true, result: { embeddings: answer.embeddings, ...(call.embed!.includeSource ? { source: { connection: connection.id, model: model.model } } : {}), usage: { inputTokens: answer.inputTokens } } };
       }
       const input = call.generate!;
+      const reasoningEffort = input.reasoningEffort ?? call.reasoningEffort;
       const answer = await provider.generate(model.model, {
         messages: input.messages, ...(input.tools ? { tools: input.tools } : {}), ...(input.output ? { output: input.output } : {}),
         ...(input.maxOutputTokens ? { maxOutputTokens: input.maxOutputTokens } : {}), ...(input.temperature !== undefined ? { temperature: input.temperature } : {}),
+        ...(reasoningEffort ? { reasoningEffort } : {}),
         ...(input.onText ? { onText: (delta: string) => { call.delivered = true; input.onText!(delta); } } : {}),
       }, signal);
       if (input.output) {
@@ -850,7 +861,7 @@ export function createCalls(options: CallsOptions): Calls {
     const hints = effectiveTaskId || callHintsInput.flowStepModel
       ? { ...(effectiveTaskId ? { taskId: effectiveTaskId } : {}), ...(callHintsInput.flowStepModel ? { flowStepModel: callHintsInput.flowStepModel } : {}) }
       : undefined;
-    const { use, list, notices, kept, releaseId, taskId: resolvedTaskId, minConfidence } = await admitted(
+    const { use, list, notices, kept, reasoningEffort: resolvedReasoningEffort, releaseId, taskId: resolvedTaskId, minConfidence } = await admitted(
       useId,
       context,
       needsOf(generate),
@@ -861,9 +872,11 @@ export function createCalls(options: CallsOptions): Calls {
     if (!list.length) throw new WorkspaceError("unavailable", `None of the models of ${nameOf(use)} answered.`);
     if (generate && !generate.messages.length) throw new WorkspaceError("invalid_input", "A call needs at least one message.");
     if (operation === "embed" && !(input as EmbedInput).values.length) throw new WorkspaceError("invalid_input", "There is nothing to embed.");
+    const effectiveReasoningEffort = generate?.reasoningEffort ?? resolvedReasoningEffort;
     const current: Call = {
       operation, use, context, selected, priority,
       ...(allowance ? { allowance } : {}),
+      ...(effectiveReasoningEffort ? { reasoningEffort: effectiveReasoningEffort } : {}),
       ...(releaseId ? { releaseId } : {}),
       ...(resolvedTaskId ?? callHintsInput.taskId ? { taskId: resolvedTaskId ?? callHintsInput.taskId } : {}),
       ...(callHintsInput.processId ? { processId: callHintsInput.processId } : {}),
@@ -1469,6 +1482,7 @@ export function createCalls(options: CallsOptions): Calls {
         context,
         priority,
         ...(evalOptions?.meter ? { meterOverride: evalOptions.meter } : {}),
+        ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
         delivered: false,
         ...(input.signal ? { signal: input.signal } : {}),
         generate: input,

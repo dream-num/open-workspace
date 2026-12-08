@@ -1,5 +1,6 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
+import { accountProfileSettings } from "@open-workspace/core/accounts";
 import { directoryVisibilities, type Department, type DirectoryVisibility } from "@open-workspace/core/departments";
 import {
   directoryAttributeTypes, directoryAttributeVisibilities, directoryProfileFields, directorySelfEditableFields,
@@ -20,6 +21,12 @@ import { capability, Failure, Heading, useAnswer, useReader, useRefusal } from "
  * Controls directory sharing, department directory visibility, external guest sharing rules,
  * profile field visibility, member self-editability, and custom directory attribute schemas.
  */
+
+interface OrgSettingEntry {
+  key: string;
+  effective: { value?: unknown; locked?: { by: string; reason: string } };
+  own?: { version: number };
+}
 
 export default function DirectorySettings() {
   const t = useT();
@@ -51,6 +58,53 @@ export default function DirectorySettings() {
   const [attrSelfEditable, setAttrSelfEditable] = useState(false);
   const [attrBusy, setAttrBusy] = useState(false);
   const [attrFailure, setAttrFailure] = useState("");
+
+  const [nameEditSetting, setNameEditSetting] = useState<OrgSettingEntry>();
+  const [avatarEditSetting, setAvatarEditSetting] = useState<OrgSettingEntry>();
+  const [identityBusy, setIdentityBusy] = useState(false);
+  const [identitySaved, setIdentitySaved] = useState(false);
+  const [identityFailure, setIdentityFailure] = useState("");
+
+  const loadIdentitySettings = useCallback(async () => {
+    if (!reader.administers) return;
+    try {
+      const listed = await capability<OrgSettingEntry[]>("admin.setting.list", { scope: "organization" });
+      setNameEditSetting(listed.find((entry) => entry.key === accountProfileSettings.memberCanEditName));
+      setAvatarEditSetting(listed.find((entry) => entry.key === accountProfileSettings.memberCanEditAvatar));
+    } catch (error) {
+      setIdentityFailure(refusal(error));
+    }
+  }, [reader.administers]);
+
+  useEffect(() => {
+    void loadIdentitySettings();
+  }, [loadIdentitySettings]);
+
+  const toggleIdentitySetting = async (key: string, current: OrgSettingEntry | undefined, nextValue: boolean) => {
+    setIdentityBusy(true);
+    setIdentityFailure("");
+    setIdentitySaved(false);
+    const applyLocal = (entry: OrgSettingEntry | undefined): OrgSettingEntry => ({
+      key,
+      effective: { ...(entry?.effective ?? {}), value: nextValue },
+      ...(entry?.own ? { own: entry.own } : {}),
+    });
+    if (key === accountProfileSettings.memberCanEditName) setNameEditSetting(applyLocal(current));
+    if (key === accountProfileSettings.memberCanEditAvatar) setAvatarEditSetting(applyLocal(current));
+    try {
+      await capability("admin.setting.change", {
+        key,
+        value: nextValue,
+        expectedVersion: current?.own?.version ?? 0,
+      });
+      setIdentitySaved(true);
+    } catch (error) {
+      setIdentityFailure(refusal(error));
+    } finally {
+      await loadIdentitySettings().catch(() => undefined);
+      setIdentityBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!settings.answer) return;
@@ -152,6 +206,14 @@ export default function DirectorySettings() {
 
   const attributes = settings.answer?.customAttributes ?? [];
   const activeDepartments = (departments.answer?.departments ?? []).filter((dept) => dept.state === "active");
+  const canEditName = nameEditSetting?.effective.value === true;
+  const canEditAvatar = avatarEditSetting ? avatarEditSetting.effective.value !== false : true;
+  const nameLockedAbove = nameEditSetting?.effective.locked && nameEditSetting.effective.locked.by !== "organization"
+    ? nameEditSetting.effective.locked
+    : undefined;
+  const avatarLockedAbove = avatarEditSetting?.effective.locked && avatarEditSetting.effective.locked.by !== "organization"
+    ? avatarEditSetting.effective.locked
+    : undefined;
 
   return <>
     <Heading title={t("organization.dirAdmin.title")} lead={t("organization.dirAdmin.lead")}/>
@@ -274,6 +336,49 @@ export default function DirectorySettings() {
         <button type="submit" className="ad-button primary" disabled={saving}>{t("organization.save")}</button>
       </div>}
     </form>}
+
+    <section className="og-section" aria-labelledby="og-identity-editing">
+      <h2 id="og-identity-editing">{t("organization.dirAdmin.identityEditing.title")}</h2>
+      <p className="ad-hint">{t("organization.dirAdmin.identityEditing.lead")}</p>
+      <Failure text={identityFailure}/>
+      <div className="og-card">
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3>{t("organization.dirAdmin.identityEditing.nameTitle")}</h3>
+            <p>{t("organization.dirAdmin.identityEditing.nameLead")}</p>
+          </div>
+          <div className="ad-setting-body">
+            <label className="og-check">
+              <input
+                type="checkbox"
+                checked={canEditName}
+                disabled={!reader.administers || identityBusy || Boolean(nameLockedAbove)}
+                onChange={(event) => void toggleIdentitySetting(accountProfileSettings.memberCanEditName, nameEditSetting, event.target.checked)}
+              />
+              <span>{t("organization.dirAdmin.identityEditing.nameToggle")}</span>
+            </label>
+          </div>
+        </div>
+        <div className="ad-setting">
+          <div className="ad-setting-head">
+            <h3>{t("organization.dirAdmin.identityEditing.avatarTitle")}</h3>
+            <p>{t("organization.dirAdmin.identityEditing.avatarLead")}</p>
+          </div>
+          <div className="ad-setting-body">
+            <label className="og-check">
+              <input
+                type="checkbox"
+                checked={canEditAvatar}
+                disabled={!reader.administers || identityBusy || Boolean(avatarLockedAbove)}
+                onChange={(event) => void toggleIdentitySetting(accountProfileSettings.memberCanEditAvatar, avatarEditSetting, event.target.checked)}
+              />
+              <span>{t("organization.dirAdmin.identityEditing.avatarToggle")}</span>
+            </label>
+            {identitySaved && !identityFailure && <span className="ad-hint" role="status">{t("organization.saved")}</span>}
+          </div>
+        </div>
+      </div>
+    </section>
 
     <section className="og-section" aria-labelledby="og-custom-attrs">
       <h2 id="og-custom-attrs">{t("organization.dirAdmin.attributes.title")}</h2>

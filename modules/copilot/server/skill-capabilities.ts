@@ -1,6 +1,6 @@
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { agentSkillRoles, roleSkillSummarySchema, SKILL_LIMITS, skillCapabilities as ids, skillEvents, skillViewSchema, type AgentSkillRole, type SkillText } from "@open-workspace/core/skills";
+import { agentSkillRoles, roleSkillSummarySchema, SKILL_LIMITS, skillCapabilities as ids, skillEvents, skillTemplateCategories, skillViewSchema, type AgentSkillRole, type SkillText } from "@open-workspace/core/skills";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { assertModelConfigured, requireConfiguredModelAvailability, type ModelService } from "@open-workspace/server-core/models";
 import type { Skills } from "./skills.ts";
@@ -31,9 +31,27 @@ const text = {
   description: { type: "string", minLength: 1, maxLength: SKILL_LIMITS.description, description: "The line that says when it applies, such as \"When asked to summarize a weekly status update\"." },
   instructions: { type: "string", minLength: 1, maxLength: SKILL_LIMITS.instructions, description: "What to do, as text; Markdown allowed." },
 } as const;
+const templateTranslation: JsonSchema = {
+  type: "object",
+  properties: {
+    name: { type: "string" },
+    description: { type: "string" },
+    outcomeSummary: { type: "string" },
+    examplePrompt: { type: "string" },
+    instructions: { type: "string" },
+  },
+};
 const template: JsonSchema = {
   type: "object", required: ["id", "source", "name", "description", "instructions"],
-  properties: { id: { type: "string" }, source: { type: "string", enum: ["workspace", "organization"], description: "workspace: offered by Open Workspace; organization: published by its administrators." }, ...text },
+  properties: {
+    id: { type: "string" },
+    source: { type: "string", enum: ["workspace", "organization"], description: "workspace: offered by Open Workspace; organization: published by its administrators." },
+    category: { type: "string", enum: [...skillTemplateCategories], description: "Category grouping the template for browsing." },
+    outcomeSummary: { type: "string", description: "One-line summary of the concrete output this skill produces." },
+    examplePrompt: { type: "string", description: "Example prompt demonstrating how to invoke the skill with @." },
+    translations: { type: "object", additionalProperties: templateTranslation, description: "Localized template text keyed by BCP 47 language tag (for example zh-CN)." },
+    ...text,
+  },
 };
 const drafted: JsonSchema = { type: "object", required: ["name", "description", "instructions"], properties: text };
 
@@ -167,7 +185,7 @@ export function skillCapabilityList(skills: Skills, models: Pick<ModelService, "
 
     define({
       ...query, id: ids.templates, acts: [{ act: "read", resource: "copilot.skill" }],
-      description: "Lists the skills to start from: the workspace's (Quick overview, Shorten text, Team celebration, Project summary) and those the organization's administrators published, each with its name, line and instructions. Make one with copilot.skill.create and its template.",
+      description: "Lists the skills to start from: the workspace's enterprise templates (such as Project summary, Meeting notes & actions, Draft external reply, and Shorten & polish) and those the organization's administrators published, each with its name, line, instructions, category, outcome summary, example prompt, and translations. Make one with copilot.skill.create and its template.",
       input: { type: "object", additionalProperties: false, properties: {} },
       output: { type: "array", items: template },
     }, (_input, call) => skills.templates(call)),

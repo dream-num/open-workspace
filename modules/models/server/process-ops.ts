@@ -2067,6 +2067,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
       followsRole: source === "role" || source === "release_role",
       ...(result.primary ? { primary: result.primary } : {}),
       fallbacks: result.fallbacks,
+      ...(roleBound.reasoningEffort ? { reasoningEffort: roleBound.reasoningEffort } : {}),
       ...(result.releaseId ? { releaseId: result.releaseId } : {}),
       ...(result.arm ? { arm: result.arm } : {}),
       ...(resolvedTaskId ? { taskId: resolvedTaskId } : {}),

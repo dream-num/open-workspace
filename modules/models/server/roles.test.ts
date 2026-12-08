@@ -575,3 +575,36 @@ test("Finding #9: multi-resolver does not short-circuit unhidden vision, and uns
   u2();
   u1();
 });
+
+test("models.role.update persists and clears reasoningEffort, surfaces it in list/get/port, and threads it through resolveBindingForCall", async () => {
+  const { repository, roles, published, run } = await fixture();
+  await repository.putUse({ workspace: "org-1", use: "copilot.chat", enabled: true, followsRole: true, fallbacks: [], version: 1, changedAt: NOW, changedBy: "ada" });
+
+  const updated = await run<{ version: number; reasoningEffort?: string }>("models.role.update", {
+    role: "chat",
+    model: { connection: "c1", model: "model-vision" },
+    reasoningEffort: "high",
+  });
+  assert.equal(updated.reasoningEffort, "high");
+  assert.ok((published.at(-1)?.data.fields as string[]).includes("reasoningEffort"));
+
+  const listed = await run<{ roles: Array<{ role: string; reasoningEffort?: string }> }>("models.role.list");
+  assert.equal(listed.roles.find((r) => r.role === "chat")?.reasoningEffort, "high");
+  assert.equal((await roles.port.listRoles("org-1")).find((r) => r.role === "chat")?.reasoningEffort, "high");
+
+  const resolvedFromRole = await roles.resolveBindingForCall("org-1", "copilot.chat");
+  assert.equal(resolvedFromRole.reasoningEffort, "high");
+
+  // Per-use reasoningEffort overrides role reasoningEffort.
+  await repository.putUse({ workspace: "org-1", use: "copilot.chat", enabled: true, followsRole: true, reasoningEffort: "low", fallbacks: [], version: 2, changedAt: NOW, changedBy: "ada" });
+  assert.equal((await roles.resolveBindingForCall("org-1", "copilot.chat")).reasoningEffort, "low");
+
+  // Clearing reasoningEffort with null removes it from the role binding.
+  const cleared = await run<{ reasoningEffort?: string }>("models.role.update", {
+    role: "chat",
+    expectedVersion: updated.version,
+    reasoningEffort: null,
+  });
+  assert.equal(cleared.reasoningEffort, undefined);
+  assert.equal((await repository.role("org-1", "chat"))?.reasoningEffort, undefined);
+});

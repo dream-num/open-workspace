@@ -263,9 +263,22 @@ export const setupCapabilities = {
     description: "Confirms the main model of the set-up: the deployment's default for chat uses, and for fast and image-reading uses where given. Defaults are what is proposed when an AI feature is turned on; confirming them turns nothing on. For the deployment's administrators.",
     input: {
       type: "object", required: ["main"], additionalProperties: false,
-      properties: { main: modelRef, fast: modelRef, vision: modelRef },
+      properties: {
+        main: modelRef,
+        fast: modelRef,
+        vision: modelRef,
+        reasoningEffort: { enum: ["off", "low", "medium", "high"], description: "Optional reasoning effort level for the main chat model when supported." },
+      },
     },
-    output: { type: "object", required: ["main"], properties: { main: modelRef, fast: modelRef, vision: modelRef } },
+    output: {
+      type: "object", required: ["main"],
+      properties: {
+        main: modelRef,
+        fast: modelRef,
+        vision: modelRef,
+        reasoningEffort: { enum: ["off", "low", "medium", "high"] },
+      },
+    },
   },
   speech: {
     ...administration, module: "models", id: "models.setup.speech", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
@@ -424,6 +437,7 @@ export const personalOnboardingChanged: EventDefinition = {
   version: 1,
   resource: "identity.account",
   audience: "actor",
+  flowSubjectRead: true,
   description: "A person's personal onboarding state or completed steps changed in an organization.",
   data: {
     type: "object",

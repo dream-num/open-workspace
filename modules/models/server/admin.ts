@@ -7,7 +7,7 @@ import { holdToConfirmed, type Capability } from "@open-workspace/server-core/ca
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import { modelAllowances, modelKinds, type ModelKind } from "@open-workspace/server-core/models";
+import { isReasoningEffort, modelAllowances, modelKinds, reasoningEfforts, type ModelKind, type ReasoningEffort } from "@open-workspace/server-core/models";
 import type { Calls, DeclaredUse } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { presetOf, presets } from "./presets.ts";
@@ -88,6 +88,7 @@ const useSchema: JsonSchema = {
     overrideReason: { type: "string", description: "Reason recorded when an administrator explicitly overrode this use's role." },
     overrideBy: { type: "string", description: "Actor id who set the explicit override." },
     overrideAt: { type: "number", description: "Timestamp when the explicit override was set." },
+    reasoningEffort: { enum: [...reasoningEfforts], description: "Optional reasoning effort level applied to reasoning-capable models for this use." },
     needs: { type: "array", items: { type: "string" } },
     label: { type: "string" }, description: { type: "string" }, priority: { enum: ["interactive", "batch"] }, enabled: { type: "boolean" },
     model: refSchema, fallbacks: { type: "array", items: refSchema }, version: { type: "integer" }, availability: availabilitySchema,
@@ -158,7 +159,7 @@ export interface AdminOptions {
   /** The AI feature a use belongs to. */
   featureOf?(use: string): { declaration: { id: string } } | undefined;
   /** Resolves the effective model for a use when it follows its role (Part R). */
-  roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef; fallback?: ModelRef; role: ModelKind; source: string }>;
+  roleModelForUse?(workspace: string, use: DeclaredUse): Promise<{ model?: ModelRef; fallback?: ModelRef; reasoningEffort?: ReasoningEffort; role: ModelKind; source: string }>;
 }
 
 export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
@@ -219,12 +220,14 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
     const followsRole = Boolean(setting?.followsRole);
     const resolvedRole = followsRole ? await options.roleModelForUse?.(context.workspace, declared) : undefined;
     const effectiveModel = followsRole ? resolvedRole?.model : setting?.model;
+    const effectiveEffort = setting?.reasoningEffort ?? resolvedRole?.reasoningEffort;
     return {
       id: declaration.id, module: declared.module, ...(options.featureOf?.(declaration.id) ? { feature: options.featureOf(declaration.id)!.declaration.id } : {}),
       kind: declaration.kind, role: declaration.kind, followsRole,
       ...(!followsRole && setting?.overrideReason ? { overrideReason: setting.overrideReason } : {}),
       ...(!followsRole && setting?.overrideBy ? { overrideBy: setting.overrideBy } : {}),
       ...(!followsRole && setting?.overrideAt !== undefined ? { overrideAt: setting.overrideAt } : {}),
+      ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
       needs: declaration.needs ?? [], label: declaration.label, description: declaration.description,
       ...(declaration.priority ? { priority: declaration.priority } : {}), enabled: setting?.enabled ?? true,
       ...(effectiveModel ? { model: effectiveModel } : {}),
@@ -534,9 +537,9 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       return { kind, ...(model ? { model } : {}) };
     }),
 
-    capability<{ use: string; expectedVersion: number; enabled?: boolean; followsRole?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[]; overrideReason?: string | null }>({
+    capability<{ use: string; expectedVersion: number; enabled?: boolean; followsRole?: boolean; model?: ModelRef | null; fallbacks?: ModelRef[]; overrideReason?: string | null; reasoningEffort?: ReasoningEffort | null }>({
       ...change, id: "models.use.update", acts: [{ act: "edit", resource: "models.use" }],
-      description: "Changes, for the caller's organization, one use of an AI feature: resets it to follow its model role (`followsRole: true`), overrides its role with an explicit model and optional `overrideReason` (`followsRole: false` or `model`), clears its assignment (`model: null`), updates per-use fallbacks, or turns the use on or off within its feature. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
+      description: "Changes, for the caller's organization, one use of an AI feature: resets it to follow its model role (`followsRole: true`), overrides its role with an explicit model and optional `overrideReason` (`followsRole: false` or `model`), clears its assignment (`model: null`), sets or clears per-use `reasoningEffort`, updates per-use fallbacks, or turns the use on or off within its feature. It does not turn the feature on: models.feature.enable does. Against the version it was read at, 0 before its first change. For the organization's administrators.",
       input: {
         type: "object", required: ["use", "expectedVersion"], additionalProperties: false,
         properties: {
@@ -544,6 +547,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           followsRole: { type: "boolean", description: "True to dynamically follow the use's model role; false to set an explicit override model." },
           model: { oneOf: [refSchema, { type: "null" }] }, fallbacks: { type: "array", items: refSchema, maxItems: 5 },
           overrideReason: { type: ["string", "null"], maxLength: 300, description: "Optional reason explaining why this use overrides its role." },
+          reasoningEffort: { oneOf: [{ enum: [...reasoningEfforts] }, { type: "null" }], description: "Optional per-use reasoning effort level (off, low, medium, high), or null to inherit from the role." },
         },
       },
       output: useSchema,
@@ -553,6 +557,9 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
       if (!declared) throw new WorkspaceError("not_found", `No module declares the use ${input.use}.`);
       if (input.followsRole === true && input.model) {
         throw new WorkspaceError("invalid_input", "Cannot specify an explicit override model when followsRole is true.");
+      }
+      if (input.reasoningEffort !== undefined && input.reasoningEffort !== null && !isReasoningEffort(input.reasoningEffort)) {
+        throw new WorkspaceError("invalid_input", `Unsupported reasoning effort: ${String(input.reasoningEffort)}.`);
       }
       const { kind, needs = [] } = declared.declaration;
       for (const ref of [...(input.model ? [input.model] : []), ...input.fallbacks ?? []]) {
@@ -573,6 +580,7 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           ...(current?.overrideReason ? { overrideReason: current.overrideReason } : {}),
           ...(current?.overrideBy ? { overrideBy: current.overrideBy } : {}),
           ...(current?.overrideAt !== undefined ? { overrideAt: current.overrideAt } : {}),
+          ...(current?.reasoningEffort ? { reasoningEffort: current.reasoningEffort } : {}),
           version: version + 1, changedAt: at, changedBy: context.actor.id,
         };
         if (input.enabled !== undefined) next.enabled = input.enabled;
@@ -629,8 +637,12 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
           next.overrideAt = at;
         }
         if (input.fallbacks !== undefined) next.fallbacks = input.fallbacks;
+        if (input.reasoningEffort !== undefined) {
+          if (input.reasoningEffort) next.reasoningEffort = input.reasoningEffort;
+          else delete next.reasoningEffort;
+        }
         await store.putUse(next);
-        const fields = (["enabled", "followsRole", "model", "fallbacks", "overrideReason"] as const).filter((field) => input[field] !== undefined);
+        const fields = (["enabled", "followsRole", "model", "fallbacks", "overrideReason", "reasoningEffort"] as const).filter((field) => input[field] !== undefined);
         await announce(context, "models.use.changed", { use: input.use, fields }, input.use);
       });
       return shownUse(context, declared);

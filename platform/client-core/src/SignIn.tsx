@@ -1,21 +1,43 @@
-import { useState } from "react";
-import { accountRoutes, OWN_ACCOUNTS, type AccountStep, type PasskeyRequest } from "@open-workspace/core/accounts";
+import { useEffect, useState } from "react";
+import {
+  accountRoutes,
+  ACTIVATION_CODE_LENGTH,
+  OWN_ACCOUNTS,
+  type AccountStep,
+  type ActivationLookupResult,
+  type PasskeyCreation,
+  type PasskeyRequest,
+} from "@open-workspace/core/accounts";
 import type { SignInMethod } from "@open-workspace/core/api";
 import { ssoRoutes, type PublicSsoProvider } from "@open-workspace/core/sso";
 import { signInAddress, takeSignInError } from "./account";
 import { useT } from "./i18n";
-import { AccountFailure, accountStep, failureText, getPasskey, passkeysHere } from "./own-account";
+import { AccountFailure, accountStep, createPasskey, failureText, getPasskey, passkeysHere } from "./own-account";
 import { Checkbox } from "./ui/Checkbox";
 import { SignInCard, SignInField } from "./SignInCard";
 
 /**
  * What a workspace with accounts shows to someone it does not know yet. With accounts of the workspace's own (K7) it
  * follows Google's steps: the address, then a passkey first and the password as the other way, then the second step
- * when it is on; and a way to get back in. The company's provider, when there is one, is a button that leaves for it;
- * organization-configured SSO providers (BP18, ADP-060) are discovered strictly by email domain without disclosing
- * unrelated tenants or whether an individual account exists.
+ * when it is on; a way to activate a CSV-imported employee account with a one-time code or link; and a way to get
+ * back in. The company's provider, when there is one, is a button that leaves for it; organization-configured SSO
+ * providers (BP18, ADP-060) are discovered strictly by email domain without disclosing unrelated tenants or whether
+ * an individual account exists.
  */
-type Step = "address" | "choose" | "password" | "code" | "forgot" | "sent";
+type Step = "address" | "choose" | "password" | "code" | "forgot" | "sent" | "activateLookup" | "activateComplete";
+
+interface ActivationLookupResponse extends ActivationLookupResult {
+  hasCredentials?: boolean;
+  canEditName?: boolean;
+}
+
+const takeActivationHashToken = (): string | undefined => {
+  if (typeof window === "undefined") return undefined;
+  const match = /^#\/activate\/([\w-]{20,100})$/.exec(window.location.hash);
+  if (!match) return undefined;
+  window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/`);
+  return match[1];
+};
 
 async function discoverOrgSso(email: string): Promise<PublicSsoProvider[]> {
   try {
@@ -41,7 +63,8 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const [error, setError] = useState<string>(() => takeSignInError() ?? "");
   const own = methods.some((method) => method.id === OWN_ACCOUNTS);
   const ways = methods.filter((method) => method.start);
-  const [step, setStep] = useState<Step>("address");
+  const [initialActivationToken] = useState<string | undefined>(() => (own ? takeActivationHashToken() : undefined));
+  const [step, setStep] = useState<Step>(() => (initialActivationToken ? "activateLookup" : "address"));
   const [email, setEmail] = useState("");
   const [orgProviders, setOrgProviders] = useState<PublicSsoProvider[]>([]);
   const [ssoOpen, setSsoOpen] = useState(false);
@@ -51,6 +74,16 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const [ticket, setTicket] = useState("");
   const [mail, setMail] = useState(true);
   const [busy, setBusy] = useState(false);
+
+  // One-time activation state for CSV/bulk onboarded employees.
+  const [activationToken, setActivationToken] = useState<string | undefined>(initialActivationToken);
+  const [activationCode, setActivationCode] = useState("");
+  const [activationInfo, setActivationInfo] = useState<ActivationLookupResponse | null>(null);
+  const [activationName, setActivationName] = useState("");
+  const [employeeId, setEmployeeId] = useState("");
+  const [activationPassword, setActivationPassword] = useState("");
+  const [activationConfirm, setActivationConfirm] = useState("");
+  const [activateWithPassword, setActivateWithPassword] = useState(!passkeysHere());
 
   const go = (next: Step) => { setError(""); setStep(next); };
   async function attempt(work: () => Promise<void>) {
@@ -64,9 +97,40 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    if (!own || !initialActivationToken) return;
+    let live = true;
+    setBusy(true);
+    setError("");
+    accountStep<ActivationLookupResponse>(accountRoutes.activateLookup, { token: initialActivationToken })
+      .then((info) => {
+        if (!live) return;
+        setActivationInfo(info);
+        setEmail(info.email);
+        setActivationName(info.name);
+        setStep("activateComplete");
+      })
+      .catch((failure) => {
+        if (!live) return;
+        setActivationToken(undefined);
+        setError(failureText(failure));
+        setStep("activateLookup");
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => { live = false; };
+  }, [own, initialActivationToken]);
+
   /** A step that ended in a session: the page starts over as the person, at the address it was on. */
   const finished = (answer: AccountStep) => {
     if (answer.step === "code") { setTicket(answer.ticket); setCode(""); go("code"); return; }
+    window.location.reload();
+  };
+  const activationFinished = (answer: AccountStep) => {
+    if (answer.step !== "done") return;
+    window.history.replaceState(null, "", `${window.location.pathname}#/onboarding`);
     window.location.reload();
   };
   const withPasskey = () => attempt(async () => {
@@ -127,9 +191,220 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
         {passkeysHere() && <button type="button" className="sign-in-text" disabled={busy} onClick={() => void withPasskey()}>{t("workspace.account.signInWithPasskey")}</button>}
         <button type="submit" className="primary" disabled={busy}>{t("workspace.account.next")}</button>
       </div>
+      <div className="sign-in-actions" style={{ marginTop: "4px", justifyContent: "flex-start" }}>
+        <button
+          type="button"
+          className="sign-in-text"
+          disabled={busy}
+          onClick={() => {
+            setActivationToken(undefined);
+            setActivationInfo(null);
+            setActivationCode("");
+            setEmployeeId("");
+            setActivationPassword("");
+            setActivationConfirm("");
+            go("activateLookup");
+          }}
+        >
+          {t("workspace.account.activateAccount")}
+        </button>
+      </div>
       {providers.length > 0 && <p className="sign-in-or">{t("workspace.account.or")}</p>}
       {providers}
     </SignInCard>;
+  }
+
+  const backToSignIn = (
+    <button
+      type="button"
+      className="sign-in-text"
+      onClick={() => {
+        setActivationToken(undefined);
+        setActivationInfo(null);
+        setActivationCode("");
+        setEmployeeId("");
+        setActivationPassword("");
+        setActivationConfirm("");
+        go("address");
+      }}
+    >
+      {t("workspace.account.backToSignIn")}
+    </button>
+  );
+
+  if (step === "activateLookup") {
+    const lookup = () => attempt(async () => {
+      const trimmedEmail = email.trim();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+        setError("workspace.account.enterEmail");
+        return;
+      }
+      const normalizedCode = activationCode.trim().toUpperCase().replace(/[\s-]+/g, "");
+      if (normalizedCode.length !== ACTIVATION_CODE_LENGTH) {
+        setError("workspace.account.enterActivationCode");
+        return;
+      }
+      const info = await accountStep<ActivationLookupResponse>(accountRoutes.activateLookup, {
+        email: trimmedEmail,
+        code: normalizedCode,
+      });
+      setActivationToken(undefined);
+      setActivationCode(normalizedCode);
+      setActivationInfo(info);
+      setActivationName(info.name);
+      setEmployeeId("");
+      setActivationPassword("");
+      setActivationConfirm("");
+      setActivateWithPassword(!passkeysHere());
+      go("activateComplete");
+    });
+
+    return (
+      <SignInCard
+        className="own"
+        stage="profile"
+        title={t("workspace.account.activateTitle")}
+        lead={t("workspace.account.activateLookupLead")}
+        error={error}
+        onSubmit={() => void lookup()}
+      >
+        <SignInField
+          label={t("workspace.account.email")}
+          type="email"
+          inputMode="email"
+          autoComplete="username"
+          autoFocus={!email}
+          value={email}
+          onChange={setEmail}
+        />
+        <SignInField
+          label={t("workspace.account.activationCode")}
+          autoComplete="one-time-code"
+          autoFocus={Boolean(email)}
+          value={activationCode}
+          onChange={setActivationCode}
+        />
+        <div className="sign-in-actions">
+          {backToSignIn}
+          <button type="submit" className="primary" disabled={busy || !email.trim() || !activationCode.trim()}>
+            {t("workspace.account.next")}
+          </button>
+        </div>
+      </SignInCard>
+    );
+  }
+
+  if (step === "activateComplete" && activationInfo) {
+    const canEditName = activationInfo.canEditName !== false;
+    const authPayload = activationToken
+      ? { token: activationToken }
+      : { email: activationInfo.email, code: activationCode };
+    const passkeyOptionsPayload = activationToken
+      ? { activationToken, name: activationName.trim() }
+      : { email: activationInfo.email, activationCode, name: activationName.trim() };
+
+    const completeWithPasskey = () => attempt(async () => {
+      if (activationInfo.requireEmployeeId && !employeeId.trim()) {
+        setError("workspace.account.enterEmployeeId");
+        return;
+      }
+      const options = await accountStep<PasskeyCreation>(accountRoutes.passkeyCreation, passkeyOptionsPayload);
+      const credential = await createPasskey(options);
+      activationFinished(await accountStep<AccountStep>(accountRoutes.activateComplete, {
+        ...authPayload,
+        ...(activationInfo.requireEmployeeId ? { employeeId: employeeId.trim() } : {}),
+        ...(canEditName && activationName.trim() ? { name: activationName.trim() } : {}),
+        credential,
+        passkeyName: t("workspace.account.firstPasskey"),
+      }));
+    });
+
+    const completeWithPassword = () => attempt(async () => {
+      if (activationInfo.requireEmployeeId && !employeeId.trim()) {
+        setError("workspace.account.enterEmployeeId");
+        return;
+      }
+      if (activationPassword !== activationConfirm) {
+        setError("workspace.account.passwordsDiffer");
+        return;
+      }
+      activationFinished(await accountStep<AccountStep>(accountRoutes.activateComplete, {
+        ...authPayload,
+        ...(activationInfo.requireEmployeeId ? { employeeId: employeeId.trim() } : {}),
+        ...(canEditName && activationName.trim() ? { name: activationName.trim() } : {}),
+        password: activationPassword,
+      }));
+    });
+
+    return (
+      <SignInCard
+        className="own"
+        stage="profile"
+        title={t("workspace.account.activateJoinTitle", { organization: activationInfo.workspaceName })}
+        lead={t("workspace.account.activateCompleteLead")}
+        person={activationInfo.email}
+        error={error}
+        onSubmit={() => void (activateWithPassword ? completeWithPassword() : completeWithPasskey())}
+      >
+        {activationInfo.requireEmployeeId && (
+          <SignInField
+            label={t("workspace.account.employeeId")}
+            autoFocus
+            value={employeeId}
+            onChange={setEmployeeId}
+          />
+        )}
+        {canEditName && (
+          <SignInField
+            label={t("workspace.account.yourName")}
+            autoComplete="name"
+            autoFocus={!activationInfo.requireEmployeeId}
+            value={activationName}
+            onChange={setActivationName}
+          />
+        )}
+        {activateWithPassword ? (
+          <>
+            <SignInField
+              label={t("workspace.account.createPassword")}
+              type="password"
+              autoComplete="new-password"
+              value={activationPassword}
+              onChange={setActivationPassword}
+              hint={t("workspace.account.passwordHint")}
+            />
+            <SignInField
+              label={t("workspace.account.confirmPassword")}
+              type="password"
+              autoComplete="new-password"
+              value={activationConfirm}
+              onChange={setActivationConfirm}
+            />
+          </>
+        ) : (
+          <p>{t("workspace.account.passkeyLead")}</p>
+        )}
+        <div className="sign-in-actions">
+          {backToSignIn}
+          {passkeysHere() && (
+            <button
+              type="button"
+              className="sign-in-text"
+              disabled={busy}
+              onClick={() => {
+                setError("");
+                setActivateWithPassword(!activateWithPassword);
+              }}
+            >
+              {activateWithPassword ? t("workspace.account.usePasskeyInstead") : t("workspace.account.usePasswordInstead")}
+            </button>
+          )}
+          <button type="submit" className="primary" disabled={busy}>
+            {activateWithPassword ? t("workspace.account.activateFinish") : t("workspace.account.createPasskey")}
+          </button>
+        </div>
+      </SignInCard>
+    );
   }
 
   const back = <button type="button" className="sign-in-text" onClick={() => { setPassword(""); setOrgProviders([]); go("address"); }}>{t("workspace.account.useAnotherAccount")}</button>;

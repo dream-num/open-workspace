@@ -13,8 +13,8 @@ import { dataKinds } from "@open-workspace/server-core/data-policy";
 import { modelKinds, modelRuns, type ModelFeatureDeclaration, type ModelKind } from "@open-workspace/server-core/models";
 import type { ModuleManifest } from "@open-workspace/server-core/module";
 import type { Calls, DeclaredUse } from "./calls.ts";
-import { serves } from "./catalog.ts";
-import type { FeatureSetting, KindDefault, ModelRef, ModelsRepository, UseSetting } from "./repository.ts";
+import { kindNeeds, serves } from "./catalog.ts";
+import type { FeatureSetting, KindDefault, ModelCapability, ModelRef, ModelsRepository, UseSetting } from "./repository.ts";
 
 /*
  * AI features an administrator turns on (A6; decision 0054; docs/design/models.md, sections 2 and 6). A module groups
@@ -163,11 +163,29 @@ const administering = (context: ExecutionContext) => {
   if (!administers(context.role) && !context.scopes.includes("admin")) throw new WorkspaceError("forbidden", "Only the organization's administrators turn its AI features on and off.");
 };
 
+const MODULE_ORDER = [
+  "copilot", "knowledge", "office", "drive", "mail", "calendar",
+  "chat", "meet", "minutes", "transcription", "translation",
+  "forms", "approvals", "automation",
+] as const;
+const moduleRank = (module: string) => {
+  const index = (MODULE_ORDER as readonly string[]).indexOf(module);
+  return index >= 0 ? index : MODULE_ORDER.length;
+};
+const isProposedFeature = (feature: DeclaredFeature) =>
+  Boolean(feature.declaration.proposed) && feature.declaration.runs !== "itself";
+
 export function createFeatures(options: FeatureOptions) {
   const { repository, uses, features, configuration, calls, audit, events } = options;
   const now = options.now ?? Date.now;
   const byUse = new Map<string, DeclaredFeature>([...features.values()].flatMap((feature) => feature.declaration.uses.map((use) => [use, feature] as const)));
-  const sorted = [...features.values()].sort((left, right) => left.module.localeCompare(right.module) || left.declaration.id.localeCompare(right.declaration.id));
+  const sorted = [...features.values()].sort((left, right) =>
+    (moduleRank(left.module) - moduleRank(right.module))
+    || left.module.localeCompare(right.module)
+    || (Number(isProposedFeature(right)) - Number(isProposedFeature(left)))
+    || ((left.declaration.runs === "asked" ? 0 : 1) - (right.declaration.runs === "asked" ? 0 : 1))
+    || left.declaration.id.localeCompare(right.declaration.id),
+  );
 
   /** What a feature sends: what its uses send, in the order of the policy's kinds (A2's `sends`, data-policy.ts). */
   const sendsOf = (declaration: ModelFeatureDeclaration) =>
@@ -204,6 +222,46 @@ export function createFeatures(options: FeatureOptions) {
       if (found) return found;
     }
     return undefined;
+  }
+
+  /** Explains why a use has no proposal, distinguishing a missing role from a configured model lacking needed capabilities. */
+  async function missingProposalMessage(
+    workspace: string,
+    declaration: ModelFeatureDeclaration,
+    use: DeclaredUse,
+    defaults: KindDefault[],
+    store = repository,
+  ): Promise<string> {
+    let rawRef: ModelRef | undefined;
+    if (options.roleModelForUse) {
+      rawRef = (await options.roleModelForUse(workspace, use, store)).model;
+    } else {
+      const of = (kind: ModelKind) => defaults.find((entry) => entry.kind === kind)?.model;
+      const kinds: ModelKind[] = use.declaration.kind === "translation"
+        ? ["translation", use.declaration.priority === "batch" ? "chat" : "fast"]
+        : [use.declaration.kind];
+      rawRef = kinds.map(of).find((ref): ref is ModelRef => ref !== undefined);
+    }
+    if (rawRef) {
+      const connection = await store.connection(rawRef.connection);
+      const model = (await store.models(rawRef.connection)).find((entry) => entry.model === rawRef.model);
+      if (connection && !connection.enabled) {
+        return `${declaration.name} needs a model for ${use.declaration.label}, and the current ${use.declaration.kind} model (${rawRef.model}) belongs to disabled connection ${connection.name}. Enable the connection or choose another model in Admin › Apps › AI models.`;
+      }
+      if (model && !model.enabled) {
+        return `${declaration.name} needs a model for ${use.declaration.label}, and the current ${use.declaration.kind} model (${model.model}) is disabled. Enable it or choose another model in Admin › Apps › AI models.`;
+      }
+      if (model && !serves(model, use.declaration.kind, use.declaration.needs ?? [])) {
+        const required = [
+          ...(use.declaration.kind === "translation" && model.capabilities.includes("chat") ? ["chat"] : kindNeeds[use.declaration.kind]),
+          ...(use.declaration.needs ?? []),
+        ];
+        const missing = [...new Set(required)].filter((cap) => !model.capabilities.includes(cap as ModelCapability));
+        const missingList = missing.length ? missing.join(", ") : (use.declaration.needs ?? [use.declaration.kind]).join(", ");
+        return `${declaration.name} needs ${missingList} for ${use.declaration.label}, which the current ${use.declaration.kind} model (${model.model}) does not declare. Update its capabilities or choose another model in Admin › Apps › AI models.`;
+      }
+    }
+    return `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`;
   }
 
   /**
@@ -335,7 +393,7 @@ export function createFeatures(options: FeatureOptions) {
 
       if (follow) {
         if (!roleModel) {
-          throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`);
+          throw new WorkspaceError("invalid_input", await missingProposalMessage(context.workspace, declaration, use, defaults, store));
         }
         // Materialize the workspace's role binding from the deployment default if not yet persisted for this organization,
         // without creating a redundant vision role binding when Main model already handles images-in.
@@ -356,13 +414,14 @@ export function createFeatures(options: FeatureOptions) {
         const next: UseSetting = {
           workspace: context.workspace, use: id, enabled: true, followsRole: true,
           fallbacks: choice?.fallbacks ?? own?.fallbacks ?? [],
+          ...(own?.reasoningEffort ? { reasoningEffort: own.reasoningEffort } : {}),
           version: (own?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id,
         };
         await store.putUse(next);
         confirmed.push({ use: id, model: roleModel });
       } else {
         if (!overrideModel) {
-          throw new WorkspaceError("invalid_input", `${declaration.name} needs a model for ${use.declaration.label}, and none is proposed: choose one, or configure its ${use.declaration.kind} role first.`);
+          throw new WorkspaceError("invalid_input", await missingProposalMessage(context.workspace, declaration, use, defaults, store));
         }
         const reason = choice?.overrideReason?.trim() || (!choice ? own?.overrideReason : undefined);
         const next: UseSetting = {
@@ -371,6 +430,7 @@ export function createFeatures(options: FeatureOptions) {
           overrideBy: choice ? context.actor.id : (own?.overrideBy ?? context.actor.id),
           overrideAt: choice ? at : (own?.overrideAt ?? at),
           ...(reason ? { overrideReason: reason } : {}),
+          ...(own?.reasoningEffort ? { reasoningEffort: own.reasoningEffort } : {}),
           version: (own?.version ?? 0) + 1, changedAt: at, changedBy: context.actor.id,
         };
         await store.putUse(next);

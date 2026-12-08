@@ -173,7 +173,7 @@ export const skillEvents = {
 /** The setting by which an organization switches its people's own skills off (WSA-006). */
 export const PERSONAL_SKILLS_SETTING = "copilot.personalSkills";
 
-/** The setting mapping department ids to default welcome skill ids recommended to new members in that department. */
+/** The setting mapping published organization skill ids to target department ids recommended to new members (`skillId -> departmentIds[]`). */
 export const skillWelcomeDepartmentSetting = "organization.welcomeSkillDepartments";
 export type WelcomeSkillDepartmentMap = Record<string, string[]>;
 

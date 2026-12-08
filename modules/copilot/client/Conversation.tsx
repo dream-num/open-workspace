@@ -11,7 +11,7 @@ import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, de
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { Build, CircleAlert, CircleCheck, Clock3, Copy, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Build, CircleAlert, CircleCheck, Clock3, Copy, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
 import { DocCondense } from "./DocCondense";
@@ -40,6 +40,7 @@ import { HighlightCard } from "./ChatHighlights";
 import { MeetingPreview } from "./MeetingPreview";
 import { DocumentSources } from "./DocumentSources";
 import { SkillMenu, UsedSkills, useSkillMention } from "./SkillMention";
+import { useSkills } from "./skill-store";
 import { TimeNote } from "./TimeNote";
 import { SelectedSources, SourceCitations, SourcePicker, SourceTrigger } from "./TurnSources";
 import { saveSourceDraft, sourceKey, takeSourceDraft, useTurnSources, type SourceOption } from "./turn-sources";
@@ -505,6 +506,11 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const field = useRef<HTMLTextAreaElement>(null);
   const going = running(conversation);
   const { agent } = useAgent();
+  const { skills: loadedSkills } = useSkills();
+  const starterSkills = useMemo(
+    () => (setupStore ? [] : (loadedSkills ?? []).filter((skill) => skill.active).slice(0, 2)),
+    [loadedSkills, setupStore],
+  );
   const promptLabel = going ? t("copilot.steerPlaceholder") : agent ? t("copilot.askNamed", { name: agent.name }) : t("copilot.askPlaceholder");
   const last = conversation.turns.at(-1);
   useEffect(() => { if (!privateThread || atEnd.current) end.current?.scrollIntoView?.({ block: "end" }); }, [last?.parts.length, last?.run.answer.length, last?.ask, conversation.turns.length, privateThread?.notices.at(-1)?.id]);
@@ -808,6 +814,30 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
         {!blocked && <div className="cp-suggestions" role={setupStore ? "group" : "list"}>
           {(setupStore ? ["setupSite", "setupGroups", "setupPolicy"] : suggestionsFor(active.resolved)).map((key) => <button key={key} type="button" role={setupStore ? undefined : "listitem"} className="cp-chip" onClick={() => send(t(`copilot.suggest.${key}`), "text", surfaceAction(key)?.action)}>
             {t(`copilot.suggest.${key}`)}</button>)}
+        </div>}
+        {!blocked && !setupStore && starterSkills.length > 0 && <div className="cp-skill-starters" role="group" aria-label={t("copilot.skills.starterLabel")}>
+          <span className="cp-skill-starters-label">{t("copilot.skills.starterLabel")}</span>
+          <div className="cp-skill-starters-row">
+            {starterSkills.map((skill) => <button
+              key={skill.id}
+              type="button"
+              className="cp-chip cp-chip-skill"
+              title={skill.description}
+              onClick={() => {
+                write(`@${skill.name} `);
+                requestAnimationFrame(() => {
+                  const el = field.current;
+                  if (!el) return;
+                  el.focus();
+                  const pos = el.value.length;
+                  el.setSelectionRange(pos, pos);
+                });
+              }}
+            >
+              <AtSign size={14} aria-hidden="true"/>
+              <span>{skill.name}</span>
+            </button>)}
+          </div>
         </div>}
       </div>}
       {entries.map(entry => entry.node)}

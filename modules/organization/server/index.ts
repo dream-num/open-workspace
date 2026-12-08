@@ -27,6 +27,7 @@ import { ACCOUNT_ADDRESSES, MEMBERSHIPS, type AccountAddresses, type Memberships
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
+import { SETUP } from "@open-workspace/server-core/setup";
 import { TASKS, type Tasks } from "@open-workspace/server-core/tasks";
 import { directoryCapabilities, groupSight } from "./people.ts";
 import { trustedDomainEvents } from "@open-workspace/core/trusted-domains";
@@ -37,6 +38,7 @@ import { memberCsvImportedEvent } from "@open-workspace/core/csv-import";
 import { groupBusinessEvents, groupRoles } from "@open-workspace/core/groups";
 import { orgRoleEvents } from "@open-workspace/core/org-roles";
 import { ORGANIZATION_PRIVACY_RESOURCE, privacyEvents } from "@open-workspace/core/privacy";
+import { starterPackEvents } from "@open-workspace/core/starter-packs";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
@@ -62,6 +64,7 @@ import { createOrganizationRoles } from "./org-roles.ts";
 import { createPrivacySettings, privacySettings } from "./privacy.ts";
 import { createScimDirectory } from "./scim-directory.ts";
 import { consumesSeat, createSeatManagement, seatSettings, type SeatManagement } from "./seats.ts";
+import { createStarterPacks, starterPackStep } from "./starter-packs.ts";
 import { createTrustedDomains, trustedDomainSettings } from "./trusted-domains.ts";
 import { ORGANIZATION_REPOSITORY, type AcceptedDestination, type InvitationFor, type OrganizationRepository } from "./repository.ts";
 
@@ -1121,6 +1124,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
 export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS, ORGANIZATION_ROLES, MINIMUM_GROUP_SIZE],
+    setup: [starterPackStep],
     configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings, ...privacySettings],
     privileges: [
       // BP51's nine department-scopable privileges join the privilege catalog under organization (ROL-BP-001).
@@ -1221,8 +1225,8 @@ export const organization: ServerModule = {
       {
         id: "organization.directory.manage",
         name: "Organization profile, domains & directory",
-        description: "Manages organization settings, seat limits, verified domains, custom directory attributes, and directory configuration.",
-        acts: ["read", "create", "edit", "delete", "set_policy", "verify_domain"],
+        description: "Manages organization settings, workspace starter packs, seat limits, verified domains, custom directory attributes, and directory configuration.",
+        acts: ["read", "preview", "create", "edit", "delete", "set_policy", "verify_domain"],
         resourceKinds: ["organization.directory", "organization.domain", "organization.organization"],
         settingPrefixes: ["organization.directory", "organization.department", "organization.seat", "organization.welcome", "organization.groups.", "organization.trusted"],
         departmentScopable: false,
@@ -1275,9 +1279,9 @@ export const organization: ServerModule = {
       { resourceKind: "organization.directory", label: "Employee directory", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "organization.privacy", label: "Organization privacy threshold", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
-    optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, SETUP, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...Object.values(orgRoleEvents), ...Object.values(dynamicGroupEvents), ...Object.values(privacyEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...Object.values(orgRoleEvents), ...Object.values(dynamicGroupEvents), ...Object.values(privacyEvents), ...Object.values(starterPackEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -1626,7 +1630,7 @@ export const organization: ServerModule = {
         joinPolicy: org?.joinPolicy ?? "invitation",
       };
     });
-    const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS));
+    const welcome = memberIntroduction(configuration, services.find(CAPABILITIES), () => services.find(SKILLS), repository);
     const entered = async (caller: ExecutionContext, receipt: string) => { await events?.publish(caller, invitationEntered.type, { member: caller.actor.id }, { id: receipt, subject: caller.actor.id }); };
     const adminScopes = createAdminScopes({ repository, events, adminPrivileges });
     const orgRoles = createOrganizationRoles({ repository, events });
@@ -1634,12 +1638,21 @@ export const organization: ServerModule = {
     const dynamicGroups = createDynamicGroups({ repository, configuration, events, adminPrivileges });
     const privacy = createPrivacySettings({ configuration, events, adminPrivileges });
     services.provide(MINIMUM_GROUP_SIZE, privacy.port);
+    const starterPacks = createStarterPacks({
+      repository,
+      registry: () => services.find(CAPABILITIES),
+      configuration,
+      events,
+      setup: () => services.find(SETUP),
+      skills: () => services.find(SKILLS),
+      log,
+    });
     const csvImport = memberCsvImportCapabilities({
       repository, configuration, events, memberNews: news,
       provisioning: () => services.find(ACCOUNT_PROVISIONING),
       seats: seatManagement,
       chatSpaces, adminPrivileges, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...csvImport, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
   },
 };

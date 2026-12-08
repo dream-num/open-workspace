@@ -13,6 +13,7 @@ import { errorText, filePath } from "./shell";
 import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { PanelHost } from "./panels";
+import { TooltipHost } from "./TooltipHost";
 import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE, GENERAL_CONTEXT } from "@open-workspace/core/surface";
@@ -233,7 +234,7 @@ function WorkspacePage({ route }: { route: string }) {
     const View = viewFor(kind, form) ?? EditorShell;
     return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
-    </Suspense><PanelHost/><AttentionHost/></>;
+    </Suspense><PanelHost/><AttentionHost/><TooltipHost/></>;
   }
   const shown = app ?? homeApp();
   const refused = off(shown);
@@ -247,6 +248,6 @@ function WorkspacePage({ route }: { route: string }) {
     }</PageIdentity>}
     <Suspense fallback={<main className="message" role="status"/>}>
       <Page key={shown.id} app={shown} route={route} files={all}/>
-    </Suspense><PanelHost/><AttentionHost/>
+    </Suspense><PanelHost/><AttentionHost/><TooltipHost/>
   </>;
 }

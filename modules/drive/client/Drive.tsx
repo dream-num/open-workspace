@@ -927,7 +927,7 @@ export function Drive({ route, files }: AppPageProps) {
 
   return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
     <header className="dr-bar">
-      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
+      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
       <form className="dr-search" role="search" onSubmit={event => { event.preventDefault(); if (scope) setContentQuery(query); }}>
         <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>

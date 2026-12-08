@@ -79,9 +79,11 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
     }
   }, [route]);
+  // Clear sessionStorage as soon as setup/begin consumes or rejects the token, but keep the in-memory
+  // `token` state until `done()` reloads into the signed-in session so `<Administrator>` never unmounts
+  // mid-submit while creating the administrator and setting their password/passkey.
   const consumeToken = useCallback(() => {
     clearStoredToken();
-    setToken(undefined);
   }, []);
   const [state, setState] = useState<SetupState | null>();
   const [view, setView] = useState<SetupView | null>();

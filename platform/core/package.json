@@ -126,6 +126,8 @@
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts",
-    "./outside-connections": "./src/outside-connections.ts"
+    "./outside-connections": "./src/outside-connections.ts",
+    "./anchors": "./src/anchors.ts",
+    "./decisions": "./src/decisions.ts"
   }
 }

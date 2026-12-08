@@ -164,7 +164,8 @@
     "./transport": "./src/transport.ts",
     "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
-    "./outside-connections": "./src/outside-connections.ts"
+    "./outside-connections": "./src/outside-connections.ts",
+    "./decisions": "./src/decisions.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

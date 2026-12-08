@@ -1,9 +1,15 @@
 import type { CalendarProviderAbilities, ExternalBusyKind } from "@open-workspace/calendar-contracts/coexistence";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
+  DEFAULT_ADDRESS_RULES,
+  EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS,
+  EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES,
+  guardedProviderFetch,
   normalizeBusySpans,
   normalizeProviderEndpoint,
   parseExternalDateTime,
+  readBoundedResponseJson,
+  type AddressRules,
   type CalendarBusySpan,
   type CalendarProvider,
   type CalendarProviderContext,
@@ -83,12 +89,19 @@ function classifyScheduleStatus(status: string | undefined): ExternalBusyKind | 
   return "busy";
 }
 
-export function microsoftCalendarProvider(options: { fetch?: typeof fetch; baseUrl?: string } = {}): CalendarProvider {
-  const defaultFetch = options.fetch ?? fetch;
+export function microsoftCalendarProvider(
+  options: { fetch?: typeof fetch; baseUrl?: string; addressRules?: AddressRules } = {},
+): CalendarProvider {
   const defaultBase = options.baseUrl ?? DEFAULT_MICROSOFT_GRAPH_BASE_URL;
 
+  const rulesOf = (ctx: CalendarProviderContext): AddressRules =>
+    ctx.addressRules ?? options.addressRules ?? DEFAULT_ADDRESS_RULES;
+
+  const maxBytesOf = (ctx: CalendarProviderContext): number =>
+    ctx.maxResponseBytes ?? EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES;
+
   const baseOf = (ctx: CalendarProviderContext) =>
-    normalizeProviderEndpoint(ctx.endpointUrl || defaultBase, "Microsoft 365 Calendar");
+    normalizeProviderEndpoint(ctx.endpointUrl || defaultBase, "Microsoft 365 Calendar", rulesOf(ctx));
 
   const tokenOf = (ctx: CalendarProviderContext) => {
     const token = ctx.credential?.accessToken?.trim();
@@ -101,9 +114,12 @@ export function microsoftCalendarProvider(options: { fetch?: typeof fetch; baseU
   };
 
   async function graph<T>(ctx: CalendarProviderContext, path: string, init: RequestInit = {}): Promise<T> {
-    const fetcher = ctx.fetch ?? defaultFetch;
+    const rules = rulesOf(ctx);
+    const maxBytes = maxBytesOf(ctx);
     const url = `${baseOf(ctx)}${path}`;
     const token = tokenOf(ctx);
+    const customFetch = ctx.fetch ?? options.fetch;
+    const fetcher = customFetch ?? guardedProviderFetch(rules, maxBytes, EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS);
     let response: Response;
     try {
       response = await fetcher(url, {
@@ -114,30 +130,40 @@ export function microsoftCalendarProvider(options: { fetch?: typeof fetch; baseU
           ...(init.headers as Record<string, string> | undefined),
           authorization: `Bearer ${token}`,
         },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS),
       });
     } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
       throw new WorkspaceError("unavailable", `Microsoft 365 did not answer: ${(error as Error).message}`, { retryable: true });
     }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new WorkspaceError("unavailable", "Microsoft 365 returned a redirect, which is refused.");
+    }
     if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
       throw new WorkspaceError("precondition_failed", "Microsoft 365 rejected the account credential; reconnect required.", {
         detail: { reconnect: true, provider: "microsoft", status: 401 },
       });
     }
     if (response.status === 403) {
-      const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+      const body = await readBoundedResponseJson<{ error?: { message?: string } }>(response, Math.min(maxBytes, 64 * 1024), "Microsoft 365")
+        .catch(() => ({} as { error?: { message?: string } }));
       throw new WorkspaceError("forbidden", `Microsoft 365 refused the calendar request: ${body.error?.message ?? "403"}.`);
     }
     if (response.status === 404) {
+      await response.body?.cancel().catch(() => undefined);
       throw new WorkspaceError("not_found", "Microsoft 365 calendar endpoint was not found.");
     }
     if (!response.ok) {
-      const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+      const body = await readBoundedResponseJson<{ error?: { message?: string } }>(response, Math.min(maxBytes, 64 * 1024), "Microsoft 365")
+        .catch(() => ({} as { error?: { message?: string } }));
       throw new WorkspaceError("unavailable", `Microsoft 365 answered ${response.status}: ${body.error?.message ?? "error"}.`, {
         retryable: response.status >= 500 || response.status === 429,
       });
     }
-    return (response.status === 204 ? {} : await response.json()) as T;
+    if (response.status === 204) return {} as T;
+    return readBoundedResponseJson<T>(response, maxBytes, "Microsoft 365");
   }
 
   const provider: CalendarProvider = {

@@ -512,6 +512,10 @@ export const calendar: ServerModule = {
       time,
       secrets: () => services.find(SECRETS),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      addressRules: async () => ({
+        privateNetworks: Boolean(await services.find(CONFIGURATION)?.value<boolean>("workspace.webhooks.privateAddresses").catch(() => false)),
+        loopback: Boolean(context.config.testing),
+      }),
     });
     services.provide(CALENDAR_OOO_PORT, {
       async isOutOfOffice(workspace, userId, at) {

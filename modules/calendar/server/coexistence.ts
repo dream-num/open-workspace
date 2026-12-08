@@ -21,7 +21,7 @@ import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-ro
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import { primaryId, type CalendarAccess } from "./access.ts";
+import { hidesDetails, primaryId, type CalendarAccess } from "./access.ts";
 import type {
   CalendarCoexistenceRepository,
   CalendarExternalAccountRecord,
@@ -30,9 +30,12 @@ import type {
 } from "./coexistence-repository.ts";
 import {
   calendarProviderCatalog,
+  checkProviderEndpoint,
   createCalendarProviders,
+  DEFAULT_ADDRESS_RULES,
   defaultCalendarProviderAbilities,
   normalizeProviderEndpoint,
+  type AddressRules,
   type CalendarProviderCredential,
   type CalendarWriteEventInput,
 } from "./providers/index.ts";
@@ -54,6 +57,7 @@ import type { CalendarRepository, EventRecord } from "./repository.ts";
 
 const DAY = 86_400_000;
 const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
+const DEFAULT_FAILURE_BACKOFF_MS = 60_000;
 const MAX_SYNC_RANGE_MS = 400 * DAY;
 
 export const CALENDAR_PROVIDERS_PRIVILEGE = "calendar.providers.manage";
@@ -496,26 +500,43 @@ export interface CalendarCoexistenceDeps {
   time: ITimeService;
   secrets?: () => SecretStore | undefined;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
+  addressRules?: () => AddressRules | Promise<AddressRules>;
   fetch?: typeof fetch;
   cacheTtlMs?: number;
+  failureBackoffMs?: number;
 }
 
 export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
   const { repository, calendarRepository, access, events, time } = deps;
   const cacheTtlMs = deps.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+  const failureBackoffMs = deps.failureBackoffMs ?? DEFAULT_FAILURE_BACKOFF_MS;
   const providers = createCalendarProviders({ repository: calendarRepository, time, fetch: deps.fetch });
   const now = () => epochMilliseconds(time.now());
 
+  async function resolveAddressRules(): Promise<AddressRules> {
+    return deps.addressRules ? await deps.addressRules() : DEFAULT_ADDRESS_RULES;
+  }
+
+  async function validateEndpointUrl(raw: string, kind: ExternalCalendarProviderKind): Promise<string> {
+    const rules = await resolveAddressRules();
+    return deps.fetch
+      ? normalizeProviderEndpoint(raw, kind, rules)
+      : await checkProviderEndpoint(raw, kind, rules);
+  }
+
   /** Tracks the last fetched range per `(workspace, accountId)` so out-of-window queries trigger a live refresh. */
   const syncedWindows = new Map<string, { from: number; to: number; at: number }>();
+  /** Short per-account cooldown after an upstream failure so attention/free-busy checks never stall repeatedly. */
+  const failedBackoffUntil = new Map<string, number>();
   const winKey = (workspace: string, accountId: string) => `${workspace}\n${accountId}`;
 
   async function isProviderAdmin(context: ExecutionContext): Promise<boolean> {
+    if (context.delegation && !context.delegation.administer) return false;
     if (administers(context.role) || context.scopes.includes("admin")) return true;
     const privs = deps.adminPrivileges?.();
     if (!privs) return false;
     const decision = await privs.scopeForPrivileges(context, [CALENDAR_PROVIDERS_PRIVILEGE]).catch(() => undefined);
-    return Boolean(decision);
+    return decision?.mode === "organization";
   }
 
   async function requireProviderAdmin(context: ExecutionContext): Promise<void> {
@@ -609,6 +630,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
   ): Promise<{ spanCount: number; syncedAt: number; expiresAt: number }> {
     const provider = providers[connection.kind];
     const credential = await readCredential(account.credentialSealed);
+    const rules = await resolveAddressRules();
+    const key = winKey(workspace, account.id);
     const syncedAt = now();
     const expiresAt = syncedAt + cacheTtlMs;
     try {
@@ -619,6 +642,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           accountLabel: account.externalAccountLabel,
           endpointUrl: connection.endpointUrl,
           credential,
+          addressRules: rules,
           fetch: deps.fetch,
         },
         range,
@@ -644,7 +668,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           updatedAt: syncedAt,
         });
       });
-      syncedWindows.set(winKey(workspace, account.id), { from: range.from, to: range.to, at: syncedAt });
+      syncedWindows.set(key, { from: range.from, to: range.to, at: syncedAt });
+      failedBackoffUntil.delete(key);
       if (context) {
         await events.publish(
           context,
@@ -661,6 +686,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       }
       return { spanCount: spans.length, syncedAt, expiresAt };
     } catch (error) {
+      failedBackoffUntil.set(key, now() + failureBackoffMs);
       const detail = error instanceof WorkspaceError ? error.toBody().detail : undefined;
       if (error instanceof WorkspaceError && error.code === "precondition_failed" && typeof detail === "object" && detail && detail.reconnect === true) {
         await repository.putExternalAccount({ ...account, status: "reconnect_required", updatedAt: syncedAt });
@@ -691,7 +717,10 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
     for (const account of activeAccounts) {
       const conn = connections.get(account.connectionId)!;
       if (!account.credentialSealed) continue;
-      const win = syncedWindows.get(winKey(workspace, account.id));
+      const key = winKey(workspace, account.id);
+      const backoffUntil = failedBackoffUntil.get(key);
+      if (backoffUntil !== undefined && currentNow < backoffUntil) continue;
+      const win = syncedWindows.get(key);
       const stale = account.lastSyncedAt === undefined || currentNow - account.lastSyncedAt >= cacheTtlMs;
       const outOfWindow = !win || from < win.from || to > win.to;
       if (stale || outOfWindow) {
@@ -828,6 +857,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       uid: record.series.uid,
     };
     try {
+      const rules = await resolveAddressRules();
       const result = await provider.writeEvent(
         {
           workspace: context.workspace,
@@ -835,6 +865,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           accountLabel: account.externalAccountLabel,
           endpointUrl: connection.endpointUrl,
           credential,
+          addressRules: rules,
           fetch: deps.fetch,
         },
         writeInput,
@@ -891,7 +922,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const displayName = input.displayName.trim();
       if (!displayName) throw new WorkspaceError("invalid_input", "Provider displayName is required.");
       const endpointUrl = input.endpointUrl?.trim()
-        ? normalizeProviderEndpoint(input.endpointUrl, input.kind)
+        ? await validateEndpointUrl(input.endpointUrl, input.kind)
         : undefined;
       if (input.kind === "caldav" && !endpointUrl) {
         throw new WorkspaceError("invalid_input", "CalDAV provider connections require an endpointUrl.");
@@ -951,7 +982,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         if (existing.kind === "caldav") throw new WorkspaceError("invalid_input", "CalDAV provider connections require an endpointUrl.");
         endpointUrl = undefined;
       } else if (input.endpointUrl !== undefined) {
-        endpointUrl = normalizeProviderEndpoint(input.endpointUrl, existing.kind);
+        endpointUrl = await validateEndpointUrl(input.endpointUrl, existing.kind);
       }
       const clientId = input.clientId === null ? undefined : (input.clientId !== undefined ? (input.clientId.trim() || undefined) : existing.clientId);
       let secretSealed = existing.secretSealed;
@@ -976,6 +1007,12 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       if (clientId === undefined) delete updated.clientId;
       if (secretSealed === undefined) delete updated.secretSealed;
       await repository.putProviderConnection(updated);
+      if (input.endpointUrl !== undefined || input.enabled !== undefined) {
+        const linked = await repository.externalAccountsByConnection(context.workspace, updated.id);
+        for (const acct of linked) {
+          failedBackoffUntil.delete(winKey(context.workspace, acct.id));
+        }
+      }
       await events.publish(
         context,
         coexistenceEvents.providerChanged.type,
@@ -998,7 +1035,9 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       const linked = await repository.externalAccountsByConnection(context.workspace, input.id);
       for (const acct of linked) {
         await forgetSecret(acct.credentialSealed);
-        syncedWindows.delete(winKey(context.workspace, acct.id));
+        const key = winKey(context.workspace, acct.id);
+        syncedWindows.delete(key);
+        failedBackoffUntil.delete(key);
       }
       await forgetSecret(existing.secretSealed);
       const deleted = await repository.removeProviderConnection(context.workspace, input.id);
@@ -1044,12 +1083,14 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       };
       const hasCred = Boolean(cred.accessToken || cred.username || cred.password);
       if (input.verify) {
+        const rules = await resolveAddressRules();
         const probe = await providers[connection.kind].testConnection({
           workspace: context.workspace,
           userId: context.actor.id,
           accountLabel: label,
           endpointUrl: connection.endpointUrl,
           credential: hasCred ? cred : undefined,
+          addressRules: rules,
           fetch: deps.fetch,
         });
         if (!probe.ok) {
@@ -1121,22 +1162,27 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         updatedAt: now(),
       };
       await repository.putExternalAccount(updated);
+      const acctKey = winKey(context.workspace, updated.id);
+      if (input.accessToken !== undefined || input.username !== undefined || input.password !== undefined || input.status !== undefined) {
+        failedBackoffUntil.delete(acctKey);
+      }
       if (updated.status === "disabled") {
         await repository.clearExternalBusyForAccount(context.workspace, updated.id);
-        syncedWindows.delete(winKey(context.workspace, updated.id));
+        syncedWindows.delete(acctKey);
       }
       return accountView(updated);
     }),
 
     capability<{ id: string }>(ops.disconnectExternalAccount, async (input, context) => {
       const existing = await repository.externalAccount(context.workspace, input.id);
-      if (!existing) throw new WorkspaceError("not_found", `External calendar account ${input.id} was not found.`);
-      if (existing.userId !== context.actor.id && !await isProviderAdmin(context)) {
-        throw new WorkspaceError("forbidden", "You can only disconnect your own external calendar accounts.");
+      if (!existing || (existing.userId !== context.actor.id && !await isProviderAdmin(context))) {
+        throw new WorkspaceError("not_found", `External calendar account ${input.id} was not found.`);
       }
       await forgetSecret(existing.credentialSealed);
       await repository.clearExternalBusyForAccount(context.workspace, existing.id);
-      syncedWindows.delete(winKey(context.workspace, existing.id));
+      const acctKey = winKey(context.workspace, existing.id);
+      syncedWindows.delete(acctKey);
+      failedBackoffUntil.delete(acctKey);
       const disconnected = await repository.removeExternalAccount(context.workspace, existing.id);
       return { id: existing.id, disconnected };
     }),
@@ -1160,6 +1206,8 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       for (const account of targets) {
         const conn = connections.get(account.connectionId);
         if (!conn || !conn.enabled) continue;
+        // Explicit member sync always clears any prior failure cooldown.
+        failedBackoffUntil.delete(winKey(context.workspace, account.id));
         const result = await syncOneAccount(context.workspace, account, conn, { from, to }, context);
         synced.push({
           accountId: account.id,
@@ -1199,7 +1247,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
         const record = await calendarRepository.event(context.workspace, input.eventId);
         if (!record) throw new WorkspaceError("not_found", `Workspace event ${input.eventId} was not found.`);
         const reach = await access.event(context, record);
-        if (!reach.level && !reach.invited) {
+        if (!reach.level || reach.level === "freeBusy" || hidesDetails(record, reach, context.actor.id)) {
           throw new WorkspaceError("not_found", `Workspace event ${input.eventId} was not found.`);
         }
         const zone = (input.timeZone ?? context.localization?.timeZone ?? "UTC") as TimeZoneId;
@@ -1234,6 +1282,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
       }
 
       const credential = await readCredential(account.credentialSealed);
+      const rules = await resolveAddressRules();
       const written = await providers[connection.kind].writeEvent(
         {
           workspace: context.workspace,
@@ -1241,6 +1290,7 @@ export function createCalendarCoexistence(deps: CalendarCoexistenceDeps) {
           accountLabel: account.externalAccountLabel,
           endpointUrl: connection.endpointUrl,
           credential,
+          addressRules: rules,
           fetch: deps.fetch,
         },
         payload,

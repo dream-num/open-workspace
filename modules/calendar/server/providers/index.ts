@@ -8,16 +8,32 @@ import type { CalendarRepository } from "../repository.ts";
 import { caldavCalendarAbilities, caldavCalendarProvider } from "./caldav.ts";
 import { googleCalendarAbilities, googleCalendarProvider } from "./google.ts";
 import { microsoftCalendarAbilities, microsoftCalendarProvider } from "./microsoft.ts";
-import type { CalendarProvider } from "./types.ts";
+import type { AddressRules, CalendarProvider } from "./types.ts";
 import { workspaceCalendarAbilities, workspaceCalendarProvider } from "./workspace.ts";
 
-export { caldavCalendarAbilities, caldavCalendarProvider, formatIcalUtc, parseCaldavBusyPayload, parseIcalTimestamp } from "./caldav.ts";
+export {
+  caldavCalendarAbilities,
+  caldavCalendarProvider,
+  extractCalendarDataBlocks,
+  formatIcalUtc,
+  parseCaldavBusyPayload,
+  parseIcalTimestamp,
+} from "./caldav.ts";
 export { DEFAULT_GOOGLE_CALENDAR_BASE_URL, googleCalendarAbilities, googleCalendarProvider } from "./google.ts";
 export { DEFAULT_MICROSOFT_GRAPH_BASE_URL, microsoftCalendarAbilities, microsoftCalendarProvider } from "./microsoft.ts";
 export {
+  checkProviderEndpoint,
+  DEFAULT_ADDRESS_RULES,
+  EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS,
+  EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES,
+  guardedProviderFetch,
   normalizeBusySpans,
   normalizeProviderEndpoint,
   parseExternalDateTime,
+  readBoundedResponseBytes,
+  readBoundedResponseJson,
+  readBoundedResponseText,
+  type AddressRules,
   type CalendarBusySpan,
   type CalendarProvider,
   type CalendarProviderContext,
@@ -48,11 +64,12 @@ export function createCalendarProviders(options: {
   repository?: CalendarRepository;
   time?: ITimeService;
   fetch?: typeof fetch;
+  addressRules?: AddressRules;
 } = {}): Record<CalendarProviderKind, CalendarProvider> {
   return {
     workspace: workspaceCalendarProvider({ repository: options.repository, time: options.time }),
-    google: googleCalendarProvider({ fetch: options.fetch }),
-    microsoft: microsoftCalendarProvider({ fetch: options.fetch }),
-    caldav: caldavCalendarProvider({ fetch: options.fetch }),
+    google: googleCalendarProvider({ fetch: options.fetch, addressRules: options.addressRules }),
+    microsoft: microsoftCalendarProvider({ fetch: options.fetch, addressRules: options.addressRules }),
+    caldav: caldavCalendarProvider({ fetch: options.fetch, addressRules: options.addressRules }),
   };
 }

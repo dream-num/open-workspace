@@ -1,9 +1,15 @@
 import type { CalendarProviderAbilities, ExternalBusyKind } from "@open-workspace/calendar-contracts/coexistence";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
+  DEFAULT_ADDRESS_RULES,
+  EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS,
+  EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES,
+  guardedProviderFetch,
   normalizeBusySpans,
   normalizeProviderEndpoint,
   parseExternalDateTime,
+  readBoundedResponseJson,
+  type AddressRules,
   type CalendarBusySpan,
   type CalendarProvider,
   type CalendarProviderContext,
@@ -64,12 +70,19 @@ function classifyGoogleEvent(item: GoogleMinimalEvent): ExternalBusyKind | undef
   return "meeting";
 }
 
-export function googleCalendarProvider(options: { fetch?: typeof fetch; baseUrl?: string } = {}): CalendarProvider {
-  const defaultFetch = options.fetch ?? fetch;
+export function googleCalendarProvider(
+  options: { fetch?: typeof fetch; baseUrl?: string; addressRules?: AddressRules } = {},
+): CalendarProvider {
   const defaultBase = options.baseUrl ?? DEFAULT_GOOGLE_CALENDAR_BASE_URL;
 
+  const rulesOf = (ctx: CalendarProviderContext): AddressRules =>
+    ctx.addressRules ?? options.addressRules ?? DEFAULT_ADDRESS_RULES;
+
+  const maxBytesOf = (ctx: CalendarProviderContext): number =>
+    ctx.maxResponseBytes ?? EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES;
+
   const baseOf = (ctx: CalendarProviderContext) =>
-    normalizeProviderEndpoint(ctx.endpointUrl || defaultBase, "Google Calendar");
+    normalizeProviderEndpoint(ctx.endpointUrl || defaultBase, "Google Calendar", rulesOf(ctx));
 
   const tokenOf = (ctx: CalendarProviderContext) => {
     const token = ctx.credential?.accessToken?.trim();
@@ -82,9 +95,12 @@ export function googleCalendarProvider(options: { fetch?: typeof fetch; baseUrl?
   };
 
   async function request<T>(ctx: CalendarProviderContext, path: string, init: RequestInit = {}): Promise<T> {
-    const fetcher = ctx.fetch ?? defaultFetch;
+    const rules = rulesOf(ctx);
+    const maxBytes = maxBytesOf(ctx);
     const url = `${baseOf(ctx)}${path}`;
     const token = tokenOf(ctx);
+    const customFetch = ctx.fetch ?? options.fetch;
+    const fetcher = customFetch ?? guardedProviderFetch(rules, maxBytes, EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS);
     let response: Response;
     try {
       response = await fetcher(url, {
@@ -95,26 +111,35 @@ export function googleCalendarProvider(options: { fetch?: typeof fetch; baseUrl?
           ...(init.headers as Record<string, string> | undefined),
           authorization: `Bearer ${token}`,
         },
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(EXTERNAL_CALENDAR_FETCH_TIMEOUT_MS),
       });
     } catch (error) {
+      if (error instanceof WorkspaceError) throw error;
       throw new WorkspaceError("unavailable", `Google Calendar did not answer: ${(error as Error).message}`, { retryable: true });
     }
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new WorkspaceError("unavailable", "Google Calendar returned a redirect, which is refused.");
+    }
     if (response.status === 401) {
+      await response.body?.cancel().catch(() => undefined);
       throw new WorkspaceError("precondition_failed", "Google Calendar rejected the account credential; reconnect required.", {
         detail: { reconnect: true, provider: "google", status: 401 },
       });
     }
     if (response.status === 403) {
-      const body = await response.json().catch(() => ({})) as { error?: { message?: string } };
+      const body = await readBoundedResponseJson<{ error?: { message?: string } }>(response, Math.min(maxBytes, 64 * 1024), "Google Calendar")
+        .catch(() => ({} as { error?: { message?: string } }));
       throw new WorkspaceError("forbidden", `Google Calendar refused the request: ${body.error?.message ?? "403"}.`);
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new WorkspaceError("unavailable", `Google Calendar answered ${response.status}.`, {
         retryable: response.status >= 500 || response.status === 429,
       });
     }
-    return (response.status === 204 ? {} : await response.json()) as T;
+    if (response.status === 204) return {} as T;
+    return readBoundedResponseJson<T>(response, maxBytes, "Google Calendar");
   }
 
   const provider: CalendarProvider = {

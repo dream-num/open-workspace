@@ -50,6 +50,9 @@ async function startMicrosoftGraphStandIn(context: TestContext) {
   const writtenEvents: Record<string, unknown>[] = [];
   const calendarViewSelects: string[] = [];
   let expectedBearer = "";
+  let forcedStatus: number | undefined;
+  let redirectTarget: string | undefined;
+  let calendarViewRequests = 0;
 
   const readJson = async (req: IncomingMessage): Promise<Record<string, unknown>> => {
     const chunks: Buffer[] = [];
@@ -60,6 +63,17 @@ async function startMicrosoftGraphStandIn(context: TestContext) {
 
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    if (url.pathname === "/v1.0/me/calendarView") calendarViewRequests++;
+    if (redirectTarget) {
+      res.writeHead(302, { location: redirectTarget });
+      res.end();
+      return;
+    }
+    if (forcedStatus !== undefined) {
+      res.writeHead(forcedStatus, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { code: "SimulatedFailure", message: `HTTP ${forcedStatus}` } }));
+      return;
+    }
     if (expectedBearer && req.headers.authorization !== `Bearer ${expectedBearer}`) {
       res.writeHead(401, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: { code: "InvalidAuthenticationToken", message: "Unauthorized" } }));
@@ -116,6 +130,9 @@ async function startMicrosoftGraphStandIn(context: TestContext) {
     baseUrl: `http://127.0.0.1:${port}`,
     setEvents(next: StandInEvent[]) { events = next; },
     setExpectedBearer(token: string) { expectedBearer = token; },
+    setForcedStatus(status: number | undefined) { forcedStatus = status; },
+    setRedirectTarget(location: string | undefined) { redirectTarget = location; },
+    getCalendarViewRequests: () => calendarViewRequests,
     writtenEvents,
     calendarViewSelects,
   };
@@ -417,4 +434,210 @@ dualDb("BP81 AC 17: Microsoft 365 coexistence — attention hold, leak-free free
   assert.equal(disc.refused, false);
   const afterList = await ok<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list", {}, bob);
   assert.equal(afterList.accounts.length, 0);
+});
+
+dualDb("BP81 Round 1 regressions: SSRF/loopback guard, private event isolation, delegation/IDOR, and failure backoff", async (context, engine, vars) => {
+  const graph = await startMicrosoftGraphStandIn(context);
+  const server = await accountsServer(context, vars);
+  const { ok, mcpTool } = helpers(server);
+
+  const ada = await server.person("ada", "owner");
+  const bob = await server.person("bob", "member");
+  const carol = await server.person("carol", "member");
+
+  // 1. SSRF & plaintext HTTP protection on calendar.provider.create & update (even with WORKSPACE_TESTING=1).
+  const ssrfUrls = [
+    "http://169.254.169.254/latest/meta-data",
+    "https://169.254.169.254/latest/meta-data",
+    "https://10.0.0.1/caldav",
+    "https://[::ffff:169.254.169.254]/caldav",
+    "file:///etc/passwd",
+    "http://graph.microsoft.com",
+    "https://graph.microsoft.com/v1.0?extra=1",
+    "https://graph.microsoft.com/v1.0#frag",
+  ];
+  for (const badUrl of ssrfUrls) {
+    const res = await server.capability("calendar.provider.create", {
+      kind: "microsoft",
+      displayName: "Bad SSRF",
+      endpointUrl: badUrl,
+    }, ada);
+    assert.equal(res.status, 400, `Expected createProvider to reject ${badUrl}, got ${res.status}: ${JSON.stringify(res.body)}`);
+  }
+
+  // Non-testing deployment (`config.testing === false`) MUST also refuse loopback HTTP/HTTPS & localhost!
+  const prodDir = await mkdtemp(join(tmpdir(), "bp81-cal-prod-"));
+  let prodPg: TestPostgres | undefined;
+  const prodVars: Record<string, string> = {
+    WORKSPACE_DATABASE: engine,
+    WORKSPACE_DATA: prodDir,
+    WORKSPACE_WORKER: "off",
+  };
+  if (engine === "postgres") {
+    prodPg = await startTestPostgres();
+    prodVars.WORKSPACE_DATABASE_URL = await prodPg.database();
+  }
+  context.after(async () => {
+    try { await prodPg?.stop(); } finally { removeTestDirectory(prodDir); }
+  });
+  const prodServer = await accountsServer(context, prodVars);
+  const prodAda = await prodServer.person("ada", "owner");
+  for (const loopbackUrl of [graph.baseUrl, graph.baseUrl.replace("http://", "https://"), "http://localhost:8080", "https://127.0.0.1:8443"]) {
+    const res = await prodServer.capability("calendar.provider.create", {
+      kind: "microsoft",
+      displayName: "Blocked Loopback",
+      endpointUrl: loopbackUrl,
+    }, prodAda);
+    assert.equal(res.status, 400, `Non-testing server must reject ${loopbackUrl}, got ${res.status}`);
+  }
+
+  // Create valid active & disabled connections on the testing server.
+  const conn = await ok<CalendarProviderConnectionView>("calendar.provider.create", {
+    kind: "microsoft",
+    displayName: "Contoso M365",
+    endpointUrl: graph.baseUrl,
+    clientId: "contoso-secret-client",
+    clientSecret: "super-secret-value",
+    orgWriteAllowed: true,
+    enabled: true,
+  }, ada);
+  const disabledConn = await ok<CalendarProviderConnectionView>("calendar.provider.create", {
+    kind: "caldav",
+    displayName: "Disabled Internal CalDAV",
+    endpointUrl: graph.baseUrl,
+    enabled: false,
+  }, ada);
+  assert.ok(disabledConn.id);
+
+  // Updating endpointUrl to an SSRF address is also refused.
+  const badUpdate = await server.capability("calendar.provider.update", {
+    id: conn.id,
+    endpointUrl: "https://[::ffff:169.254.169.254]",
+  }, ada);
+  assert.equal(badUpdate.status, 400);
+
+  // Stand-in HTTP 302 redirect is refused without following.
+  graph.setRedirectTarget("http://169.254.169.254/latest/meta-data");
+  const redirectConnect = await server.capability("calendar.externalAccount.connect", {
+    connectionId: conn.id,
+    externalAccountLabel: "bob@contoso.test",
+    accessToken: "tok-bob",
+    verify: true,
+  }, bob);
+  assert.equal(redirectConnect.status, 412, "302 redirect must fail verification");
+  graph.setRedirectTarget(undefined);
+
+  // Connect Bob's external account with write-back enabled.
+  const bobAccount = await ok<CalendarExternalAccountView>("calendar.externalAccount.connect", {
+    connectionId: conn.id,
+    externalAccountLabel: "bob@contoso.test",
+    accessToken: "tok-bob",
+    userWriteEnabled: true,
+    verify: true,
+    syncNow: true,
+  }, bob);
+
+  // 2. Private event exfiltration & freeBusy-only calendar bypass blocked in `calendar.external.write`.
+  const [carolPrimary] = await ok<{ id: string }[]>("calendar.calendar.list", {}, carol);
+  const carolPrivateEvent = await ok<{ id: string }>("calendar.event.create", {
+    calendar: carolPrimary.id,
+    title: "TOP_SECRET_PRIVATE_MEDICAL_EVENT",
+    description: "CONFIDENTIAL_MEDICAL_DETAILS",
+    location: "Private Clinic",
+    visibility: "private",
+    time: { kind: "zoned", start: "2026-12-09T10:00", end: "2026-12-09T11:00", timeZone: "UTC" },
+  }, carol);
+  await ok("calendar.access.share", {
+    calendar: carolPrimary.id,
+    subject: { kind: "user", id: "bob" },
+    level: "read",
+  }, carol);
+
+  const carolFreeBusyCal = await ok<{ id: string }>("calendar.calendar.create", {
+    name: "Carol FreeBusy Only",
+    organization: "none",
+  }, carol);
+  const carolFreeBusyEvent = await ok<{ id: string }>("calendar.event.create", {
+    calendar: carolFreeBusyCal.id,
+    title: "HIDDEN_FREEBUSY_TITLE",
+    description: "HIDDEN_FREEBUSY_BODY",
+    time: { kind: "zoned", start: "2026-12-09T12:00", end: "2026-12-09T13:00", timeZone: "UTC" },
+  }, carol);
+  await ok("calendar.access.share", {
+    calendar: carolFreeBusyCal.id,
+    subject: { kind: "user", id: "bob" },
+    level: "freeBusy",
+  }, carol);
+
+  const exfilPrivate = await server.capability("calendar.external.write", {
+    eventId: carolPrivateEvent.id,
+  }, bob);
+  assert.equal(exfilPrivate.status, 404, "Colleague with read share must get 404 for visibility:private event");
+  assert.equal(graph.writtenEvents.length, 0, "Zero external writes allowed for private event");
+
+  const exfilFreeBusy = await server.capability("calendar.external.write", {
+    eventId: carolFreeBusyEvent.id,
+  }, bob);
+  assert.equal(exfilFreeBusy.status, 404, "Colleague with freeBusy share must get 404");
+  assert.equal(graph.writtenEvents.length, 0, "Zero external writes allowed for freeBusy-only event");
+
+  // 3. Non-admin OAuth/MCP delegation bypass & IDOR existence oracle fixed.
+  const delegatedApp = await server.app("Owner Delegated Calendar App", ada, "read write", undefined, undefined, { trust: "PT8H" });
+  const delegatedListHttp = await ok<{ connections: CalendarProviderConnectionView[] }>(
+    "calendar.provider.list",
+    { includeDisabled: true },
+    delegatedApp.headers,
+  );
+  assert.equal(delegatedListHttp.connections.length, 1, "Non-admin delegated app must not see disabled providers");
+  assert.equal(delegatedListHttp.connections[0].id, conn.id);
+  assert.equal(delegatedListHttp.connections[0].endpointUrl, undefined, "Delegated app must not see admin endpointUrl");
+  assert.equal(delegatedListHttp.connections[0].clientId, undefined, "Delegated app must not see admin clientId");
+  assert.equal(delegatedListHttp.connections[0].hasSecret, undefined, "Delegated app must not see admin hasSecret");
+  assert.equal(delegatedListHttp.connections[0].createdBy, undefined, "Delegated app must not see admin createdBy");
+
+  const delegatedListMcp = await mcpTool("calendar.provider.list", { includeDisabled: true }, delegatedApp.headers);
+  assert.equal(delegatedListMcp.refused, false);
+  const mcpConns = (delegatedListMcp.output as { connections: CalendarProviderConnectionView[] }).connections;
+  assert.equal(mcpConns.length, 1);
+  assert.equal(mcpConns[0].endpointUrl, undefined);
+
+  // Even a trusted non-admin delegated app of owner Ada cannot disconnect Bob's external account (and gets 404, not 403).
+  let delegatedDisconnect = await server.capability("calendar.externalAccount.disconnect", { id: bobAccount.id }, delegatedApp.headers);
+  if (delegatedDisconnect.status === 403 && await server.confirm(delegatedDisconnect.body, ada)) {
+    delegatedDisconnect = await server.capability("calendar.externalAccount.disconnect", { id: bobAccount.id }, delegatedApp.headers);
+  }
+  assert.equal(delegatedDisconnect.status, 404);
+
+  // Non-admin member Carol gets identical 404 for Bob's real account ID and a bogus ID (zero existence oracle).
+  const idorExisting = await server.capability("calendar.externalAccount.disconnect", { id: bobAccount.id }, carol);
+  const idorMissing = await server.capability("calendar.externalAccount.disconnect", { id: "00000000-0000-0000-0000-000000000000" }, carol);
+  assert.equal(idorExisting.status, 404);
+  assert.equal(idorMissing.status, 404);
+  assert.equal((idorExisting.body as { code?: string }).code, (idorMissing.body as { code?: string }).code);
+
+  // Verify Bob's account is still intact.
+  const bobStillConnected = await ok<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list", {}, bob);
+  assert.equal(bobStillConnected.accounts.length, 1);
+
+  // 4. Per-account failure backoff prevents repeated upstream stalls on 503 during attention / free-busy checks.
+  graph.setForcedStatus(503);
+  const beforeCount = graph.getCalendarViewRequests();
+  // Query an uncached future window (+15..+16 days) to trigger on-demand refresh.
+  const futureStart = new Date(Date.now() + 15 * 86_400_000).toISOString();
+  const futureEnd = new Date(Date.now() + 16 * 86_400_000).toISOString();
+  await ok("calendar.freebusy.query", { people: ["bob"], from: futureStart, to: futureEnd, timeZone: "UTC" }, carol);
+  const afterFirstFailure = graph.getCalendarViewRequests();
+  assert.equal(afterFirstFailure, beforeCount + 1, "First uncached query should attempt upstream once");
+
+  // Repeated attention & free/busy queries during the 60s backoff window MUST NOT hit upstream again!
+  await ok("notifications.attention.nextcard", {}, bob);
+  await ok("calendar.freebusy.query", { people: ["bob"], from: futureStart, to: futureEnd, timeZone: "UTC" }, carol);
+  await ok("notifications.attention.nextcard", {}, bob);
+  assert.equal(graph.getCalendarViewRequests(), afterFirstFailure, "Backoff cooldown must suppress repeated upstream hits");
+
+  // Once upstream recovers, explicit `calendar.externalAccount.sync` clears backoff immediately and succeeds!
+  graph.setForcedStatus(undefined);
+  const resync = await ok<{ synced: { accountId: string }[] }>("calendar.externalAccount.sync", { accountId: bobAccount.id }, bob);
+  assert.equal(resync.synced.length, 1);
+  assert.ok(graph.getCalendarViewRequests() > afterFirstFailure, "Explicit sync must clear backoff and call upstream");
 });

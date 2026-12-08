@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { instant } from "@open-workspace/intl/time";
@@ -6,8 +8,16 @@ import { memoryCalendar } from "../memory.ts";
 import {
   caldavCalendarProvider,
   calendarProviderCatalog,
+  checkProviderEndpoint,
+  EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES,
+  extractCalendarDataBlocks,
   googleCalendarProvider,
+  guardedProviderFetch,
   microsoftCalendarProvider,
+  normalizeProviderEndpoint,
+  parseCaldavBusyPayload,
+  parseExternalDateTime,
+  parseIcalTimestamp,
   workspaceCalendarProvider,
 } from "./index.ts";
 
@@ -282,4 +292,297 @@ END:VCALENDAR</C:calendar-data>
   const putCall = calls.find((c) => c.method === "PUT");
   assert.ok(putCall?.url.endsWith("/review-1%40open-workspace.ics"));
   assert.ok(putCall?.body?.includes("SUMMARY:Review Sync"));
+});
+
+/* ---- Round 1 Security & Reliability Regression Tests ---- */
+
+test("SSRF & plaintext HTTP protection refuses metadata, loopback, private IP, IPv4-mapped IPv6, file://, public http://, and query/fragment base URLs", async () => {
+  const blockedUrls = [
+    "http://169.254.169.254/latest/meta-data",
+    "https://169.254.169.254/latest/meta-data",
+    "http://127.0.0.1:8080/caldav",
+    "https://127.0.0.1:8080/caldav",
+    "http://localhost:8080/caldav",
+    "https://localhost:8080/caldav",
+    "https://10.0.0.1/caldav",
+    "https://192.168.1.10/caldav",
+    "https://[::1]:8443/caldav",
+    "https://[fe80::1]/caldav",
+    "https://[fc00::1]/caldav",
+    "https://[::ffff:169.254.169.254]/caldav",
+    "file:///etc/passwd",
+    "http://graph.microsoft.com",
+    "http://www.googleapis.com",
+    "https://graph.microsoft.com/v1.0?extra=1",
+    "https://graph.microsoft.com/v1.0#fragment",
+    "https://user:pass@graph.microsoft.com",
+  ];
+
+  for (const url of blockedUrls) {
+    assert.throws(
+      () => normalizeProviderEndpoint(url, "TestProvider", { privateNetworks: false, loopback: false }),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+      `Expected normalizeProviderEndpoint to reject ${url}`,
+    );
+    await assert.rejects(
+      () => checkProviderEndpoint(url, "TestProvider", { privateNetworks: false, loopback: false }),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+      `Expected checkProviderEndpoint to reject ${url}`,
+    );
+  }
+
+  // Even with loopback enabled (testing mode), cloud metadata, private IPs, and public HTTP remain blocked.
+  for (const url of [
+    "http://169.254.169.254/latest/meta-data",
+    "https://[::ffff:169.254.169.254]/caldav",
+    "https://10.0.0.1/caldav",
+    "http://graph.microsoft.com",
+    "file:///etc/passwd",
+  ]) {
+    await assert.rejects(
+      () => checkProviderEndpoint(url, "TestProvider", { privateNetworks: false, loopback: true }),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+      `Expected testing mode to still reject ${url}`,
+    );
+  }
+
+  // Loopback HTTP is allowed ONLY when loopback: true.
+  assert.equal(
+    await checkProviderEndpoint("http://127.0.0.1:4321/", "Microsoft", { privateNetworks: false, loopback: true }),
+    "http://127.0.0.1:4321",
+  );
+
+  // Providers refuse SSRF URLs at request time without invoking fetch.
+  let fetchCalled = false;
+  const neverFetch: typeof fetch = async () => {
+    fetchCalled = true;
+    return jsonResponse({});
+  };
+  const providers = [
+    googleCalendarProvider({ fetch: neverFetch }),
+    microsoftCalendarProvider({ fetch: neverFetch }),
+    caldavCalendarProvider({ fetch: neverFetch }),
+  ];
+  for (const provider of providers) {
+    for (const badUrl of ["https://169.254.169.254", "https://[::ffff:169.254.169.254]", "http://127.0.0.1:9999", "http://public.example.com"]) {
+      await assert.rejects(
+        () => provider.listWindowBusy(
+          { workspace: "w1", userId: "u1", accountLabel: "u@example.com", endpointUrl: badUrl, credential: { accessToken: "tok" } },
+          { from: T0, to: T4 },
+        ),
+        (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+        `Expected ${provider.kind} to reject ${badUrl}`,
+      );
+    }
+  }
+  assert.equal(fetchCalled, false, "fetch must never be invoked for SSRF URLs");
+});
+
+test("guardedProviderFetch refuses redirects, enforces loopback rule, and enforces streaming byte cap over live HTTP", async (t) => {
+  let mode: "redirect" | "oversized" | "ok" = "redirect";
+  const server = createServer((_req, res) => {
+    if (mode === "redirect") {
+      res.writeHead(302, { location: "http://169.254.169.254/latest/meta-data" });
+      res.end();
+      return;
+    }
+    if (mode === "oversized") {
+      res.writeHead(200, { "content-type": "application/json" });
+      // Stream chunks exceeding a 64 KB cap without Content-Length.
+      const chunk = Buffer.alloc(16 * 1024, 0x61);
+      for (let i = 0; i < 8; i++) res.write(chunk);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const port = (server.address() as AddressInfo).port;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  // Non-testing rules block loopback completely.
+  const prodFetch = guardedProviderFetch({ privateNetworks: false, loopback: false });
+  await assert.rejects(
+    () => prodFetch(`${baseUrl}/test`),
+    (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+  );
+
+  // Testing rules allow loopback, but refuse 302 redirects.
+  const testFetch = guardedProviderFetch({ privateNetworks: false, loopback: true }, 64 * 1024);
+  mode = "redirect";
+  await assert.rejects(
+    () => testFetch(`${baseUrl}/test`),
+    (err: unknown) => err instanceof WorkspaceError && err.code === "unavailable" && /redirect/i.test(err.message),
+  );
+
+  // Oversized streaming response is destroyed and rejected.
+  mode = "oversized";
+  await assert.rejects(
+    () => testFetch(`${baseUrl}/test`),
+    (err: unknown) => err instanceof WorkspaceError && err.code === "unavailable" && /maximum allowed size/i.test(err.message),
+  );
+
+  // Normal small response succeeds.
+  mode = "ok";
+  const okRes = await testFetch(`${baseUrl}/test`);
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(await okRes.json(), { ok: true });
+});
+
+test("Google, Microsoft, and CalDAV providers bound streamed response bodies and cancel streams on overflow", async () => {
+  const makeOversizedStreamResponse = () => {
+    let cancelled = false;
+    const chunk = new Uint8Array(256 * 1024).fill(0x20);
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= EXTERNAL_CALENDAR_MAX_RESPONSE_BYTES + 512 * 1024) {
+          controller.close();
+          return;
+        }
+        sent += chunk.byteLength;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    return { response: new Response(stream, { status: 200 }), wasCancelled: () => cancelled };
+  };
+
+  for (const kind of ["google", "microsoft", "caldav"] as const) {
+    const tracker = makeOversizedStreamResponse();
+    const mockFetch: typeof fetch = async () => tracker.response;
+    const provider = kind === "google"
+      ? googleCalendarProvider({ fetch: mockFetch, baseUrl: "https://google.standin.test" })
+      : kind === "microsoft"
+        ? microsoftCalendarProvider({ fetch: mockFetch, baseUrl: "https://graph.standin.test" })
+        : caldavCalendarProvider({ fetch: mockFetch, baseUrl: "https://caldav.standin.test/cal" });
+
+    await assert.rejects(
+      () => provider.listWindowBusy(
+        { workspace: "w1", userId: "u1", accountLabel: "u@example.com", credential: { accessToken: "tok" } },
+        { from: T0, to: T4 },
+      ),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "unavailable" && /maximum allowed size/i.test(err.message),
+      `${kind} must reject oversized streamed body`,
+    );
+    assert.equal(tracker.wasCancelled(), true, `${kind} must cancel oversized body stream`);
+  }
+});
+
+test("extractCalendarDataBlocks & parseCaldavBusyPayload scan pathological repeated <calendar-data> tags in linear time", () => {
+  const pathological = "<calendar-data>".repeat(50_000);
+  const start = performance.now();
+  const blocks = extractCalendarDataBlocks(pathological);
+  const elapsedMs = performance.now() - start;
+  assert.deepEqual(blocks, []);
+  assert.ok(elapsedMs < 500, `Expected linear-time scan (<500ms), took ${elapsedMs.toFixed(1)}ms`);
+
+  const pathologicalPrefixed = "<C:calendar-data xmlns:C=\"urn:ietf:params:xml:ns:caldav\">".repeat(20_000);
+  const start2 = performance.now();
+  const spans = parseCaldavBusyPayload(pathologicalPrefixed, { from: T0, to: T4 });
+  const elapsedMs2 = performance.now() - start2;
+  assert.deepEqual(spans, []);
+  assert.ok(elapsedMs2 < 500, `Expected linear-time prefixed scan (<500ms), took ${elapsedMs2.toFixed(1)}ms`);
+
+  // Handles self-closing tags alongside real CDATA calendar-data blocks.
+  const mixed = `<D:multistatus><D:prop><C:calendar-data/></D:prop><D:prop><C:calendar-data><![CDATA[BEGIN:VCALENDAR
+BEGIN:VEVENT
+DTSTART:20261208T100000Z
+DTEND:20261208T110000Z
+END:VEVENT
+END:VCALENDAR]]></C:calendar-data></D:prop></D:multistatus>`;
+  assert.deepEqual(parseCaldavBusyPayload(mixed, { from: T0, to: T4 }), [{ startAt: T1, endAt: T2, busyKind: "meeting" }]);
+});
+
+test("caldavCalendarProvider rejects CRLF/control-character injection in UID and attendees", async () => {
+  let fetchCalled = false;
+  const mockFetch: typeof fetch = async () => {
+    fetchCalled = true;
+    return new Response("", { status: 201 });
+  };
+  const provider = caldavCalendarProvider({ fetch: mockFetch, baseUrl: "https://caldav.standin.test/cal" });
+  const ctx = { workspace: "w1", userId: "carol", accountLabel: "carol@caldav.test", credential: { accessToken: "tok" } };
+
+  for (const badUid of ["ok\r\nSUMMARY:Injected", "ok\nX-EVIL:1", "has space", "nul\x00byte"]) {
+    await assert.rejects(
+      () => provider.writeEvent(ctx, { title: "Review", startAt: T1, endAt: T2, uid: badUid }),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+      `Expected UID ${JSON.stringify(badUid)} to be rejected`,
+    );
+  }
+
+  for (const badAttendee of [
+    "victim@example.com\r\nATTENDEE:mailto:evil@attacker.test",
+    "victim@example.com\nX-INJECT:1",
+    "bad;CN=Injected@example.com",
+    "not-an-email",
+  ]) {
+    await assert.rejects(
+      () => provider.writeEvent(ctx, { title: "Review", startAt: T1, endAt: T2, attendees: [badAttendee] }),
+      (err: unknown) => err instanceof WorkspaceError && err.code === "invalid_input",
+      `Expected attendee ${JSON.stringify(badAttendee)} to be rejected`,
+    );
+  }
+  assert.equal(fetchCalled, false, "CalDAV PUT must never fire for injected UID or attendee");
+
+  // Valid attendees and lone-CR summary are safely written/escaped.
+  let putBody = "";
+  const okProvider = caldavCalendarProvider({
+    fetch: async (_url, init) => {
+      putBody = String(init?.body ?? "");
+      return new Response("", { status: 201 });
+    },
+    baseUrl: "https://caldav.standin.test/cal",
+  });
+  await okProvider.writeEvent(ctx, {
+    title: "Line1\rLine2",
+    startAt: T1,
+    endAt: T2,
+    uid: "safe-uid@open-workspace",
+    attendees: ["alice+review@example.com"],
+  });
+  assert.ok(putBody.includes("SUMMARY:Line1\\nLine2"));
+  assert.ok(putBody.includes("ATTENDEE:mailto:alice+review@example.com"));
+});
+
+test("parseExternalDateTime & CalDAV TZID resolve non-UTC IANA and Windows time zones accurately", () => {
+  // America/New_York in winter (December) is EST (UTC-5): 09:00 EST == 14:00 UTC.
+  assert.equal(parseExternalDateTime("2026-12-08T09:00:00", "America/New_York"), Date.UTC(2026, 11, 8, 14, 0, 0));
+  // Microsoft Graph 7-digit fractional seconds with Windows TZ name.
+  assert.equal(parseExternalDateTime("2026-12-08T09:00:00.0000000", "Eastern Standard Time"), Date.UTC(2026, 11, 8, 14, 0, 0));
+  // America/New_York in summer (July) is EDT (UTC-4): 09:00 EDT == 13:00 UTC.
+  assert.equal(parseExternalDateTime("2026-07-08T09:00:00", "America/New_York"), Date.UTC(2026, 6, 8, 13, 0, 0));
+  // Asia/Tokyo is JST (UTC+9): 19:00 JST == 10:00 UTC.
+  assert.equal(parseExternalDateTime("2026-12-08T19:00:00", "Asia/Tokyo"), Date.UTC(2026, 11, 8, 10, 0, 0));
+  assert.equal(parseExternalDateTime("2026-12-08T19:00:00", "Tokyo Standard Time"), Date.UTC(2026, 11, 8, 10, 0, 0));
+
+  // CalDAV parseIcalTimestamp with TZID.
+  assert.equal(parseIcalTimestamp("20261208T090000", "America/New_York"), Date.UTC(2026, 11, 8, 14, 0, 0));
+  assert.equal(parseIcalTimestamp("20261208T190000", "Asia/Tokyo"), Date.UTC(2026, 11, 8, 10, 0, 0));
+
+  // CalDAV VEVENT with TZID parameter on DTSTART/DTEND.
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "BEGIN:VEVENT",
+    "SUMMARY:SECRET_NYC_CALL",
+    "DTSTART;TZID=America/New_York:20261208T050000",
+    "DTEND;TZID=America/New_York:20261208T060000",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "SUMMARY:SECRET_TOKYO_CALL",
+    'DTSTART;TZID="Asia/Tokyo":20261208T200000',
+    'DTEND;TZID="Asia/Tokyo":20261208T210000',
+    "END:VEVENT",
+    "END:VCALENDAR",
+  ].join("\r\n");
+  const spans = parseCaldavBusyPayload(ics, { from: T0, to: T4 });
+  assert.deepEqual(spans, [
+    { startAt: T1, endAt: T2, busyKind: "meeting" }, // 05:00-06:00 EST == 10:00-11:00 UTC
+    { startAt: T2, endAt: T3, busyKind: "meeting" }, // 20:00-21:00 JST == 11:00-12:00 UTC
+  ]);
+  assert.equal(JSON.stringify(spans).includes("SECRET"), false);
 });

@@ -76,9 +76,9 @@ test("shows Drive, the app homes and every editor in Chinese with no text missin
   await expect(page.locator(".cal-event-dialog")).toBeVisible();
   for (const entry of await missing(page)) found.set(entry.id, entry);
   await page.keyboard.press("Escape");
-  // Chat, which this server has no message server for, says so.
+  // Chat works out of the box using the built-in workspace database: its home and navigation render in Chinese.
   await page.goto("/#/chat");
-  await expect(page.locator(".ch-setup h1")).toBeVisible();
+  await expect(page.locator(".ch-drawer")).toBeVisible();
   for (const entry of await missing(page)) found.set(entry.id, entry);
   for (const [kind, cards] of kinds) {
     for (let card = 0; card < cards; card++) {

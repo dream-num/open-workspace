@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
+import { memoryChat } from "../memory.ts";
+import type { ChatProvider, ProviderMessage } from "../provider.ts";
+import type { ActiveChatBackend } from "../settings.ts";
+import { builtinChatProvider, isBuiltinMedia, isBuiltinRoom, isBuiltinSyncToken } from "./builtin.ts";
+import { routingChatProvider } from "./routing.ts";
+
+const draft = (id: string, text: string, extra: Partial<ProviderMessage> = {}): ProviderMessage => ({
+  id, text, mentions: [], everyone: false, files: [], ...extra,
+});
+
+test("builtinChatProvider handles rooms, idempotent send/edit/settleEdit/react/transcript, media, search, redaction and sync", async () => {
+  const repository = memoryChat();
+  const blobs = memoryBlobStores().area("chat-voice");
+  let clock = 1_700_000_000_000;
+  const provider = builtinChatProvider({ repository, blobs, now: () => ++clock });
+
+  const state = await provider.state("acme");
+  assert.equal(state.configured, true);
+  assert.equal(state.ready, true);
+  assert.match(state.server ?? "", /built-in/i);
+
+  const room = await provider.createRoom("acme", { id: "c1", kind: "space", name: "General" }, [
+    { user: "ada", name: "Ada", role: "manager" },
+    { user: "bob", name: "Bob", role: "member" },
+  ]);
+  assert.equal(isBuiltinRoom(room), true);
+
+  // Initial sync returns current cursor with zero events.
+  const initial = await provider.sync("acme", undefined, 0);
+  assert.deepEqual(initial.events, []);
+  assert.equal(isBuiltinSyncToken(initial.next), true);
+
+  // Idempotent send: retrying same transaction returns the original event without overwriting text.
+  const first = await provider.send("acme", room, "ada", draft("m1", "Launch checklist alpha"), "tx-m1");
+  const retry = await provider.send("acme", room, "ada", draft("m1", "Different text"), "tx-m1");
+  assert.equal(retry.eventId, first.eventId);
+  assert.equal(retry.message.text, "Launch checklist alpha");
+
+  // App message keeps app.connector as sender and supports edit + settleEdit idempotency.
+  const appMsg = await provider.send("acme", room, "ada", draft("m-app", "Task started", {
+    app: { connector: "bot-1", name: "Bot", requester: "ada", task: "t1", state: "running", sequence: 1 },
+  }), "app-post-1");
+  assert.equal(appMsg.sender, "bot-1");
+  const appEdit = await provider.edit("acme", room, "ada", appMsg.eventId, draft("m-app", "Task done", {
+    app: { connector: "bot-1", name: "Bot", requester: "ada", task: "t1", state: "completed", sequence: 2 },
+  }), "app-edit-1");
+  assert.equal(await provider.settleEdit("acme", room, "ada", appMsg.eventId, "app-edit-1"), appEdit.eventId);
+
+  // Pending edit settled by retention BEFORE delayed edit arrives blocks late content.
+  const settledId = await provider.settleEdit("acme", room, "ada", first.eventId, "edit-delayed");
+  const lateEdit = await provider.edit("acme", room, "ada", first.eventId, draft("m1", "Should not land"), "edit-delayed");
+  assert.equal(lateEdit.eventId, settledId);
+  const settledRead = (await provider.read("acme", room, [settledId])).get(settledId);
+  assert.equal(settledRead?.type === "edit" ? settledRead.message.text : "wrong", "");
+
+  // Normal edits + edits() listing.
+  const edit1 = await provider.edit("acme", room, "ada", first.eventId, draft("m1", "Launch checklist beta"), "edit-1");
+  const edit2 = await provider.edit("acme", room, "ada", first.eventId, draft("m1", "Launch checklist gamma"), "edit-2");
+  const allEdits = await provider.edits("acme", room, first.eventId);
+  assert.deepEqual(allEdits, [settledId, edit1.eventId, edit2.eventId]);
+
+  // Reaction + idempotency.
+  const react1 = await provider.react("acme", room, "bob", first.eventId, "👍", "rx-1");
+  const reactRetry = await provider.react("acme", room, "bob", first.eventId, "👍", "rx-1");
+  assert.equal(reactRetry.eventId, react1.eventId);
+
+  // Voice recording in shared BLOB_STORAGE + transcript searchable while voice root is not.
+  const audioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4]);
+  const uri = await provider.putMedia("acme", "ada", { bytes: audioBytes, mediaType: "audio/wav", name: "note.wav" });
+  assert.equal(isBuiltinMedia(uri), true);
+  const loaded = await provider.media("acme", uri);
+  assert.deepEqual(loaded?.bytes, audioBytes);
+  assert.equal(loaded?.mediaType, "audio/wav");
+  // Cross-workspace isolation on media!
+  assert.equal(await provider.media("other-org", uri), undefined);
+
+  const voiceMsg = await provider.send("acme", room, "ada", draft("m-voice", "ignored-placeholder", {
+    voice: { media: uri, mediaType: "audio/wav", size: audioBytes.byteLength, seconds: 2.5, waveform: [10, 20], transcript: "pending" },
+  }), "tx-voice");
+  assert.equal((await provider.search("acme", [room], "ignored-placeholder")).hits.length, 0);
+  const tr = await provider.transcript("acme", room, voiceMsg.eventId, { id: "m-voice", text: "Quarterly forecast approved", language: "en" }, "tr-1");
+  const trSearch = await provider.search("acme", [room], "forecast approved");
+  assert.deepEqual(trSearch.hits, [{ room, eventId: tr.eventId }]);
+
+  // Case-insensitive search returns newest first and excludes redacted events.
+  const hitsBefore = await provider.search("acme", [room], "CHECKLIST");
+  assert.deepEqual(hitsBefore.hits.map((h) => h.eventId), [edit2.eventId, edit1.eventId, first.eventId]);
+
+  // Redaction scrubs payload and search index, omits from read(), and emits redaction in sync().
+  await provider.redact("acme", room, edit1.eventId, "cleanup");
+  const afterRead = await provider.read("acme", room, [first.eventId, edit1.eventId, edit2.eventId]);
+  assert.equal(afterRead.has(first.eventId), true);
+  assert.equal(afterRead.has(edit1.eventId), false);
+  assert.equal(afterRead.has(edit2.eventId), true);
+  assert.deepEqual((await provider.search("acme", [room], "beta")).hits, []);
+
+  // Sync replays events in order since initial token.
+  const synced = await provider.sync("acme", initial.next, 0);
+  assert.ok(synced.events.some((ev) => ev.type === "message" && ev.eventId === first.eventId));
+  assert.ok(synced.events.some((ev) => ev.type === "transcript" && ev.eventId === tr.eventId));
+  assert.ok(synced.events.some((ev) => ev.type === "reaction" && ev.eventId === react1.eventId));
+  assert.ok(synced.events.some((ev) => ev.type === "redaction" && ev.target === edit1.eventId));
+
+  // Subsequent sync with AbortSignal aborts cleanly without hanging.
+  const ac = new AbortController();
+  ac.abort();
+  await assert.rejects(provider.sync("acme", synced.next, 5_000, ac.signal), (err: unknown) => (err as Error)?.name === "AbortError");
+  await provider.close();
+});
+
+test("routingChatProvider routes per workspace between builtin, optional Matrix override, and none (AT-20)", async () => {
+  const repository = memoryChat();
+  const builtin = builtinChatProvider({ repository });
+  const matrixCalls: string[] = [];
+  const stubMatrix = {
+    async state() { matrixCalls.push("state"); return { configured: true, ready: true, server: "Tuwunel", version: "2.0.0" }; },
+    async createRoom() { matrixCalls.push("createRoom"); return "!matrix:chat.test"; },
+    async setMembers() {},
+    async setRoom() {},
+    async send(_w, room, sender, message) { matrixCalls.push(`send:${room}`); return { room, eventId: "$mx1", at: 1, sender, type: "message" as const, message }; },
+    async edit() { return { eventId: "$mx2", at: 2 }; },
+    async react() { return { eventId: "$mx3", at: 3 }; },
+    async settleEdit() { return "$mx4"; },
+    async edits() { return []; },
+    async putMedia() { matrixCalls.push("putMedia"); return "mxc://chat.test/abc"; },
+    async media(_w, uri) { matrixCalls.push(`media:${uri}`); return { bytes: new Uint8Array([9]), mediaType: "audio/ogg" }; },
+    async transcript() { return { eventId: "$mx5", at: 5 }; },
+    async redact() {},
+    async read() { return new Map(); },
+    async search() { matrixCalls.push("search"); return { hits: [] }; },
+    async revoke() { matrixCalls.push("revoke"); },
+    async sync(_w, since) { matrixCalls.push(`sync:${since ?? "fresh"}`); return { events: [], next: "s1" }; },
+    async close() {},
+  } satisfies ChatProvider;
+
+  const modes = new Map<string, ActiveChatBackend>([["org-default", "builtin"], ["org-matrix", "matrix"], ["org-off", "none"]]);
+  const router = routingChatProvider({ backend: async (ws) => modes.get(ws) ?? "builtin", builtin, matrix: stubMatrix });
+
+  assert.equal((await router.state("org-default")).server, "Open Workspace built-in");
+  const builtinRoom = await router.createRoom("org-default", { id: "c1", kind: "direct", name: "" }, []);
+  assert.equal(isBuiltinRoom(builtinRoom), true);
+  const sentBuiltin = await router.send("org-default", builtinRoom, "ada", draft("m1", "Hello builtin"), "tx1");
+
+  // Switching org-default to Matrix routes new rooms to Matrix while still reading existing builtin rooms seamlessly.
+  modes.set("org-default", "matrix");
+  assert.equal((await router.state("org-default")).server, "Tuwunel");
+  const matrixRoom = await router.createRoom("org-default", { id: "c2", kind: "space", name: "Ops" }, []);
+  assert.equal(matrixRoom, "!matrix:chat.test");
+  const oldMsg = await router.read("org-default", builtinRoom, [sentBuiltin.eventId]);
+  assert.equal(oldMsg.size, 1);
+  // Sync strips incompatible builtin cursor when handing over to Matrix.
+  await router.sync("org-default", "builtin:10", 0);
+  assert.ok(matrixCalls.includes("sync:fresh"));
+
+  // Disabled organization ("none") reports unconfigured and refuses writes with not_configured (AT-20).
+  const offState = await router.state("org-off");
+  assert.deepEqual([offState.configured, offState.ready], [false, false]);
+  await assert.rejects(
+    router.createRoom("org-off", { id: "c3", kind: "direct", name: "" }, []),
+    (err: unknown) => err instanceof WorkspaceError && err.code === "not_configured",
+  );
+  await router.close();
+});

@@ -24,9 +24,12 @@ export const W3C_MEDIA_FRAGS_CONFORMS_TO = "http://www.w3.org/TR/media-frags/";
 /**
  * RFC 7111 `text/csv` fragment identifier profile (`cell=<row>,<col>` / `cell=<r1>,<c1>-<r2>,<c2>`).
  * Borrowed by Open Workspace for multi-sheet spreadsheet cell/range selectors with an explicit note
- * that RFC 7111 is formally defined for `text/csv` (E.10).
+ * that spreadsheets have no dedicated W3C Web Annotation selector and RFC 7111 syntax is borrowed (E.10).
  */
 export const RFC7111_CSV_CONFORMS_TO = "http://tools.ietf.org/rfc/rfc7111";
+/** Explicit E.10 note attached to spreadsheet `cell` and `range` `FragmentSelector` mappings. */
+export const RFC_7111_BORROWED_NOTE =
+  "Spreadsheets have no W3C Web Annotation selector; RFC 7111 text/csv 1-based cell/range fragment syntax is borrowed.";
 /** Open Workspace structured fragment profile for workspace-native targets without a dedicated IETF/W3C fragment RFC. */
 export const OPEN_WORKSPACE_FRAGMENT_CONFORMS_TO = "https://open-workspace.dev/ns/anchor-fragment/v1";
 
@@ -107,7 +110,9 @@ export interface AnchorResolutionResult {
   currentRevision?: string;
   /** Matched text excerpt when resolved against text-bearing content. */
   matchedText?: string;
-  /** Machine-readable reason when `status === "unavailable"`. */
+  /** Machine-readable reason when `status === "unavailable"` (canonical E.8 field). */
+  reason?: AnchorUnavailableReason;
+  /** Alias of `reason` kept identically populated when `status === "unavailable"`. */
   unavailableReason?: AnchorUnavailableReason;
   /** Optional human-readable note explaining movement, read-only fallback, or unavailability. */
   message?: string;
@@ -133,6 +138,17 @@ export interface AnchorTargetInspection {
 }
 
 export interface AnchorResolutionHooks {
+  /**
+   * Rights-first live ACL check executed BEFORE any existence check, quote search, or historical fallback (E.8).
+   * When provided and returning `false`, `resolvePinnedAnchor` immediately returns
+   * `{ status: "unavailable", reason: "unreadable" }` without calling `isDeleted` or `inspect`.
+   */
+  canRead?(pinned: PinnedAnchor): Promise<boolean> | boolean;
+  /**
+   * Optional live deletion check executed only after `canRead` allows access.
+   * When `true` and no retained pinned revision exists, resolution returns `{ status: "unavailable", reason: "deleted" }`.
+   */
+  isDeleted?(pinned: PinnedAnchor): Promise<boolean> | boolean;
   /**
    * Inspects the target resource under the caller's current read permissions.
    * Must enforce live ACLs before returning any text or revision metadata.
@@ -310,6 +326,7 @@ export const anchorResolutionResultSchema: JsonSchema = {
     resolvedRevision: { type: "string", minLength: 1, maxLength: 200 },
     currentRevision: { type: "string", minLength: 1, maxLength: 200 },
     matchedText: { type: "string" },
+    reason: { type: "string", enum: [...ANCHOR_UNAVAILABLE_REASONS] },
     unavailableReason: { type: "string", enum: [...ANCHOR_UNAVAILABLE_REASONS] },
     message: { type: "string" },
   },
@@ -400,17 +417,24 @@ export function toWebAnnotationTarget(
   anchor: PassageAnchor,
   revision?: string,
 ): WebAnnotationTarget {
+  // E.10: Whole-resource targets (`file` and `source`) map to the resource IRI itself with no
+  // sub-resource selector (or a `SpecificResource` with `TimeState` and no `selector` when pinned to a revision).
+  if (anchor.kind === "file" || anchor.kind === "source") {
+    return revision ? buildSpecificResource(resourceUri, [], revision) : resourceUri;
+  }
+
   const selectors: WebAnnotationSelector[] = [];
+  let targetSource = resourceUri;
 
   switch (anchor.kind) {
-    case "file":
-      break;
     case "paragraph": {
       const quoteSel = toTextQuoteSelector(anchor.quote);
+      const start = Math.max(0, Math.floor(anchor.start));
+      const end = Math.max(start, start + (quoteSel ? quoteSel.exact.length : 0));
       selectors.push({
         type: "TextPositionSelector",
-        start: anchor.start,
-        end: anchor.start + (quoteSel ? quoteSel.exact.length : 0),
+        start,
+        end,
       });
       if (anchor.segmentId) {
         selectors.push({
@@ -423,19 +447,21 @@ export function toWebAnnotationTarget(
       break;
     }
     case "cell": {
+      targetSource = `${resourceUri}#sheet=${encodeURIComponent(anchor.sheetId)}`;
       const row1 = anchor.row + 1;
       const col1 = anchor.column + 1;
       selectors.push({
         type: "FragmentSelector",
         value: `cell=${row1},${col1}`,
         conformsTo: RFC7111_CSV_CONFORMS_TO,
-        note: `Borrowed RFC 7111 text/csv 1-based cell selector for spreadsheet sheet "${anchor.sheetId}".`,
+        note: RFC_7111_BORROWED_NOTE,
       });
       const quoteSel = toTextQuoteSelector(anchor.quote);
       if (quoteSel) selectors.push(quoteSel);
       break;
     }
     case "range": {
+      targetSource = `${resourceUri}#sheet=${encodeURIComponent(anchor.sheetId)}`;
       const r1 = anchor.startRow + 1;
       const c1 = anchor.startColumn + 1;
       const r2 = anchor.endRow + 1;
@@ -444,7 +470,7 @@ export function toWebAnnotationTarget(
         type: "FragmentSelector",
         value: `cell=${r1},${c1}-${r2},${c2}`,
         conformsTo: RFC7111_CSV_CONFORMS_TO,
-        note: `Borrowed RFC 7111 text/csv 1-based cell range selector for spreadsheet sheet "${anchor.sheetId}".`,
+        note: RFC_7111_BORROWED_NOTE,
       });
       break;
     }
@@ -486,13 +512,6 @@ export function toWebAnnotationTarget(
         conformsTo: RFC8118_PDF_CONFORMS_TO,
       });
       break;
-    case "source":
-      selectors.push({
-        type: "FragmentSelector",
-        value: `source=${encodeURIComponent(anchor.href)}`,
-        conformsTo: OPEN_WORKSPACE_FRAGMENT_CONFORMS_TO,
-      });
-      break;
     case "slide":
       selectors.push({
         type: "FragmentSelector",
@@ -522,10 +541,12 @@ export function toWebAnnotationTarget(
     }
     case "mailPart": {
       const quoteSel = toTextQuoteSelector(anchor.quote);
+      const start = Math.max(0, Math.floor(anchor.startOffset));
+      const end = Math.max(start, start + (quoteSel ? quoteSel.exact.length : 0));
       selectors.push({
         type: "TextPositionSelector",
-        start: anchor.startOffset,
-        end: anchor.startOffset + (quoteSel ? quoteSel.exact.length : 0),
+        start,
+        end,
       });
       selectors.push({
         type: "FragmentSelector",
@@ -579,7 +600,7 @@ export function toWebAnnotationTarget(
     }
   }
 
-  return buildSpecificResource(resourceUri, selectors, revision);
+  return buildSpecificResource(targetSource, selectors, revision);
 }
 
 function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
@@ -632,38 +653,106 @@ function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | un
   return bestIndex;
 }
 
+function unavailableResult(
+  pinned: PinnedAnchor,
+  reason: AnchorUnavailableReason,
+  message: string,
+  currentRevision?: string,
+): AnchorResolutionResult {
+  return {
+    status: "unavailable",
+    pinned,
+    ...(currentRevision !== undefined ? { currentRevision } : {}),
+    reason,
+    unavailableReason: reason,
+    message,
+  };
+}
+
 /**
  * Resolves a `PinnedAnchor` against live resource inspection hooks under the caller's permissions (E.8).
- * Distinguishes `exact`, `moved` (re-anchored via domain hook or text quote context), `changed_readonly`
- * (retained historical revision fallback), and `unavailable` (`deleted`, `unreadable`, `version_not_retained`, `not_found`).
+ * Enforces `hooks.canRead` (and `inspection.readable`) FIRST before any existence check, quote search,
+ * or read-only historical revision fallback, then distinguishes `exact`, `moved`, `changed_readonly`,
+ * and `unavailable` (`unreadable`, `deleted`, `version_not_retained`, `not_found`).
  */
 export async function resolvePinnedAnchor(
   pinned: PinnedAnchor,
   hooks: AnchorResolutionHooks,
 ): Promise<AnchorResolutionResult> {
+  // Step 0 (E.8 rights-first): NEVER disclose existence, moved offsets, or historical revisions to unauthorized callers.
+  let canReadVerified = false;
+  if (hooks.canRead) {
+    const allowed = await hooks.canRead(pinned);
+    if (!allowed) {
+      return unavailableResult(
+        pinned,
+        "unreadable",
+        "You do not currently have permission to read the pinned source.",
+      );
+    }
+    canReadVerified = true;
+  }
+
+  // Only invoke `isDeleted` pre-inspect when `canRead` already authorized the caller; otherwise verify `inspection.readable` first.
+  let deletedByHook: boolean | undefined;
+  if (canReadVerified && hooks.isDeleted) {
+    deletedByHook = await hooks.isDeleted(pinned);
+    if (deletedByHook === true && !pinned.revision) {
+      return unavailableResult(pinned, "deleted", "The pinned source no longer exists.");
+    }
+  }
+
   const inspection = await hooks.inspect(pinned);
-  if (!inspection.exists) {
-    return {
-      status: "unavailable",
-      pinned,
-      unavailableReason: "deleted",
-      message: "The pinned source no longer exists.",
-    };
-  }
+  // Always evaluate readability before existence to prevent existence/deletion side-channel leaks.
   if (!inspection.readable) {
-    return {
-      status: "unavailable",
+    return unavailableResult(
       pinned,
-      unavailableReason: "unreadable",
-      message: "You do not currently have permission to read the pinned source.",
-    };
+      "unreadable",
+      "You do not currently have permission to read the pinned source.",
+    );
   }
 
-  const quote = anchorQuoteOf(pinned.anchor);
-  const sameRevision = !pinned.revision || !inspection.currentRevision || pinned.revision === inspection.currentRevision;
-  const exactTextMatch = quote !== undefined && inspection.textAtPinned !== undefined && inspection.textAtPinned === quote.exact;
+  if (!canReadVerified && hooks.isDeleted) {
+    deletedByHook = await hooks.isDeleted(pinned);
+  }
 
-  if (inspection.structuralMatch !== false && (sameRevision || exactTextMatch || (quote === undefined && inspection.structuralMatch === true))) {
+  const isDeleted = deletedByHook === true || !inspection.exists;
+  if (isDeleted) {
+    if (pinned.revision && inspection.pinnedRevisionRetained) {
+      return {
+        status: "changed_readonly",
+        pinned,
+        resolvedAnchor: pinned.anchor,
+        resolvedRevision: pinned.revision,
+        ...(inspection.currentRevision !== undefined ? { currentRevision: inspection.currentRevision } : {}),
+        ...(inspection.pinnedRevisionText !== undefined ? { matchedText: inspection.pinnedRevisionText } : {}),
+        message: "The source was deleted; showing the retained pinned historical revision read-only.",
+      };
+    }
+    return unavailableResult(pinned, "deleted", "The pinned source no longer exists.");
+  }
+
+  // Step 1: exact location / revision match.
+  const quote = anchorQuoteOf(pinned.anchor);
+  const sameRevision = Boolean(
+    pinned.revision && inspection.currentRevision && pinned.revision === inspection.currentRevision,
+  );
+  const textMismatch = quote !== undefined
+    && inspection.textAtPinned !== undefined
+    && inspection.textAtPinned !== quote.exact;
+  const exactTextMatch = quote !== undefined
+    && inspection.textAtPinned !== undefined
+    && inspection.textAtPinned === quote.exact;
+
+  if (
+    inspection.structuralMatch !== false
+    && !textMismatch
+    && (
+      exactTextMatch
+      || (sameRevision && (quote === undefined || inspection.textAtPinned === undefined))
+      || (quote === undefined && inspection.structuralMatch === true)
+    )
+  ) {
     return {
       status: "exact",
       pinned,
@@ -674,6 +763,7 @@ export async function resolvePinnedAnchor(
     };
   }
 
+  // Step 2: moved / quote-based re-anchoring.
   if (inspection.movedAnchor) {
     return {
       status: "moved",
@@ -707,6 +797,7 @@ export async function resolvePinnedAnchor(
     }
   }
 
+  // Step 3: changed source -> read-only historical revision fallback or version_not_retained.
   if (pinned.revision) {
     if (inspection.pinnedRevisionRetained) {
       return {
@@ -720,21 +811,19 @@ export async function resolvePinnedAnchor(
       };
     }
     if (inspection.pinnedRevisionRetained === false) {
-      return {
-        status: "unavailable",
+      return unavailableResult(
         pinned,
-        ...(inspection.currentRevision !== undefined ? { currentRevision: inspection.currentRevision } : {}),
-        unavailableReason: "version_not_retained",
-        message: "The pinned historical revision is no longer retained.",
-      };
+        "version_not_retained",
+        "The pinned historical revision is no longer retained.",
+        inspection.currentRevision,
+      );
     }
   }
 
-  return {
-    status: "unavailable",
+  return unavailableResult(
     pinned,
-    ...(inspection.currentRevision !== undefined ? { currentRevision: inspection.currentRevision } : {}),
-    unavailableReason: "not_found",
-    message: "The pinned location could not be found in the current source.",
-  };
+    "not_found",
+    "The pinned location could not be found in the current source.",
+    inspection.currentRevision,
+  );
 }

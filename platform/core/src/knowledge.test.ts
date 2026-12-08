@@ -2,7 +2,23 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Ajv } from "ajv";
 import { CAPABILITY_ID, toolName } from "./capability.ts";
-import { knowledgeAnswerUse, knowledgeCapabilities, knowledgeEntitySchema, knowledgeGraphCapabilities, knowledgeNotebookCapabilities, knowledgePassageSchema, knowledgeRelationSchema, type KnowledgeEntity, type KnowledgePassage, type KnowledgeRelation, type PassageAnchor } from "./knowledge.ts";
+import {
+  isPassageAnchor,
+  isPassageAnchorQuote,
+  knowledgeAnswerUse,
+  knowledgeCapabilities,
+  knowledgeEntitySchema,
+  knowledgeGraphCapabilities,
+  knowledgeNotebookCapabilities,
+  knowledgePassageSchema,
+  knowledgeRelationSchema,
+  passageAnchorQuoteSchema,
+  passageAnchorSchema,
+  type KnowledgeEntity,
+  type KnowledgePassage,
+  type KnowledgeRelation,
+  type PassageAnchor,
+} from "./knowledge.ts";
 
 const ajv = new Ajv();
 const accepts = ajv.compile(knowledgePassageSchema);
@@ -116,4 +132,86 @@ test("research notebook capabilities declare valid IDs, closed flat schemas, and
   assert.ok(ajv.compile(knowledgeNotebookCapabilities.ask.input)({ notebookId: "nb-1", question: "What changed?", sourceIds: ["s1"] }));
   assert.ok(ajv.compile(knowledgeNotebookCapabilities.brief.input)({ notebookId: "nb-1", kind: "study_guide" }));
   assert.equal(ajv.compile(knowledgeNotebookCapabilities.brief.input)({ notebookId: "nb-1", kind: "poem" }), false);
+});
+
+test("isPassageAnchor, isPassageAnchorQuote, and their schemas enforce integer bounds, ranges, and 32-char quote context", () => {
+  const acceptsAnchor = ajv.compile(passageAnchorSchema);
+  const acceptsQuote = ajv.compile(passageAnchorQuoteSchema);
+
+  // Valid boundary values (including 32-code-point emoji context aligned with Ajv maxLength)
+  const thirtyTwoEmoji = "\u{1F600}".repeat(32);
+  const thirtyThreeEmoji = "\u{1F600}".repeat(33);
+  assert.equal(acceptsQuote({ exact: "ok", prefix: thirtyTwoEmoji, suffix: thirtyTwoEmoji }), true);
+  assert.equal(isPassageAnchorQuote({ exact: "ok", prefix: thirtyTwoEmoji, suffix: thirtyTwoEmoji }), true);
+
+  for (const valid of [
+    { kind: "paragraph", start: 0 },
+    { kind: "cell", sheetId: "s1", row: 0, column: 0 },
+    { kind: "range", sheetId: "s1", startRow: 2, startColumn: 3, endRow: 2, endColumn: 3 },
+    { kind: "minutes", item: 0, revision: 1, segmentId: "seg1", startMs: 100, endMs: 100, href: "#/meet/minutes/m1" },
+    { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "seg1", startMs: 0, endMs: 0 },
+    { kind: "mailPart", mailboxId: "mb1", messageId: "m1", mimePart: "1", startOffset: 0 },
+    { kind: "decision", decisionId: "d1", version: 1 },
+  ]) {
+    assert.equal(acceptsAnchor(valid), true, JSON.stringify(valid));
+    assert.equal(isPassageAnchor(valid), true, JSON.stringify(valid));
+  }
+
+  // Invalid quotes: 33 chars, 33 emoji code points, whitespace-only exact, unknown property
+  for (const badQuote of [
+    { exact: "" },
+    { exact: "   " },
+    { exact: "ok", prefix: "a".repeat(33) },
+    { exact: "ok", suffix: "b".repeat(33) },
+    { exact: "ok", prefix: thirtyThreeEmoji },
+    { exact: "ok", suffix: thirtyThreeEmoji },
+    { exact: "ok", extra: "nope" },
+  ]) {
+    assert.equal(acceptsQuote(badQuote), false, `schema should reject quote ${JSON.stringify(badQuote)}`);
+    assert.equal(isPassageAnchorQuote(badQuote), false, `guard should reject quote ${JSON.stringify(badQuote)}`);
+  }
+
+  // Invalid numeric bounds / non-integers / NaN / Infinity / empty or whitespace strings
+  for (const badAnchor of [
+    { kind: "paragraph", start: -1 },
+    { kind: "paragraph", start: 1.5 },
+    { kind: "paragraph", start: Number.NaN },
+    { kind: "paragraph", start: Number.POSITIVE_INFINITY },
+    { kind: "paragraph", start: 0, quote: { exact: "ok", prefix: "x".repeat(33) } },
+    { kind: "cell", sheetId: "   ", row: 0, column: 0 },
+    { kind: "cell", sheetId: "s1", row: -1, column: 0 },
+    { kind: "cell", sheetId: "s1", row: 0, column: Number.NaN },
+    { kind: "cell", sheetId: "s1", row: 0, column: Number.POSITIVE_INFINITY },
+    { kind: "range", sheetId: "s1", startRow: 0, startColumn: 0, endRow: 1.5, endColumn: 1 },
+    { kind: "page", page: 0 },
+    { kind: "page", page: 1.2 },
+    { kind: "page", page: Number.NaN },
+    { kind: "mailPart", mailboxId: "", messageId: "m1", mimePart: "1", startOffset: 0 },
+    { kind: "mailPart", mailboxId: "   ", messageId: "m1", mimePart: "1", startOffset: 0 },
+    { kind: "mailPart", mailboxId: "mb1", messageId: "m1", mimePart: "1", startOffset: -1 },
+    { kind: "mailPart", mailboxId: "mb1", messageId: "m1", mimePart: "1", startOffset: 0.5 },
+    { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "s1", startMs: -1, endMs: 10 },
+    { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "s1", startMs: 0, endMs: Number.POSITIVE_INFINITY },
+    { kind: "decision", decisionId: "d1", version: 0 },
+    { kind: "decision", decisionId: "d1", version: -1 },
+    { kind: "decision", decisionId: "d1", version: 1.5 },
+    { kind: "decision", decisionId: "d1", version: Number.NaN },
+    { kind: "decision", decisionId: "   " },
+    { kind: "task", listId: "l1", taskId: "" },
+    { kind: "outsideRecord", connectionId: "", recordId: "r1" },
+    { kind: "calendarEvent", calendarId: "cal1", eventId: "   " },
+  ]) {
+    assert.equal(acceptsAnchor(badAnchor), false, `schema should reject ${JSON.stringify(badAnchor)}`);
+    assert.equal(isPassageAnchor(badAnchor), false, `guard should reject ${JSON.stringify(badAnchor)}`);
+  }
+
+  // Inverted range / time intervals rejected by runtime guard (JSON Schema cannot compare sibling numeric fields)
+  for (const inverted of [
+    { kind: "range", sheetId: "s1", startRow: 5, startColumn: 0, endRow: 4, endColumn: 2 },
+    { kind: "range", sheetId: "s1", startRow: 0, startColumn: 5, endRow: 2, endColumn: 4 },
+    { kind: "minutes", item: 0, revision: 1, segmentId: "seg1", startMs: 500, endMs: 499, href: "#/meet/minutes/m1" },
+    { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "s1", startMs: 500, endMs: 499 },
+  ]) {
+    assert.equal(isPassageAnchor(inverted), false, `guard should reject inverted interval ${JSON.stringify(inverted)}`);
+  }
 });

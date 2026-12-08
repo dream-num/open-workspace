@@ -325,8 +325,8 @@ export interface DecisionRecommendation {
 /**
  * Classifies how a recommendation on `(recommendedOptionId, recommendedVersion)` relates to the final
  * choice `(decidedOptionId, decidedVersion)` (Z.17 E.2):
- * - Same option and same version -> `"adopted"`
- * - Same option and a different version -> `"modified_then_adopted"`
+ * - Same option and proven matching version (`decidedVersion === recommendedVersion`) -> `"adopted"`
+ * - Same option with a different or unproven version -> `"modified_then_adopted"`
  * - Different option or `"none"` / unset -> `"not_adopted"`
  */
 export function classifyRecommendationAdoption(
@@ -338,10 +338,10 @@ export function classifyRecommendationAdoption(
   if (!decidedOptionId || decidedOptionId === "none" || decidedOptionId !== recommendedOptionId) {
     return "not_adopted";
   }
-  if (decidedVersion !== undefined && decidedVersion !== null && decidedVersion !== recommendedVersion) {
-    return "modified_then_adopted";
+  if (decidedVersion !== undefined && decidedVersion !== null && decidedVersion === recommendedVersion) {
+    return "adopted";
   }
-  return "adopted";
+  return "modified_then_adopted";
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +403,25 @@ export interface EvidenceItem {
   summary?: string;
   basis?: string[];
   metadata?: Record<string, unknown>;
+}
+
+/**
+ * Lineage and independence explanation returned by `decisions.evidence.explain` (Z.17 E.4 / E.11).
+ * Prevents echo-chamber double-counting by separating restatements of the same root origin from
+ * independent supporting sources.
+ */
+export interface EvidenceExplanation {
+  item: EvidenceItem;
+  /** Canonical root evidence or source id at the start of the `wasDerivedFrom` lineage chain. */
+  rootOriginId: string;
+  /** Ordered provenance lineage chain from the root origin to `item`. */
+  lineageChain: EvidenceItem[];
+  /** Other evidence items derived from the same `rootOriginId` (restatements, not independent confirmations). */
+  restatements: EvidenceItem[];
+  /** Number of distinct independent root origins supporting this evidence item or claim. */
+  independentCount: number;
+  /** Supporting basis references or explanations attached to this evidence lineage. */
+  basis: string[];
 }
 
 /** Declared milestone / outcome step template on a `DecisionType` (E.6). */
@@ -493,6 +512,8 @@ export interface DecisionTimeFields {
   deadlineAt?: string;
   lastResponsibleMomentAt?: string;
   costOfDelay?: string;
+  /** Maximum age in days for materials on this decision before briefs flag them stale (Z.15 / BP83). */
+  freshnessMaxAgeDays?: number;
   effectiveFrom?: string;
   effectiveUntil?: string;
   supersedesDecisionId?: string;
@@ -518,6 +539,7 @@ export interface DecisionException {
   id: string;
   policyId: string;
   policyVersion: string;
+  scope: DecisionScope;
   reason: string;
   grantedBy: string;
   grantedAt: string;
@@ -562,6 +584,10 @@ export interface DecisionChoice {
     mode: Exclude<AgentDecisionMode, "not_allowed">;
     agentId: string;
     delegationId: string;
+    effectiveRights?: {
+      matchedRuleIds?: string[];
+      summary?: string;
+    };
     reviewerId?: string;
     reviewedAt?: string;
     pendingChangeId?: string;
@@ -698,6 +724,7 @@ export interface DecisionPrecedent {
   question: string;
   typeId?: string;
   state: DecisionState;
+  scope?: DecisionScope;
   chosenOptionTitle?: string;
   rationale?: string;
   decidedAt?: string;
@@ -884,6 +911,18 @@ export const evidenceItemSchema: JsonSchema = closedObject(
   ],
 );
 
+export const evidenceExplanationSchema: JsonSchema = closedObject(
+  {
+    item: evidenceItemSchema,
+    rootOriginId: nonempty,
+    lineageChain: { type: "array", items: evidenceItemSchema },
+    restatements: { type: "array", items: evidenceItemSchema },
+    independentCount: nonNegInt,
+    basis: { type: "array", items: { type: "string" } },
+  },
+  ["item", "rootOriginId", "lineageChain", "restatements", "independentCount", "basis"],
+);
+
 export const outcomeStepDefinitionSchema: JsonSchema = closedObject(
   {
     key: nonempty,
@@ -985,6 +1024,7 @@ export const decisionTimeFieldsSchema: JsonSchema = closedObject(
     deadlineAt: isoTimestamp,
     lastResponsibleMomentAt: isoTimestamp,
     costOfDelay: { type: "string" },
+    freshnessMaxAgeDays: nonNegInt,
     effectiveFrom: isoTimestamp,
     effectiveUntil: isoTimestamp,
     supersedesDecisionId: nonempty,
@@ -1026,12 +1066,13 @@ export const decisionExceptionSchema: JsonSchema = closedObject(
     id: nonempty,
     policyId: nonempty,
     policyVersion: nonempty,
+    scope: { type: "string", enum: [...DECISION_SCOPES] },
     reason: nonempty,
     grantedBy: nonempty,
     grantedAt: isoTimestamp,
     expiresAt: isoTimestamp,
   },
-  ["id", "policyId", "policyVersion", "reason", "grantedBy", "grantedAt"],
+  ["id", "policyId", "policyVersion", "scope", "reason", "grantedBy", "grantedAt"],
 );
 
 export const contextCompletenessSchema: JsonSchema = closedObject(
@@ -1092,6 +1133,13 @@ export const decisionChoiceSchema: JsonSchema = closedObject(
         mode: { type: "string", enum: ["with_review", "without_review"] },
         agentId: nonempty,
         delegationId: nonempty,
+        effectiveRights: closedObject(
+          {
+            matchedRuleIds: stringList,
+            summary: { type: "string" },
+          },
+          [],
+        ),
         reviewerId: nonempty,
         reviewedAt: isoTimestamp,
         pendingChangeId: nonempty,
@@ -1292,6 +1340,7 @@ export const decisionPrecedentSchema: JsonSchema = closedObject(
     question: nonempty,
     typeId: nonempty,
     state: { type: "string", enum: [...DECISION_STATES] },
+    scope: { type: "string", enum: [...DECISION_SCOPES] },
     chosenOptionTitle: { type: "string" },
     rationale: { type: "string" },
     decidedAt: isoTimestamp,
@@ -1421,6 +1470,13 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]): boolean {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) return false;
+  }
+  return true;
+}
+
 function isNonEmptyStr(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
 }
@@ -1433,12 +1489,87 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every(isNonEmptyStr);
 }
 
+const OPTION_VERSION_KEYS = [
+  "id",
+  "optionId",
+  "version",
+  "summary",
+  "risks",
+  "cost",
+  "needs",
+  "closesAt",
+  "proposedByEvidenceId",
+  "createdAt",
+] as const;
+
+const PROVENANCE_ACTIVITY_KEYS = [
+  "kind",
+  "actorId",
+  "useId",
+  "modelId",
+  "releaseId",
+  "agentId",
+  "delegationId",
+  "sourcePlatform",
+] as const;
+
+const EVIDENCE_PROVENANCE_KEYS = [
+  "wasAttributedTo",
+  "wasGeneratedBy",
+  "wasDerivedFrom",
+  "generatedAtTime",
+  "assertion",
+  "confidence",
+] as const;
+
+const EVIDENCE_ITEM_KEYS = [
+  "id",
+  "workspaceId",
+  "decisionId",
+  "kind",
+  "stance",
+  "optionId",
+  "optionVersion",
+  "anchor",
+  "quote",
+  "authorId",
+  "authorKind",
+  "validFrom",
+  "validTo",
+  "recordedAt",
+  "supersededAt",
+  "assertion",
+  "confirmedBy",
+  "confirmedAt",
+  "rejectedBy",
+  "rejectedAt",
+  "conditions",
+  "scope",
+  "outcomeStepKey",
+  "gradedOutcome",
+  "provenance",
+  "summary",
+  "basis",
+  "metadata",
+] as const;
+
+const EVIDENCE_EXPLANATION_KEYS = [
+  "item",
+  "rootOriginId",
+  "lineageChain",
+  "restatements",
+  "independentCount",
+  "basis",
+] as const;
+
 export function isOptionVersion(value: unknown): value is OptionVersion {
-  if (!isPlainRecord(value)) return false;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, OPTION_VERSION_KEYS)) return false;
   if (!isNonEmptyStr(value.id) || !isNonEmptyStr(value.optionId) || !isNonEmptyStr(value.summary) || !isIsoStr(value.createdAt)) {
     return false;
   }
-  if (typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1) return false;
+  if (typeof value.version !== "number" || !Number.isInteger(value.version) || !Number.isSafeInteger(value.version) || value.version < 1) {
+    return false;
+  }
   if (value.risks !== undefined && !isStringArray(value.risks)) return false;
   if (value.cost !== undefined && typeof value.cost !== "string") return false;
   if (value.needs !== undefined && !isStringArray(value.needs)) return false;
@@ -1447,20 +1578,32 @@ export function isOptionVersion(value: unknown): value is OptionVersion {
   return true;
 }
 
+export function isProvenanceActivity(value: unknown): value is ProvenanceActivity {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, PROVENANCE_ACTIVITY_KEYS)) return false;
+  if (!isProvenanceActivityKind(value.kind)) return false;
+  for (const field of ["actorId", "useId", "modelId", "releaseId", "agentId", "delegationId", "sourcePlatform"] as const) {
+    if (value[field] !== undefined && !isNonEmptyStr(value[field])) return false;
+  }
+  return true;
+}
+
 export function isEvidenceProvenance(value: unknown): value is EvidenceProvenance {
-  if (!isPlainRecord(value)) return false;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, EVIDENCE_PROVENANCE_KEYS)) return false;
   if (!isNonEmptyStr(value.wasAttributedTo) || !isIsoStr(value.generatedAtTime)) return false;
   if (!isEvidenceAssertion(value.assertion)) return false;
   if (!Array.isArray(value.wasDerivedFrom) || !value.wasDerivedFrom.every(isNonEmptyStr)) return false;
-  if (value.confidence !== undefined && (typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1)) {
+  if (
+    value.confidence !== undefined
+    && (typeof value.confidence !== "number" || !Number.isFinite(value.confidence) || value.confidence < 0 || value.confidence > 1)
+  ) {
     return false;
   }
-  if (!isPlainRecord(value.wasGeneratedBy) || !isProvenanceActivityKind(value.wasGeneratedBy.kind)) return false;
+  if (!isProvenanceActivity(value.wasGeneratedBy)) return false;
   return true;
 }
 
 export function isEvidenceItem(value: unknown): value is EvidenceItem {
-  if (!isPlainRecord(value)) return false;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, EVIDENCE_ITEM_KEYS)) return false;
   if (
     !isNonEmptyStr(value.id) ||
     !isNonEmptyStr(value.workspaceId) ||
@@ -1476,17 +1619,41 @@ export function isEvidenceItem(value: unknown): value is EvidenceItem {
   ) {
     return false;
   }
+  if (value.assertion !== value.provenance.assertion) return false;
   if (value.stance !== undefined && !isStanceKind(value.stance)) return false;
   if (value.optionId !== undefined && !isNonEmptyStr(value.optionId)) return false;
-  if (value.optionVersion !== undefined && (typeof value.optionVersion !== "number" || !Number.isSafeInteger(value.optionVersion) || value.optionVersion < 1)) {
+  if (
+    value.optionVersion !== undefined
+    && (typeof value.optionVersion !== "number" || !Number.isInteger(value.optionVersion) || !Number.isSafeInteger(value.optionVersion) || value.optionVersion < 1)
+  ) {
     return false;
   }
   if (value.quote !== undefined && !isPassageAnchorQuote(value.quote)) return false;
   if (value.validTo !== undefined && !isIsoStr(value.validTo)) return false;
   if (value.supersededAt !== undefined && !isIsoStr(value.supersededAt)) return false;
-  if (value.scope !== undefined && !isDecisionScope(value.scope)) return false;
-  if (value.gradedOutcome !== undefined && !isGradedOutcomeState(value.gradedOutcome)) return false;
+  if (value.confirmedBy !== undefined && !isNonEmptyStr(value.confirmedBy)) return false;
+  if (value.confirmedAt !== undefined && !isIsoStr(value.confirmedAt)) return false;
+  if (value.rejectedBy !== undefined && !isNonEmptyStr(value.rejectedBy)) return false;
+  if (value.rejectedAt !== undefined && !isIsoStr(value.rejectedAt)) return false;
   if (value.conditions !== undefined && !isStringArray(value.conditions)) return false;
+  if (value.scope !== undefined && !isDecisionScope(value.scope)) return false;
+  if (value.outcomeStepKey !== undefined && !isNonEmptyStr(value.outcomeStepKey)) return false;
+  if (value.gradedOutcome !== undefined && !isGradedOutcomeState(value.gradedOutcome)) return false;
+  if (value.summary !== undefined && typeof value.summary !== "string") return false;
   if (value.basis !== undefined && !isStringArray(value.basis)) return false;
+  if (value.metadata !== undefined && !isPlainRecord(value.metadata)) return false;
+  return true;
+}
+
+export function isEvidenceExplanation(value: unknown): value is EvidenceExplanation {
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, EVIDENCE_EXPLANATION_KEYS)) return false;
+  if (!isEvidenceItem(value.item)) return false;
+  if (!isNonEmptyStr(value.rootOriginId)) return false;
+  if (!Array.isArray(value.lineageChain) || !value.lineageChain.every(isEvidenceItem)) return false;
+  if (!Array.isArray(value.restatements) || !value.restatements.every(isEvidenceItem)) return false;
+  if (typeof value.independentCount !== "number" || !Number.isInteger(value.independentCount) || !Number.isSafeInteger(value.independentCount) || value.independentCount < 0) {
+    return false;
+  }
+  if (!Array.isArray(value.basis) || !value.basis.every((entry) => typeof entry === "string")) return false;
   return true;
 }

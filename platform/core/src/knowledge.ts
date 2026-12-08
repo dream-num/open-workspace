@@ -83,37 +83,31 @@ export function isTextBearingAnchorKind(kind: unknown): kind is TextBearingAncho
   return typeof kind === "string" && (TEXT_BEARING_ANCHOR_KINDS as readonly string[]).includes(kind);
 }
 
-function sliceStartSafe(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  let end = maxChars;
-  const last = text.charCodeAt(end - 1);
-  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
-  return text.slice(0, end);
+function sliceStartCodePoints(text: string, maxCodePoints: number): string {
+  const chars = [...text];
+  return chars.length <= maxCodePoints ? text : chars.slice(0, maxCodePoints).join("");
 }
 
-function sliceEndSafe(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  let start = text.length - maxChars;
-  const first = text.charCodeAt(start);
-  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
-  return text.slice(start);
+function sliceEndCodePoints(text: string, maxCodePoints: number): string {
+  const chars = [...text];
+  return chars.length <= maxCodePoints ? text : chars.slice(-maxCodePoints).join("");
 }
 
 /**
- * Normalizes a `PassageAnchorQuote` so `prefix` retains at most the trailing 32 characters before `exact`
- * and `suffix` retains at most the leading 32 characters after `exact` without splitting UTF-16 surrogate pairs.
- * Returns `undefined` when `exact` is missing or empty.
+ * Normalizes a `PassageAnchorQuote` so `prefix` retains at most the trailing 32 Unicode code points before `exact`
+ * and `suffix` retains at most the leading 32 Unicode code points after `exact` without splitting surrogate pairs.
+ * Returns `undefined` when `exact` is missing or whitespace-only.
  */
 export function normalizeAnchorQuote(quote: PassageAnchorQuote | undefined): PassageAnchorQuote | undefined {
-  if (!quote || typeof quote.exact !== "string" || quote.exact.length === 0 || quote.exact.trim().length === 0) {
+  if (!quote || typeof quote.exact !== "string" || quote.exact.trim().length === 0) {
     return undefined;
   }
-  const exact = quote.exact.length > 4000 ? sliceStartSafe(quote.exact, 4000) : quote.exact;
+  const exact = sliceStartCodePoints(quote.exact, 4000);
   const prefix = typeof quote.prefix === "string" && quote.prefix.length > 0
-    ? sliceEndSafe(quote.prefix, QUOTE_CONTEXT_MAX_CHARS)
+    ? sliceEndCodePoints(quote.prefix, QUOTE_CONTEXT_MAX_CHARS)
     : undefined;
   const suffix = typeof quote.suffix === "string" && quote.suffix.length > 0
-    ? sliceStartSafe(quote.suffix, QUOTE_CONTEXT_MAX_CHARS)
+    ? sliceStartCodePoints(quote.suffix, QUOTE_CONTEXT_MAX_CHARS)
     : undefined;
   return {
     exact,
@@ -127,15 +121,15 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 function isNonNegInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  return typeof value === "number" && Number.isInteger(value) && Number.isSafeInteger(value) && value >= 0;
 }
 
 function isPosInt(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+  return typeof value === "number" && Number.isInteger(value) && Number.isSafeInteger(value) && value >= 1;
 }
 
 function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]): boolean {
@@ -145,12 +139,22 @@ function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]
   return true;
 }
 
+function withinQuoteContextBound(text: string): boolean {
+  return [...text].length <= QUOTE_CONTEXT_MAX_CHARS;
+}
+
 export function isPassageAnchorQuote(value: unknown): value is PassageAnchorQuote {
   if (!isPlainRecord(value)) return false;
   if (!hasOnlyKeys(value, ["exact", "prefix", "suffix"])) return false;
-  if (!isNonEmptyString(value.exact) || value.exact.length > 4000) return false;
-  if (value.prefix !== undefined && (typeof value.prefix !== "string" || value.prefix.length > QUOTE_CONTEXT_MAX_CHARS)) return false;
-  if (value.suffix !== undefined && (typeof value.suffix !== "string" || value.suffix.length > QUOTE_CONTEXT_MAX_CHARS)) return false;
+  if (typeof value.exact !== "string" || value.exact.trim().length === 0 || [...value.exact].length > 4000) {
+    return false;
+  }
+  if (value.prefix !== undefined && (typeof value.prefix !== "string" || !withinQuoteContextBound(value.prefix))) {
+    return false;
+  }
+  if (value.suffix !== undefined && (typeof value.suffix !== "string" || !withinQuoteContextBound(value.suffix))) {
+    return false;
+  }
   return true;
 }
 
@@ -158,7 +162,7 @@ function isOptionalQuote(value: unknown): boolean {
   return value === undefined || isPassageAnchorQuote(value);
 }
 
-/** Runtime validator matching `passageAnchorSchema` across all 19 `PassageAnchor` kinds (E.8). */
+/** Runtime validator matching `passageAnchorSchema` and numeric/relational invariants across all 19 `PassageAnchor` kinds (E.8). */
 export function isPassageAnchor(value: unknown): value is PassageAnchor {
   if (!isPlainRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
@@ -181,7 +185,9 @@ export function isPassageAnchor(value: unknown): value is PassageAnchor {
         && isNonNegInt(value.startRow)
         && isNonNegInt(value.endRow)
         && isNonNegInt(value.startColumn)
-        && isNonNegInt(value.endColumn);
+        && isNonNegInt(value.endColumn)
+        && value.endRow >= value.startRow
+        && value.endColumn >= value.startColumn;
     case "chart":
       return hasOnlyKeys(value, ["kind", "sheetId", "chartId"])
         && isNonEmptyString(value.sheetId)
@@ -222,6 +228,7 @@ export function isPassageAnchor(value: unknown): value is PassageAnchor {
         && isNonEmptyString(value.segmentId)
         && isNonNegInt(value.startMs)
         && isNonNegInt(value.endMs)
+        && value.endMs >= value.startMs
         && typeof value.href === "string"
         && /^#\/meet\/minutes\//.test(value.href)
         && isOptionalQuote(value.quote);
@@ -239,6 +246,7 @@ export function isPassageAnchor(value: unknown): value is PassageAnchor {
         && isNonEmptyString(value.segmentId)
         && isNonNegInt(value.startMs)
         && isNonNegInt(value.endMs)
+        && value.endMs >= value.startMs
         && isOptionalQuote(value.quote);
     case "calendarEvent":
       return hasOnlyKeys(value, ["kind", "calendarId", "eventId", "occurrence"])
@@ -514,32 +522,34 @@ const resource = object({
   workspace: nonempty, type: nonempty, id: nonempty, source: object({ connection: nonempty, id: nonempty }),
 }, ["workspace", "type", "id"]);
 
+const anchorId = { type: "string", minLength: 1, pattern: "\\S" } as const;
+
 export const passageAnchorQuoteSchema: JsonSchema = object({
-  exact: { type: "string", minLength: 1, maxLength: 4000 },
+  exact: { type: "string", minLength: 1, maxLength: 4000, pattern: "\\S" },
   prefix: { type: "string", maxLength: QUOTE_CONTEXT_MAX_CHARS },
   suffix: { type: "string", maxLength: QUOTE_CONTEXT_MAX_CHARS },
 }, ["exact"]);
 
 export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "file" } }),
-  object({ kind: { const: "paragraph" }, start: offset, segmentId: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "start"]),
-  object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset, quote: passageAnchorQuoteSchema }, ["kind", "sheetId", "row", "column"]),
-  object({ kind: { const: "range" }, sheetId: nonempty, startRow: offset, endRow: offset, startColumn: offset, endColumn: offset }),
-  object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
-  object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "subUnitId", "threadId", "commentId"]),
-  object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
-  object({ kind: { const: "boardElement" }, pageId: nonempty, elementId: nonempty }, ["kind", "elementId"]),
-  object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
+  object({ kind: { const: "paragraph" }, start: offset, segmentId: anchorId, quote: passageAnchorQuoteSchema }, ["kind", "start"]),
+  object({ kind: { const: "cell" }, sheetId: anchorId, row: offset, column: offset, quote: passageAnchorQuoteSchema }, ["kind", "sheetId", "row", "column"]),
+  object({ kind: { const: "range" }, sheetId: anchorId, startRow: offset, endRow: offset, startColumn: offset, endColumn: offset }),
+  object({ kind: { const: "chart" }, sheetId: anchorId, chartId: anchorId }),
+  object({ kind: { const: "comment" }, subUnitId: anchorId, threadId: anchorId, commentId: anchorId, quote: passageAnchorQuoteSchema }, ["kind", "subUnitId", "threadId", "commentId"]),
+  object({ kind: { const: "baseRecord" }, tableId: anchorId, recordId: anchorId }),
+  object({ kind: { const: "boardElement" }, pageId: anchorId, elementId: anchorId }, ["kind", "elementId"]),
+  object({ kind: { const: "page" }, page: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }),
   object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
-  object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
-  object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "conversation"]),
-  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" }, quote: passageAnchorQuoteSchema }, ["kind", "item", "revision", "segmentId", "startMs", "endMs", "href"]),
-  object({ kind: { const: "mailPart" }, mailboxId: nonempty, messageId: nonempty, mimePart: nonempty, startOffset: offset, quote: passageAnchorQuoteSchema }, ["kind", "mailboxId", "messageId", "mimePart", "startOffset"]),
-  object({ kind: { const: "transcriptSegment" }, callId: nonempty, transcriptRevision: nonempty, segmentId: nonempty, startMs: offset, endMs: offset, quote: passageAnchorQuoteSchema }, ["kind", "callId", "transcriptRevision", "segmentId", "startMs", "endMs"]),
-  object({ kind: { const: "calendarEvent" }, calendarId: nonempty, eventId: nonempty, occurrence: nonempty }, ["kind", "calendarId", "eventId"]),
-  object({ kind: { const: "task" }, listId: nonempty, taskId: nonempty }),
-  object({ kind: { const: "outsideRecord" }, connectionId: nonempty, recordId: nonempty, field: nonempty }, ["kind", "connectionId", "recordId"]),
-  object({ kind: { const: "decision" }, decisionId: nonempty, optionId: nonempty, version: { type: "integer", minimum: 1 } }, ["kind", "decisionId"]),
+  object({ kind: { const: "slide" }, slideId: anchorId, elementId: anchorId }, ["kind", "slideId"]),
+  object({ kind: { const: "message" }, conversation: anchorId, thread: anchorId, quote: passageAnchorQuoteSchema }, ["kind", "conversation"]),
+  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: anchorId, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" }, quote: passageAnchorQuoteSchema }, ["kind", "item", "revision", "segmentId", "startMs", "endMs", "href"]),
+  object({ kind: { const: "mailPart" }, mailboxId: anchorId, messageId: anchorId, mimePart: anchorId, startOffset: offset, quote: passageAnchorQuoteSchema }, ["kind", "mailboxId", "messageId", "mimePart", "startOffset"]),
+  object({ kind: { const: "transcriptSegment" }, callId: anchorId, transcriptRevision: anchorId, segmentId: anchorId, startMs: offset, endMs: offset, quote: passageAnchorQuoteSchema }, ["kind", "callId", "transcriptRevision", "segmentId", "startMs", "endMs"]),
+  object({ kind: { const: "calendarEvent" }, calendarId: anchorId, eventId: anchorId, occurrence: anchorId }, ["kind", "calendarId", "eventId"]),
+  object({ kind: { const: "task" }, listId: anchorId, taskId: anchorId }),
+  object({ kind: { const: "outsideRecord" }, connectionId: anchorId, recordId: anchorId, field: anchorId }, ["kind", "connectionId", "recordId"]),
+  object({ kind: { const: "decision" }, decisionId: anchorId, optionId: anchorId, version: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER } }, ["kind", "decisionId"]),
 ] };
 
 const temporalPoint: JsonSchema = {

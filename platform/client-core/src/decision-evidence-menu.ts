@@ -31,13 +31,15 @@ function notify(): void {
 
 /**
  * Registers the workspace's "Use as evidence" picker handler (called by `modules/decisions/client`).
- * Returns a disposer that clears the handler if it is still the registered one.
+ * Avoids spurious notifications when the handler is unchanged; returns a stale-safe disposer.
  */
 export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHandler | undefined): () => void {
-  pickerHandler = handler;
-  notify();
+  if (pickerHandler !== handler) {
+    pickerHandler = handler;
+    notify();
+  }
   return () => {
-    if (pickerHandler === handler) {
+    if (pickerHandler === handler && handler !== undefined) {
       pickerHandler = undefined;
       notify();
     }
@@ -55,9 +57,13 @@ export function subscribeDecisionEvidencePicker(listener: () => void): () => voi
   };
 }
 
-/** Opens the registered evidence picker for `target`. Returns `false` cleanly when Decisions is unavailable. */
+/** Opens the registered evidence picker for `target`. Safely guards async rejections and returns `false` when unregistered. */
 export function openDecisionEvidencePicker(target: DecisionEvidenceMenuTarget): boolean {
   if (!pickerHandler) return false;
-  void pickerHandler(target);
+  try {
+    void Promise.resolve(pickerHandler(target)).catch(() => undefined);
+  } catch {
+    return false;
+  }
   return true;
 }

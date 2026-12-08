@@ -14,6 +14,7 @@ import {
   resolvePinnedAnchor,
   RFC7111_CSV_CONFORMS_TO,
   RFC8118_PDF_CONFORMS_TO,
+  RFC_7111_BORROWED_NOTE,
   toWebAnnotationTarget,
   W3C_MEDIA_FRAGS_CONFORMS_TO,
   webAnnotationTargetSchema,
@@ -119,37 +120,60 @@ test("PassageAnchor defines all 19 kinds and 7 text-bearing kinds matching both 
     assert.equal(isPassageAnchor(withQuote), false, `isPassageAnchor unexpectedly accepted quote on ${anchor.kind}`);
   }
 
-  // Invalid new anchor kinds fail both validators.
-  const invalids: unknown[] = [
+  // Invalid anchor payloads fail validators (including NaN/Infinity/float/relational bounds).
+  const schemaInvalids: unknown[] = [
     { kind: "mailPart", mailboxId: "mbx", messageId: "m1", mimePart: "1", startOffset: -1 },
     { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "s1", startMs: 0 },
     { kind: "calendarEvent", calendarId: "", eventId: "e1" },
+    { kind: "calendarEvent", calendarId: "   ", eventId: "e1" },
     { kind: "task", listId: "l1" },
     { kind: "outsideRecord", connectionId: "conn", recordId: "rec", extra: true },
     { kind: "decision", decisionId: "d1", version: 0 },
+    { kind: "decision", decisionId: "d1", version: 1.5 },
     { kind: "unknownKind" },
   ];
-  for (const bad of invalids) {
+  for (const bad of schemaInvalids) {
     assert.equal(validateAnchor(bad), false);
+    assert.equal(isPassageAnchor(bad), false);
+  }
+
+  // Relational and non-finite numeric invariants enforced by `isPassageAnchor`.
+  const relationalInvalids: unknown[] = [
+    { kind: "paragraph", start: Number.NaN },
+    { kind: "paragraph", start: Number.POSITIVE_INFINITY },
+    { kind: "range", sheetId: "s1", startRow: 5, endRow: 2, startColumn: 0, endColumn: 3 },
+    { kind: "range", sheetId: "s1", startRow: 1, endRow: 2, startColumn: 4, endColumn: 1 },
+    { kind: "minutes", item: 0, revision: 1, segmentId: "s", startMs: 5000, endMs: 4000, href: "#/meet/minutes/1" },
+    { kind: "transcriptSegment", callId: "c1", transcriptRevision: "r1", segmentId: "s1", startMs: 9000, endMs: 8000 },
+  ];
+  for (const bad of relationalInvalids) {
     assert.equal(isPassageAnchor(bad), false);
   }
 });
 
-test("PassageAnchorQuote enforces 32-char prefix/suffix boundary and safe normalization (E.8)", () => {
+test("PassageAnchorQuote enforces 32 code-point prefix/suffix boundary and safe normalization (E.8)", () => {
   assert.equal(QUOTE_CONTEXT_MAX_CHARS, 32);
 
   const exactly32 = "a".repeat(32);
   const tooLong33 = "b".repeat(33);
+  const exactly32Emoji = "😀".repeat(32); // 32 Unicode code points (64 UTF-16 units)
+  const tooLong33Emoji = "😀".repeat(33);
 
   assert.equal(validateQuote({ exact: "quoted text", prefix: exactly32, suffix: exactly32 }), true);
   assert.equal(isPassageAnchorQuote({ exact: "quoted text", prefix: exactly32, suffix: exactly32 }), true);
+  assert.equal(validateQuote({ exact: "quoted text", prefix: exactly32Emoji, suffix: exactly32Emoji }), true);
+  assert.equal(isPassageAnchorQuote({ exact: "quoted text", prefix: exactly32Emoji, suffix: exactly32Emoji }), true);
 
   assert.equal(validateQuote({ exact: "quoted text", prefix: tooLong33 }), false);
   assert.equal(isPassageAnchorQuote({ exact: "quoted text", prefix: tooLong33 }), false);
   assert.equal(validateQuote({ exact: "quoted text", suffix: tooLong33 }), false);
   assert.equal(isPassageAnchorQuote({ exact: "quoted text", suffix: tooLong33 }), false);
+  assert.equal(validateQuote({ exact: "quoted text", prefix: tooLong33Emoji }), false);
+  assert.equal(isPassageAnchorQuote({ exact: "quoted text", prefix: tooLong33Emoji }), false);
+  assert.equal(validateQuote({ exact: "   " }), false);
+  assert.equal(isPassageAnchorQuote({ exact: "   " }), false);
 
-  // Prefix keeps the trailing 32 characters immediately before `exact`; suffix keeps the leading 32 characters immediately after.
+  // Prefix keeps the trailing 32 code points immediately before `exact`; suffix keeps the leading 32 code points immediately after.
   const longPrefix = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ0123"; // 40 chars
   const longSuffix = "abcdefghijklmnopqrstuvwxyz0123456789ABCD"; // 40 chars
   const normalized = normalizeAnchorQuote({ exact: "supplier B", prefix: longPrefix, suffix: longSuffix });
@@ -157,18 +181,20 @@ test("PassageAnchorQuote enforces 32-char prefix/suffix boundary and safe normal
   assert.equal(normalized.exact, "supplier B");
   assert.equal(normalized.prefix, longPrefix.slice(-32));
   assert.equal(normalized.suffix, longSuffix.slice(0, 32));
-  assert.equal(normalized.prefix!.length, 32);
-  assert.equal(normalized.suffix!.length, 32);
+  assert.equal([...normalized.prefix!].length, 32);
+  assert.equal([...normalized.suffix!].length, 32);
   assert.equal(validateQuote(normalized), true);
+  assert.equal(isPassageAnchorQuote(normalized), true);
 
-  // Surrogate pair sitting across the 32-unit boundary is never split into an unpaired surrogate.
+  // Surrogate pair sitting across the 32 code-point boundary is never split into an unpaired surrogate.
   const emojiPrefix = `prefix_${"x".repeat(6)}😀${"y".repeat(31)}`;
   const emojiSuffix = `${"z".repeat(31)}😀trailing`;
   const emojiNormalized = normalizeAnchorQuote({ exact: "core", prefix: emojiPrefix, suffix: emojiSuffix });
   assert.ok(emojiNormalized?.prefix && emojiNormalized?.suffix);
-  assert.ok(emojiNormalized.prefix.length <= 32);
-  assert.ok(emojiNormalized.suffix.length <= 32);
-  // encodeURIComponent throws URIError on any lone UTF-16 surrogate.
+  assert.equal([...emojiNormalized.prefix].length, 32);
+  assert.equal([...emojiNormalized.suffix].length, 32);
+  assert.equal(validateQuote(emojiNormalized), true);
+  assert.equal(isPassageAnchorQuote(emojiNormalized), true);
   assert.doesNotThrow(() => encodeURIComponent(emojiNormalized.prefix!));
   assert.doesNotThrow(() => encodeURIComponent(emojiNormalized.suffix!));
 
@@ -179,16 +205,27 @@ test("PassageAnchorQuote enforces 32-char prefix/suffix boundary and safe normal
   assert.deepEqual(normalizeAnchorQuote({ exact: "ok", prefix: "", suffix: "" }), { exact: "ok" });
 });
 
-test("toWebAnnotationTarget maps all 19 PassageAnchor kinds to valid W3C Web Annotation targets (E.10)", () => {
+test("toWebAnnotationTarget maps all 19 PassageAnchor kinds with E.10 compliance", () => {
+  const uri = "https://workspace.example/resources/file-42";
   for (const anchor of ALL_19_ANCHORS) {
-    const target = toWebAnnotationTarget("https://workspace.example/resources/file-42", anchor, "rev-9");
-    assert.equal(validateTarget(target), true, `invalid WebAnnotationTarget for ${anchor.kind}`);
-    assert.equal(typeof target, "object");
-    const specific = target as WebAnnotationSpecificResource;
+    const pinnedTarget = toWebAnnotationTarget(uri, anchor, "rev-9");
+    assert.equal(validateTarget(pinnedTarget), true, `invalid pinned WebAnnotationTarget for ${anchor.kind}`);
+    const unpinnedTarget = toWebAnnotationTarget(uri, anchor);
+    assert.equal(validateTarget(unpinnedTarget), true, `invalid unpinned WebAnnotationTarget for ${anchor.kind}`);
+    const specific = pinnedTarget as WebAnnotationSpecificResource;
     assert.equal(specific.type, "SpecificResource");
     assert.equal(specific.revision, "rev-9");
     assert.deepEqual(specific.state, { type: "TimeState", revision: "rev-9" });
   }
+
+  // Whole-resource targets (`file` and `source`) map to the bare resource IRI without selector when unpinned,
+  // and `SpecificResource` with `TimeState` and NO `selector` when pinned to a revision.
+  assert.equal(toWebAnnotationTarget(uri, { kind: "file" }), uri);
+  assert.equal(toWebAnnotationTarget(uri, { kind: "source", href: "#/sites/policy-1" }), uri);
+  const pinnedFile = toWebAnnotationTarget(uri, { kind: "file" }, "rev-1") as WebAnnotationSpecificResource;
+  assert.equal(pinnedFile.selector, undefined);
+  const pinnedSource = toWebAnnotationTarget(uri, { kind: "source", href: "#/sites/policy-1" }, "rev-1") as WebAnnotationSpecificResource;
+  assert.equal(pinnedSource.selector, undefined);
 
   // RFC 8118 for PDF pages.
   const pdfTarget = toWebAnnotationTarget("urn:ow:file:pdf-1", { kind: "page", page: 7 }) as WebAnnotationSpecificResource;
@@ -219,28 +256,62 @@ test("toWebAnnotationTarget maps all 19 PassageAnchor kinds to valid W3C Web Ann
     exact: "we agree on option B",
   });
 
-  // RFC 7111 borrowed syntax note for spreadsheets (1-based coordinates).
-  const cellTarget = toWebAnnotationTarget("urn:ow:sheet:s1", {
+  // RFC 7111 borrowed syntax note + distinct `#sheet=` source on both `cell` and `range` so sheets never collide.
+  const cellA = toWebAnnotationTarget("urn:ow:sheet:s1", {
     kind: "cell",
-    sheetId: "Q1-Plan",
+    sheetId: "Sheet A",
     row: 0,
     column: 2,
   }) as WebAnnotationSpecificResource;
-  assert.ok(cellTarget.selector && !Array.isArray(cellTarget.selector));
-  assert.equal(cellTarget.selector.type, "FragmentSelector");
-  assert.equal(cellTarget.selector.value, "cell=1,3");
-  assert.equal(cellTarget.selector.conformsTo, RFC7111_CSV_CONFORMS_TO);
-  assert.match(cellTarget.selector.note ?? "", /RFC 7111.*Q1-Plan/);
+  const cellB = toWebAnnotationTarget("urn:ow:sheet:s1", {
+    kind: "cell",
+    sheetId: "Sheet B",
+    row: 0,
+    column: 2,
+  }) as WebAnnotationSpecificResource;
+  assert.equal(cellA.source, "urn:ow:sheet:s1#sheet=Sheet%20A");
+  assert.equal(cellB.source, "urn:ow:sheet:s1#sheet=Sheet%20B");
+  assert.notEqual(cellA.source, cellB.source);
+  assert.deepEqual(cellA.selector, {
+    type: "FragmentSelector",
+    value: "cell=1,3",
+    conformsTo: RFC7111_CSV_CONFORMS_TO,
+    note: RFC_7111_BORROWED_NOTE,
+  });
 
-  // TextPositionSelector + TextQuoteSelector for paragraphs.
+  const rangeA = toWebAnnotationTarget("urn:ow:sheet:s1", {
+    kind: "range",
+    sheetId: "Q1-Plan",
+    startRow: 0,
+    endRow: 2,
+    startColumn: 0,
+    endColumn: 3,
+  }) as WebAnnotationSpecificResource;
+  assert.equal(rangeA.source, "urn:ow:sheet:s1#sheet=Q1-Plan");
+  assert.deepEqual(rangeA.selector, {
+    type: "FragmentSelector",
+    value: "cell=1,1-3,4",
+    conformsTo: RFC7111_CSV_CONFORMS_TO,
+    note: RFC_7111_BORROWED_NOTE,
+  });
+  assert.match(RFC_7111_BORROWED_NOTE, /no W3C Web Annotation selector/i);
+  assert.match(RFC_7111_BORROWED_NOTE, /RFC 7111/i);
+
+  // Paragraph preserves `segmentId` and enforces `TextPositionSelector` `end >= start`.
   const paraTarget = toWebAnnotationTarget("urn:ow:doc:d1", {
     kind: "paragraph",
     start: 100,
+    segmentId: "header-1",
     quote: { exact: "net 30 days", prefix: "Payment terms are ", suffix: " upon receipt." },
   }) as WebAnnotationSpecificResource;
   assert.ok(Array.isArray(paraTarget.selector));
   assert.deepEqual(paraTarget.selector[0], { type: "TextPositionSelector", start: 100, end: 111 });
   assert.deepEqual(paraTarget.selector[1], {
+    type: "FragmentSelector",
+    value: "segment=header-1",
+    conformsTo: "https://open-workspace.dev/ns/anchor-fragment/v1",
+  });
+  assert.deepEqual(paraTarget.selector[2], {
     type: "TextQuoteSelector",
     exact: "net 30 days",
     prefix: "Payment terms are ",
@@ -248,7 +319,7 @@ test("toWebAnnotationTarget maps all 19 PassageAnchor kinds to valid W3C Web Ann
   });
 });
 
-test("resolvePinnedAnchor resolves exact, moved (with context disambiguation), changed_readonly, and all unavailable reasons (E.8)", async () => {
+test("resolvePinnedAnchor enforces rights-first canRead, exact/moved/changed_readonly, and deleted vs version_not_retained (E.8)", async () => {
   assert.deepEqual(ANCHOR_RESOLUTION_STATUSES, ["exact", "moved", "changed_readonly", "unavailable"]);
   assert.deepEqual(ANCHOR_UNAVAILABLE_REASONS, ["deleted", "unreadable", "version_not_retained", "not_found"]);
 
@@ -262,8 +333,55 @@ test("resolvePinnedAnchor resolves exact, moved (with context disambiguation), c
     },
   };
 
-  // 1. Exact match on same revision.
+  // 0. Rights-first: `canRead() === false` short-circuits BEFORE `isDeleted`, `inspect`, quote search, or read-only fallback.
+  let isDeletedCalled = false;
+  let inspectCalled = false;
+  const denied = await resolvePinnedAnchor(pinned, {
+    canRead: () => false,
+    isDeleted: () => { isDeletedCalled = true; return false; },
+    async inspect() {
+      inspectCalled = true;
+      return {
+        exists: true,
+        readable: true,
+        currentRevision: "rev-1",
+        textAtPinned: "Option B",
+        pinnedRevisionRetained: true,
+      };
+    },
+  });
+  assert.equal(denied.status, "unavailable");
+  assert.equal(denied.reason, "unreadable");
+  assert.equal(denied.unavailableReason, "unreadable");
+  assert.equal(isDeletedCalled, false);
+  assert.equal(inspectCalled, false);
+  assert.equal(validateResolution(denied), true);
+
+  // Anti-oracle: `inspection.readable === false` beats `exists: false` and blocks `isDeleted` when `canRead` is omitted.
+  const unreadableEvenIfMissing = await resolvePinnedAnchor(pinned, {
+    async inspect() { return { exists: false, readable: false }; },
+  });
+  assert.equal(unreadableEvenIfMissing.status, "unavailable");
+  assert.equal(unreadableEvenIfMissing.reason, "unreadable");
+  assert.equal(unreadableEvenIfMissing.unavailableReason, "unreadable");
+
+  let unauthIsDeletedCalled = false;
+  const unauthWithoutCanRead = await resolvePinnedAnchor(
+    { resource: sampleResource, anchor: { kind: "file" } },
+    {
+      isDeleted: () => { unauthIsDeletedCalled = true; return true; },
+      async inspect() { return { exists: false, readable: false }; },
+    },
+  );
+  assert.equal(unauthWithoutCanRead.status, "unavailable");
+  assert.equal(unauthWithoutCanRead.reason, "unreadable");
+  assert.equal(unauthWithoutCanRead.unavailableReason, "unreadable");
+  assert.equal(unauthIsDeletedCalled, false);
+
+  // 1. Exact match on same revision with matching text.
   const exact = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
+    isDeleted: () => false,
     async inspect() {
       return { exists: true, readable: true, currentRevision: "rev-1", textAtPinned: "Option B" };
     },
@@ -271,10 +389,11 @@ test("resolvePinnedAnchor resolves exact, moved (with context disambiguation), c
   assert.equal(exact.status, "exact");
   assert.equal(validateResolution(exact), true);
 
-  // 2. Moved: disambiguates second occurrence using prefix/suffix context.
+  // 2a. Moved on newer revision: disambiguates second occurrence using prefix/suffix context.
   const movedDoc = "Sales rejected Option B earlier. Later, Finance prefers Option B for Q1.";
   const expectedOffset = movedDoc.indexOf("Finance prefers Option B") + "Finance prefers ".length;
   const moved = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
     async inspect() {
       return {
         exists: true,
@@ -292,8 +411,27 @@ test("resolvePinnedAnchor resolves exact, moved (with context disambiguation), c
   }
   assert.equal(validateResolution(moved), true);
 
-  // 3. Changed read-only fallback when pinned historical revision is retained.
+  // 2b. Moved even when `pinned.revision` is omitted and `textAtPinned` does NOT match `quote.exact`.
+  const unpinnedMoved = await resolvePinnedAnchor(
+    { resource: sampleResource, anchor: pinned.anchor },
+    {
+      canRead: () => true,
+      async inspect() {
+        return {
+          exists: true,
+          readable: true,
+          textAtPinned: "stale offset text",
+          currentText: movedDoc,
+        };
+      },
+    },
+  );
+  assert.equal(unpinnedMoved.status, "moved");
+  assert.equal(validateResolution(unpinnedMoved), true);
+
+  // 3a. Changed read-only fallback when source changed and pinned historical revision is retained.
   const readonly = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
     async inspect() {
       return {
         exists: true,
@@ -310,37 +448,69 @@ test("resolvePinnedAnchor resolves exact, moved (with context disambiguation), c
   assert.equal(readonly.matchedText, "Option B");
   assert.equal(validateResolution(readonly), true);
 
-  // 4. Unavailable: version_not_retained, deleted, unreadable, not_found.
-  const notRetained = await resolvePinnedAnchor(pinned, {
+  // 3b. Changed read-only fallback when source is deleted but pinned revision is still retained (e.g. legal hold).
+  const deletedButRetained = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
+    isDeleted: () => true,
     async inspect() {
-      return { exists: true, readable: true, currentRevision: "rev-4", currentText: "Rewritten.", pinnedRevisionRetained: false };
+      return {
+        exists: false,
+        readable: true,
+        pinnedRevisionRetained: true,
+        pinnedRevisionText: "Option B",
+      };
+    },
+  });
+  assert.equal(deletedButRetained.status, "changed_readonly");
+  assert.equal(deletedButRetained.resolvedRevision, "rev-1");
+  assert.equal(validateResolution(deletedButRetained), true);
+
+  // 4a. Unavailable: `deleted` (via `isDeleted: true` without retained revision).
+  const deleted = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
+    isDeleted: () => true,
+    async inspect() {
+      return { exists: false, readable: true, pinnedRevisionRetained: false };
+    },
+  });
+  assert.equal(deleted.status, "unavailable");
+  assert.equal(deleted.reason, "deleted");
+  assert.equal(deleted.unavailableReason, "deleted");
+  assert.equal(validateResolution(deleted), true);
+
+  // 4b. Unavailable: `version_not_retained` (source still exists, changed, pinned revision not retained).
+  const notRetained = await resolvePinnedAnchor(pinned, {
+    canRead: () => true,
+    isDeleted: () => false,
+    async inspect() {
+      return {
+        exists: true,
+        readable: true,
+        currentRevision: "rev-4",
+        currentText: "Rewritten.",
+        pinnedRevisionRetained: false,
+      };
     },
   });
   assert.equal(notRetained.status, "unavailable");
+  assert.equal(notRetained.reason, "version_not_retained");
   assert.equal(notRetained.unavailableReason, "version_not_retained");
   assert.equal(validateResolution(notRetained), true);
 
-  const deleted = await resolvePinnedAnchor(pinned, {
-    async inspect() { return { exists: false, readable: false }; },
-  });
-  assert.equal(deleted.status, "unavailable");
-  assert.equal(deleted.unavailableReason, "deleted");
-
-  const unreadable = await resolvePinnedAnchor(pinned, {
-    async inspect() { return { exists: true, readable: false }; },
-  });
-  assert.equal(unreadable.status, "unavailable");
-  assert.equal(unreadable.unavailableReason, "unreadable");
-
+  // 4c. Unavailable: `not_found`.
   const notFound = await resolvePinnedAnchor(
     { resource: sampleResource, anchor: { kind: "paragraph", start: 0, quote: { exact: "missing" } } },
-    { async inspect() { return { exists: true, readable: true, structuralMatch: false, currentText: "other text" }; } },
+    {
+      canRead: () => true,
+      async inspect() { return { exists: true, readable: true, structuralMatch: false, currentText: "other text" }; },
+    },
   );
   assert.equal(notFound.status, "unavailable");
+  assert.equal(notFound.reason, "not_found");
   assert.equal(notFound.unavailableReason, "not_found");
 });
 
-test("LEGACY_CITATION_SHAPES lists the exact 10 unmigrated shapes and every path resolves to its exported declaration (E.12)", () => {
+test("LEGACY_CITATION_SHAPES lists 10 unique unmigrated shapes and every path resolves to its exported declaration (E.12)", () => {
   const expectedNames = [
     "PendingChangeProvenance",
     "PlaceMemoryProvenance",
@@ -354,6 +524,8 @@ test("LEGACY_CITATION_SHAPES lists the exact 10 unmigrated shapes and every path
     "IncidentEvidenceItem",
   ];
   assert.equal(LEGACY_CITATION_SHAPES.length, 10);
+  assert.equal(new Set(LEGACY_CITATION_SHAPES.map((entry) => entry.name)).size, 10);
+  assert.equal(new Set(LEGACY_CITATION_SHAPES.map((entry) => `${entry.path}:${entry.name}`)).size, 10);
   assert.deepEqual(LEGACY_CITATION_SHAPES.map((entry) => entry.name), expectedNames);
 
   const repoRoot = fileURLToPath(new URL("../../..", import.meta.url));

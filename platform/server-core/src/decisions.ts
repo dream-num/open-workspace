@@ -273,6 +273,8 @@ export interface DecisionEvidencePort {
       gradedOutcome: GradedOutcomeState;
       anchor: PinnedAnchor;
       provenance: EvidenceProvenance;
+      validFrom?: string;
+      validTo?: string;
       summary?: string;
       externalRecord?: ExternalRecordReference;
       metadata?: Record<string, unknown>;

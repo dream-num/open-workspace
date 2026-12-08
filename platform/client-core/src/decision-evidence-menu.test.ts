@@ -8,7 +8,7 @@ import {
   type DecisionEvidenceMenuTarget,
 } from "./decision-evidence-menu.ts";
 
-test("decision-evidence-menu registers, notifies subscribers, dispatches, and cleans up safely", () => {
+test("decision-evidence-menu registers, avoids spurious notifications, guards stale disposers and async rejections", async () => {
   assert.equal(hasDecisionEvidencePicker(), false);
 
   const target: DecisionEvidenceMenuTarget = {
@@ -25,16 +25,32 @@ test("decision-evidence-menu registers, notifies subscribers, dispatches, and cl
   let notifications = 0;
   const unsubscribe = subscribeDecisionEvidencePicker(() => { notifications += 1; });
 
+  // Setting undefined while already undefined emits no spurious notification.
+  const noopDispose = registerDecisionEvidencePicker(undefined);
+  assert.equal(notifications, 0);
+  noopDispose();
+  assert.equal(notifications, 0);
+
   const received: DecisionEvidenceMenuTarget[] = [];
-  const dispose = registerDecisionEvidencePicker((t) => { received.push(t); });
+  const disposeA = registerDecisionEvidencePicker((t) => { received.push(t); });
 
   assert.equal(hasDecisionEvidencePicker(), true);
   assert.equal(notifications, 1);
   assert.equal(openDecisionEvidencePicker(target), true);
   assert.deepEqual(received, [target]);
 
-  dispose();
-  assert.equal(hasDecisionEvidencePicker(), false);
+  // Replacing with an async rejecting handler: stale disposeA must NOT clear handlerB, and rejection must not go unhandled.
+  const disposeB = registerDecisionEvidencePicker(async () => {
+    throw new Error("picker closed");
+  });
   assert.equal(notifications, 2);
+  disposeA();
+  assert.equal(hasDecisionEvidencePicker(), true);
+  assert.equal(openDecisionEvidencePicker(target), true);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  disposeB();
+  assert.equal(hasDecisionEvidencePicker(), false);
+  assert.equal(notifications, 3);
   unsubscribe();
 });

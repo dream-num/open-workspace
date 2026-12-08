@@ -21,6 +21,7 @@ import {
   decisionTypeSchema,
   EVIDENCE_ASSERTIONS,
   EVIDENCE_KINDS,
+  evidenceExplanationSchema,
   evidenceItemSchema,
   evidenceProvenanceSchema,
   GRADED_OUTCOME_STATES,
@@ -30,11 +31,13 @@ import {
   isDecisionSourcePath,
   isDecisionState,
   isEvidenceAssertion,
+  isEvidenceExplanation,
   isEvidenceItem,
   isEvidenceKind,
   isEvidenceProvenance,
   isGradedOutcomeState,
   isOptionVersion,
+  isProvenanceActivity,
   isQuickStanceKind,
   isStanceKind,
   isWorkFailureClass,
@@ -53,6 +56,7 @@ import {
   type DecisionReview,
   type DecisionRightsRule,
   type DecisionType,
+  type EvidenceExplanation,
   type EvidenceItem,
   type OptionVersion,
   type OutcomeStepDefinition,
@@ -67,7 +71,7 @@ import { externalRecordSchema, type ExternalRecordReference } from "./resource.t
 
 const ajv = new Ajv();
 
-test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EVENT_TYPE", () => {
+test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EVENT_TYPE while invalid IDs are rejected", () => {
   const capIds = Object.values(DECISION_CAPABILITIES);
   assert.equal(capIds.length, 35);
   assert.equal(new Set(capIds).size, capIds.length);
@@ -81,12 +85,38 @@ test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EV
   for (const type of eventTypes) {
     assert.match(type, EVENT_TYPE, `event type failed EVENT_TYPE: ${type}`);
   }
+
+  for (const invalidCap of [
+    "Decisions.decide",
+    "decisions.",
+    "decisions..decide",
+    "DECISIONS.x",
+    "decisions.unknown",
+    "decisions.rights.WhoDecides",
+    "decisions.rights.who_decides",
+  ]) {
+    assert.equal(CAPABILITY_ID.test(invalidCap), false, `CAPABILITY_ID unexpectedly accepted ${invalidCap}`);
+  }
+
+  for (const invalidEvent of [
+    "Decisions.decide",
+    "decisions.",
+    "decisions..decide",
+    "DECISIONS.x",
+    "decisions.policy.InForce",
+    "decisions.decision.Opened",
+  ]) {
+    assert.equal(EVENT_TYPE.test(invalidEvent), false, `EVENT_TYPE unexpectedly accepted ${invalidEvent}`);
+  }
 });
 
 test("classifyRecommendationAdoption distinguishes adopted, modified_then_adopted, and not_adopted (E.2)", () => {
   assert.equal(classifyRecommendationAdoption("opt-b", 1, "opt-b", 1), "adopted");
   assert.equal(classifyRecommendationAdoption("opt-b", 1, "opt-b", 2), "modified_then_adopted");
   assert.equal(classifyRecommendationAdoption("opt-b", 2, "opt-b", 1), "modified_then_adopted");
+  // Same option without a proven matching version is classified as modified_then_adopted (never blindly adopted).
+  assert.equal(classifyRecommendationAdoption("opt-b", 1, "opt-b", undefined), "modified_then_adopted");
+  assert.equal(classifyRecommendationAdoption("opt-b", 1, "opt-b", null), "modified_then_adopted");
   assert.equal(classifyRecommendationAdoption("opt-b", 1, "opt-a", 1), "not_adopted");
   assert.equal(classifyRecommendationAdoption("opt-b", 1, "none", undefined), "not_adopted");
   assert.equal(classifyRecommendationAdoption("opt-b", 1, null, null), "not_adopted");
@@ -142,12 +172,13 @@ test("shared enums and runtime guards cover all Part Z, Z.17, and Part Y.2/Y.3 v
   assert.ok(GRADED_OUTCOME_STATES.every(isGradedOutcomeState));
 });
 
-test("OptionVersion, EvidenceProvenance, EvidenceItem, and OutcomeStep schemas validate valid shapes and reject invalid inputs", () => {
+test("OptionVersion, EvidenceProvenance, EvidenceItem, EvidenceExplanation, and OutcomeStep schemas & strict guards", () => {
   const validVersion = ajv.compile(optionVersionSchema);
   const validOption = ajv.compile(decisionOptionSchema);
   const validRec = ajv.compile(decisionRecommendationSchema);
   const validProv = ajv.compile(evidenceProvenanceSchema);
   const validEvidence = ajv.compile(evidenceItemSchema);
+  const validExplanation = ajv.compile(evidenceExplanationSchema);
   const validStepDef = ajv.compile(outcomeStepDefinitionSchema);
   const validStepState = ajv.compile(outcomeStepStateSchema);
 
@@ -167,6 +198,7 @@ test("OptionVersion, EvidenceProvenance, EvidenceItem, and OutcomeStep schemas v
   assert.equal(isOptionVersion(optionV1), true);
   assert.equal(validVersion({ ...optionV1, version: 0 }), false);
   assert.equal(isOptionVersion({ ...optionV1, version: 0 }), false);
+  assert.equal(isOptionVersion({ ...optionV1, extraField: "no" }), false);
 
   const option: DecisionOption = {
     id: "opt-b",
@@ -231,17 +263,50 @@ test("OptionVersion, EvidenceProvenance, EvidenceItem, and OutcomeStep schemas v
     },
     summary: "Finance agrees with Option B v1 subject to 24-month commitment.",
     basis: ["ev-1"],
+    metadata: { channel: "sales-deals" },
   };
   assert.equal(validProv(evidence.provenance), true);
   assert.equal(isEvidenceProvenance(evidence.provenance), true);
+  assert.equal(isProvenanceActivity(evidence.provenance.wasGeneratedBy), true);
   assert.equal(validEvidence(evidence), true);
   assert.equal(isEvidenceItem(evidence), true);
 
-  // Reject out-of-range confidence or invalid optionVersion.
+  // Strict runtime guard negative checks (NaN/Infinity, extra keys, bad optional fields, assertion mismatch).
   assert.equal(validEvidence({ ...evidence, optionVersion: 0 }), false);
   assert.equal(isEvidenceItem({ ...evidence, optionVersion: 0 }), false);
+  assert.equal(isEvidenceItem({ ...evidence, extraProp: true }), false);
+  assert.equal(isEvidenceItem({ ...evidence, confirmedBy: "" }), false);
+  assert.equal(isEvidenceItem({ ...evidence, confirmedAt: "bad" }), false);
+  assert.equal(isEvidenceItem({ ...evidence, rejectedBy: "" }), false);
+  assert.equal(isEvidenceItem({ ...evidence, rejectedAt: "x" }), false);
+  assert.equal(isEvidenceItem({ ...evidence, outcomeStepKey: "" }), false);
+  assert.equal(isEvidenceItem({ ...evidence, summary: 123 }), false);
+  assert.equal(isEvidenceItem({ ...evidence, metadata: "not-object" }), false);
+  assert.equal(
+    isEvidenceItem({ ...evidence, assertion: "stated", provenance: { ...evidence.provenance, assertion: "confirmed" } }),
+    false,
+  );
   assert.equal(validProv({ ...evidence.provenance, confidence: 1.5 }), false);
   assert.equal(isEvidenceProvenance({ ...evidence.provenance, confidence: 1.5 }), false);
+  assert.equal(isEvidenceProvenance({ ...evidence.provenance, confidence: Number.NaN }), false);
+  assert.equal(isEvidenceProvenance({ ...evidence.provenance, confidence: Number.POSITIVE_INFINITY }), false);
+  assert.equal(isEvidenceProvenance({ ...evidence.provenance, extraKey: 1 }), false);
+  assert.equal(isProvenanceActivity({ kind: "extraction_run", modelId: "" }), false);
+  assert.equal(isProvenanceActivity({ kind: "extraction_run", unknownKey: "x" }), false);
+
+  // EvidenceExplanation (`decisions.evidence.explain`) validation.
+  const explanation: EvidenceExplanation = {
+    item: evidence,
+    rootOriginId: "ev-1",
+    lineageChain: [evidence],
+    restatements: [],
+    independentCount: 1,
+    basis: ["Direct statement in #sales-deals thread"],
+  };
+  assert.equal(validExplanation(explanation), true);
+  assert.equal(isEvidenceExplanation(explanation), true);
+  assert.equal(isEvidenceExplanation({ ...explanation, independentCount: -1 }), false);
+  assert.equal(isEvidenceExplanation({ ...explanation, extraKey: true }), false);
 
   const stepDef: OutcomeStepDefinition = {
     key: "crm_confirmed",
@@ -267,8 +332,8 @@ test("OptionVersion, EvidenceProvenance, EvidenceItem, and OutcomeStep schemas v
       href: "https://crm.example/opportunities/opp-1001",
       connectionId: "conn-crm",
       systemName: "Acme CRM",
-      lastStatus: "Closed Won",
-      lastStatusSeenAt: "2026-12-10T11:00:00Z",
+      lastSeenStatus: "Closed Won",
+      lastSeenAt: "2026-12-10T11:00:00Z",
     },
   };
   assert.equal(validStepState(stepState), true);
@@ -281,13 +346,15 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
     href: "https://crm.example/opp/1001",
     connectionId: "conn-crm",
     systemName: "Acme CRM",
-    lastStatus: "Negotiation",
-    lastStatusSeenAt: "2026-12-08T08:55:00Z",
+    lastSeenStatus: "Negotiation",
+    lastSeenAt: "2026-12-08T08:55:00Z",
   };
   const sameRef: OutsideExternalRecordReference = crmRef;
-  assert.equal(ajv.compile(externalRecordSchema)(crmRef), true);
+  const validateExternal = ajv.compile(externalRecordSchema);
+  assert.equal(validateExternal(crmRef), true);
   assert.equal(ajv.compile(outsideExternalRecordSchema)(sameRef), true);
-  assert.equal(ajv.compile(externalRecordSchema)({ label: "Minimal legacy ref" }), true);
+  assert.equal(validateExternal({ label: "Minimal legacy ref" }), true);
+  assert.equal(validateExternal({ label: "Bad old field", lastStatus: "Open" }), false);
 
   const decision: DecisionRecord = {
     id: "dec-1",
@@ -368,18 +435,33 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
       optionId: "opt-b",
       optionVersion: 1,
       decidedBy: "user-director",
-      decidedByKind: "person",
+      decidedByKind: "agent",
       decidedAt: "2026-12-08T09:20:00Z",
       rationale: "Preserves strategic account with 24-month lock-in within discount exception policy.",
       rationaleDraftedByAi: true,
       conditions: ["24-month term"],
       scope: "until_date",
+      agentDecision: {
+        mode: "with_review",
+        agentId: "agent-sales-assistant",
+        delegationId: "del-12",
+        effectiveRights: {
+          matchedRuleIds: ["rule-1"],
+          summary: "Delegated Sales Director authority with mandatory human review",
+        },
+        reviewerId: "user-director",
+        reviewedAt: "2026-12-08T09:20:00Z",
+        pendingChangeId: "pc-44",
+        briefId: "brief-1",
+      },
     },
     time: {
       deadlineAt: "2026-12-12T17:00:00Z",
       lastResponsibleMomentAt: "2026-12-11T17:00:00Z",
+      freshnessMaxAgeDays: 14,
       effectiveFrom: "2026-12-08T09:20:00Z",
       effectiveUntil: "2026-12-31T23:59:59Z",
+      supersedesDecisionId: "dec-0",
       expectedOutcomeLagDays: 30,
       reviewAt: "2027-01-07T09:00:00Z",
       stageDurationsMs: { model_processing: 1200, waiting_person: 600_000, outside_call: 450 },
@@ -399,6 +481,7 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
         id: "exc-1",
         policyId: "pol-discount",
         policyVersion: "2.0",
+        scope: "this_case_only",
         reason: "3% above standard 15% cap, approved by Sales Director.",
         grantedBy: "user-director",
         grantedAt: "2026-12-08T09:20:00Z",
@@ -497,6 +580,7 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
     question: "Grant 15% renewal discount to Contoso?",
     typeId: "dtype-discount",
     state: "reviewed",
+    scope: "until_date",
     chosenOptionTitle: "15% multi-year discount",
     rationale: "Secured 24-month expansion.",
     decidedAt: "2026-09-14T15:00:00Z",

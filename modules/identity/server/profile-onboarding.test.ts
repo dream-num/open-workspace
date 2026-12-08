@@ -9,6 +9,7 @@ import {
   accountRoutes,
   AVATAR_MAX_BYTES,
   avatarUrl,
+  PROFILE_BIO_MAX,
   type AvatarView,
   type ProfileView,
 } from "@open-workspace/core/accounts";
@@ -77,6 +78,7 @@ function makeHarness(options: {
           name: existing.nameCustomized ? existing.name : user.name,
           email: user.email,
           picture: existing.avatarCustomized ? existing.picture : user.picture,
+          ...(existing.bio ? { bio: existing.bio } : {}),
           nameCustomized: existing.nameCustomized,
           avatarCustomized: existing.avatarCustomized,
         });
@@ -99,6 +101,23 @@ function makeHarness(options: {
       const existing = profiles.get(userId);
       if (!existing) return false;
       profiles.set(userId, { ...existing, name, nameCustomized: customized });
+      return true;
+    },
+    async updateUserProfile(userId: string, patch: { name?: string; nameCustomized?: boolean; bio?: string }) {
+      const existing = profiles.get(userId);
+      if (!existing) return false;
+      const next: StoredUserProfile = {
+        ...existing,
+        ...(patch.name !== undefined ? { name: patch.name, nameCustomized: patch.nameCustomized ?? true } : {}),
+      };
+      if (patch.bio !== undefined) {
+        if (patch.bio) {
+          next.bio = patch.bio;
+        } else {
+          delete next.bio;
+        }
+      }
+      profiles.set(userId, next);
       return true;
     },
     async userAvatar(userId: string) {
@@ -293,6 +312,141 @@ test("updateProfile validates input, enforces policy & in-person actor, marks na
     data: { account: "u-ada", fields: ["name"] },
     subject: "u-ada",
   }]);
+});
+
+test("updateProfile supports self-service bio even when display name is locked, validates max length, and updates GET /workspace-api/identity/profile", async (t) => {
+  const { repository, service, call, published } = makeHarness({
+    sso: { "org-sso": [{ id: "p1", workspace: "org-sso", enabled: true }] },
+    settings: { "org-locked": { [accountProfileSettings.memberCanEditName]: false } },
+  });
+  await repository.putUser({ id: "u-ada", name: "Ada Initial", email: "ada@example.com" }, NOW, true);
+
+  // Empty update (neither name nor bio) is refused with invalid_input.
+  await assert.rejects(
+    () => call(accountCapabilities.updateProfile.id, {}, personContext("org-open", "u-ada", "Ada Initial")),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "invalid_input",
+  );
+
+  // Bio exceeding PROFILE_BIO_MAX (160 chars) is rejected with invalid_input.
+  await assert.rejects(
+    () => call(accountCapabilities.updateProfile.id, { bio: "x".repeat(PROFILE_BIO_MAX + 1) }, personContext("org-locked", "u-ada", "Ada Initial")),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "invalid_input",
+  );
+
+  // Delegated apps and agents cannot update bio either.
+  await assert.rejects(
+    () => call(accountCapabilities.updateProfile.id, { bio: "Delegated bio" }, personContext("org-open", "u-ada", "Ada Initial", {
+      delegation: { grant: "g1", client: "app1", name: "App 1" },
+    })),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden",
+  );
+
+  // Updating bio alone succeeds even when identity.memberCanEditName is false (explicit lock and SSO org).
+  const bioOnly = await call<ProfileView>(
+    accountCapabilities.updateProfile.id,
+    { bio: "  Building deterministic engines  " },
+    personContext("org-locked", "u-ada", "Ada Initial"),
+  );
+  assert.deepEqual(bioOnly, {
+    id: "u-ada",
+    name: "Ada Initial",
+    email: "ada@example.com",
+    bio: "Building deterministic engines",
+    nameCustomized: false,
+    avatarCustomized: false,
+  });
+  assert.deepEqual(published.at(-1), {
+    workspace: "org-locked",
+    type: accountEvents.profileChanged.type,
+    data: { account: "u-ada", fields: ["bio"] },
+    subject: "u-ada",
+  });
+
+  // Exactly PROFILE_BIO_MAX characters is accepted in an SSO-managed org too.
+  const exactMax = "b".repeat(PROFILE_BIO_MAX);
+  const maxResult = await call<ProfileView>(
+    accountCapabilities.updateProfile.id,
+    { bio: exactMax },
+    personContext("org-sso", "u-ada", "Ada Initial"),
+  );
+  assert.equal(maxResult.bio, exactMax);
+
+  // Updating both name and bio is refused when identity.memberCanEditName is false (leaves profile unchanged).
+  await assert.rejects(
+    () => call(accountCapabilities.updateProfile.id, { name: "Ada Blocked", bio: "Should not save" }, personContext("org-locked", "u-ada", "Ada Initial")),
+    (error: unknown) => error instanceof WorkspaceError && error.code === "forbidden" && /centrally/.test(error.message),
+  );
+  const unchanged = await repository.userProfile("u-ada");
+  assert.equal(unchanged?.name, "Ada Initial");
+  assert.equal(unchanged?.bio, exactMax);
+
+  // Updating both name and bio succeeds when allowed and emits fields: ["name", "bio"].
+  const both = await call<ProfileView>(
+    accountCapabilities.updateProfile.id,
+    { name: "  Ada Lovelace  ", bio: "  First programmer  " },
+    personContext("org-open", "u-ada", "Ada Initial"),
+  );
+  assert.deepEqual(both, {
+    id: "u-ada",
+    name: "Ada Lovelace",
+    email: "ada@example.com",
+    bio: "First programmer",
+    nameCustomized: true,
+    avatarCustomized: false,
+  });
+  assert.deepEqual(published.at(-1), {
+    workspace: "org-open",
+    type: accountEvents.profileChanged.type,
+    data: { account: "u-ada", fields: ["name", "bio"] },
+    subject: "u-ada",
+  });
+
+  // GET /workspace-api/identity/profile returns the updated bio alongside policy flags.
+  const app = fastify();
+  t.after(() => app.close());
+  app.decorateRequest("principal", null);
+  service.serve({
+    app,
+    allow: () => async (request: { principal: Principal | null }) => {
+      request.principal = {
+        user: { id: "u-ada", name: "Ada Initial", email: "ada@example.com" },
+        kind: "person",
+        scopes: ["read", "write"],
+        workspace: { id: "org-locked", name: "Locked Org", role: "member" },
+      };
+    },
+  } as unknown as ServerContext);
+
+  const beforeClear = await app.inject({ method: "GET", url: PROFILE_ROUTE });
+  assert.equal(beforeClear.statusCode, 200);
+  assert.deepEqual(beforeClear.json(), {
+    id: "u-ada",
+    name: "Ada Lovelace",
+    email: "ada@example.com",
+    bio: "First programmer",
+    nameCustomized: true,
+    avatarCustomized: false,
+    canEditName: false,
+    canEditAvatar: true,
+  });
+
+  // Empty string clears bio and omits it from ProfileView and GET /workspace-api/identity/profile.
+  const cleared = await call<ProfileView>(
+    accountCapabilities.updateProfile.id,
+    { bio: "   " },
+    personContext("org-locked", "u-ada", "Ada Lovelace"),
+  );
+  assert.equal(cleared.bio, undefined);
+  assert.deepEqual(published.at(-1), {
+    workspace: "org-locked",
+    type: accountEvents.profileChanged.type,
+    data: { account: "u-ada", fields: ["bio"] },
+    subject: "u-ada",
+  });
+
+  const afterClear = await app.inject({ method: "GET", url: PROFILE_ROUTE });
+  assert.equal(afterClear.statusCode, 200);
+  assert.equal(afterClear.json().bio, undefined);
 });
 
 test("setAvatar & removeAvatar verify magic bytes, reject SVG/HTML/oversize payloads, and enforce avatar policy", async () => {

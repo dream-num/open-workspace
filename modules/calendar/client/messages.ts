@@ -484,4 +484,5 @@ export default {
   "calendar.tasksPanel.filter.done": "Done",
   "calendar.tasksPanel.loading": "Loading tasks…",
   "calendar.tasksPanel.sourceLink": "Open source",
+  "calendar.personAction.schedule": "Schedule",
 } satisfies Record<string, string>;

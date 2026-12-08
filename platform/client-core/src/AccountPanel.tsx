@@ -1,82 +1,24 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import {
   accountCapabilities,
-  AVATAR_MAX_BASE64_LENGTH,
-  avatarMediaTypes,
   OWN_ACCOUNTS,
-  type AvatarMediaType,
+  PROFILE_BIO_MAX,
   type AvatarView,
   type ProfileView,
+  type UpdateProfileInput,
 } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
 import { answerInvitation, refreshSession, signOut, switchWorkspace, useSession } from "./account";
 import { Avatar } from "./AccountMenu";
 import { appName, apps, turnedOff } from "./apps";
+import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "./avatar";
 import { callCapability } from "./capabilities";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
+import { forgetCards } from "./people/directory";
 import { appPath, errorText } from "./shell";
 import { filesPlace } from "./storage";
-import { Building, Check, ImagePlus, Lock, LogOut, MailPlus, Monitor, Pencil, Smartphone, Trash2, X } from "./ui/icons";
-
-const PROFILE_ENDPOINT = "/workspace-api/identity/profile";
-const AVATAR_CANVAS_SIZE = 256;
-const ALLOWED_RASTER_INPUT = new Set<string>(avatarMediaTypes);
-
-interface ProfileState {
-  id: string;
-  name: string;
-  email?: string;
-  picture?: string;
-  nameCustomized: boolean;
-  avatarCustomized: boolean;
-  canEditName: boolean;
-  canEditAvatar: boolean;
-}
-
-/** Square center-crops and resizes a raster image to at most 256x256 WebP (or PNG fallback) for fast avatar upload. */
-async function cropAndEncodeAvatar(file: File): Promise<{ mediaType: AvatarMediaType; dataBase64: string }> {
-  if (!ALLOWED_RASTER_INPUT.has(file.type)) {
-    throw new Error("workspace.profile.photoUnsupported");
-  }
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const element = new Image();
-      element.onload = () => resolve(element);
-      element.onerror = () => reject(new Error("workspace.profile.photoUnsupported"));
-      element.src = objectUrl;
-    });
-    const width = img.naturalWidth || img.width;
-    const height = img.naturalHeight || img.height;
-    if (!width || !height) throw new Error("workspace.profile.photoUnsupported");
-    const side = Math.min(width, height);
-    const sx = Math.floor((width - side) / 2);
-    const sy = Math.floor((height - side) / 2);
-    const target = Math.min(AVATAR_CANVAS_SIZE, side);
-    const canvas = document.createElement("canvas");
-    canvas.width = target;
-    canvas.height = target;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("workspace.profile.photoUnsupported");
-    ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
-
-    let dataUrl = canvas.toDataURL("image/webp", 0.9);
-    let mediaType: AvatarMediaType = "image/webp";
-    if (!dataUrl.startsWith("data:image/webp;base64,")) {
-      dataUrl = canvas.toDataURL("image/png");
-      mediaType = "image/png";
-    }
-    const comma = dataUrl.indexOf(",");
-    const dataBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : "";
-    if (!dataBase64 || dataBase64.length > AVATAR_MAX_BASE64_LENGTH) {
-      throw new Error("workspace.profile.photoTooLarge");
-    }
-    return { mediaType, dataBase64 };
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
+import { Building, Check, ImagePlus, Lock, LogOut, MailPlus, Monitor, Pencil, Smartphone, Sparkles, Trash2, X } from "./ui/icons";
 
 const compactButtonStyle: CSSProperties = {
   width: "auto",
@@ -121,13 +63,15 @@ export default function AccountPanel() {
   const t = useT();
   const who = useSession();
   const nameFieldId = useId();
+  const bioFieldId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [failure, setFailure] = useState("");
   const [editing, setEditing] = useState(false);
   const [loadingProfile, setLoadingProfile] = useState(false);
   const [profile, setProfile] = useState<ProfileState | null>(null);
   const [draftName, setDraftName] = useState("");
-  const [savingName, setSavingName] = useState(false);
+  const [draftBio, setDraftBio] = useState("");
+  const [savingProfile, setSavingProfile] = useState(false);
   const [savingAvatar, setSavingAvatar] = useState(false);
   const [profileError, setProfileError] = useState("");
   const [profileSaved, setProfileSaved] = useState(false);
@@ -141,72 +85,73 @@ export default function AccountPanel() {
   const invitations = who?.invitations ?? [];
   const attempt = (work: Promise<unknown>) => void work.catch((error: unknown) => setFailure(errorText(error)));
 
+  const currentId = current?.id;
   useEffect(() => {
-    if (!editing || !withAccounts || !current) return;
+    if (!editing || !withAccounts || !currentId) return;
     let live = true;
     setLoadingProfile(true);
     setProfileError("");
     setProfileSaved(false);
-    fetch(window.location.origin + PROFILE_ENDPOINT, { cache: "no-store" })
-      .then((response) => (response.ok ? response.json() as Promise<ProfileState> : Promise.reject(new Error(response.statusText))))
+    fetchSelfProfile(user)
       .then((loaded) => {
         if (!live) return;
         setProfile(loaded);
         setDraftName(loaded.name);
-      })
-      .catch(() => {
-        if (!live) return;
-        setProfile({
-          id: user.id,
-          name: user.name,
-          email: user.email,
-          picture: user.picture,
-          nameCustomized: false,
-          avatarCustomized: Boolean(user.picture),
-          canEditName: true,
-          canEditAvatar: true,
-        });
-        setDraftName(user.name);
+        setDraftBio(loaded.bio ?? "");
       })
       .finally(() => {
         if (live) setLoadingProfile(false);
       });
     return () => { live = false; };
-  }, [editing, withAccounts, current, user.id, user.name, user.email, user.picture]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing, withAccounts, currentId, user.id]);
 
   const canEditName = profile?.canEditName ?? true;
   const canEditAvatar = profile?.canEditAvatar ?? true;
+  const savedName = profile?.name ?? name;
+  const savedBio = profile?.bio ?? "";
+  const trimmedName = draftName.trim();
+  const trimmedBio = draftBio.trim();
+  const nameChanged = canEditName && trimmedName !== savedName;
+  const bioChanged = trimmedBio !== savedBio;
+  const canSaveProfile = (nameChanged || bioChanged) && (!nameChanged || Boolean(trimmedName));
   const previewUser: User = {
     ...user,
     name: profile?.name ?? user.name,
     picture: profile ? profile.picture : user.picture,
   };
 
-  async function saveName() {
-    const trimmed = draftName.trim();
-    if (!trimmed || !canEditName) return;
-    setSavingName(true);
+  async function saveProfile() {
+    if (!canSaveProfile) return;
+    const payload: UpdateProfileInput = {
+      ...(nameChanged ? { name: trimmedName } : {}),
+      ...(bioChanged ? { bio: trimmedBio } : {}),
+    };
+    setSavingProfile(true);
     setProfileError("");
     setProfileSaved(false);
     try {
-      const updated = await callCapability<ProfileView>(accountCapabilities.updateProfile.id, { name: trimmed });
+      const updated = await callCapability<ProfileView>(accountCapabilities.updateProfile.id, payload);
       setProfile((prev) => ({
         id: updated.id,
         name: updated.name,
         email: updated.email,
         picture: updated.picture,
+        bio: updated.bio,
         nameCustomized: updated.nameCustomized,
         avatarCustomized: updated.avatarCustomized,
         canEditName: prev?.canEditName ?? true,
         canEditAvatar: prev?.canEditAvatar ?? true,
       }));
       setDraftName(updated.name);
+      setDraftBio(updated.bio ?? "");
+      forgetCards();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
       setProfileError(errorText(error));
     } finally {
-      setSavingName(false);
+      setSavingProfile(false);
     }
   }
 
@@ -225,11 +170,13 @@ export default function AccountPanel() {
         name: prev?.name ?? user.name,
         email: prev?.email ?? user.email,
         picture: updated.picture,
+        bio: prev?.bio,
         nameCustomized: prev?.nameCustomized ?? false,
         avatarCustomized: updated.avatarCustomized,
         canEditName: prev?.canEditName ?? true,
         canEditAvatar: prev?.canEditAvatar ?? true,
       }));
+      forgetCards();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
@@ -251,11 +198,13 @@ export default function AccountPanel() {
         name: prev?.name ?? user.name,
         email: prev?.email ?? user.email,
         picture: undefined,
+        bio: prev?.bio,
         nameCustomized: prev?.nameCustomized ?? false,
         avatarCustomized: false,
         canEditName: prev?.canEditName ?? true,
         canEditAvatar: prev?.canEditAvatar ?? true,
       }));
+      forgetCards();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
@@ -330,7 +279,7 @@ export default function AccountPanel() {
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    accept={AVATAR_ACCEPT}
                     aria-label={t("workspace.profile.uploadPhoto")}
                     style={{ display: "none" }}
                     onChange={(event) => void handleFileSelected(event)}
@@ -369,50 +318,90 @@ export default function AccountPanel() {
                 >
                   {t("workspace.profile.displayName")}
                 </label>
-                <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                  <input
-                    id={nameFieldId}
-                    type="text"
-                    maxLength={100}
-                    value={draftName}
-                    disabled={!canEditName || savingName}
-                    onChange={(event) => {
-                      setDraftName(event.target.value);
-                      setProfileSaved(false);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && canEditName && draftName.trim()) {
-                        event.preventDefault();
-                        void saveName();
-                      }
-                    }}
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      height: "36px",
-                      padding: "0 12px",
-                      border: "1px solid var(--ow-color-outline)",
-                      borderRadius: "var(--ow-radius-8)",
-                      background: canEditName ? "var(--ow-color-surface)" : "var(--ow-color-surface-tonal)",
-                      color: "var(--ow-color-on-surface)",
-                      font: "inherit",
-                      fontSize: "var(--ow-font-size-14)",
-                    }}
-                  />
-                  {canEditName && (
-                    <button
-                      type="button"
-                      disabled={savingName || !draftName.trim() || draftName.trim() === (profile?.name ?? name)}
-                      style={primaryCompactButtonStyle}
-                      onClick={() => void saveName()}
-                    >
-                      {savingName ? t("workspace.profile.saving") : t("workspace.profile.save")}
-                    </button>
-                  )}
-                </div>
+                <input
+                  id={nameFieldId}
+                  type="text"
+                  maxLength={100}
+                  value={draftName}
+                  disabled={!canEditName || savingProfile}
+                  onChange={(event) => {
+                    setDraftName(event.target.value);
+                    setProfileSaved(false);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && canSaveProfile) {
+                      event.preventDefault();
+                      void saveProfile();
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    minWidth: 0,
+                    height: "36px",
+                    padding: "0 12px",
+                    border: "1px solid var(--ow-color-outline)",
+                    borderRadius: "var(--ow-radius-8)",
+                    background: canEditName ? "var(--ow-color-surface)" : "var(--ow-color-surface-tonal)",
+                    color: "var(--ow-color-on-surface)",
+                    font: "inherit",
+                    fontSize: "var(--ow-font-size-14)",
+                  }}
+                />
                 {!canEditName && (
                   <span style={lockBadgeStyle}><Lock size={14}/>{t("workspace.profile.managedByOrg")}</span>
                 )}
+              </div>
+
+              <div style={{ display: "grid", gap: "6px" }}>
+                <label
+                  htmlFor={bioFieldId}
+                  style={{ fontSize: "var(--ow-font-size-13)", color: "var(--ow-color-on-surface-variant)" }}
+                >
+                  {t("workspace.profile.bio")}
+                </label>
+                <input
+                  id={bioFieldId}
+                  type="text"
+                  maxLength={PROFILE_BIO_MAX}
+                  value={draftBio}
+                  placeholder={t("workspace.profile.bioPlaceholder")}
+                  disabled={savingProfile}
+                  onChange={(event) => {
+                    setDraftBio(event.target.value);
+                    setProfileSaved(false);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" && canSaveProfile) {
+                      event.preventDefault();
+                      void saveProfile();
+                    }
+                  }}
+                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
+                    minWidth: 0,
+                    height: "36px",
+                    padding: "0 12px",
+                    border: "1px solid var(--ow-color-outline)",
+                    borderRadius: "var(--ow-radius-8)",
+                    background: "var(--ow-color-surface)",
+                    color: "var(--ow-color-on-surface)",
+                    font: "inherit",
+                    fontSize: "var(--ow-font-size-14)",
+                  }}
+                />
+              </div>
+
+              <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                <button
+                  type="button"
+                  disabled={savingProfile || !canSaveProfile}
+                  style={primaryCompactButtonStyle}
+                  onClick={() => void saveProfile()}
+                >
+                  {savingProfile ? t("workspace.profile.saving") : t("workspace.profile.save")}
+                </button>
               </div>
 
               {profileError && (
@@ -446,6 +435,9 @@ export default function AccountPanel() {
         </div>
       </div>)}
       {failure && <p className="account-note" role="alert">{failure}</p>}
+      {withAccounts && current && (
+        <a className="account-row" href="#/onboarding"><Sparkles size={24}/>{t("workspace.onboarding.menuEntry")}</a>
+      )}
       {current && apps().filter((app) => app.account?.(current) && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured))).map((app) =>
         <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
       {withAccounts

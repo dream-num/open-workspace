@@ -550,7 +550,7 @@ export const organizationRow = (row: OrganizationRow): Organization => ({
 });
 
 export interface MemberRow {
-  user_id: string; name: string; email: string | null; picture: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
+  user_id: string; name: string; email: string | null; picture: string | null; bio?: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
   title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null; employee_type?: string | null;
   phone?: string | null; location?: string | null; directory_hidden?: number | null; custom_attributes?: string | null;
 }
@@ -558,6 +558,7 @@ export const memberRow = (row: MemberRow): Member => {
   const customAttributes = row.custom_attributes ? JSON.parse(row.custom_attributes) as Record<string, DirectoryAttributeValue> : undefined;
   return {
     userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
+    ...(row.bio ? { bio: row.bio } : {}),
     ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
     ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
     ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),

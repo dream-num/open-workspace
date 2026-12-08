@@ -17,12 +17,12 @@ import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "
  * module without a database. It keeps the same contract as the databases' (testing.ts checks all of them). `people`
  * stands for the accounts module's users, whose names and addresses a member is shown with.
  */
-type Person = { id: string; name: string; email?: string; picture?: string };
+type Person = { id: string; name: string; email?: string; picture?: string; bio?: string };
 
 export function memoryOrganization(people: Person[] = [], now = Date.now()): OrganizationRepository {
   let state = {
     organizations: new Map<string, Organization & { createdBy: string }>([["default", { id: "default", name: "My organization", joinPolicy: "anyone", createdAt: now, createdBy: "system" }]]),
-    members: new Map<string, Omit<Member, "name" | "email" | "picture"> & { workspace: string }>(),
+    members: new Map<string, Omit<Member, "name" | "email" | "picture" | "bio"> & { workspace: string }>(),
     invitations: new Map<string, Invitation>(),
     destinations: new Map<string, InvitationDestination>(),
     arrivals: new Map<string, AcceptedDestination>(),
@@ -54,10 +54,16 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
   const key = (...parts: string[]) => parts.join("\u0000");
   const person = (id: string) => people.find((entry) => entry.id === id);
   const byName = (left: { name: string }, right: { name: string }) => left.name.localeCompare(right.name, "en", { sensitivity: "base" });
-  const member = (entry: Omit<Member, "name" | "email" | "picture"> & { workspace: string }): Member => {
+  const member = (entry: Omit<Member, "name" | "email" | "picture" | "bio"> & { workspace: string }): Member => {
     const who = person(entry.userId);
     const { workspace: _workspace, ...rest } = entry;
-    return { ...rest, name: who?.name ?? entry.userId, ...(who?.email ? { email: who.email } : {}), ...(who?.picture ? { picture: who.picture } : {}) };
+    return {
+      ...rest,
+      name: who?.name ?? entry.userId,
+      ...(who?.email ? { email: who.email } : {}),
+      ...(who?.picture ? { picture: who.picture } : {}),
+      ...(who?.bio ? { bio: who.bio } : {}),
+    };
   };
   const organization = (id: string) => {
     const found = state.organizations.get(id);

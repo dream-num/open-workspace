@@ -22,7 +22,7 @@ import {
   type StarterPackId,
   type StarterPackPreview,
 } from "@open-workspace/core/starter-packs";
-import { teamDriveOperations } from "@open-workspace/core/team-drives";
+import { teamDriveGovernanceOperations, teamDriveOperations } from "@open-workspace/core/team-drives";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
@@ -35,9 +35,9 @@ import type { OrganizationRepository } from "./repository.ts";
  * Enterprise Starter Packs (2026-12-08 Plan Part 0 / O5 / Z.10 / Z.16 Policies Drive / M.9 Simulated Company).
  *
  * Deterministic, model-free provisioning (BP70) of optional starter blueprints: departments and functional roles,
- * a shared Policies Team Drive with starter policy docs readable by all members, published organization skills,
- * approval templates, and sample Drive files. Every created resource id is recorded so one-click removal cleans
- * only pack-owned items without touching real user data.
+ * a governed Policies Organization Shared Drive (read-only for all active and future members with controlled
+ * publishing), published organization skills, approval templates, and sample Drive files. Every created resource
+ * id is recorded so one-click removal cleans only pack-owned items without touching real user data.
  */
 
 export const starterPackStep: SetupStepDeclaration = {
@@ -45,7 +45,7 @@ export const starterPackStep: SetupStepDeclaration = {
   order: 35,
   scope: "organization",
   title: "Workspace starter pack",
-  description: "Optionally apply a removable starter pack with departments, a Policies Drive, skills, approvals, and sample files—or start from a clean slate.",
+  description: "Optionally apply a removable starter pack with departments, a governed Policies Organization Shared Drive (read-only for all members with controlled publishing), skills, approvals, and sample files—or start from a clean slate.",
   capabilities: [
     starterPackCapabilities.list.id,
     starterPackCapabilities.preview.id,
@@ -346,6 +346,11 @@ export function createStarterPacks(options: {
       driveName.toLowerCase(),
       pack.policiesDrive.driveName.en.toLowerCase(),
       pack.policiesDrive.driveName["zh-CN"].toLowerCase(),
+      "policies",
+      "公司制度",
+      "制度与规范",
+      "organization library",
+      "组织共享盘",
     ]);
 
     let targetDriveId = resources.policiesDriveId;
@@ -358,10 +363,10 @@ export function createStarterPacks(options: {
         drive.trashedAt === undefined && knownNames.has(drive.name.trim().toLowerCase()),
       );
       if (existingPolicies) {
-        // Reuse existing Policies drive without claiming pack ownership so removal never deletes it.
+        // Reuse existing Policies / Organization Library drive without claiming pack ownership so removal never deletes it.
         targetDriveId = existingPolicies.id;
       } else if (hasCapability(teamDriveOperations.create.id)) {
-        const createdDrive = await tryExecute<{ id: string }>(
+        const createdDrive = await tryExecute<{ id: string; settingsVersion?: number }>(
           teamDriveOperations.create.id,
           { name: driveName },
           context,
@@ -369,8 +374,38 @@ export function createStarterPacks(options: {
         if (createdDrive?.id) {
           targetDriveId = createdDrive.id;
           resources.policiesDriveId = createdDrive.id;
-          // Add active non-guest members to the Policies Team Drive (viewer for members, manager for admins; Z.16).
-          if (hasCapability(teamDriveOperations.addMember.id)) {
+          if (hasCapability(teamDriveGovernanceOperations.update.id)) {
+            // Configure governed Organization Shared Drive: all active & future org members automatically get
+            // read-only viewer access, and publishing requires drive manager approval with lock-on-publish.
+            await safeBestEffort(() => tryExecute(
+              teamDriveGovernanceOperations.update.id,
+              {
+                id: createdDrive.id,
+                expectedVersion: createdDrive.settingsVersion ?? 0,
+                governance: {
+                  defaultAudience: "members",
+                  defaultAudienceRole: pack.policiesDrive!.memberRole,
+                  defaultDepartmentIds: [],
+                  accessApproval: {
+                    approverSource: "drive_managers",
+                    requiredApprovals: 1,
+                    approverUserIds: [],
+                    allowCrossDepartmentRequests: true,
+                    allowCrossOrganizationRequests: false,
+                  },
+                  publishApproval: {
+                    enabled: true,
+                    approverSource: "drive_managers",
+                    requiredApprovals: 1,
+                    approverUserIds: [],
+                    lockOnPublish: true,
+                  },
+                },
+              },
+              context,
+            ));
+          } else if (hasCapability(teamDriveOperations.addMember.id)) {
+            // Fallback when Drive governance is not registered: add active non-guest members individually (Z.16).
             const members = await repository.members(context.workspace);
             const activeOthers = members.filter((m) =>
               m.state === "active" && m.role !== "guest" && m.userId !== context.actor.id,

@@ -5,7 +5,7 @@ import { WorkspaceError, type Resolution } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import {
   actCanonical, confirmedCanonical, DAY_MS, deciderKey, deciderOf, personalReplyPreview, PLAN_ACTS_MAX, REQUEST_INPUT_MAX, REQUEST_LIFE_DAYS, requestPage,
-  shownOf, type Act, type ConfirmedAct, type PlannedAct, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
+  shownOf, type Act, type ConfirmedAct, type PlannedAct, type RequestApprovalVote, type RequestDecider, type RequestKind, type RequestRef, type RequestRoute, type RequestState, type WorkspaceRequest,
 } from "@open-workspace/core/request";
 import type { ResourceUse } from "@open-workspace/core/resource";
 import type { AgentDecision } from "../agents.ts";
@@ -46,7 +46,14 @@ export interface AccessProvider {
    * and what `approve` will need. `undefined` when there is nothing to ask: the caller may do it already, or the
    * resource's rules let nobody grant it.
    */
-  route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{ route: RequestRoute; name?: string; shown?: RequestRecord["shown"]; payload?: unknown } | undefined>;
+  route(context: ExecutionContext, resource: { type: string; id: string }, action: string): Promise<{
+    route: RequestRoute;
+    name?: string;
+    shown?: RequestRecord["shown"];
+    payload?: unknown;
+    requiredApprovals?: number;
+    escalateToAdministrators?: boolean;
+  } | undefined>;
   /** Holds the current resource authority and its grants through the request's decision. */
   withDecision?<T>(request: RequestRecord, decider: ExecutionContext, decision: "approve" | "decline", change: () => Promise<T>): Promise<T>;
   /** Gives what was asked, as the decider, by the resource's own sharing. A refusal leaves the request waiting. */
@@ -81,6 +88,8 @@ export interface RequestDraft {
   payload?: unknown;
   /** Optional custom expiry timestamp in ms; falls back to organization request lifetime. */
   expiresAt?: number;
+  /** Number of distinct eligible approvers required before the request succeeds (integer 1..20, default 1). */
+  requiredApprovals?: number;
   /**
    * Whether organization administrators are appended as a fallback escalation stage.
    * Defaults to the service's standard rule for `kind` and `context`. Set `false` for
@@ -312,9 +321,13 @@ export function createRequests(options: RequestsOptions): Requests {
    */
   const ownAsking = (request: RequestRecord, context: ExecutionContext) =>
     (request.kind === "access" || request.kind === "exception") && request.asker.id === context.actor.id;
+  const alreadyApprovedBy = (request: RequestRecord, userId: string) =>
+    Boolean(request.approvals?.some((vote) => vote.id === userId));
   const aloneIn = async (workspace: string) => await options.alone?.(workspace).catch(() => false) ?? false;
   const mayDecideNow = (request: RequestRecord, keys: string[], context: ExecutionContext, alone: boolean) => request.state === "waiting"
-    && inPerson(context) && decidersNow(request).some((key) => keys.includes(key)) && (alone || !ownAsking(request, context));
+    && inPerson(context) && decidersNow(request).some((key) => keys.includes(key))
+    && !alreadyApprovedBy(request, context.actor.id)
+    && (alone || !ownAsking(request, context));
 
   type Appearance = ReturnType<NonNullable<RequestsOptions["organizationAppearance"]>>;
   async function viewOf(request: RequestRecord, keys: string[], context: ExecutionContext, alone = false, appearances?: Map<string, Appearance>): Promise<WorkspaceRequest> {
@@ -328,17 +341,21 @@ export function createRequests(options: RequestsOptions): Requests {
     }
     // What they could not open, whoever asked is not told the name of by asking: its deciders read it, and so do
     // they once it is theirs to open. Manager-facing advice on an access request stays with its deciders alone (AGH-221).
-    const decider = decidersNow(request).some((key) => keys.includes(key)) || request.decidedBy?.id === context.actor.id;
+    const decider = decidersNow(request).some((key) => keys.includes(key))
+      || request.decidedBy?.id === context.actor.id
+      || alreadyApprovedBy(request, context.actor.id);
     const unnamed = request.kind === "access" && request.state !== "approved" && request.asker.id === context.actor.id && !decider;
     if (request.kind === "access" && !decider && shown.shown?.advice) {
       const { advice: _advice, ...restShown } = shown.shown;
       if (Object.keys(restShown).length) shown.shown = restShown;
       else delete shown.shown;
     }
+    const needed = request.requiredApprovals ?? 1;
     return {
       ...shown, ...(request.message === organizationTaskReviewReason && reviewRun(request) ? { systemMessage: "organizationReview" as const } : {}),
       ...(decidedBy ? { decidedBy: { id: decidedBy.id, name: decidedBy.name } } : {}), ...(app ? { app: { client: app.client, name: app.name } } : {}),
       ...(resource ? { resource: unnamed ? { type: resource.type, id: resource.id } : resource } : {}),
+      ...(needed > 1 ? { requiredApprovals: needed, approvals: request.approvals ?? [] } : request.approvals?.length ? { approvals: request.approvals } : {}),
       deciders: decidersNow(request).map(deciderOf).filter((decider): decider is RequestDecider => decider !== undefined),
       stages: route.length, link: requestPage(request.id),
       mayDecide: mayDecideNow(request, keys, context, alone),
@@ -352,7 +369,8 @@ export function createRequests(options: RequestsOptions): Requests {
     && (!context.delegation || request.app?.client === context.delegation.client)
     && (!context.actor.agent || request.app?.client === agentClient(context.actor.agent.id));
   const sees = (request: RequestRecord, keys: string[], context: ExecutionContext) => request.workspace === context.workspace
-    && (askedBy(request, context) || (inPerson(context) && request.decidedBy?.id === context.actor.id)
+    && (askedBy(request, context)
+      || (inPerson(context) && (request.decidedBy?.id === context.actor.id || alreadyApprovedBy(request, context.actor.id)))
       || (request.state === "waiting" && decidersNow(request).some((key) => keys.includes(key))));
   const unknown = () => new WorkspaceError("not_found", "There is no such request of yours, or to decide.");
   /**
@@ -482,7 +500,11 @@ export function createRequests(options: RequestsOptions): Requests {
     listen(listener) { listeners.push(listener); },
 
     async ask(context, draft) {
-      const { route, after, reviewInput, expiresAt, escalateToAdministrators, ...rest } = draft;
+      const { route, after, reviewInput, expiresAt, escalateToAdministrators, requiredApprovals, ...rest } = draft;
+      const needed = requiredApprovals ?? 1;
+      if (!Number.isInteger(needed) || needed < 1 || needed > 20) {
+        throw new WorkspaceError("invalid_input", "requiredApprovals must be an integer between 1 and 20.");
+      }
       const at = Math.max(now(), after === undefined ? -Infinity : after + 1);
       const lifeMs = await lifeOf(context.workspace);
       const record: RequestRecord = {
@@ -492,6 +514,7 @@ export function createRequests(options: RequestsOptions): Requests {
         route: await settled(context.workspace, route, escalateToAdministrators ?? administratorsLast(draft.kind, context)), stage: 0, lifeMs, createdAt: at,
         expiresAt: expiresAt !== undefined && expiresAt > at ? expiresAt : at + lifeMs,
         ...(context.taskId ? { task: context.taskId } : {}),
+        ...(needed > 1 ? { requiredApprovals: needed, approvals: [] } : {}),
       };
       const kept = await repository.atomically(async (store) => {
         const added = await store.add(record, reviewInput);
@@ -517,6 +540,8 @@ export function createRequests(options: RequestsOptions): Requests {
         ...(found.shown ? { shown: found.shown } : {}),
         ...(extra.capability ? { capability: extra.capability.id, description: extra.capability.description } : {}),
         ...(extra.message ? { message: extra.message } : {}), ...(found.payload !== undefined ? { payload: found.payload } : {}),
+        ...(found.requiredApprovals !== undefined ? { requiredApprovals: found.requiredApprovals } : {}),
+        ...(found.escalateToAdministrators !== undefined ? { escalateToAdministrators: found.escalateToAdministrators } : {}),
       });
     },
 
@@ -744,7 +769,94 @@ export function createRequests(options: RequestsOptions): Requests {
       for (const guard of beforeDecideGuards) {
         await guard(request, context, decision);
       }
+      const needed = Math.max(1, request.requiredApprovals ?? 1);
+      if (decision === "approve" && alreadyApprovedBy(request, context.actor.id)) {
+        throw new WorkspaceError("conflict", "You have already approved this request.", { retryable: false });
+      }
       const handler = request.capability ? decisionHandlers.get(request.capability) : undefined;
+      const trimmedReason = reason?.trim() || undefined;
+
+      // Multi-approver quorum path (`requiredApprovals > 1`) for approvals; declines always terminate immediately.
+      if (decision === "approve" && needed > 1) {
+        const RECHECK_QUORUM = Symbol("quorum reached concurrently before decision handler");
+        const runAttempt = async (allowHandler: boolean): Promise<{ terminal: boolean; record: RequestRecord } | undefined> => {
+          const at = now();
+          const vote: RequestApprovalVote = {
+            id: context.actor.id,
+            name: context.actor.name,
+            at,
+            ...(trimmedReason ? { reason: trimmedReason } : {}),
+          };
+          const commitVote = () => repository.atomically(async (store) => {
+            const live = await store.get(id);
+            if (!live || live.state !== "waiting") return undefined;
+            if (live.stage !== request.stage) throw unknown();
+            const liveVotes = live.approvals ?? [];
+            if (liveVotes.some((existing) => existing.id === context.actor.id)) {
+              throw new WorkspaceError("conflict", "You have already approved this request.", { retryable: false });
+            }
+            const run = reviewRun(live);
+            const review = run ? await options.taskReviewers?.()?.forRun(live.workspace, run, live.asker.id, true) : undefined;
+            if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
+            const reachesQuorum = liveVotes.length + 1 >= needed;
+            if (reachesQuorum && handler && !allowHandler) {
+              throw RECHECK_QUORUM;
+            }
+            const voted = await store.recordApproval(id, vote);
+            if (!voted) {
+              const latest = await store.get(id);
+              if (latest?.state === "waiting" && alreadyApprovedBy(latest, context.actor.id)) {
+                throw new WorkspaceError("conflict", "You have already approved this request.", { retryable: false });
+              }
+              return undefined;
+            }
+            if ((voted.approvals?.length ?? 0) < needed) {
+              return { terminal: false, record: voted };
+            }
+            const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
+            const after = await store.end(id, { state: "approved", at, by });
+            if (!after) return undefined;
+            if (after.stage !== request.stage) throw unknown();
+            await access?.approve(after, context);
+            await publish(context, "approved", after);
+            return { terminal: true, record: after };
+          });
+          return access?.withDecision ? await access.withDecision(request, context, decision, commitVote) : await commitVote();
+        };
+
+        let result: { terminal: boolean; record: RequestRecord } | undefined;
+        const projectedQuorum = (request.approvals?.length ?? 0) + 1 >= needed;
+        if (projectedQuorum && handler) {
+          await handler.decide(request, context, decision, reason);
+          result = await runAttempt(true);
+        } else {
+          try {
+            result = await runAttempt(false);
+          } catch (error) {
+            if (error !== RECHECK_QUORUM) throw error;
+            const latest = await repository.get(id);
+            if (!latest || latest.state !== "waiting") {
+              result = undefined;
+            } else {
+              await handler!.decide(latest, context, decision, reason);
+              result = await runAttempt(true);
+            }
+          }
+        }
+        if (!result) {
+          const current = (await repository.get(id))!;
+          if (current.state !== wanted || current.decidedBy?.id !== context.actor.id) {
+            throw new WorkspaceError("conflict", `This request is ${current.state} already.`, { retryable: false });
+          }
+          return viewOf(current, keys, context, alone);
+        }
+        if (result.terminal) {
+          await wake(result.record);
+          await tell("approved", result.record);
+        }
+        return viewOf(result.record, keys, context, alone);
+      }
+
       if (handler) {
         // Execute and validate module-owned decision state BEFORE ending the AP3 request so a refusal
         // (e.g. stale file version or out-of-order step) never leaves the AP3 request in a split-brain state.
@@ -755,7 +867,7 @@ export function createRequests(options: RequestsOptions): Requests {
         const review = run ? await options.taskReviewers?.()?.forRun(request.workspace, run, request.asker.id, true) : undefined;
         if (run && (!review || !review.approvers.includes(context.actor.id))) throw unknown();
         const by = { id: context.actor.id, name: context.actor.name, ...(review ? { taskReview: reviewBinding(review) } : {}) };
-        const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && reason?.trim() ? { reason: reason.trim() } : {}) });
+        const after = await store.end(id, { state: wanted, at: now(), by, ...(wanted === "declined" && trimmedReason ? { reason: trimmedReason } : {}) });
         if (after) {
           if (after.stage !== request.stage) throw unknown();
           if (wanted === "approved") await access?.approve(after, context);

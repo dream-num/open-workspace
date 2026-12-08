@@ -884,4 +884,5 @@ export default {
   "chat.approvalCard.status.expired": "Expired",
   "chat.aiDisclosure.containsAi": "Contains AI-generated content",
   "chat.aiDisclosure.fileMeans": "This file carries C2PA or GB 45438 AI-generated content provenance metadata.",
+  "chat.personAction.message": "Message",
 } satisfies Record<string, string>;

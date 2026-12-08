@@ -199,8 +199,11 @@ export interface RecoveryLink { link: string; expiresAt: number }
 
 /* ---- Self-service profile, avatar and activation code contracts ---- */
 
+export const PROFILE_BIO_MAX = 160;
+
 export interface UpdateProfileInput {
-  name: string;
+  name?: string;
+  bio?: string;
 }
 
 export interface ProfileView {
@@ -208,6 +211,7 @@ export interface ProfileView {
   name: string;
   email?: string;
   picture?: string;
+  bio?: string;
   nameCustomized: boolean;
   avatarCustomized: boolean;
 }
@@ -301,10 +305,11 @@ export interface ActivationCompleteInput {
 
 export const updateProfileInputSchema: JsonSchema & { type: "object" } = {
   type: "object",
-  required: ["name"],
+  minProperties: 1,
   additionalProperties: false,
   properties: {
     name: { type: "string", minLength: 1, maxLength: 100, description: "The person's new display name." },
+    bio: { type: "string", maxLength: PROFILE_BIO_MAX, description: "The person's short personal bio or signature (empty string clears it)." },
   },
 };
 
@@ -317,6 +322,7 @@ export const profileViewSchema: JsonSchema = {
     name: { type: "string", description: "The account's display name." },
     email: { type: "string", description: "The account's email address, when present." },
     picture: { type: "string", description: "The account's avatar URL, when set." },
+    bio: { type: "string", description: "The account's short personal bio or signature, when set." },
     nameCustomized: { type: "boolean", description: "Whether the member customized their display name so IdP syncs preserve it." },
     avatarCustomized: { type: "boolean", description: "Whether the member customized their avatar so IdP syncs preserve it." },
   },
@@ -547,7 +553,7 @@ export const accountCapabilities = {
     version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
     id: "identity.account.profile.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "identity.account" }],
-    description: "Updates the signed-in person's display name when allowed by the organization's identity.memberCanEditName setting, marks the name as customized so subsequent identity provider syncs preserve it, and returns the updated profile.",
+    description: "Updates the signed-in person's display name (when allowed by the organization's identity.memberCanEditName setting, preserving it across identity provider syncs) and/or personal bio/signature, and returns the updated profile.",
     input: updateProfileInputSchema,
     output: profileViewSchema,
   },
@@ -622,8 +628,8 @@ export const accountEvents = {
     passkey: { type: "string", description: "The passkey's id." },
   }),
   secondStepReset: event("secondstep.reset", "An administrator took a member's second step off, for someone who lost their authenticator and their recovery codes: the member's sessions ended, and they set a second step up again where their organization requires one."),
-  profileChanged: event("profile.changed", "A person updated their own profile display name or avatar image.", {
-    fields: { type: "array", items: { enum: ["name", "avatar"] }, description: "Which profile fields changed." },
+  profileChanged: event("profile.changed", "A person updated their own profile display name, personal bio, or avatar image.", {
+    fields: { type: "array", items: { enum: ["name", "bio", "avatar"] }, description: "Which profile fields changed." },
   }),
   activationIssued: event("activation.issued", "An administrator issued a one-time account activation code and link for a member. Carries metadata only, never the code or link.", {
     activationId: { type: "string", description: "The activation record id." },

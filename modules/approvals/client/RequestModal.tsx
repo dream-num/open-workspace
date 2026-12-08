@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { CircleAlert, ShieldCheck, X } from "@open-workspace/client-core/ui/icons";
 import {
@@ -36,9 +37,16 @@ function initialValuesFor(template?: ApprovalTemplateView): Record<string, unkno
   return init;
 }
 
+function OnBehalfOf({ userId, name, template }: { userId?: string; name: string; template: string }) {
+  const [before, after = ""] = template.split("\u0000");
+  if (!userId) return <>{before}{name}{after}</>;
+  return <>{before}<PersonChip id={userId} name={name} size={18} />{after}</>;
+}
+
 export function RequestModal({ templates, initialTemplateId, onClose, onCreated }: RequestModalProps) {
   const t = useT();
   const titleId = useId();
+  const onBehalfTemplate = t("approvals.onBehalfOf", { name: "\u0000" });
   const published = templates.filter((item) => item.status === "published");
   const [templateId, setTemplateId] = useState(initialTemplateId || published[0]?.id || "");
   const template = published.find((item) => item.id === templateId);
@@ -163,8 +171,8 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
               {copyTo.length > 0 && (
                 <div className="ap-chip-row">
                   {copyTo.map((person) => (
-                    <span key={person.id} className="ap-pill">
-                      {person.name}
+                    <span key={person.id} className="ap-pill" style={{ paddingBlock: 2, paddingInline: "3px 6px" }}>
+                      <PersonChip id={person.id} name={person.name} size={20} />
                       <button
                         type="button"
                         aria-label={t("approvals.action.remove")}
@@ -242,15 +250,19 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
                       ) : (
                         <div className="ap-chip-row">
                           {step.approvers.map((person) => (
-                            <span key={person.userId} className="ap-pill">
-                              {person.name}
+                            <span
+                              key={person.userId}
+                              className={`ap-pill${person.delegatedFromName ? " ap-pill-delegate" : ""}`}
+                              style={{ paddingBlock: 2, paddingInline: "3px 10px" }}
+                            >
+                              <PersonChip id={person.userId} name={person.name} size={20} />
                               {person.roleName ? ` (${person.roleName})` : ""}
                               {person.approvalLimit
                                 ? ` · ${person.approvalLimit.currency} ${person.approvalLimit.amount.toLocaleString()}`
                                 : ""}
-                              {person.delegatedFromName
-                                ? ` · ${t("approvals.onBehalfOf", { name: person.delegatedFromName })}`
-                                : ""}
+                              {person.delegatedFromName ? (
+                                <>{" · "}<OnBehalfOf userId={person.delegatedFromUserId} name={person.delegatedFromName} template={onBehalfTemplate} /></>
+                              ) : null}
                             </span>
                           ))}
                         </div>
@@ -267,8 +279,8 @@ export function RequestModal({ templates, initialTemplateId, onClose, onCreated 
                     <small className="ap-muted">{t("approvals.preview.copyToList")}</small>
                     <div className="ap-chip-row" style={{ marginTop: 4 }}>
                       {preview.copyTo.map((c) => (
-                        <span key={c.userId} className="ap-pill">
-                          {c.name}
+                        <span key={c.userId} className="ap-pill" style={{ paddingBlock: 2, paddingInline: "3px 10px" }}>
+                          <PersonChip id={c.userId} name={c.name} size={20} />
                         </span>
                       ))}
                     </div>

@@ -32,7 +32,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -903,6 +903,6 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       JSON.stringify(entry.components), JSON.stringify(entry.resources),
       entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
     ),
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

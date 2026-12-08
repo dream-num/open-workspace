@@ -2,9 +2,10 @@ import type { ComponentType } from "react";
 import type { DirectoryCard } from "@open-workspace/core/people";
 
 /*
- * The actions installed apps put on the person card and the group card (PEO-002, PEO-009): message, mail, meet,
- * schedule, see files shared with me; for a group, message its members, mail it, invite it. Each app registers its own,
- * so an app that is not installed or not allowed adds none. Kept apart from both cards so that each reads it.
+ * The actions and custom sections installed apps put on the person card and the group card (PEO-002, PEO-009):
+ * message, mail, meet, schedule, see files shared with me; for a group, message its members, mail it, invite it.
+ * Each app registers its own, so an app that is not installed or is turned off in `servicesOff` adds none. Kept apart
+ * from both cards so manifests can register contributions without pulling card UI into the entry bundle.
  */
 
 /** An action an app puts on the card. */
@@ -13,12 +14,54 @@ export interface PersonAction {
   /** The label, a message id of the app's catalog. */
   label: string;
   icon?: ComponentType<{ size?: number }>;
+  /** Service/module id (e.g. "chat", "mail", "calendar"); hidden automatically when listed in `servicesOff`. */
+  service?: string;
+  /** Display order (lower first, default 50). */
+  order?: number;
   /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
   applies?(entry: DirectoryCard): boolean;
-  run(entry: DirectoryCard): void;
+  run(entry: DirectoryCard): void | Promise<void>;
 }
 
+/** A custom info section or badge an installed module contributes to the person or group card. */
+export interface PersonCardSection {
+  id: string;
+  /** Service/module id; hidden automatically when listed in `servicesOff`. */
+  service?: string;
+  /** Display order (lower first, default 50). */
+  order?: number;
+  /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
+  applies?(entry: DirectoryCard): boolean;
+  Component: ComponentType<{ card: DirectoryCard }>;
+}
+
+const DEFAULT_ORDER = 50;
 const actions = new Map<string, PersonAction>();
+const sections = new Map<string, PersonCardSection>();
+
+const isServiceEnabled = (service: string | undefined, servicesOff?: readonly string[]) =>
+  !service || !servicesOff?.includes(service);
+
 /** Called by an app's manifest: puts its action on every card it applies to. */
-export function registerPersonAction(action: PersonAction) { actions.set(action.id, action); }
-export const personActions = (entry: DirectoryCard) => [...actions.values()].filter((action) => action.applies?.(entry) ?? entry.kind === "person");
+export function registerPersonAction(action: PersonAction): void {
+  actions.set(action.id, action);
+}
+
+/** Actions applicable to `entry`, hiding disabled services and ordered by `order` (default 50). */
+export function personActions(entry: DirectoryCard, servicesOff?: readonly string[]): PersonAction[] {
+  return [...actions.values()]
+    .filter((action) => isServiceEnabled(action.service, servicesOff) && (action.applies?.(entry) ?? entry.kind === "person"))
+    .sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER));
+}
+
+/** Called by a module's manifest: puts a custom section on every card it applies to. */
+export function registerPersonSection(section: PersonCardSection): void {
+  sections.set(section.id, section);
+}
+
+/** Custom sections applicable to `entry`, hiding disabled services and ordered by `order` (default 50). */
+export function personSections(entry: DirectoryCard, servicesOff?: readonly string[]): PersonCardSection[] {
+  return [...sections.values()]
+    .filter((section) => isServiceEnabled(section.service, servicesOff) && (section.applies?.(entry) ?? entry.kind === "person"))
+    .sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER));
+}

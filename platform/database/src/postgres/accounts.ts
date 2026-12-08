@@ -215,12 +215,29 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
       WHERE m.workspace_id = $1 AND m.state = 'active' AND (lower(u.name) = lower($2) OR lower(u.name) LIKE lower($2) || ' %') LIMIT 1`, [workspace, name])).rowCount! > 0,
     async userProfile(on, userId) {
       const [row] = (await on.query<UserProfileDbRow>(
-        "SELECT id, name, email, picture, name_customized, avatar_customized FROM users WHERE id = $1", [userId],
+        "SELECT id, name, email, picture, bio, name_customized, avatar_customized FROM users WHERE id = $1", [userId],
       )).rows;
       return row && userProfileRow(row);
     },
     updateUserName: async (on, userId, name, customized = true) =>
       ((await on.query("UPDATE users SET name = $1, name_customized = $2 WHERE id = $3", [name, customized, userId])).rowCount ?? 0) > 0,
+    async updateUserProfile(on, userId, patch) {
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      if (patch.name !== undefined) {
+        params.push(patch.name, patch.nameCustomized ?? true);
+        sets.push(`name = $${params.length - 1}, name_customized = $${params.length}`);
+      }
+      if (patch.bio !== undefined) {
+        params.push(patch.bio);
+        sets.push(`bio = $${params.length}`);
+      }
+      if (!sets.length) {
+        return ((await on.query("SELECT 1 FROM users WHERE id = $1", [userId])).rowCount ?? 0) > 0;
+      }
+      params.push(userId);
+      return ((await on.query(`UPDATE users SET ${sets.join(", ")} WHERE id = $${params.length}`, params)).rowCount ?? 0) > 0;
+    },
     async userAvatar(on, userId) {
       const [row] = (await on.query<UserAvatarDbRow>(
         "SELECT user_id, media_type, data, sha256, updated_at FROM identity_user_avatars WHERE user_id = $1", [userId],

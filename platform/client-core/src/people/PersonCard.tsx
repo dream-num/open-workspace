@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { AddressBookCard } from "@open-workspace/core/address-book";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
+import { useSession } from "../account";
 import { callCapability } from "../capabilities";
 import { useLocale, useT } from "../i18n";
 import { CalendarDays, Copy, UserPlus } from "../ui/icons";
-import { personActions } from "./actions";
+import { personActions, personSections } from "./actions";
 import { forgetCards, readCard } from "./directory";
 import { GroupCard } from "./GroupCard";
 import { Avatar } from "./PeoplePicker";
@@ -12,7 +13,14 @@ import { loadSkinPart } from "../interface";
 
 void loadSkinPart("people");
 
-export { personActions, registerPersonAction, type PersonAction } from "./actions";
+export {
+  personActions,
+  personSections,
+  registerPersonAction,
+  registerPersonSection,
+  type PersonAction,
+  type PersonCardSection,
+} from "./actions";
 
 export type RichPersonCard = DirectoryCard | AddressBookCard;
 
@@ -20,6 +28,7 @@ export type RichPersonCard = DirectoryCard | AddressBookCard;
 export function PersonCard({ card }: { card: RichPersonCard }) {
   const t = useT();
   const locale = useLocale();
+  const servicesOff = useSession()?.servicesOff;
   const [now, setNow] = useState(() => Date.now());
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -29,11 +38,16 @@ export function PersonCard({ card }: { card: RichPersonCard }) {
     try { return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: card.timeZone }).format(now); } catch { return undefined; }
   })() : undefined;
   const source = "source" in card ? card.source : undefined;
+  const bio = "bio" in card && typeof card.bio === "string" && card.bio.trim() ? card.bio.trim() : undefined;
+  const organizationName = "organizationName" in card && typeof card.organizationName === "string" && card.organizationName.trim()
+    ? card.organizationName.trim()
+    : undefined;
   const company = "company" in card ? card.company : undefined;
   const phone = "phone" in card ? card.phone : ("phones" in card && card.phones?.[0]?.value ? card.phones[0].value : undefined);
   const contactId = "contactId" in card ? card.contactId : undefined;
   const inPersonalContacts = "inPersonalContacts" in card ? card.inPersonalContacts : undefined;
-  const offered = card.kind === "label" ? [] : personActions(card as DirectoryCard);
+  const offered = card.kind === "label" ? [] : personActions(card as DirectoryCard, servicesOff);
+  const sections = card.kind === "label" ? [] : personSections(card as DirectoryCard, servicesOff);
 
   async function promoteOther() {
     if (!contactId || adding || added) return;
@@ -62,10 +76,13 @@ export function PersonCard({ card }: { card: RichPersonCard }) {
         {card.email && <span className="pc-line">{card.email}</span>}
       </div>
     </div>
+    {bio && <p className="pc-bio">{bio}</p>}
     {card.kind === "group" && <p className="pc-line">{[card.description, t("workspace.people.members", { count: card.memberCount ?? 0 })].filter(Boolean).join(" · ")}</p>}
     {card.kind === "label" && <p className="pc-line">{t("workspace.people.labelContacts", { count: card.memberCount ?? 0 })}</p>}
     {card.kind === "person" && <ul className="pc-facts">
-      {company && <li>{t("workspace.people.company", { company })}</li>}
+      {organizationName
+        ? <li>{t("workspace.people.organization", { organization: organizationName })}</li>
+        : company && <li>{t("workspace.people.company", { company })}</li>}
       {phone && <li>{t("workspace.people.phone", { phone })}</li>}
       {card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
       {card.manager && <li><ReportsTo manager={card.manager}/></li>}
@@ -74,6 +91,9 @@ export function PersonCard({ card }: { card: RichPersonCard }) {
       {(!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
       {card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
     </ul>}
+    {sections.length > 0 && <div className="pc-sections">
+      {sections.map((section) => <section.Component key={section.id} card={card as DirectoryCard}/>)}
+    </div>}
     {(offered.length > 0 || card.email || (source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
       {offered.map((action) => {
         const Icon = action.icon;
@@ -129,16 +149,21 @@ function placeUnder(trigger: HTMLElement): CSSProperties {
 const CLOSE_AFTER = 200;
 
 /**
- * A name that shows its card on hover and on focus. `entry` is what the place already knows, drawn as it is until the
+ * A name that shows its card on click, hover, and focus. `entry` is what the place already knows, drawn as it is until the
  * card is read; without it, the name is drawn from the id when read.
  */
-export function PersonName({ id, entry, className = "", children }: { id: string; entry?: Pick<DirectoryEntry, "name">; className?: string; children?: ReactNode }) {
+export function PersonName({ id, entry, className = "", style, children }: {
+  id: string; entry?: Pick<DirectoryEntry, "name">; className?: string; style?: CSSProperties; children?: ReactNode;
+}) {
   const t = useT();
   const popup = useId();
   const [card, setCard] = useState<RichPersonCard | null | undefined>();
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const holder = useRef<HTMLSpanElement>(null);
   const trigger = useRef<HTMLSpanElement>(null);
+  const pinned = useRef(false);
+  const pointerDown = useRef(false);
   const [place, setPlace] = useState<CSSProperties>();
   const shown = open && Boolean(card);
   useLayoutEffect(() => {
@@ -154,27 +179,98 @@ export function PersonName({ id, entry, className = "", children }: { id: string
     void readCard(id).then((found) => { if (live) setCard(found ?? null); });
     return () => { live = false; clearTimeout(timer.current); };
   }, [id]);
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (holder.current && !holder.current.contains(event.target as Node)) {
+        clearTimeout(timer.current);
+        pinned.current = false;
+        setOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => document.removeEventListener("pointerdown", onPointerDown);
+  }, [open]);
   const later = (next: boolean, wait: number) => { clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(next), wait); };
   const close = (event: { key: string; stopPropagation(): void }) => {
     if (event.key !== "Escape" || !open) return;
     event.stopPropagation();
     clearTimeout(timer.current);
+    pinned.current = false;
     setOpen(false);
   };
+  const leaveBlur = (relatedTarget: EventTarget | null) => {
+    if (relatedTarget && holder.current?.contains(relatedTarget as Node)) return;
+    if (pinned.current && !relatedTarget) return;
+    pinned.current = false;
+    later(false, CLOSE_AFTER);
+  };
   const name = card?.name ?? entry?.name ?? (card === null ? t("workspace.people.unknown") : "…");
-  return <span className={`pc-holder ${className}`} onMouseEnter={() => later(true, OPEN_AFTER)} onMouseLeave={() => later(false, CLOSE_AFTER)}>
+  return <span ref={holder} className={`pc-holder${className ? ` ${className}` : ""}`} style={style}
+    onMouseEnter={() => { if (!pinned.current) later(true, OPEN_AFTER); }}
+    onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}>
     <span ref={trigger} role="button" className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
-      onFocus={() => later(true, 0)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => {
-        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); clearTimeout(timer.current); setOpen((was) => !was); return; }
+      onPointerDown={() => { pointerDown.current = true; }}
+      onClick={(event) => {
+        event.stopPropagation();
+        pointerDown.current = false;
+        clearTimeout(timer.current);
+        setOpen((was) => {
+          const next = !was;
+          pinned.current = next;
+          return next;
+        });
+      }}
+      onFocus={() => {
+        if (pointerDown.current) { pointerDown.current = false; return; }
+        later(true, 0);
+      }}
+      onBlur={(event) => leaveBlur(event.relatedTarget)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          clearTimeout(timer.current);
+          setOpen((was) => {
+            const next = !was;
+            pinned.current = next;
+            return next;
+          });
+          return;
+        }
         close(event);
       }}>
       {children ?? name}
     </span>
-    {open && card && <span id={popup} role="dialog" aria-label={card.name} className={`pc-popup${place ? " placed" : ""}`} style={place} onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => later(false, CLOSE_AFTER)}
-      onFocus={() => clearTimeout(timer.current)} onBlur={() => later(false, CLOSE_AFTER)} onKeyDown={(event) => close(event)}>
+    {open && card && <span id={popup} role="dialog" aria-label={card.name} className={`pc-popup${place ? " placed" : ""}`} style={place}
+      onClick={(event) => event.stopPropagation()}
+      onMouseEnter={() => clearTimeout(timer.current)}
+      onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}
+      onFocus={() => clearTimeout(timer.current)}
+      onBlur={(event) => leaveBlur(event.relatedTarget)}
+      onKeyDown={(event) => close(event)}>
       <CardOf card={card}/>
     </span>}
   </span>;
+}
+
+/**
+ * A compact inline avatar + name trigger that opens the person's full card on click, hover, or keyboard activation.
+ */
+export function PersonChip({ id, name, size = 24, className = "" }: { id: string; name?: string; size?: number; className?: string }) {
+  const t = useT();
+  const [card, setCard] = useState<RichPersonCard | null | undefined>();
+  useEffect(() => {
+    if (!id) { setCard(null); return; }
+    let live = true;
+    void readCard(id).then((found) => { if (live) setCard(found ?? null); });
+    return () => { live = false; };
+  }, [id]);
+  const displayName = card?.name ?? name ?? (card === null ? t("workspace.people.unknown") : "…");
+  const chipStyle = size !== 24 ? ({ "--pc-avatar-size": `${size}px` } as CSSProperties) : undefined;
+  return <PersonName id={id} entry={name ? { name } : undefined} className={`pc-chip${className ? ` ${className}` : ""}`} style={chipStyle}>
+    <Avatar entry={card ?? { kind: "person", id, name: name ?? "" }} size={size}/>
+    <span className="pc-chip-name">{displayName}</span>
+  </PersonName>;
 }
 
 /**

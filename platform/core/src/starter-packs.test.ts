@@ -81,6 +81,10 @@ test("starter packs define all 10 unique enterprise packs with bilingual content
     assert.ok(pack.policiesDrive, `${pack.id}: policiesDrive must be defined`);
     assert.equal(pack.policiesDrive.memberRole, "viewer");
     assertBilingual(pack.policiesDrive.driveName, `${pack.id}.policiesDrive.driveName`);
+    assert.match(pack.description.en, /Policies.*Organization Shared Drive/i, `${pack.id}: en description must describe governed Policies Organization Shared Drive`);
+    assert.match(pack.description.en, /controlled publishing/i, `${pack.id}: en description must mention controlled publishing`);
+    assert.match(pack.description["zh-CN"], /公司制度.*组织共享盘/, `${pack.id}: zh-CN description must describe governed 公司制度 组织共享盘`);
+    assert.match(pack.description["zh-CN"], /受控发布/, `${pack.id}: zh-CN description must mention 受控发布`);
     assert.ok(
       pack.policiesDrive.documents.length >= 1 && pack.policiesDrive.documents.length <= 2,
       `${pack.id}: expected 1-2 starter policy docs`,

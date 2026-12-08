@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 
 /*
@@ -32,8 +33,18 @@ export default function AskForAccess({ id }: { id: string }) {
   }
 
   if (asked) {
+    const required = asked.requiredApprovals ?? 1;
+    const votes = asked.approvals ?? [];
     return <section aria-label={t("drive.askAccess.title")}>
       <p role="status">{t("drive.askAccess.asked")}</p>
+      {required > 1 && <div className="dr-ask-quorum">
+        <p>{t("drive.askAccess.quorumProgress", { approved: votes.length, required })}</p>
+        {votes.length > 0 && <ul className="dr-ask-voters" aria-label={t("drive.askAccess.approvedBy")}>
+          {votes.map((vote) => (
+            <li key={vote.id}><PersonChip id={vote.id} name={vote.name} size={20}/></li>
+          ))}
+        </ul>}
+      </div>}
       <p><a href={`#/requests/${encodeURIComponent(asked.id)}`}>{t("drive.askAccess.follow")}</a></p>
     </section>;
   }

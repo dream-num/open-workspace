@@ -122,9 +122,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
   `);
   const endedLinks = database.prepare("DELETE FROM account_links WHERE expires_at <= ?");
 
-  // Self-service profile, avatars, personal onboarding and activation codes (migrations 695-697).
-  const userProfile = database.prepare("SELECT id, name, email, picture, name_customized, avatar_customized FROM users WHERE id = ?");
+  // Self-service profile, avatars, personal onboarding and activation codes (migrations 695-697, 702).
+  const userProfile = database.prepare("SELECT id, name, email, picture, bio, name_customized, avatar_customized FROM users WHERE id = ?");
   const updateUserName = database.prepare("UPDATE users SET name = ?, name_customized = ? WHERE id = ?");
+  const updateUserBio = database.prepare("UPDATE users SET bio = ? WHERE id = ?");
+  const updateUserNameAndBio = database.prepare("UPDATE users SET name = ?, name_customized = ?, bio = ? WHERE id = ?");
   const userAvatar = database.prepare("SELECT user_id, media_type, data, sha256, updated_at FROM identity_user_avatars WHERE user_id = ?");
   const setUserPictureCustom = database.prepare("UPDATE users SET picture = ?, avatar_customized = 1 WHERE id = ?");
   const putUserAvatar = database.prepare(`
@@ -273,6 +275,18 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       return row && userProfileRow(row);
     },
     updateUserName: (userId, name, customized = true) => updateUserName.run(name, customized ? 1 : 0, userId).changes > 0,
+    updateUserProfile(userId, patch) {
+      if (patch.name !== undefined && patch.bio !== undefined) {
+        return updateUserNameAndBio.run(patch.name, (patch.nameCustomized ?? true) ? 1 : 0, patch.bio, userId).changes > 0;
+      }
+      if (patch.name !== undefined) {
+        return updateUserName.run(patch.name, (patch.nameCustomized ?? true) ? 1 : 0, userId).changes > 0;
+      }
+      if (patch.bio !== undefined) {
+        return updateUserBio.run(patch.bio, userId).changes > 0;
+      }
+      return Boolean(hasUser.get(userId));
+    },
     userAvatar(userId) {
       const row = userAvatar.get(userId) as UserAvatarDbRow | undefined;
       return row && userAvatarRow(row);

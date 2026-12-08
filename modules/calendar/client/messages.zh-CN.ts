@@ -488,4 +488,5 @@ export default {
   "calendar.tasksPanel.filter.done": "已完成",
   "calendar.tasksPanel.loading": "正在加载任务…",
   "calendar.tasksPanel.sourceLink": "打开来源",
+  "calendar.personAction.schedule": "约日程",
 } satisfies Record<string, string>;

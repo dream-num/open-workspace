@@ -450,3 +450,140 @@ test("an act asked about under an appointment goes to whom its role says, and is
   assert.equal(await requests.withdraw("default", "none", "Nothing."), undefined);
   assert.equal(news.length, 1);
 });
+
+test("multi-approver access requests require N distinct approvers, block duplicate votes, and honor escalateToAdministrators: false", async () => {
+  let clock = 2_000_000;
+  const published: string[] = [];
+  const news: RequestNews[] = [];
+  const approvalsExecuted: string[] = [];
+  const requests = createRequests({
+    repository: memoryRequests(),
+    now: () => clock,
+    administrators: async () => ["root"],
+    events: { publish: async (_context, type) => { published.push(type.split(".")[2]); return undefined as never; } },
+  });
+  requests.listen(async (entry) => { news.push(entry); });
+  requests.registerAccess({
+    type: "drive.file",
+    async route(_context, resource) {
+      return {
+        name: "Board Policy",
+        payload: { role: "viewer" },
+        route: [[{ kind: "person", id: "grace" }, { kind: "person", id: "hedy" }, { kind: "person", id: "ivan" }]],
+        requiredApprovals: resource.id === "quorum-3" ? 3 : 2,
+        escalateToAdministrators: false,
+      };
+    },
+    async approve(request, decider) {
+      approvalsExecuted.push(`${request.id}:${decider.actor.id}`);
+    },
+  });
+
+  const asked = (await requests.askAccess(person("ada"), { type: "drive.file", id: "quorum-2" }, "read"))!;
+  assert.equal(asked.requiredApprovals, 2);
+  assert.deepEqual(asked.approvals, []);
+  assert.deepEqual(asked.route, [["person:grace", "person:hedy", "person:ivan"]], "administrators stage is omitted when escalateToAdministrators is false");
+  assert.deepEqual(published, ["created"]);
+
+  // Approver 1 (Grace) approves: stays waiting at 1/2, accessProvider.approve NOT called yet.
+  clock += 100;
+  const first = await requests.decide(person("grace"), asked.id, "approve", "Looks good");
+  assert.equal(first.state, "waiting");
+  assert.equal(first.requiredApprovals, 2);
+  assert.equal(first.approvals?.length, 1);
+  assert.deepEqual(first.approvals?.[0], { id: "grace", name: "grace", at: 2_000_100, reason: "Looks good" });
+  assert.equal(first.mayDecide, false, "approver who already voted may not decide again");
+  assert.deepEqual(approvalsExecuted, []);
+  assert.deepEqual(published, ["created"], "partial approval does not emit terminal approved event");
+  assert.deepEqual(news.map((n) => n.what), ["asked"]);
+
+  // Grace's pending decider queue excludes the request she already approved; Hedy still sees it.
+  assert.deepEqual((await requests.list(person("grace"), { role: "decider", states: ["waiting"] })).map((r) => r.id), []);
+  assert.deepEqual((await requests.list(person("hedy"), { role: "decider", states: ["waiting"] })).map((r) => r.id), [asked.id]);
+  assert.equal((await requests.get(person("hedy"), asked.id)).mayDecide, true);
+  assert.equal((await requests.get(person("grace"), asked.id)).mayDecide, false);
+
+  // Grace trying to approve a second time is rejected with conflict.
+  assert.equal((await refusal(requests.decide(person("grace"), asked.id, "approve"))).code, "conflict");
+  assert.deepEqual(approvalsExecuted, []);
+
+  // Approver 2 (Hedy) approves: reaches 2/2, executes approve ONCE, transitions to approved.
+  clock += 200;
+  const second = await requests.decide(person("hedy"), asked.id, "approve");
+  assert.equal(second.state, "approved");
+  assert.equal(second.requiredApprovals, 2);
+  assert.equal(second.approvals?.length, 2);
+  assert.deepEqual(second.approvals?.map((v) => v.id), ["grace", "hedy"]);
+  assert.deepEqual(second.decidedBy, { id: "hedy", name: "hedy" });
+  assert.deepEqual(approvalsExecuted, [`${asked.id}:hedy`]);
+  assert.deepEqual(published, ["created", "approved"]);
+  assert.deepEqual(news.map((n) => n.what), ["asked", "approved"]);
+  // Grace can still view the completed request she helped approve.
+  assert.equal((await requests.get(person("grace"), asked.id)).state, "approved");
+  // Ivan can no longer approve once quorum is complete.
+  assert.equal((await refusal(requests.decide(person("ivan"), asked.id, "approve"))).code, "not_found");
+});
+
+test("multi-approver 3-of-3 quorum supports decision handlers and fails closed on any decline", async () => {
+  let clock = 3_000_000;
+  const handlerCalls: string[] = [];
+  const requests = createRequests({ repository: memoryRequests(), now: () => clock });
+  requests.registerDecisionHandler?.({
+    capability: "drive.publish.request",
+    async decide(request, decider, decision) {
+      handlerCalls.push(`${request.id}:${decider.actor.id}:${decision}`);
+    },
+  });
+
+  // Invalid requiredApprovals values are rejected.
+  for (const invalid of [0, -1, 21, 1.5]) {
+    assert.equal(
+      (await refusal(requests.ask(person("ada"), {
+        kind: "confirmation", key: `bad-${invalid}`, route: [[{ kind: "person", id: "grace" }]], requiredApprovals: invalid,
+      }))).code,
+      "invalid_input",
+    );
+  }
+
+  // Case A: 3-approver request reaches 3/3 -> handler called ONCE on final approval.
+  const pubOk = await requests.ask(person("ada"), {
+    kind: "confirmation",
+    key: "publish-ok",
+    capability: "drive.publish.request",
+    route: [[{ kind: "person", id: "grace" }, { kind: "person", id: "hedy" }, { kind: "person", id: "ivan" }]],
+    requiredApprovals: 3,
+    escalateToAdministrators: false,
+  });
+  clock += 10;
+  assert.equal((await requests.decide(person("grace"), pubOk.id, "approve")).state, "waiting");
+  assert.deepEqual(handlerCalls, []);
+  clock += 10;
+  const afterTwo = await requests.decide(person("hedy"), pubOk.id, "approve");
+  assert.equal(afterTwo.state, "waiting");
+  assert.equal(afterTwo.approvals?.length, 2);
+  assert.deepEqual(handlerCalls, []);
+  clock += 10;
+  const afterThree = await requests.decide(person("ivan"), pubOk.id, "approve");
+  assert.equal(afterThree.state, "approved");
+  assert.deepEqual(afterThree.approvals?.map((v) => v.id), ["grace", "hedy", "ivan"]);
+  assert.deepEqual(handlerCalls, [`${pubOk.id}:ivan:approve`]);
+
+  // Case B: 3-approver request declined after 1 partial approval -> immediately declined, approve never called.
+  const pubDecline = await requests.ask(person("ada"), {
+    kind: "confirmation",
+    key: "publish-decline",
+    capability: "drive.publish.request",
+    route: [[{ kind: "person", id: "grace" }, { kind: "person", id: "hedy" }, { kind: "person", id: "ivan" }]],
+    requiredApprovals: 3,
+    escalateToAdministrators: false,
+  });
+  clock += 10;
+  assert.equal((await requests.decide(person("grace"), pubDecline.id, "approve")).state, "waiting");
+  clock += 10;
+  const declined = await requests.decide(person("hedy"), pubDecline.id, "decline", "Missing sign-off section");
+  assert.equal(declined.state, "declined");
+  assert.equal(declined.reason, "Missing sign-off section");
+  assert.equal(declined.approvals?.length, 1);
+  assert.deepEqual(handlerCalls, [`${pubOk.id}:ivan:approve`, `${pubDecline.id}:hedy:decline`]);
+  assert.equal((await refusal(requests.decide(person("ivan"), pubDecline.id, "approve"))).code, "not_found");
+});

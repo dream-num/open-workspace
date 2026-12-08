@@ -6,8 +6,9 @@ import { SIMULATED_COMPANY } from "./simulated-company.ts";
  * Enterprise Starter Packs (2026-12-08 Plan Part 0 / Z.10 / Z.16 Policies Drive & M.9 Simulated Company).
  *
  * Ten original, bilingual (English & Simplified Chinese) starter blueprints that administrators can preview,
- * apply selectively by component (departments & org roles, Policies Team Drive, organization skills, starter
- * approvals, and sample files), and cleanly remove. Every pack is pure data with zero external dependencies.
+ * apply selectively by component (departments & org roles, a governed Policies Organization Shared Drive for
+ * Policies, Templates & Standards, organization skills, starter approvals, and sample files), and cleanly
+ * remove. Every pack is pure data with zero external dependencies.
  */
 
 export const starterPackIds = [
@@ -64,7 +65,7 @@ export interface StarterPackPolicyDoc {
 
 export interface StarterPackPoliciesDrive {
   driveName: StarterPackLocalizedText;
-  /** Default access rule: readable by all active members, editable by admins and designated policy owners (Z.16). */
+  /** Default access rule: governed Organization Shared Drive (Policies, Templates & Standards), read-only for all active and future members with controlled publishing (Z.16). */
   memberRole: "viewer";
   documents: readonly StarterPackPolicyDoc[];
 }
@@ -191,8 +192,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "精简部门架构、核心审批流与团队共用手册。",
     },
     description: {
-      en: "Sets up a flat 4-team structure, a shared Policies Drive with an employee handbook and expense rules, weekly execution skills, and core approvals.",
-      "zh-CN": "配置 4 个核心职能团队、包含员工手册与报销规范的制度库、周报与会议纪要技能以及常用报销与请假审批。",
+      en: "Sets up a flat 4-team structure, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) seeded with an employee handbook and expense rules, weekly execution skills, and core approvals.",
+      "zh-CN": "配置 4 个核心职能团队、受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，预置员工手册与报销规范）、周报与会议纪要技能以及常用报销与请假审批。",
     },
     audience: { en: "Startups & growing teams (10–50 people)", "zh-CN": "初创公司与 10–50 人成长型团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -297,8 +298,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "权责矩阵、差旅报销制度与内控合规审批流。",
     },
     description: {
-      en: "Pre-configures FP&A, Accounting, Treasury, and Internal Audit departments, tiered approval-limit roles, T&E and DoA policies in Policies Drive, and finance review skills.",
-      "zh-CN": "预置财务规划、会计核算、资金与内审部门，配置分级审批额度角色、差旅与授权矩阵制度库，以及费用预审与方差分析技能。",
+      en: "Pre-configures FP&A, Accounting, Treasury, and Internal Audit departments, tiered approval-limit roles, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) with T&E and DoA policies, and finance review skills.",
+      "zh-CN": "预置财务规划、会计核算、资金与内审部门，配置分级审批额度角色、受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含差旅与授权矩阵制度），以及费用预审与方差分析技能。",
     },
     audience: { en: "Finance teams, controllers & internal audit", "zh-CN": "财务部、费用管控与内控审计团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -421,8 +422,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "生产制造、质量体系、供应链采购与异常纠正闭环。",
     },
     description: {
-      en: "Organizes Production, Quality Assurance, Supply Chain, and EHS teams with safety/quality policies in Policies Drive, CAPA & supplier-audit skills, and purchase approvals.",
-      "zh-CN": "配置生产制造、质量保证、供应链与 EHS 部门架构，预置安全生产与质量异常制度库、8D/CAPA 分析与供应商评审技能及采购审批模板。",
+      en: "Organizes Production, Quality Assurance, Supply Chain, and EHS teams with a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) for safety and quality SOPs, CAPA & supplier-audit skills, and purchase approvals.",
+      "zh-CN": "配置生产制造、质量保证、供应链与 EHS 部门架构，建立受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含安全生产与质量异常 SOP）、8D/CAPA 分析与供应商评审技能及采购审批模板。",
     },
     audience: { en: "Factories, hardware makers & supply chain ops", "zh-CN": "制造工厂、硬件研发生产与供应链运营团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -527,8 +528,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "技术方案评审、故障复盘、研发安全规范与发布清单。",
     },
     description: {
-      en: "Creates Product, Engineering, Infrastructure/SRE, and Security teams, sets up engineering standards and incident-response policies in Policies Drive, and adds RFC, postmortem, and release-note skills.",
-      "zh-CN": "预置产品、研发、基础架构/SRE 与安全部门，建立代码规范与应急响应制度库，并配备技术 RFC 评审、故障复盘与版本发布说明技能。",
+      en: "Creates Product, Engineering, Infrastructure/SRE, and Security teams, sets up a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) for engineering standards and incident response, and adds RFC, postmortem, and release-note skills.",
+      "zh-CN": "预置产品、研发、基础架构/SRE 与安全部门，建立受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含研发安全与应急响应规范），并配备技术 RFC 评审、故障复盘与版本发布说明技能。",
     },
     audience: { en: "Software R&D, SaaS & product organizations", "zh-CN": "软件研发、SaaS 与互联网产品团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -645,8 +646,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "商机管理、折扣审批规范、续约手册与客户支持协同。",
     },
     description: {
-      en: "Sets up Sales, Solutions Engineering, Customer Success, and Support teams, discount & SLA policies in Policies Drive, deal-review and escalation skills, and contract/trip approvals.",
-      "zh-CN": "建立销售、售前解决方案、客户成功与技术支持部门，预置报价折扣与 SLA 制度库、商机复盘与客户升级响应技能，以及合同与差旅审批。",
+      en: "Sets up Sales, Solutions Engineering, Customer Success, and Support teams, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) with discount and SLA rules, deal-review and escalation skills, and contract/trip approvals.",
+      "zh-CN": "建立销售、售前解决方案、客户成功与技术支持部门，预置受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含报价折扣与 SLA 规范）、商机复盘与客户升级响应技能，以及合同与差旅审批。",
     },
     audience: { en: "Revenue, B2B sales & customer support teams", "zh-CN": "B2B 销售、售前及客户成功团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -750,8 +751,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "招聘录用、入职引导清单、休假制度与行政运营管理。",
     },
     description: {
-      en: "Sets up People Operations, Recruiting, IT Workplace, and Facilities departments, leave & onboarding policies in Policies Drive, HR drafting skills, and leave/purchase approvals.",
-      "zh-CN": "预置人力资源、招聘、办公 IT 与行政设施部门，配置休假与入职指引制度库、岗位 JD 与绩效沟通起草技能及请假与采购审批。",
+      en: "Sets up People Operations, Recruiting, IT Workplace, and Facilities departments, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) with leave and onboarding guides, HR drafting skills, and leave/purchase approvals.",
+      "zh-CN": "预置人力资源、招聘、办公 IT 与行政设施部门，配置受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含休假与入职指引）、岗位 JD 与绩效沟通起草技能及请假与采购审批。",
     },
     audience: { en: "HR, People Ops & workplace admin teams", "zh-CN": "人力资源、人才发展与行政办公团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -855,8 +856,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "合同审查红线、供应商风控评估与采购审批闭环。",
     },
     description: {
-      en: "Creates Legal, Compliance & Privacy, and Strategic Procurement departments, contract & vendor-intake policies in Policies Drive, clause-review & RFP comparison skills, and contract/purchase approvals.",
-      "zh-CN": "配置法务、合规隐私与战略采购部门，建立合同审查红线与供应商准入制度库，配备条款风控摘要与招采比价技能及合同与采购审批流。",
+      en: "Creates Legal, Compliance & Privacy, and Strategic Procurement departments, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) with contract and vendor-intake rules, clause-review & RFP comparison skills, and contract/purchase approvals.",
+      "zh-CN": "配置法务、合规隐私与战略采购部门，建立受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含合同审查红线与供应商准入规范），配备条款风控摘要与招采比价技能及合同与采购审批流。",
     },
     audience: { en: "Legal counsel, procurement & GRC teams", "zh-CN": "法务合规、招采与内控治理团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -959,8 +960,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "门店标准作业、大促筹备、库存巡检与一线费用审批。",
     },
     description: {
-      en: "Organizes Merchandising, E-Commerce, Regional Store Operations, and Fulfillment teams with store SOPs and promo rules in Policies Drive, campaign & store-audit skills, and store approvals.",
-      "zh-CN": "配置商品企划、电商运营、区域门店与履约物流部门，预置门店营运与大促规则制度库、门店巡检汇总与活动复盘技能及报销与请假审批。",
+      en: "Organizes Merchandising, E-Commerce, Regional Store Operations, and Fulfillment teams with a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) for store SOPs and promo rules, campaign & store-audit skills, and store approvals.",
+      "zh-CN": "配置商品企划、电商运营、区域门店与履约物流部门，预置受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含门店营运与大促规则）、门店巡检汇总与活动复盘技能及报销与请假审批。",
     },
     audience: { en: "Retail chains, DTC brands & omnichannel operators", "zh-CN": "连锁零售、电商与全渠道门店运营团队" },
     defaultComponents: ALL_COMPONENTS,
@@ -1065,8 +1066,8 @@ export const STARTER_PACKS: readonly StarterPackDefinition[] = [
       "zh-CN": "关联 M.9 确定性模拟企业数据集的跨部门完整演示环境。",
     },
     description: {
-      en: "Provisions Northstar Meridian Co. (Sales, Finance, Engineering, HR), functional roles with DoA limits, Policies Drive seeded with travel/pricing/contract playbooks, end-to-end demo skills, approvals, and sample files.",
-      "zh-CN": "一键部署「北辰经纬科技」模拟企业（销售、财务、研发、人力资源），配置分级权责角色、差旅与合同制度库、全流程 AI 技能、报销与合同审批及示例业务文件。",
+      en: "Provisions Northstar Meridian Co. (Sales, Finance, Engineering, HR), functional roles with DoA limits, a governed Policies Organization Shared Drive (Policies, Templates & Standards — read-only for all members with controlled publishing) seeded with travel/pricing/contract playbooks, end-to-end demo skills, approvals, and sample files.",
+      "zh-CN": "一键部署「北辰经纬科技」模拟企业（销售、财务、研发、人力资源），配置分级权责角色、受治理的「公司制度」组织共享盘（制度、模板与规范，全员只读且受控发布，含差旅与合同手册）、全流程 AI 技能、报销与合同审批及示例业务文件。",
     },
     audience: { en: "Product demos, training & AI evaluation sandboxes", "zh-CN": "产品演示、团队培训与 AI 评测沙箱" },
     defaultComponents: ALL_COMPONENTS,
@@ -1396,7 +1397,7 @@ export const starterPackCapabilities = {
     idempotent: true,
     requires: { scopes: ["read"] },
     acts: [{ act: "preview", resource: "organization.organization" }],
-    description: "Returns a dry-run preview of the exact departments, functional organization roles, Policies Team Drive documents, organization skills, starter approvals, and sample files that applying a starter pack would create without modifying workspace state.",
+    description: "Returns a dry-run preview of the exact departments, functional organization roles, governed Policies Organization Shared Drive (Policies, Templates & Standards, read-only for all members with controlled publishing) documents, organization skills, starter approvals, and sample files that applying a starter pack would create without modifying workspace state.",
     input: {
       type: "object",
       required: ["packId"],
@@ -1423,7 +1424,7 @@ export const starterPackCapabilities = {
     audited: true,
     requires: { scopes: ["write"] },
     acts: [{ act: "edit", resource: "organization.organization", undo: "organization.starterpack.remove" }],
-    description: "Applies an enterprise starter pack and its selected components (departments and functional roles, Policies Team Drive with starter policy docs, organization skills, starter approval templates, and sample files) to the caller's organization, recording every created resource id for clean removal.",
+    description: "Applies an enterprise starter pack and its selected components (departments and functional roles, a governed Policies Organization Shared Drive for Policies, Templates & Standards read-only for all members with controlled publishing, organization skills, starter approval templates, and sample files) to the caller's organization, recording every created resource id for clean removal.",
     input: {
       type: "object",
       required: ["packId"],

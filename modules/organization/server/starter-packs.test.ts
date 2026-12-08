@@ -13,7 +13,11 @@ import {
   type AppliedStarterPack,
   type StarterPackPreview,
 } from "@open-workspace/core/starter-packs";
-import { teamDriveOperations } from "@open-workspace/core/team-drives";
+import {
+  teamDriveGovernanceOperations,
+  teamDriveOperations,
+  type TeamDriveGovernancePatch,
+} from "@open-workspace/core/team-drives";
 import { createRegistry, type Capability } from "@open-workspace/server-core/capabilities";
 import { memoryConfig } from "@open-workspace/server-core/config/memory";
 import { createConfiguration } from "@open-workspace/server-core/config/service";
@@ -63,6 +67,7 @@ function ctx(userId: string, role: WorkspaceRole, locale?: string): ExecutionCon
 interface HarnessOptions {
   noModel?: boolean;
   existingPoliciesDrive?: { id: string; name: string };
+  withDriveGovernance?: boolean;
 }
 
 async function createHarness(options: HarnessOptions = {}) {
@@ -115,11 +120,20 @@ async function createHarness(options: HarnessOptions = {}) {
   // Simulated Drive / Office / Approvals / Copilot capability state
   let seq = 0;
   const nextId = (prefix: string) => `${prefix}-${++seq}`;
-  const drives = new Map<string, { id: string; name: string; trashedAt?: number; members: Array<{ userId: string; role: string }> }>();
+  const drives = new Map<string, {
+    id: string;
+    name: string;
+    settingsVersion: number;
+    trashedAt?: number;
+    members: Array<{ userId: string; role: string }>;
+    governance?: TeamDriveGovernancePatch;
+  }>();
+  const governanceUpdates: Array<{ id: string; expectedVersion: number; governance: TeamDriveGovernancePatch }> = [];
   if (options.existingPoliciesDrive) {
     drives.set(options.existingPoliciesDrive.id, {
       id: options.existingPoliciesDrive.id,
       name: options.existingPoliciesDrive.name,
+      settingsVersion: 0,
       members: [{ userId: "u-owner", role: "manager" }],
     });
   }
@@ -189,10 +203,29 @@ async function createHarness(options: HarnessOptions = {}) {
     ),
     stub(teamDriveOperations.create.id, "drive", "command", "write", "create", "drive.drive", (input, context) => {
       const id = nextId("drive");
-      const entry = { id, name: String(input.name), members: [{ userId: context.actor.id, role: "manager" }] };
+      const entry = {
+        id,
+        name: String(input.name),
+        settingsVersion: 0,
+        members: [{ userId: context.actor.id, role: "manager" }],
+      };
       drives.set(id, entry);
       return entry;
     }),
+    ...(options.withDriveGovernance !== false ? [
+      stub(teamDriveGovernanceOperations.update.id, "drive", "command", "write", "manage_access", "drive.drive", (input) => {
+        const id = String(input.id);
+        const expectedVersion = Number(input.expectedVersion);
+        const governance = input.governance as TeamDriveGovernancePatch;
+        governanceUpdates.push({ id, expectedVersion, governance });
+        const drive = drives.get(id);
+        if (drive) {
+          drive.governance = governance;
+          drive.settingsVersion = expectedVersion + 1;
+        }
+        return drive ?? { id, settingsVersion: expectedVersion + 1, governance };
+      }),
+    ] : []),
     stub(teamDriveOperations.delete.id, "drive", "command", "destructive", "trash", "drive.drive", (input) => {
       const drive = drives.get(String(input.id));
       if (drive) drive.trashedAt = Date.now();
@@ -321,6 +354,7 @@ async function createHarness(options: HarnessOptions = {}) {
     publishedEvents,
     setupDoneSteps,
     drives,
+    governanceUpdates,
     files,
     grants,
     approvalTemplates,
@@ -430,11 +464,35 @@ test("applying finance creates departments, roles, Policies Drive (Z.16), skills
   assert.ok(rootFin && fpa);
   assert.equal(fpa.parentId, rootFin.id);
 
-  // Verify Policies Drive Z.16 membership and org-wide viewer grants on policy docs.
+  // Verify Policies Organization Shared Drive governance (defaultAudience: "members", controlled publishing) & doc viewer grants.
   const policiesDrive = h.drives.get(applied.resources.policiesDriveId!);
   assert.equal(policiesDrive?.name, "Policies");
-  assert.ok(policiesDrive?.members.some((m) => m.userId === "u-admin" && m.role === "manager"));
-  assert.ok(policiesDrive?.members.some((m) => m.userId === "u-member" && m.role === "viewer"));
+  assert.equal(h.governanceUpdates.length, 1);
+  assert.deepEqual(h.governanceUpdates[0], {
+    id: applied.resources.policiesDriveId!,
+    expectedVersion: 0,
+    governance: {
+      defaultAudience: "members",
+      defaultAudienceRole: "viewer",
+      defaultDepartmentIds: [],
+      accessApproval: {
+        approverSource: "drive_managers",
+        requiredApprovals: 1,
+        approverUserIds: [],
+        allowCrossDepartmentRequests: true,
+        allowCrossOrganizationRequests: false,
+      },
+      publishApproval: {
+        enabled: true,
+        approverSource: "drive_managers",
+        requiredApprovals: 1,
+        approverUserIds: [],
+        lockOnPublish: true,
+      },
+    },
+  });
+  // When Drive governance is registered, per-member drive.drive.member.add fan-out is skipped (creator stays manager).
+  assert.deepEqual(policiesDrive?.members, [{ userId: "u-owner", role: "manager" }]);
   for (const policyFileId of applied.resources.policyFileIds) {
     assert.ok(
       h.grants.some((g) => g.id === policyFileId && g.subject.kind === "members" && g.role === "viewer"),
@@ -494,6 +552,44 @@ test("component subsetting creates only chosen components and reuses pre-existin
   assert.equal(h.drives.get("existing-policies")?.trashedAt, undefined);
   for (const policyId of applied.resources.policyFileIds) {
     assert.ok(h.files.get(policyId)?.trashedAt !== undefined);
+  }
+});
+
+test("apply falls back to per-member drive.drive.member.add when drive.drive.governance.update is not registered", async () => {
+  const h = await createHarness({ withDriveGovernance: false });
+  const owner = ctx("u-owner", "owner", "en-US");
+
+  const applied = await h.registry.execute(
+    starterPackCapabilities.apply.id,
+    { packId: "small-team", components: ["policiesDrive"], locale: "en-US" },
+    owner,
+  ) as AppliedStarterPack;
+
+  assert.ok(applied.resources.policiesDriveId);
+  assert.equal(h.governanceUpdates.length, 0);
+  const policiesDrive = h.drives.get(applied.resources.policiesDriveId!);
+  assert.ok(policiesDrive?.members.some((m) => m.userId === "u-admin" && m.role === "manager"));
+  assert.ok(policiesDrive?.members.some((m) => m.userId === "u-member" && m.role === "viewer"));
+  assert.ok(policiesDrive?.members.some((m) => m.userId === "u-eng" && m.role === "viewer"));
+});
+
+test("apply reuses existing Organization Library, 公司制度, and 组织共享盘 drives without duplicating or claiming ownership", async () => {
+  for (const existingName of ["公司制度", "Organization Library", "组织共享盘"]) {
+    const h = await createHarness({
+      existingPoliciesDrive: { id: "existing-org-drive", name: existingName },
+    });
+    const owner = ctx("u-owner", "owner", "en-US");
+
+    const applied = await h.registry.execute(
+      starterPackCapabilities.apply.id,
+      { packId: "small-team", components: ["policiesDrive"], locale: "en-US" },
+      owner,
+    ) as AppliedStarterPack;
+
+    assert.equal(applied.resources.policiesDriveId, undefined, `${existingName} should be reused without claiming ownership`);
+    assert.equal(h.drives.size, 1, `${existingName} should not cause a duplicate drive`);
+    assert.equal(h.governanceUpdates.length, 0, `${existingName} governance should not be overwritten on reuse`);
+    assert.equal(applied.resources.policyFileIds.length, 2);
   }
 });
 

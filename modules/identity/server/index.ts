@@ -153,7 +153,7 @@ class Refused extends Error {
 
 /** The first step of the set-up (FR1, SET-010): nobody but the link's holder gets in until it is done. */
 export const administratorStep: SetupStepDeclaration = {
-  id: platformSteps.administrator, order: 10, required: true,
+  id: platformSteps.administrator, order: 10, required: true, scope: "deployment",
   title: "The administrator and the organization",
   description: "Who administers the workspace and how they sign in, the organization's name, and its language, formats and time zone.",
   capabilities: ["identity.setup.administrator"],

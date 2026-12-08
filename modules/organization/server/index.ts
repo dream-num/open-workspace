@@ -50,7 +50,7 @@ import { createAddressBookDirectory } from "./address-book.ts";
 import {
   activeAdminScopesFor, assertCanModifyRoleAssignedGroup, createAdminScopes, groupTreeAdminRoleIneligibility,
   groupTreeAllowsSelfJoin, isOrgAdmin, matchDepartmentAdmin, matchMemberAdmin, requireOrgOrMemberAdmin,
-  scopedMemberIdsFor, transitiveAdminAssignmentsForGroup,
+  scopedMemberIdsFor, targetCoversDepartment, transitiveAdminAssignmentsForGroup,
 } from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
@@ -1368,6 +1368,68 @@ export const organization: ServerModule = {
           .sort((a, b) => a.sortOrder - b.sortOrder)
           .map((h) => h.memberId)
           .filter((id) => roles.has(id));
+      },
+      departmentAdminUsers: async (workspace, departmentId) => {
+        const targetDept = await repository.department(workspace, departmentId);
+        if (!targetDept || targetDept.state !== "active") return [];
+        const heads = await repository.departmentHeads(workspace, departmentId);
+        const orderedHeadIds = heads.sort((a, b) => a.sortOrder - b.sortOrder).map((h) => h.memberId);
+        const activeDepartments = await repository.departments(workspace, { includeArchived: false });
+        const departmentsById = new Map(activeDepartments.map((d) => [d.id, d]));
+        const assignments = await repository.adminRoleAssignments(workspace);
+        const legacyScopes = await repository.adminScopes(workspace);
+        const seenAssignmentIds = new Set<string>();
+        const scopedUsers = new Set<string>();
+        const scopedGroups = new Set<string>();
+        for (const assignment of assignments) {
+          seenAssignmentIds.add(assignment.id);
+          if (assignment.scopeKind !== "department" || !assignment.scopes.length) continue;
+          if (!assignment.scopes.some((target) => targetCoversDepartment(target, targetDept, departmentsById))) continue;
+          if (assignment.principalKind === "user") scopedUsers.add(assignment.principalId);
+          else if (assignment.principalKind === "group") scopedGroups.add(assignment.principalId);
+        }
+        for (const scope of legacyScopes) {
+          if (seenAssignmentIds.has(scope.id)) continue;
+          if (!scope.scopes.some((target) => targetCoversDepartment(target, targetDept, departmentsById))) continue;
+          if (scope.principalKind === "user") scopedUsers.add(scope.principalId);
+          else if (scope.principalKind === "group") scopedGroups.add(scope.principalId);
+        }
+        for (const groupId of scopedGroups) {
+          for (const memberId of await groupsBusiness.groupMemberUsers(workspace, groupId)) {
+            scopedUsers.add(memberId);
+          }
+        }
+        const candidateIds = [...new Set([...orderedHeadIds, ...scopedUsers])];
+        if (!candidateIds.length) return [];
+        const activeRoles = await memberships.roles!(workspace, candidateIds);
+        const result: string[] = [];
+        const added = new Set<string>();
+        for (const id of orderedHeadIds) {
+          if (activeRoles.has(id) && !added.has(id)) {
+            added.add(id);
+            result.push(id);
+          }
+        }
+        for (const id of scopedUsers) {
+          const role = activeRoles.get(id);
+          if (role && role !== "guest" && !added.has(id)) {
+            added.add(id);
+            result.push(id);
+          }
+        }
+        return result;
+      },
+      admitGuest: async (workspace, userId) => {
+        await repository.atomically(async (store) => {
+          const existing = await store.member(workspace, userId);
+          if (existing) {
+            if (existing.state === "suspended") {
+              throw new WorkspaceError("forbidden", "That person is suspended in this organization.");
+            }
+            return;
+          }
+          await store.putMember(workspace, userId, "guest", "active", "access_request", Date.now());
+        });
       },
       memberProfiles: async (workspace, userIds) => {
         const [allMembers, allDepts] = await Promise.all([

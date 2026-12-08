@@ -238,4 +238,35 @@ export function onboardingRepositoryTests(
     const use = await models.use("default", "copilot.chat");
     assert.equal(use?.reasoningEffort, "low");
   });
+
+  test(`${label}: migration 702 persists personal bio independently of display name, preserves it across putUser, and exposes it on Member`, async () => {
+    const { accounts, organization } = await make();
+    await accounts.putUser({ id: "u-bio", name: "Lin", email: "lin@example.com" }, 100, true);
+    await organization.putMember("default", "u-bio", "member", "active", "invitation", 100);
+
+    // Updating bio alone leaves nameCustomized=false and persists bio.
+    assert.equal(await accounts.updateUserProfile("u-bio", { bio: "Staff Systems Engineer" }), true);
+    assert.equal(await accounts.updateUserProfile("u-missing", { bio: "Nope" }), false);
+    const afterBio = await accounts.userProfile("u-bio");
+    assert.equal(afterBio?.bio, "Staff Systems Engineer");
+    assert.equal(afterBio?.name, "Lin");
+    assert.equal(afterBio?.nameCustomized, false);
+
+    // Organization member read exposes bio from users.
+    const member = await organization.member("default", "u-bio");
+    assert.equal(member?.bio, "Staff Systems Engineer");
+
+    // Subsequent IdP putUser updates uncustomized name while preserving bio.
+    await accounts.putUser({ id: "u-bio", name: "Lin Chen", email: "lin@example.com" }, 200, true);
+    const afterSync = await accounts.userProfile("u-bio");
+    assert.equal(afterSync?.name, "Lin Chen");
+    assert.equal(afterSync?.bio, "Staff Systems Engineer");
+
+    // Updating both name and bio updates both and sets nameCustomized=true; clearing bio to "" omits it.
+    assert.equal(await accounts.updateUserProfile("u-bio", { name: "Lin C.", bio: "" }), true);
+    const cleared = await accounts.userProfile("u-bio");
+    assert.equal(cleared?.name, "Lin C.");
+    assert.equal(cleared?.nameCustomized, true);
+    assert.equal(cleared?.bio, undefined);
+  });
 }

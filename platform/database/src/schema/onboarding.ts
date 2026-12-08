@@ -98,6 +98,8 @@ const migration698 = (big: "INTEGER" | "BIGINT") => `
   );
 `;
 
+const migration702 = "ALTER TABLE users ADD COLUMN bio TEXT NOT NULL DEFAULT '';";
+
 export const onboardingMigrations: readonly Migration[] = [
   {
     id: 695,
@@ -123,6 +125,12 @@ export const onboardingMigrations: readonly Migration[] = [
     sqlite: migration698("INTEGER"),
     postgres: migration698("BIGINT"),
   },
+  {
+    id: 702,
+    name: "personal profile bio/signature on users",
+    sqlite: migration702,
+    postgres: migration702,
+  },
 ];
 
 export const identityOnboardingTables = [
@@ -142,6 +150,7 @@ export interface UserProfileDbRow {
   name: string;
   email: string | null;
   picture: string | null;
+  bio?: string | null;
   name_customized: number | boolean;
   avatar_customized: number | boolean;
 }
@@ -151,6 +160,7 @@ export const userProfileRow = (row: UserProfileDbRow): StoredUserProfile => ({
   name: row.name,
   ...(row.email !== null ? { email: row.email } : {}),
   ...(row.picture !== null ? { picture: row.picture } : {}),
+  ...(row.bio ? { bio: row.bio } : {}),
   nameCustomized: Boolean(row.name_customized),
   avatarCustomized: Boolean(row.avatar_customized),
 });

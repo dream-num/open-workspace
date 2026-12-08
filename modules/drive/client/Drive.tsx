@@ -1,5 +1,5 @@
 import {
-  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, Copy, Download,
+  Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, CloudUpload, Copy, Download,
   EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
   Settings, ShieldCheck, Star, Trash2, X,
@@ -79,6 +79,7 @@ const TeamDriveDialog = lazy(() => import("./TeamDrive"));
 const ImportWizard = lazy(() => import("@open-workspace/client-core/export-import"));
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
+const PublishToDriveModal = lazy(() => import("./PublishToDriveModal"));
 
 const isTeamDrive = (file: WorkspaceFile) => file.kind === "project" && file.driveId === file.id;
 const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "canManageAccess");
@@ -189,6 +190,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [creationPolicy, setCreationPolicy] = useState<CreationPolicy>();
   const [approvalPolicy, setApprovalPolicy] = useState<DriveApprovalPolicy>();
   const [approvalTarget, setApprovalTarget] = useState<WorkspaceFile>();
+  const [publishTarget, setPublishTarget] = useState<WorkspaceFile>();
   const [detailsKey, setDetailsKey] = useState(0);
   const [orgTemplatesOpen, setOrgTemplatesOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -609,6 +611,12 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one ? [{ id: "details", label: t(isContainer(file.kind) ? "drive.folderInformation" : "drive.fileInformation"), icon: <Info size={20}/>,
         run: () => setDetails(file) },
       ...(sharingHere() && !isContainer(file.kind) && !file.source ? [
+        ...(!isTrashed(files, file) ? [{
+          id: "publish-to-drive",
+          label: t("drive.publish.action"),
+          icon: <CloudUpload size={20}/>,
+          run: () => setPublishTarget(file),
+        }] : []),
         {
           id: "request-approval",
           label: t("drive.approvals.requestAction"),
@@ -1122,6 +1130,15 @@ export function Drive({ route, files }: AppPageProps) {
           filesChanged();
           setDetailsKey((k) => k + 1);
           setNotice({ text: t("drive.approvals.requestedNotice") });
+        }}
+      />
+    </Suspense>}
+    {publishTarget && <Suspense fallback={null}>
+      <PublishToDriveModal
+        file={publishTarget}
+        onClose={() => setPublishTarget(undefined)}
+        onSubmitted={() => {
+          filesChanged();
         }}
       />
     </Suspense>}

@@ -8,6 +8,7 @@ import {
   AVATAR_MAX_BYTES,
   avatarUrl,
   isAllowedAvatarMediaType,
+  PROFILE_BIO_MAX,
   type AvatarMediaType,
   type AvatarView,
   type ProfileView,
@@ -32,8 +33,8 @@ import type { ServerContext } from "@open-workspace/server-core/module";
 import type { AccountsRepository, StoredPersonalOnboarding } from "./repository.ts";
 
 /*
- * Self-service member profile editing (display name & raster avatar), organization profile-edit
- * policies, authenticated avatar delivery with cross-organization isolation, and per-organization
+ * Self-service member profile editing (display name, personal bio/signature & raster avatar), organization
+ * profile-edit policies, authenticated avatar delivery with cross-organization isolation, and per-organization
  * personal onboarding progress.
  */
 
@@ -247,16 +248,40 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
 
   const capabilities: Capability[] = [
     capability<UpdateProfileInput>(accountCapabilities.updateProfile, async (input, context) => {
-      const userId = requireInPerson(context, "update your display name");
-      const policy = await policyOf(context.workspace);
-      if (!policy.canEditName) {
-        throw new WorkspaceError("forbidden", "Your organization manages display names centrally.");
+      const userId = requireInPerson(context, "update your profile");
+      const hasName = input.name !== undefined;
+      const hasBio = input.bio !== undefined;
+      if (!hasName && !hasBio) {
+        throw new WorkspaceError("invalid_input", "Provide a display name or personal bio to update.");
       }
-      const trimmed = typeof input.name === "string" ? input.name.trim() : "";
-      if (!trimmed || trimmed.length > 100) {
-        throw new WorkspaceError("invalid_input", "Enter a display name between 1 and 100 characters.");
+
+      let trimmedName: string | undefined;
+      if (hasName) {
+        const policy = await policyOf(context.workspace);
+        if (!policy.canEditName) {
+          throw new WorkspaceError("forbidden", "Your organization manages display names centrally.");
+        }
+        trimmedName = typeof input.name === "string" ? input.name.trim() : "";
+        if (!trimmedName || trimmedName.length > 100) {
+          throw new WorkspaceError("invalid_input", "Enter a display name between 1 and 100 characters.");
+        }
       }
-      const updated = await repository.updateUserName(userId, trimmed, true);
+
+      let trimmedBio: string | undefined;
+      if (hasBio) {
+        if (typeof input.bio !== "string") {
+          throw new WorkspaceError("invalid_input", `Enter a personal bio of at most ${PROFILE_BIO_MAX} characters.`);
+        }
+        trimmedBio = input.bio.trim();
+        if (trimmedBio.length > PROFILE_BIO_MAX) {
+          throw new WorkspaceError("invalid_input", `Enter a personal bio of at most ${PROFILE_BIO_MAX} characters.`);
+        }
+      }
+
+      const updated = await repository.updateUserProfile(userId, {
+        ...(trimmedName !== undefined ? { name: trimmedName, nameCustomized: true } : {}),
+        ...(trimmedBio !== undefined ? { bio: trimmedBio } : {}),
+      });
       if (!updated) {
         throw new WorkspaceError("not_found", "Account profile was not found.");
       }
@@ -264,12 +289,16 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
       if (!profile) {
         throw new WorkspaceError("not_found", "Account profile was not found.");
       }
-      await events?.publish(context, accountEvents.profileChanged.type, { account: userId, fields: ["name"] }, { subject: userId });
+      const fields: ("name" | "bio")[] = [];
+      if (trimmedName !== undefined) fields.push("name");
+      if (trimmedBio !== undefined) fields.push("bio");
+      await events?.publish(context, accountEvents.profileChanged.type, { account: userId, fields }, { subject: userId });
       return {
         id: profile.id,
         name: profile.name,
         ...(profile.email !== undefined ? { email: profile.email } : {}),
         ...(profile.picture !== undefined ? { picture: profile.picture } : {}),
+        ...(profile.bio ? { bio: profile.bio } : {}),
         nameCustomized: profile.nameCustomized,
         avatarCustomized: profile.avatarCustomized,
       } satisfies ProfileView;
@@ -468,6 +497,7 @@ export function profileAndOnboardingService(options: ProfileOnboardingOptions) {
         name: profile?.name ?? principal.user.name,
         ...(profile?.email ?? principal.user.email ? { email: profile?.email ?? principal.user.email } : {}),
         ...(profile?.picture ?? principal.user.picture ? { picture: profile?.picture ?? principal.user.picture } : {}),
+        ...(profile?.bio ? { bio: profile.bio } : {}),
         nameCustomized: profile?.nameCustomized ?? false,
         avatarCustomized: profile?.avatarCustomized ?? false,
         canEditName: policy.canEditName,

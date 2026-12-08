@@ -1,3 +1,4 @@
+import { normalizeTeamDriveGovernance } from "@open-workspace/core/team-drives";
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
@@ -9,7 +10,10 @@ import {
   fileLockValues, fileVersionColumns, fileVersionFromRow, fileVersionValues,
   type FileApprovalHistoryRow, type FileApprovalRow, type FileApprovalStepRow, type FileLockRow, type FileVersionRow,
 } from "../schema/drive-approvals.ts";
-import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
+import {
+  organizePlanFromRow, publishSubmissionColumns, publishSubmissionFromRow, publishSubmissionValues,
+  teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
+} from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
   storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
@@ -94,6 +98,85 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
         WHERE workspace_id = $1 AND drive_id = $2 AND settings_version = $5
       `, [workspace, drive.id, JSON.stringify(drive.settings), JSON.stringify(drive.locks), drive.settingsVersion]);
       return updated.rowCount === 1;
+    },
+    async putTeamDriveGovernance(on, workspace, driveId, governance, expectedVersion) {
+      const updated = await on.query(`
+        UPDATE team_drives SET governance_json = $3, settings_version = settings_version + 1
+        WHERE workspace_id = $1 AND drive_id = $2 AND settings_version = $4
+      `, [workspace, driveId, JSON.stringify(normalizeTeamDriveGovernance(governance)), expectedVersion]);
+      return updated.rowCount === 1;
+    },
+    async findFileWorkspace(on, fileId) {
+      const [row] = (await on.query<FileRow & { owner_name: string | null }>(`
+        SELECT files.*, users.name AS owner_name FROM files
+        LEFT JOIN users ON users.id = files.owner
+        WHERE files.id = $1
+      `, [fileId])).rows;
+      return row ? { workspace: row.workspace_id, file: ownedEntry(row) } : undefined;
+    },
+    async putPublishSubmission(on, submission) {
+      await on.query(`
+        INSERT INTO drive_publish_submissions (${publishSubmissionColumns.join(", ")})
+        VALUES (${publishSubmissionColumns.map((_, i) => `$${i + 1}`).join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET request_id = excluded.request_id, source_file_id = excluded.source_file_id,
+            source_file_name = excluded.source_file_name, source_revision = excluded.source_revision,
+            target_drive_id = excluded.target_drive_id, target_drive_name = excluded.target_drive_name,
+            target_folder_id = excluded.target_folder_id, label_id = excluded.label_id,
+            supersedes_file_id = excluded.supersedes_file_id, published_file_id = excluded.published_file_id,
+            submitter_id = excluded.submitter_id, submitter_name = excluded.submitter_name,
+            note = excluded.note, status = excluded.status, required_approvals = excluded.required_approvals,
+            approved_count = excluded.approved_count, updated_at = excluded.updated_at, decided_at = excluded.decided_at
+      `, publishSubmissionValues(submission));
+    },
+    async publishSubmission(on, workspace, id) {
+      const [row] = (await on.query<PublishSubmissionRow>(
+        "SELECT * FROM drive_publish_submissions WHERE workspace_id = $1 AND id = $2",
+        [workspace, id],
+      )).rows;
+      return row && publishSubmissionFromRow(row);
+    },
+    async publishSubmissionByRequest(on, workspace, requestId) {
+      const [row] = (await on.query<PublishSubmissionRow>(
+        'SELECT * FROM drive_publish_submissions WHERE workspace_id = $1 AND request_id = $2 ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT 1',
+        [workspace, requestId],
+      )).rows;
+      return row && publishSubmissionFromRow(row);
+    },
+    async publishSubmissions(on, workspace, filter = {}) {
+      const clauses = ["workspace_id = $1"];
+      const params: unknown[] = [workspace];
+      if (filter.targetDriveId) { params.push(filter.targetDriveId); clauses.push(`target_drive_id = $${params.length}`); }
+      if (filter.status) { params.push(filter.status); clauses.push(`status = $${params.length}`); }
+      if (filter.submitterId) { params.push(filter.submitterId); clauses.push(`submitter_id = $${params.length}`); }
+      let limitSql = "";
+      if (filter.limit !== undefined) { params.push(filter.limit); limitSql = ` LIMIT $${params.length}`; }
+      return (await on.query<PublishSubmissionRow>(
+        `SELECT * FROM drive_publish_submissions WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" DESC${limitSql}`,
+        params,
+      )).rows.map(publishSubmissionFromRow);
+    },
+    async updatePublishSubmission(on, workspace, id, patch) {
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      if (patch.status !== undefined) { params.push(patch.status); sets.push(`status = $${params.length}`); }
+      if (patch.approvedCount !== undefined) { params.push(Math.max(0, patch.approvedCount)); sets.push(`approved_count = $${params.length}`); }
+      if ("publishedFileId" in patch) { params.push(patch.publishedFileId ?? null); sets.push(`published_file_id = $${params.length}`); }
+      if (patch.decidedAt !== undefined) { params.push(patch.decidedAt); sets.push(`decided_at = $${params.length}`); }
+      if (patch.updatedAt !== undefined) { params.push(patch.updatedAt); sets.push(`updated_at = $${params.length}`); }
+      if (sets.length) {
+        params.push(workspace, id);
+        const [row] = (await on.query<PublishSubmissionRow>(
+          `UPDATE drive_publish_submissions SET ${sets.join(", ")} WHERE workspace_id = $${params.length - 1} AND id = $${params.length} RETURNING *`,
+          params,
+        )).rows;
+        return row && publishSubmissionFromRow(row);
+      }
+      const [row] = (await on.query<PublishSubmissionRow>(
+        "SELECT * FROM drive_publish_submissions WHERE workspace_id = $1 AND id = $2",
+        [workspace, id],
+      )).rows;
+      return row && publishSubmissionFromRow(row);
     },
     // In the order the entries were made, as SQLite hands them back.
     list: async (on, workspace, owner) => (await on.query<FileRow>(
@@ -419,7 +502,8 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       `, fileApprovalHistoryValues(workspace, entry));
     },
   }, { lock: "drive", reads, bounded, readJoins: [
-    "catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels",
+    "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
+    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels",
     "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
   ] });

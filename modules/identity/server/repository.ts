@@ -110,12 +110,13 @@ export interface StoredLink {
  */
 export interface StoredAgentAccount { workspace: string; id: string; person: string; name: string; personName?: string; createdAt: number; updatedAt: number; pausedAt?: number }
 
-/** A user's profile with self-service customization flags preserved across IdP syncs (migration 695). */
+/** A user's profile with self-service customization flags preserved across IdP syncs (migrations 695 & 702). */
 export interface StoredUserProfile {
   id: string;
   name: string;
   email?: string;
   picture?: string;
+  bio?: string;
   nameCustomized: boolean;
   avatarCustomized: boolean;
 }
@@ -303,6 +304,8 @@ export interface AccountsRepository {
   userProfile(userId: string): Promise<StoredUserProfile | undefined>;
   /** Updates a user's display name and marks `name_customized` (defaults to true). Returns whether the user exists. */
   updateUserName(userId: string, name: string, customized?: boolean): Promise<boolean>;
+  /** Updates a user's display name (marking `name_customized`, defaults to true) and/or personal bio/signature. Returns whether the user exists. */
+  updateUserProfile(userId: string, patch: { name?: string; nameCustomized?: boolean; bio?: string }): Promise<boolean>;
   /** Reads a user's stored custom avatar bytes and metadata. */
   userAvatar(userId: string): Promise<StoredUserAvatar | undefined>;
   /** Stores a user's custom avatar, sets `users.picture` to `pictureUrl`, and marks `avatar_customized`. */

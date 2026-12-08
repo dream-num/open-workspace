@@ -103,8 +103,15 @@ test("desktop Docs uses the measured Gemini panel and a narrow window keeps the 
   await expect(side).toHaveCSS("width", "412px");
   await expect(side).toHaveCSS("border-radius", "16px");
   await expect(side).toHaveCSS("border-top-color", "rgb(224, 227, 231)");
+  await expect(side).toHaveCSS("top", "60px");
   await expect(side).toHaveCSS("right", "8px");
-  await expect(page.locator("#root")).toHaveCSS("margin-right", "420px");
+  await expect(side).toHaveCSS("bottom", "8px");
+  // The editor header spans the full viewport above the panel; only the toolbar and canvas narrow beside it.
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
+  const headerBox = (await page.locator(".editor-header").boundingBox())!;
+  expect(Math.round(headerBox.width)).toBe(1868);
+  await expect(page.locator(".ow-toolbar-bar")).toHaveCSS("margin-right", "436px");
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
   await expect(side.getByRole("button", { name: "New conversation" })).toHaveCSS("width", "32px");
   await expect(side.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
   const form = side.locator(".cp-composer");
@@ -129,7 +136,10 @@ test("desktop Sheets and Slides use the same measured panel as Docs", async ({ p
   await expect(inSheet).toHaveCSS("width", "412px");
   await expect(inSheet).toHaveCSS("border-radius", "16px");
   await expect(inSheet).toHaveCSS("right", "8px");
-  await expect(page.locator("#root")).toHaveCSS("margin-right", "420px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
+  const sheetHeader = (await page.locator(".editor-header").boundingBox())!;
+  expect(Math.round(sheetHeader.width)).toBe(1440);
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
   await expect(inSheet.locator(".cp-composer")).toHaveCSS("width", "378px");
   await expect(inSheet.locator(".cp-composer")).toHaveCSS("height", "94px");
   await inSheet.getByRole("button", { name: "Close", exact: true }).click();
@@ -140,8 +150,17 @@ test("desktop Sheets and Slides use the same measured panel as Docs", async ({ p
   const inSlides = await openPanel(page);
   await expect(inSlides).toHaveCSS("width", "412px");
   await expect(inSlides).toHaveCSS("border-radius", "16px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
+  expect(Math.round((await page.locator(".editor-header").boundingBox())!.width)).toBe(1440);
   await expect(inSlides.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
   await expect(inSlides.locator(".cp-composer")).toHaveCSS("width", "378px");
+
+  const smart = await tool(request, "office_document_create", { kind: "smartdoc", name: "Project brief", text: "# Brief" });
+  await page.goto(`/#/file/${smart.id}`);
+  await expect(inSlides).toHaveCSS("width", "412px");
+  await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
+  expect(Math.round((await page.locator(".editor-header").boundingBox())!.width)).toBe(1440);
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
 });
 
 test("from an app without a context provider the panel says Copilot does not see the app, and still answers (SAT-04)", async ({ page }) => {

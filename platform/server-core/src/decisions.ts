@@ -1,0 +1,343 @@
+import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import type {
+  AgentDecisionMode,
+  DecisionAction,
+  DecisionMaterial,
+  DecisionPolicyPin,
+  DecisionPrecedent,
+  DecisionRecord,
+  DecisionReversibility,
+  DecisionRightsRule,
+  DecisionScope,
+  DecisionSourcePath,
+  DecisionState,
+  DecisionType,
+  EvidenceAssertion,
+  EvidenceItem,
+  EvidenceKind,
+  EvidenceProvenance,
+  GradedOutcomeState,
+  OutcomeStepState,
+  StanceKind,
+} from "@open-workspace/core/decisions";
+import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
+import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
+import { token } from "./module.ts";
+
+/*
+ * Cross-module server ports for the Decision Layer (Part Z, Z.2, Z.3, Z.3a, Z.17, BP85).
+ *
+ * Keeps `modules/decisions`, `modules/approvals`, `modules/copilot`, `modules/meet`, `modules/chat`,
+ * `modules/office`, `modules/automation`, `modules/admin`, `modules/models`, `modules/knowledge`, and
+ * `modules/authorization` strictly decoupled with zero module-to-module imports (scripts/boundaries.mjs).
+ *
+ * Every caller-facing method receives `ExecutionContext` explicitly and enforces the caller's live permissions.
+ */
+
+// ---------------------------------------------------------------------------
+// 1. DECISION_SOURCE_PORT (Z.2 — One view of decisions from many places)
+// ---------------------------------------------------------------------------
+
+export type DecisionSourceKind =
+  | "approval"
+  | "pending_change"
+  | "minutes"
+  | "chat_thread"
+  | "office_comment"
+  | "flow_step"
+  | "aiops_plan"
+  | "ai_release"
+  | "form_submission";
+
+export interface DecisionProposalOptionInput {
+  title: string;
+  summary: string;
+  risks?: string[];
+  cost?: string;
+  needs?: string[];
+  closesAt?: string;
+}
+
+export interface DecisionProposalInput {
+  sourceKind: DecisionSourceKind;
+  sourceModule: string;
+  sourceRef: ResourceRef;
+  sourcePath: DecisionSourcePath;
+  question: string;
+  typeId?: string;
+  typeSlug?: string;
+  ownerId?: string;
+  deciderIds?: string[];
+  consultedIds?: string[];
+  informedIds?: string[];
+  departmentId?: string;
+  projectId?: string;
+  reversibility?: DecisionReversibility;
+  scope?: DecisionScope;
+  options?: DecisionProposalOptionInput[];
+  anchor?: PinnedAnchor;
+  materials?: Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt">[];
+  fields?: Record<string, unknown>;
+  /** True for chat/comment/minutes suggestions that must not be recorded as decided without human confirmation (Z.2). */
+  requiresConfirmation?: boolean;
+  agentId?: string;
+  onBehalfOf?: string;
+  /** Optional stable deduplication key per originating source record. */
+  externalSourceKey?: string;
+}
+
+export interface DecisionSourceResolution {
+  sourceKind: DecisionSourceKind;
+  sourceRef: ResourceRef;
+  state: DecisionState;
+  chosenOptionId?: string | "none";
+  chosenOptionVersion?: number;
+  decidedBy?: string;
+  decidedByKind?: "person" | "agent";
+  rationale?: string;
+  gradedOutcome?: GradedOutcomeState;
+  conditions?: string[];
+}
+
+export interface DecisionSourceProvider {
+  kind: DecisionSourceKind;
+  module: string;
+  /** Reads the live status of an originating source record without copying its domain state (Z.2). */
+  readStatus?(
+    context: ExecutionContext,
+    sourceRef: ResourceRef,
+  ): Promise<{ status: string; title?: string; href?: string; updatedAt?: string } | undefined>;
+}
+
+/**
+ * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Approvals, Pending Changes,
+ * Minutes, Chat, Office Comments, Flows, AIOps, and AI Releases to register and emit decision proposals.
+ */
+export interface DecisionSourcePort {
+  registerSource(provider: DecisionSourceProvider): void;
+  propose(context: ExecutionContext, input: DecisionProposalInput): Promise<DecisionRecord>;
+  syncResolution(context: ExecutionContext, input: DecisionSourceResolution): Promise<DecisionRecord | undefined>;
+  findBySource(context: ExecutionContext, sourceRef: ResourceRef): Promise<DecisionRecord | undefined>;
+}
+
+export const DECISION_SOURCE_PORT = token<DecisionSourcePort>(
+  "decisions.sources",
+  "registers originating decision sources and emits or synchronizes decision proposals without copying source records",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 2. DECISIONS_PORT (Cross-module decision queries, materials, actions & outcomes)
+// ---------------------------------------------------------------------------
+
+export interface DecisionListQuery {
+  state?: DecisionState | readonly DecisionState[];
+  typeId?: string;
+  projectId?: string;
+  departmentId?: string;
+  participantUserId?: string;
+  deciderUserId?: string;
+  sourcePath?: DecisionSourcePath;
+  limit?: number;
+  cursor?: string;
+}
+
+/**
+ * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Copilot, Knowledge,
+ * Automation, Approvals, and Models to read decisions, search precedents, attach materials, and link outcomes.
+ */
+export interface DecisionsPort {
+  getDecision(context: ExecutionContext, decisionId: string): Promise<DecisionRecord | undefined>;
+  listDecisions(
+    context: ExecutionContext,
+    query?: DecisionListQuery,
+  ): Promise<{ decisions: DecisionRecord[]; nextCursor?: string }>;
+  searchPrecedents(
+    context: ExecutionContext,
+    input: {
+      query: string;
+      typeId?: string;
+      projectId?: string;
+      entityIds?: string[];
+      knownAt?: string;
+      limit?: number;
+    },
+  ): Promise<DecisionPrecedent[]>;
+  attachMaterial(
+    context: ExecutionContext,
+    decisionId: string,
+    material: Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt">,
+  ): Promise<DecisionMaterial>;
+  linkAction(
+    context: ExecutionContext,
+    decisionId: string,
+    action: Omit<DecisionAction, "id" | "decisionId" | "linkedBy" | "linkedAt">,
+  ): Promise<DecisionAction>;
+  recordOutcomeStep(
+    context: ExecutionContext,
+    decisionId: string,
+    step: OutcomeStepState,
+  ): Promise<DecisionRecord>;
+  listPoliciesInForce?(
+    context: ExecutionContext,
+    filter?: { decisionTypeId?: string; departmentId?: string; asOf?: string },
+  ): Promise<DecisionPolicyPin[]>;
+}
+
+export const DECISIONS_PORT = token<DecisionsPort>(
+  "decisions.service",
+  "queries decisions and precedents, attaches pinned materials, links actions, and records outcome steps under caller rights",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 3. DECISION_EVIDENCE_PORT (Z.17 — Evidence, stances, extraction & outcomes)
+// ---------------------------------------------------------------------------
+
+export interface AddDecisionEvidenceInput {
+  decisionId: string;
+  kind: EvidenceKind;
+  stance?: StanceKind;
+  optionId?: string;
+  optionVersion?: number;
+  anchor: PinnedAnchor;
+  quote?: PassageAnchorQuote;
+  authorId?: string;
+  authorKind?: "person" | "agent";
+  validFrom?: string;
+  validTo?: string;
+  assertion: EvidenceAssertion;
+  conditions?: string[];
+  scope?: DecisionScope;
+  outcomeStepKey?: string;
+  gradedOutcome?: GradedOutcomeState;
+  provenance: EvidenceProvenance;
+  summary?: string;
+  basis?: string[];
+  metadata?: Record<string, unknown>;
+}
+
+export interface SetDecisionStanceInput {
+  decisionId: string;
+  optionId: string;
+  optionVersion: number;
+  stance: StanceKind;
+  anchor: PinnedAnchor;
+  quote?: PassageAnchorQuote;
+  conditions?: string[];
+  summary?: string;
+  proposalEvidenceId?: string;
+  sourcePlatform?: string;
+}
+
+export interface DecisionEvidenceListFilter {
+  kind?: EvidenceKind | readonly EvidenceKind[];
+  optionId?: string;
+  optionVersion?: number;
+  assertion?: EvidenceAssertion | readonly EvidenceAssertion[];
+  includeSuperseded?: boolean;
+  asOf?: string;
+  knownAt?: string;
+  limit?: number;
+}
+
+/**
+ * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Chat platforms,
+ * Extraction (BP92), Outcomes (BP77), and Learning exports (BP54) to record and query evidence and stances.
+ */
+export interface DecisionEvidencePort {
+  addEvidence(context: ExecutionContext, input: AddDecisionEvidenceInput): Promise<EvidenceItem>;
+  confirmEvidence(
+    context: ExecutionContext,
+    evidenceId: string,
+    decision: "confirmed" | "rejected",
+    note?: string,
+  ): Promise<EvidenceItem>;
+  withdrawEvidence(context: ExecutionContext, evidenceId: string, reason?: string): Promise<EvidenceItem>;
+  listEvidence(
+    context: ExecutionContext,
+    decisionId: string,
+    filter?: DecisionEvidenceListFilter,
+  ): Promise<EvidenceItem[]>;
+  setStance(context: ExecutionContext, input: SetDecisionStanceInput): Promise<EvidenceItem>;
+  withdrawStance(
+    context: ExecutionContext,
+    input: { decisionId: string; optionId: string; optionVersion?: number },
+  ): Promise<void>;
+  recordOutcomeEvidence(
+    context: ExecutionContext,
+    input: {
+      decisionId: string;
+      stepKey: string;
+      gradedOutcome: GradedOutcomeState;
+      anchor: PinnedAnchor;
+      provenance: EvidenceProvenance;
+      summary?: string;
+      externalRecord?: ExternalRecordReference;
+      metadata?: Record<string, unknown>;
+    },
+  ): Promise<EvidenceItem>;
+}
+
+export const DECISION_EVIDENCE_PORT = token<DecisionEvidencePort>(
+  "decisions.evidence",
+  "records, confirms, withdraws, and queries bitemporal decision evidence items, stances, and outcome steps",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 4. DECISION_RIGHTS_PORT (Z.3 & Z.3a — Unified authorization decision rights)
+// ---------------------------------------------------------------------------
+
+export interface DecisionRightsQuery {
+  decisionTypeId: string;
+  departmentId?: string | null;
+  amount?: number;
+  currency?: string;
+  sensitivityLabelId?: string;
+  reversibility?: DecisionReversibility;
+  fields?: Record<string, unknown>;
+  /** Optional subject user id to check `callerMayDecide` against (defaults to caller). */
+  requesterUserId?: string;
+}
+
+export interface ResolvedDecisionRightsPerson {
+  userId: string;
+  name?: string;
+  sourceRuleId: string;
+  viaSubject?: DecisionRightsRule["deciders"][number];
+  delegatedFromUserId?: string;
+}
+
+export interface ResolvedDecisionRights {
+  decisionTypeId: string;
+  matchedRuleIds: string[];
+  deciders: ResolvedDecisionRightsPerson[];
+  consulted: ResolvedDecisionRightsPerson[];
+  informed: ResolvedDecisionRightsPerson[];
+  drivers: ResolvedDecisionRightsPerson[];
+  agentDecision: AgentDecisionMode;
+  agentWithoutReviewLimits?: DecisionType["agentWithoutReviewLimits"];
+  callerMayDecide: boolean;
+  explanation: string;
+}
+
+/**
+ * Provided by the unified authorization / decisions rights layer (Z.3, Z.3a); consumed optionally (`on-use`)
+ * by `modules/authorization`, `modules/decisions`, `modules/copilot`, `modules/approvals`, and `modules/admin`.
+ */
+export interface DecisionRightsPort {
+  whoDecides(context: ExecutionContext, query: DecisionRightsQuery): Promise<ResolvedDecisionRights>;
+  canUserDecide(context: ExecutionContext, userId: string, query: DecisionRightsQuery): Promise<boolean>;
+  agentDecisionMode(
+    context: ExecutionContext,
+    query: DecisionRightsQuery,
+  ): Promise<{ mode: AgentDecisionMode; limits?: DecisionType["agentWithoutReviewLimits"] }>;
+}
+
+export const DECISION_RIGHTS_PORT = token<DecisionRightsPort>(
+  "decisions.rights",
+  "resolves whoDecides, consulted, informed, and agentDecision delegation mode through the unified authorization layer",
+  "on-use",
+);

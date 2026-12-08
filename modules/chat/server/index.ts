@@ -254,6 +254,7 @@ export const chat: ServerModule = {
     let todosCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, import("@open-workspace/chat-contracts").TodoReminderCard>>) | undefined;
     let pollCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatPollView>>) | undefined;
     let surveyCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatSurveyView>>) | undefined;
+    let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<import("@open-workspace/chat-contracts").BridgeRecallWarning[]>) | undefined;
     const service = createChat({
       spaceAgents: {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
@@ -277,6 +278,7 @@ export const chat: ServerModule = {
         }
         return cards;
       },
+      onRecallBridged: async (workspace, conversation, message) => await onRecallBridged?.(workspace, conversation, message) ?? [],
       serviceAccounts: services.find(SERVICE_ACCOUNTS),
       registry: services.find(CAPABILITIES),
       organizationGoals: (workspace, conversation) => services.find(ORGANIZATION_GOALS)?.offers(workspace, conversation) ?? Promise.resolve([]),
@@ -706,7 +708,7 @@ export const chat: ServerModule = {
     const recipients = chatRecipients({ chat: service, settings, registry: services.find(CAPABILITIES), targets: () => services.find(CHAT_TARGETS) });
     const blobs = services.find(BLOB_STORAGE)?.area("blobs");
     const forward = chatForwarding({ editorSnapshots: () => services.find(EDITOR_SNAPSHOTS), ...(blobs && { openFile: (key: string) => blobs.read(key) }), copyAllowed: settings.copyAllowed, chat: service, settings, registry: services.find(CAPABILITIES), documents: services.find(DOCUMENTS), targets: () => services.find(CHAT_TARGETS), origin: config.url, audit: services.get(AUDIT_LOG), events });
-    const privateInbox = privateChannelInbox(service, forward, provider, isOn);
+    const privateInbox = privateChannelInbox(service, forward, provider, isOn, settings);
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     services.provide(MEETING_CONVERSATION_POSTS, meetingConversationPosts({
       chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
@@ -738,6 +740,7 @@ export const chat: ServerModule = {
         notify: notifications.notify.bind(notifications),
         roles: (workspace, users) => readMembership(() => roles(workspace, users)),
       } : undefined, flowPort, services.find(TASKS));
+    onRecallBridged = deliveries.revisedNow;
     const flowMessage = flowMessages({ chat: service, handover: deliveries, activeFlow: async (workspace, file) => flowPort()?.active(workspace, file), isOn: async workspace => {
       const off = await configuration.value<string[]>("workspace.servicesOff", { organization: workspace }) ?? [];
       return !off.includes("chat") && !off.includes("automation");

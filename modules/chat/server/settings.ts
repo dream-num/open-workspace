@@ -1,7 +1,8 @@
 import {
   forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
-  historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies,
-  type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy, type ThirdPartyAppsPolicy,
+  historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
+  type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
+  type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
@@ -132,6 +133,15 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Controls third-party Chat apps and connectors in spaces and conversations: allowed permits approved apps (respecting identity.appAccess), trusted_only permits only administrator-trusted apps, off disables third-party Chat apps (CHT-BP-010)." }),
   setting({ key: "chat.thirdPartyApps.allowlist", scopes: [...policyScopes], type: "list", default: [], label: "Trusted third-party Chat apps",
     description: "Connector and third-party app ids explicitly trusted for Chat when chat.thirdPartyApps is trusted_only (CHT-BP-010)." }),
+  // CHAT-112: organization-wide message take-back / recall policy.
+  setting({ key: "chat.messageTakeBack", scopes: [...organization], type: "enum", options: [...messageTakeBackModes], default: "remove", label: "Message take-back mode",
+    description: "How authors take back their messages: remove (default, Google Chat) removes without a time limit, or recall (time-limited with a visible recall notice; CHAT-112)." }),
+  setting({ key: "chat.recallWindowMinutes", scopes: [...organization], type: "integer", default: 1440, minimum: 2, maximum: 10080, label: "Recall time limit (minutes)",
+    description: "How many minutes after sending an author may recall a message when message take-back is set to recall (2 to 10080, default 1440 for 24 hours; CHAT-112)." }),
+  setting({ key: "chat.recallReedit", scopes: [...organization], type: "boolean", default: true, label: "Allow re-editing recalled messages",
+    description: "Whether an author may restore recalled text into the composer for a brief window after recalling a text message (CHAT-112, CHAT-114)." }),
+  setting({ key: "chat.recallReeditMinutes", scopes: [...organization], type: "integer", default: 5, minimum: 1, maximum: 60, label: "Re-edit window after recall (minutes)",
+    description: "How many minutes after recalling a message the author's client offers to re-edit its text (1 to 60, default 5; CHAT-112)." }),
 ];
 
 /** How a module reads a setting for an organization or department. */
@@ -202,6 +212,15 @@ export function chatSettingsOf(reader: SettingsReader) {
         messageExpiryDays: await value<number>(workspace, "chat.messageExpiryDays"),
       };
     },
+    async takeBack(workspace: string): Promise<TakeBackPolicy> {
+      const [mode, windowMinutes, reedit, reeditMinutes] = await Promise.all([
+        value<MessageTakeBackMode>(workspace, "chat.messageTakeBack"),
+        value<number>(workspace, "chat.recallWindowMinutes"),
+        value<boolean>(workspace, "chat.recallReedit"),
+        value<number>(workspace, "chat.recallReeditMinutes"),
+      ]);
+      return { mode, windowMinutes, reedit, reeditMinutes };
+    },
     async policies(workspace: string, departmentId?: string): Promise<ChatPolicyView> {
       const place = departmentId ? { organization: workspace, department: departmentId } : { organization: workspace };
       const atValue = async <T extends ConfigValue>(key: string) =>
@@ -209,7 +228,7 @@ export function chatSettingsOf(reader: SettingsReader) {
       const [
         historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
-        trustedDomainsOnly, identityAppAccess,
+        trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -224,6 +243,10 @@ export function chatSettingsOf(reader: SettingsReader) {
         atValue<string[]>("chat.thirdPartyApps.allowlist"),
         reader.value<boolean>("organization.trustedDomainsOnly", { organization: workspace }).catch(() => undefined),
         reader.value<string>("identity.appAccess", { organization: workspace }).catch(() => undefined),
+        value<MessageTakeBackMode>(workspace, "chat.messageTakeBack"),
+        value<number>(workspace, "chat.recallWindowMinutes"),
+        value<boolean>(workspace, "chat.recallReedit"),
+        value<number>(workspace, "chat.recallReeditMinutes"),
       ]);
       return {
         historyDefault,
@@ -238,6 +261,10 @@ export function chatSettingsOf(reader: SettingsReader) {
         thirdPartyAppsAllowlist: (thirdPartyAppsAllowlist ?? []).map((entry) => entry.trim()).filter(Boolean),
         trustedDomainsOnly: Boolean(trustedDomainsOnly),
         identityAppAccess: identityAppAccess === "trusted" ? "trusted" : "any",
+        messageTakeBack,
+        recallWindowMinutes,
+        recallReedit,
+        recallReeditMinutes,
       };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),

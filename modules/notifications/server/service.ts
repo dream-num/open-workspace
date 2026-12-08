@@ -105,6 +105,8 @@ export interface Delivery {
 export interface NotificationsService extends Notifications {
   /** `notify`, choosing where it goes: a notice sent without the bell, or without push. */
   notify(context: ExecutionContext, request: NotificationRequest, delivery?: Delivery): Promise<{ told: string[] }>;
+  /** Withdraws notifications for a business key; `selection = "all"` removes already-read items as well (CHAT-114). */
+  withdraw(context: ExecutionContext, key: string, selection?: "unread" | "all"): Promise<void>;
   /** The apps whose notifications a person can choose about: those that registered texts or whose events are listened to. */
   source(app: string): void;
   list(context: ExecutionContext, input: { limit?: number; before?: string; unread?: boolean; app?: string }): Promise<NotificationPage>;
@@ -546,9 +548,9 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       return { told };
     },
 
-    async withdraw(context, key) {
+    async withdraw(context, key, selection) {
       await repository.atomically(async (store) => {
-        for (const { id, user } of await store.withdraw(context.workspace, key)) await tell(context, "notifications.notification.read", user, { notifications: [id], state: "removed" });
+        for (const { id, user } of await store.withdraw(context.workspace, key, undefined, selection)) await tell(context, "notifications.notification.read", user, { notifications: [id], state: "removed" });
       });
     },
 

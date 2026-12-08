@@ -4,7 +4,7 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
-  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, notifyLevels, thirdPartyAppsPolicies, threadTaskSchema,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, removalKinds, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -84,11 +84,22 @@ const conversation: JsonSchema = {
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
     historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },
+    takeBack: {
+      type: "object",
+      required: ["mode", "windowMinutes", "reedit", "reeditMinutes"],
+      description: "Effective organization policy for taking back messages.",
+      properties: {
+        mode: { type: "string", enum: [...messageTakeBackModes] },
+        windowMinutes: { type: "integer", minimum: 2, maximum: 10080 },
+        reedit: { type: "boolean" },
+        reeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
+      },
+    },
   },
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess"],
+  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
@@ -102,6 +113,10 @@ const chatPolicySchema: JsonSchema = {
     thirdPartyAppsAllowlist: { type: "array", items: { type: "string" } },
     trustedDomainsOnly: { type: "boolean" },
     identityAppAccess: { type: "string", enum: ["any", "trusted"] },
+    messageTakeBack: { type: "string", enum: [...messageTakeBackModes] },
+    recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080 },
+    recallReedit: { type: "boolean" },
+    recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
   },
 };
 const chatInvitationSchema: JsonSchema = {
@@ -149,7 +164,7 @@ const message = {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
-    edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } },
+    edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
@@ -582,9 +597,40 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
-      description: "Removes a message for everyone, leaving \"message removed\" in its place so that a thread under it stays readable. Its author, a manager of the space, or an administrator removing an agent message. Files it carried stay in Drive.",
+      description: "Removes or recalls a message for everyone, leaving a placeholder in its place so any thread under it stays readable. Under organization mode \"remove\" (default), an author removes their own message at any time; under mode \"recall\", an author may recall within the configured recall window (past the window, returns precondition_failed with detail.reason=\"recall_window_passed\" unless moderating as a space manager) and receives recalledText once for text messages when re-edit is enabled. Space managers and administrators moderating an agent message always remove without a recall time limit. Files it carried stay in Drive.",
       input: object({ conversation: { ...conversationId, description: "Optional conversation id; looked up from the message when omitted." }, message: messageId }, ["message"]),
-      output: { type: "object", required: ["conversation", "message", "removed"], properties: { conversation: { type: "string" }, message: { type: "string" }, removed: { type: "boolean" } } },
+      output: {
+        type: "object",
+        required: ["conversation", "message", "removed", "mode"],
+        properties: {
+          conversation: { type: "string" },
+          message: { type: "string" },
+          removed: { type: "boolean" },
+          mode: { type: "string", enum: [...messageTakeBackModes] },
+          recalledText: {
+            type: "object",
+            required: ["text", "mentions", "everyone"],
+            properties: {
+              text: { type: "string" },
+              mentions: { type: "array", items: mentionSchema },
+              everyone: { type: "boolean" },
+            },
+          },
+          bridgeWarnings: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["platform", "platformName", "reason", "message"],
+              properties: {
+                platform: { type: "string" },
+                platformName: { type: "string" },
+                reason: { type: "string" },
+                message: { type: "string" },
+              },
+            },
+          },
+        },
+      },
     }, (input, context) => chat.removeMessage(context, input as { conversation?: string; message: string })),
     command({
       id: "chat.reaction.add", version: 2, idempotent: true, description: "Reacts to a message with an emoji, as the caller. Reacting again with the same emoji changes nothing. Answers the message with its reactions.",
@@ -745,11 +791,18 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         externalFileSharing: { type: "boolean", description: "Whether file sharing is permitted in conversations with external members." },
         thirdPartyApps: { type: "string", enum: [...thirdPartyAppsPolicies], description: "Policy for third-party Chat applications and connectors." },
         thirdPartyAppsAllowlist: { type: "array", items: { type: "string" }, description: "Trusted connector/app ids allowed when thirdPartyApps is trusted_only." },
+        messageTakeBack: { type: "string", enum: [...messageTakeBackModes], description: "How authors take back their messages: remove (default) or recall (time-limited with notice). Organization-wide only." },
+        recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080, description: "Minutes after sending within which an author may recall a message (2 to 10080, default 1440). Organization-wide only." },
+        recallReedit: { type: "boolean", description: "Whether authors may re-edit recalled text messages in the client composer. Organization-wide only." },
+        recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60, description: "Minutes after recalling during which re-edit is offered (1 to 60, default 5). Organization-wide only." },
       }),
       output: chatPolicySchema,
     }, async (input, context) => {
       if (!deps.configuration) throw new WorkspaceError("unsupported", "Chat policy updates require the configuration service.");
       const departmentId = typeof input.departmentId === "string" ? input.departmentId.trim() : undefined;
+      if (departmentId && ["messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"].some((field) => input[field] !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Message take-back policy is set for the whole organization, not per department.");
+      }
       if (departmentId && deps.memberships?.departmentExists && !(await deps.memberships.departmentExists(context.workspace, departmentId))) {
         throw new WorkspaceError("not_found", "This department is unavailable.");
       }
@@ -764,6 +817,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["externalFileSharing", "chat.externalFileSharing"],
         ["thirdPartyApps", "chat.thirdPartyApps"],
         ["thirdPartyAppsAllowlist", "chat.thirdPartyApps.allowlist"],
+        ["messageTakeBack", "chat.messageTakeBack"],
+        ["recallWindowMinutes", "chat.recallWindowMinutes"],
+        ["recallReedit", "chat.recallReedit"],
+        ["recallReeditMinutes", "chat.recallReeditMinutes"],
       ];
       const scope = departmentId ? "department" as const : "organization" as const;
       const place = departmentId ? { organization: context.workspace, department: departmentId } : { organization: context.workspace };

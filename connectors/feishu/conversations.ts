@@ -68,8 +68,13 @@ export function feishuConversations(platform: FeishuPlatform): ChatConversations
         const result = answered(response, sendRefusals);
         if ("failed" in result && (response.status === 400 || response.status === 200)) {
           try {
-            const code = JSON.parse(response.body).code;
+            const body = JSON.parse(response.body) as { code?: unknown; msg?: unknown };
+            const code = body.code;
             if (code === 230011 || code === 230110) return { sent: removed };
+            if (removed && typeof code === "number" && code !== 0 && result.failed === "unknown") {
+              const msg = typeof body.msg === "string" && body.msg.trim() ? body.msg.trim() : `${platform === "lark" ? "Lark" : "Feishu"} error ${code}`;
+              return { sent: false, reason: msg };
+            }
           } catch { /* Use the connector's original failure. */ }
         }
         return "failed" in result ? result : { sent: true };

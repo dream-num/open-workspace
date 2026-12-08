@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type {
-  ChatPolicyView, ExternalPolicy, FileSharingPolicy, HistoryDefault, RetentionSweepResult, ThirdPartyAppsPolicy,
+  ChatPolicyView, ExternalPolicy, FileSharingPolicy, HistoryDefault, MessageTakeBackMode, RetentionSweepResult, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -11,6 +11,23 @@ import { chatApi } from "./api";
  * Manages history defaults & lock, automatic message expiry through RETENTION_PORT,
  * auto-accept invitations, external messaging & spaces, file sharing limits, and third-party Chat apps.
  */
+
+type RecallWindowUnit = "minutes" | "hours" | "days";
+
+function unitMinutes(unit: RecallWindowUnit): number {
+  return unit === "days" ? 1440 : unit === "hours" ? 60 : 1;
+}
+
+function splitRecallWindow(minutes: number): { amount: number; unit: RecallWindowUnit } {
+  if (minutes >= 2880 && minutes % 1440 === 0) return { amount: minutes / 1440, unit: "days" };
+  if (minutes >= 60 && minutes % 60 === 0) return { amount: minutes / 60, unit: "hours" };
+  return { amount: minutes, unit: "minutes" };
+}
+
+function clampRecallMinutes(amount: number, unit: RecallWindowUnit): number {
+  const raw = Math.round((Number(amount) || 0) * unitMinutes(unit));
+  return Math.min(10080, Math.max(2, raw));
+}
 
 export function ChatPolicyPanel() {
   const t = useT();
@@ -25,6 +42,11 @@ export function ChatPolicyPanel() {
   const [externalFileSharing, setExternalFileSharing] = useState(true);
   const [thirdPartyApps, setThirdPartyApps] = useState<ThirdPartyAppsPolicy>("allowed");
   const [allowlistText, setAllowlistText] = useState("");
+  const [messageTakeBack, setMessageTakeBack] = useState<MessageTakeBackMode>("remove");
+  const [recallWindowAmount, setRecallWindowAmount] = useState(24);
+  const [recallWindowUnit, setRecallWindowUnit] = useState<RecallWindowUnit>("hours");
+  const [recallReedit, setRecallReedit] = useState(true);
+  const [recallReeditMinutes, setRecallReeditMinutes] = useState(5);
   const [saving, setSaving] = useState(false);
   const [sweeping, setSweeping] = useState(false);
   const [confirmingSweep, setConfirmingSweep] = useState(false);
@@ -44,7 +66,22 @@ export function ChatPolicyPanel() {
     setExternalFileSharing(loaded.externalFileSharing);
     setThirdPartyApps(loaded.thirdPartyApps);
     setAllowlistText(loaded.thirdPartyAppsAllowlist.join(", "));
+    setMessageTakeBack(loaded.messageTakeBack);
+    const split = splitRecallWindow(loaded.recallWindowMinutes);
+    setRecallWindowAmount(split.amount);
+    setRecallWindowUnit(split.unit);
+    setRecallReedit(loaded.recallReedit);
+    setRecallReeditMinutes(loaded.recallReeditMinutes);
   }, []);
+
+  function changeRecallUnit(nextUnit: RecallWindowUnit) {
+    const minutes = clampRecallMinutes(recallWindowAmount, recallWindowUnit);
+    const factor = unitMinutes(nextUnit);
+    const max = Math.floor(10080 / factor);
+    const min = nextUnit === "minutes" ? 2 : 1;
+    setRecallWindowUnit(nextUnit);
+    setRecallWindowAmount(Math.min(max, Math.max(min, Math.round(minutes / factor))));
+  }
 
   useEffect(() => {
     void chatApi.policy().then(apply, (failure) => setError(errorText(failure)));
@@ -67,6 +104,10 @@ export function ChatPolicyPanel() {
         externalFileSharing,
         thirdPartyApps,
         thirdPartyAppsAllowlist: allowlistText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean),
+        messageTakeBack,
+        recallWindowMinutes: clampRecallMinutes(recallWindowAmount, recallWindowUnit),
+        recallReedit,
+        recallReeditMinutes: Math.min(60, Math.max(1, Math.floor(Number(recallReeditMinutes) || 5))),
       });
       apply(updated);
       setSaved(t("chat.policy.saved"));
@@ -157,6 +198,77 @@ export function ChatPolicyPanel() {
           <input type="text" value={allowlistText} placeholder={t("chat.policy.thirdPartyAppsAllowlistHint")} onChange={(event) => setAllowlistText(event.target.value)}/>
         </label>
       </div>
+      <fieldset className="ch-takeback-group">
+        <legend>{t("chat.policy.takeBack.title")}</legend>
+        <div className="ch-takeback-options">
+          <label className="ch-takeback-option">
+            <input type="radio" name="chat-message-take-back" value="remove" checked={messageTakeBack === "remove"} onChange={() => setMessageTakeBack("remove")}/>
+            <span>
+              <strong>{t("chat.policy.takeBack.removeLabel")}</strong>
+              <small>{t("chat.policy.takeBack.removeMeans")}</small>
+            </span>
+          </label>
+          <label className="ch-takeback-option">
+            <input type="radio" name="chat-message-take-back" value="recall" checked={messageTakeBack === "recall"} onChange={() => setMessageTakeBack("recall")}/>
+            <span>
+              <strong>{t("chat.policy.takeBack.recallLabel")}</strong>
+              <small>{t("chat.policy.takeBack.recallMeans")}</small>
+            </span>
+          </label>
+        </div>
+        {messageTakeBack === "recall" && <div className="ch-takeback-controls">
+          <div className="ch-takeback-window">
+            <label htmlFor="ch-recall-window-amount">{t("chat.policy.takeBack.windowLabel")}</label>
+            <div className="ch-takeback-window-inputs">
+              <input
+                id="ch-recall-window-amount"
+                type="number"
+                min={recallWindowUnit === "minutes" ? 2 : 1}
+                max={recallWindowUnit === "days" ? 7 : recallWindowUnit === "hours" ? 168 : 10080}
+                step={1}
+                value={recallWindowAmount}
+                onChange={(event) => setRecallWindowAmount(Number(event.target.value))}
+              />
+              <select
+                aria-label={t("chat.policy.takeBack.windowUnit")}
+                value={recallWindowUnit}
+                onChange={(event) => changeRecallUnit(event.target.value as RecallWindowUnit)}
+              >
+                <option value="minutes">{t("chat.policy.takeBack.unitMinutes")}</option>
+                <option value="hours">{t("chat.policy.takeBack.unitHours")}</option>
+                <option value="days">{t("chat.policy.takeBack.unitDays")}</option>
+              </select>
+            </div>
+            <small className="ch-policy-note">{t("chat.policy.takeBack.windowHint")}</small>
+          </div>
+          <div className="ch-takeback-reedit">
+            <label className="ch-policy-check">
+              <input type="checkbox" checked={recallReedit} onChange={(event) => setRecallReedit(event.target.checked)}/>
+              <span>{t("chat.policy.takeBack.reeditLabel")}</span>
+            </label>
+            {recallReedit && <label className="ch-takeback-reedit-minutes">
+              <span>{t("chat.policy.takeBack.reeditMinutesLabel")}</span>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                step={1}
+                value={recallReeditMinutes}
+                onChange={(event) => setRecallReeditMinutes(Number(event.target.value))}
+              />
+            </label>}
+          </div>
+        </div>}
+        <p className="ch-policy-note">{t("chat.policy.takeBack.note")}</p>
+        <details className="ch-takeback-help">
+          <summary>{t("chat.policy.takeBack.helpSummary")}</summary>
+          <div className="ch-takeback-help-body">
+            <p>{t("chat.policy.takeBack.helpModes")}</p>
+            <p>{t("chat.policy.takeBack.helpDefaults")}</p>
+            <p>{t("chat.policy.takeBack.helpGuide")}</p>
+          </div>
+        </details>
+      </fieldset>
       {policy?.trustedDomainsOnly && <p className="ch-policy-note">{t("chat.policy.trustedDomainsActive")}</p>}
       {policy?.identityAppAccess === "trusted" && <p className="ch-policy-note">{t("chat.policy.identityTrustedAppsActive")}</p>}
       <div className="ch-policy-actions">

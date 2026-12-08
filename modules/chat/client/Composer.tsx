@@ -1,5 +1,5 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard } from "@open-workspace/chat-contracts";
+import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -43,9 +43,9 @@ const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 interface Attached { id: string; name: string; uploading?: boolean }
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace }
 
-export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
-  quotePick?: { message: ChatMessage }; editing?: ChatMessage; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
+  quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   label: string; placeholder: string;
 }) {
   const t = useT();
@@ -128,6 +128,27 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     setQuotePreview(quoteOf(quotePick.message));
     field.current?.focus();
   }, [quotePick]);
+  useEffect(() => {
+    if (!reedit) return;
+    // Strip any old message anchor so sending the re-edited draft creates fresh structured mentions.
+    const unanchored = {
+      ...reedit.draft,
+      mentions: reedit.draft.mentions.map(({ ref: { anchor: _anchor, ...ref }, ...rest }) => ({ ...rest, ref })),
+    };
+    const restored = editMessage(unanchored);
+    const end = restored.text.length;
+    setEdited(undefined);
+    setMention(undefined);
+    setComposing(restored);
+    nextSelection.current = { start: end, end, direction: "none" };
+    requestAnimationFrame(() => {
+      if (!field.current) return;
+      field.current.focus();
+      field.current.setSelectionRange(end, end);
+    });
+    onReeditApplied?.();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reedit?.key]);
   useEffect(() => {
     if (!quoteId) return;
     let here = true;

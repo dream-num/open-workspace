@@ -1,5 +1,5 @@
 import type { ForwardRuleFlows } from "@open-workspace/server-core/forward-rule-flows";
-import { forwardRuleChanged, forwardRuleMessage } from "@open-workspace/chat-contracts";
+import { forwardRuleChanged, forwardRuleMessage, type BridgeRecallWarning } from "@open-workspace/chat-contracts";
 import { createHash } from "node:crypto";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -127,8 +127,18 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
         !await allowsThreadParent(row, message)) return;
     return { text: entry.shown.text, pair: { ...row.incoming, ...(message.thread && { root: message.thread }) } };
   }
+  const MAX_TRACKED_REMOVALS = 1000;
+  const completedRemovals = new Set<string>();
+  const inflightRemovals = new Map<string, Promise<BridgeRecallWarning | undefined>>();
+  const markRemovalDone = (key: string) => {
+    completedRemovals.add(key);
+    if (completedRemovals.size > MAX_TRACKED_REMOVALS) {
+      const oldest = completedRemovals.values().next().value;
+      if (oldest !== undefined) completedRemovals.delete(oldest);
+    }
+  };
   /** Apply the current native state to this rule's accepted remote post. A replay addresses the same timestamp. */
-  async function revise(row: StoredForwardRule, native: string) {
+  async function revise(row: StoredForwardRule, native: string, swallowTransient = false): Promise<BridgeRecallWarning | undefined> {
     const ref = row.rule.recipients[0], source = row.rule.source.conversation;
     if (row.rule.direction === "incoming" || !row.incoming || !row.routingVersion || ref.kind !== "target" || row.flow || row.removed || row.rule.state !== "active") return;
     const remote = targets();
@@ -151,20 +161,56 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (destination.shown.refusal || destination.place.target?.id !== ref.id) return;
       return { actor: allowed.actor, at, key: message.editEvent, text: destination.shown.text };
     }
+    const execute = async (entry: NonNullable<Awaited<ReturnType<typeof current>>>, removalKey?: string): Promise<BridgeRecallWarning | undefined> => {
+      try {
+        const confirm = async () => {
+          const fresh = await current();
+          if (!fresh) throw new WorkspaceError("forbidden", "The native revision is no longer authorized.");
+          if (fresh.key !== entry.key || fresh.text !== entry.text) throw new WorkspaceError("conflict", "A newer native revision is available.");
+        };
+        const outcome = await remote.revisePrivate!(entry.actor, ref.id, row.routingVersion!, row.incoming!, { rule: row.rule.id, native, event: entry.key, at: entry.at, text: entry.text }, confirm);
+        if (outcome && !outcome.sent && outcome.reason) {
+          if (removalKey) markRemovalDone(removalKey);
+          return {
+            platform: outcome.platform,
+            platformName: outcome.platformName,
+            reason: outcome.reason,
+            message: `Recalled here; ${outcome.platformName} did not accept the recall: ${outcome.reason}`,
+          };
+        }
+        // Concurrent deliveries can finish in the opposite order. Replay latest state after a changed in-flight write.
+        await confirm();
+        if (removalKey) markRemovalDone(removalKey);
+      } catch (error) {
+        if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) {
+          if (swallowTransient) return;
+          throw error;
+        }
+      }
+    };
+    let entry: Awaited<ReturnType<typeof current>>;
     try {
-      const entry = await current();
-      if (!entry) return;
-      const confirm = async () => {
-        const fresh = await current();
-        if (!fresh) throw new WorkspaceError("forbidden", "The native revision is no longer authorized.");
-        if (fresh.key !== entry.key || fresh.text !== entry.text) throw new WorkspaceError("conflict", "A newer native revision is available.");
-      };
-      await remote.revisePrivate(entry.actor, ref.id, row.routingVersion, row.incoming, { rule: row.rule.id, native, event: entry.key, at: entry.at, text: entry.text }, confirm);
-      // Concurrent deliveries can finish in the opposite order. Replay latest state after a changed in-flight write.
-      await confirm();
+      entry = await current();
     } catch (error) {
-      if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) throw error;
+      if (!isWorkspaceError(error) || !["not_found", "forbidden", "precondition_failed"].includes(error.code)) {
+        if (swallowTransient) return;
+        throw error;
+      }
+      return;
     }
+    if (!entry) return;
+    if (entry.key === "removed") {
+      const removalKey = `${row.workspace}\u0000${row.rule.id}\u0000${native}`;
+      if (completedRemovals.has(removalKey)) return;
+      const inflight = inflightRemovals.get(removalKey);
+      if (inflight) return inflight;
+      const work = execute(entry, removalKey).finally(() => {
+        if (inflightRemovals.get(removalKey) === work) inflightRemovals.delete(removalKey);
+      });
+      inflightRemovals.set(removalKey, work);
+      return work;
+    }
+    return execute(entry);
   }
   async function revised(workspace: string, conversation: string, native: string) {
     let after = "";
@@ -172,6 +218,19 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       const rules = await repo.forwardingRules(workspace, conversation, after, 50);
       for (const row of rules) await revise(row, native);
       if (rules.length < 50) return;
+      after = rules.at(-1)!.rule.id;
+    }
+  }
+  async function revisedNow(workspace: string, conversation: string, native: string): Promise<BridgeRecallWarning[]> {
+    const warnings: BridgeRecallWarning[] = [];
+    let after = "";
+    for (;;) {
+      const rules = await repo.forwardingRules(workspace, conversation, after, 50);
+      for (const row of rules) {
+        const warning = await revise(row, native, true);
+        if (warning) warnings.push(warning);
+      }
+      if (rules.length < 50) return warnings;
       after = rules.at(-1)!.rule.id;
     }
   }
@@ -348,5 +407,5 @@ export function forwardRuleDeliveries(chat: Chat, forward: ReturnType<typeof cha
       if (!ids.includes(task)) { ids.push(task); await store.putForwardingRule(row); }
     });
   }
-  return { changed, revised, flowEnded, flowAuthority, trackTarget, resolve, finished };
+  return { changed, revised, revisedNow, flowEnded, flowAuthority, trackTarget, resolve, finished };
 }

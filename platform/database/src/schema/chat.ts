@@ -575,6 +575,12 @@ const chatPoliciesBp33 = (big: string) => `
   CREATE UNIQUE INDEX chat_invitations_pending ON chat_invitations (workspace_id, conversation_id, user_id) WHERE state = 'pending';
 `;
 
+const chatMessageRecall = `
+  ALTER TABLE chat_messages ADD COLUMN removed_kind TEXT;
+  ALTER TABLE chat_messages ADD COLUMN removed_mode TEXT;
+  CREATE INDEX IF NOT EXISTS chat_notifications_message ON chat_notifications (workspace_id, message_id);
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -596,6 +602,7 @@ export const chatMigrations: Migration[] = [
   { id: 385, name: "chat: pinned messages, batched welcomes, rule violation flags and inactive member proposals", sqlite: spaceManagement("INTEGER"), postgres: spaceManagement("BIGINT") },
   { id: 390, name: "chat: polls, anonymous surveys, and daily stand-ups in a space", sqlite: spaceAsyncWork("INTEGER"), postgres: spaceAsyncWork("BIGINT") },
   { id: 525, name: "chat: per-conversation history setting and pending invitations queue (BP33)", sqlite: chatPoliciesBp33("INTEGER"), postgres: chatPoliciesBp33("BIGINT") },
+  { id: 703, name: "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)", sqlite: chatMessageRecall, postgres: chatMessageRecall },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -635,6 +642,8 @@ const messageRow = (row: Row): StoredMessage => ({
   position: Number(row.position), thread: String(row.thread_id), sender: String(row.sender), sentAt: Number(row.sent_at),
   ...(row.edited_at !== null ? { editedAt: Number(row.edited_at) } : {}), ...(row.edit_event !== null ? { editEvent: String(row.edit_event) } : {}),
   ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
+  ...(row.removed_kind !== null && row.removed_kind !== undefined ? { removedKind: row.removed_kind as StoredMessage["removedKind"] } : {}),
+  ...(row.removed_mode !== null && row.removed_mode !== undefined ? { removedMode: row.removed_mode as StoredMessage["removedMode"] } : {}),
   ...(row.app !== null ? { app: JSON.parse(String(row.app)) as StoredMessage["app"] } : {}),
   ...(row.state_sequence != null ? { stateSequence: Number(row.state_sequence) } : {}),
   mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[], ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
@@ -1407,13 +1416,14 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        removed_kind, removed_mode, mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
-        removed_at = excluded.removed_at, removed_by = excluded.removed_by, mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, shared = excluded.shared,
+        removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
+        mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, shared = excluded.shared,
         meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
+    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);
@@ -1421,6 +1431,10 @@ export const chatStatements: ChatStatements = {
     yield q("DELETE FROM chat_files WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const file of new Set(entry.files)) {
       yield q("INSERT INTO chat_files (workspace_id, message_id, file_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, file, entry.conversation, entry.position);
+    }
+    if (entry.removedAt !== undefined) {
+      yield q("DELETE FROM chat_reactions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
+      yield q("DELETE FROM chat_notifications WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     }
   },
   *deleteMessages(workspace, ids) {

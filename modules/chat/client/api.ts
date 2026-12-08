@@ -1,7 +1,7 @@
 import type {
   CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
-  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, PinView,
-  RetentionSweepResult, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
+  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, MessageTakeBackMode, PinView,
+  RemoveMessageResult, RetentionSweepResult, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { RoleSkillSummary } from "@open-workspace/core/skills";
@@ -115,6 +115,10 @@ export const chatApi = {
     externalFileSharing: boolean;
     thirdPartyApps: ThirdPartyAppsPolicy;
     thirdPartyAppsAllowlist: string[];
+    messageTakeBack: MessageTakeBackMode;
+    recallWindowMinutes: number;
+    recallReedit: boolean;
+    recallReeditMinutes: number;
   }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
   retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
   summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>
@@ -156,7 +160,7 @@ export const chatApi = {
   voice: (conversation: string, message: string) => callCapability<{ audio: string; mediaType: string; size: number; seconds: number }>("chat.voice.get", { conversation, message }),
   edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean) =>
     callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone }),
-  removeMessage: (conversation: string, message: string) => callCapability("chat.message.remove", { conversation, message }),
+  removeMessage: (conversation: string, message: string) => callCapability<RemoveMessageResult>("chat.message.remove", { conversation, message }),
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
   task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),

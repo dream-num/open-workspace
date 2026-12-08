@@ -200,8 +200,8 @@ export interface ChatConversations {
     acceptsMessage(id: string, conversation?: string): boolean;
     post(conversation: string, text: string, marker: string, thread?: string, route?: string): PlatformRequest;
     revise(conversation: string, message: string, text?: string, route?: string): PlatformRequest;
-    /** An edit to an already removed copy is final and has no successful delivery receipt. */
-    revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean } | PlatformFailure;
+    /** An edit to an already removed copy is final and has no successful delivery receipt. A non-retriable platform refusal on recall carries `reason`. */
+    revised(response: PlatformResponse, conversation: string, message: string, removed: boolean): { sent: boolean; reason?: string } | PlatformFailure;
     /** Read the parent's actual thread before creating a paired provider reply. */
     thread?: { get(conversation: string, message: string): PlatformRequest; read(response: PlatformResponse, conversation: string, message: string): { thread?: string } | PlatformFailure };
     history?(conversation: string, thread?: string, cursor?: string, marker?: string): PlatformRequest;

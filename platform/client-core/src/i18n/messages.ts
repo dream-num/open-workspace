@@ -514,6 +514,7 @@ export default {
   "workspace.thisWorkspaceHasNoAccountsEveryone": "This workspace has no accounts: everyone who opens it works as the same person.",
   "workspace.thisWorkspaceHasNoWayOf": "This workspace has no way of signing in set up.",
   "workspace.toContinueToOpenWorkspace": "to continue to Open Workspace",
+  "workspace.panelLoadFailed": "This panel couldn't be loaded.",
   "workspace.tryAgain": "Try again",
   "workspace.unavailable.agent": "This page works for an app. Open the document yourself to do this",
   "workspace.unavailable.files": "Available from the file list",

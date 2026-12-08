@@ -182,11 +182,43 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByRole("menu")).toHaveCount(0);
 
+      // MD3 header icon buttons: uniform 40x40 circular targets, crisp 24px Flows icon, and MD3 plain tooltip on hover
+      const flowsBtn = page.getByRole("button", { name: /^Flows$/ });
+      await expect(flowsBtn).toHaveCSS("width", "40px");
+      await expect(flowsBtn).toHaveCSS("height", "40px");
+      const flowsSvgBox = (await flowsBtn.locator("svg").boundingBox())!;
+      expect(Math.round(flowsSvgBox.width)).toBe(24);
+      expect(Math.round(flowsSvgBox.height)).toBe(24);
+      await flowsBtn.hover();
+      const tooltip = page.getByRole("tooltip");
+      await expect(tooltip).toBeVisible();
+      await expect(tooltip).toHaveText("Flows");
+      const tipBox = (await tooltip.boundingBox())!;
+      expect(tipBox.x).toBeGreaterThanOrEqual(8);
+      expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(1440 - 8);
+
       const tasksToggle = page.getByRole("button", { name: /^Tasks$/ });
+      await expect(tasksToggle).toHaveCSS("width", "40px");
+      await expect(tasksToggle).toHaveCSS("height", "40px");
       await tasksToggle.click();
       await expect(page.locator(".side-panel")).toBeVisible();
+      await expect(page.getByTestId("tasks-side-panel")).toBeVisible({ timeout: 10_000 });
       await tasksToggle.click();
       await expect(page.locator(".side-panel")).toHaveCount(0);
+
+      // Chat main menu toggle works even before Matrix is configured
+      await page.goto("/#/chat");
+      const chatMenu = page.getByRole("button", { name: /^Main menu$/ });
+      await expect(chatMenu).toBeVisible();
+      await expect(chatMenu).toBeEnabled();
+      await expect(chatMenu).toHaveCSS("width", "40px");
+      await expect(chatMenu).toHaveCSS("height", "40px");
+      await expect(page.locator(".ch-drawer")).toBeVisible();
+      await chatMenu.click();
+      await expect(page.locator(".ch-drawer")).toBeHidden();
+      await chatMenu.click();
+      await expect(page.locator(".ch-drawer")).toBeVisible();
+      await page.goto("/#/");
 
       // Drive at 1280x800
       await page.setViewportSize({ width: 1280, height: 800 });

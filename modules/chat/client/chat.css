@@ -18,9 +18,9 @@
 .ch-bar-end { justify-content: flex-end; padding-inline-end: 4px; }
 .ch-logo { display: flex; align-items: center; height: var(--ow-control-height-48); padding-inline-end: 8px; }
 .ch-logo > span:last-child { padding-inline-start: 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); white-space: nowrap; }
-.ch-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
-.ch-bar .ch-icon-button { width: 48px; height: var(--ow-control-height-48); }
-.ch-icon-button:hover:not(:disabled), .ch-icon-button.on { background: var(--ow-color-state-hover-variant); }
+.ch-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-bar .ch-icon-button { width: 40px; height: var(--ow-control-height-40); }
+.ch-icon-button:hover:not(:disabled), .ch-icon-button.on { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ch-search-box { display: flex; align-items: center; height: var(--ow-control-height-48); border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); }
 .ch-search-box:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-search); }
 .ch-search-box button { display: grid; place-items: center; width: 40px; height: var(--ow-control-height-40); margin: 0 8px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
@@ -34,9 +34,9 @@
 .ch .popover-items > button:hover:not(:disabled), .ch .popover-items > a:hover { background: var(--ow-color-state-hover); }
 .ch .popover-items small { display: block; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-spacer { display: inline-block; width: 18px; }
-.ch-menu .popover-trigger, .ch-plus .popover-trigger { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
-.ch-bar .ch-menu .popover-trigger { width: 48px; height: var(--ow-control-height-48); }
-.ch-menu .popover-trigger:hover, .ch-plus .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+.ch-menu .popover-trigger, .ch-plus .popover-trigger { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-bar .ch-menu .popover-trigger { width: 40px; height: var(--ow-control-height-40); }
+.ch-menu .popover-trigger:hover, .ch-plus .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 
 /* Layout and drawer */
 .ch-layout { flex: 1; min-height: 0; display: flex; height: calc(100dvh - var(--ow-control-height-64)); }

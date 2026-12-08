@@ -266,18 +266,22 @@
 @media (max-width: 899px) { .cp-sources { display: none; } }
 
 /* The desktop editors. Measured on Google Docs at 1868 × 1041 and found the same in Sheets and Slides at 1440 × 900 in the
- * Plus edition. The phone and the other apps keep the shared panel layout. */
+ * Plus edition, and applied across every desktop editor shell. The phone and the other apps keep the shared panel layout. */
 @media (min-width: 1024px) {
-  body.panel-open:has(:is(.editor-doc, .editor-sheet, .editor-slide).editor-desktop):has(.side-panel[data-panel="copilot"]) {
+  body.panel-open:has(.editor-shell.editor-desktop):has(.side-panel[data-panel="copilot"]) {
     --side-panel-width: 412px;
+    --side-panel-offset: calc(var(--side-panel-width) + 8px);
 
-    & #root { margin-inline-end: calc(var(--side-panel-width) + 8px); }
     & .side-panel[data-panel="copilot"] {
       top: var(--ow-control-height-60);
       inset-inline-end: 8px;
+      bottom: 8px;
       border: 1px solid var(--ow-color-outline-variant);
       border-radius: var(--ow-radius-16);
       overflow: hidden;
+    }
+    &:has(.editor-shell.menus-hidden) .side-panel[data-panel="copilot"] {
+      top: 8px;
     }
     & .cp-panel .cp-icon, & .cp-panel .cp-round { width: 32px; height: 32px; }
     & .cp-panel .cp-scroll:has(> .cp-empty) { display: flex; flex-direction: column; }

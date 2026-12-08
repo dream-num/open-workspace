@@ -7,8 +7,8 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import {
-  MODEL_ROLE_META, NO_MODEL_CONFIGURED_REASON, modelKinds, modelRoleOrder,
-  type ModelKind, type ModelRolesPort, type ReleaseModelOverride, type ReleaseModelResolver, type ResolvedModelBinding,
+  MODEL_ROLE_META, NO_MODEL_CONFIGURED_REASON, isReasoningEffort, modelKinds, modelRoleOrder, reasoningEfforts,
+  type ModelKind, type ModelRolesPort, type ReasoningEffort, type ReleaseModelOverride, type ReleaseModelResolver, type ResolvedModelBinding,
 } from "@open-workspace/server-core/models";
 import { hasConfiguredModel, type DeclaredUse } from "./calls.ts";
 import { serves } from "./catalog.ts";
@@ -112,6 +112,7 @@ const roleViewSchema: JsonSchema = {
     mainSupportsVision: { type: "boolean", description: "Present on the chat role when the configured Main model also supports reading images." },
     model: refSchema,
     fallback: refSchema,
+    reasoningEffort: { enum: [...reasoningEfforts], description: "Optional reasoning effort level applied to reasoning-capable models following this role." },
     source: { enum: ["organization", "deployment_default", "main_model", "unset"] },
     version: { type: "integer" },
     updatedBy: { type: "string" },
@@ -183,6 +184,7 @@ export interface EffectiveRoleState {
   role: ModelKind;
   model?: ModelRef;
   fallback?: ModelRef;
+  reasoningEffort?: ReasoningEffort;
   source: "organization" | "deployment_default" | "main_model" | "unset";
   hidden: boolean;
   hiddenReason?: string;
@@ -203,6 +205,7 @@ export interface RolesService {
   roleModelForUse(workspace: string, use: DeclaredUse, store?: ModelsRepository): Promise<{
     model?: ModelRef;
     fallback?: ModelRef;
+    reasoningEffort?: ReasoningEffort;
     role: ModelKind;
     source: EffectiveRoleState["source"];
   }>;
@@ -302,6 +305,7 @@ export function createRoles(options: RolesOptions): RolesService {
           role,
           model: chatModel,
           ...(visionFallback ? { fallback: visionFallback } : {}),
+          ...(own?.reasoningEffort ? { reasoningEffort: own.reasoningEffort } : {}),
           source: own?.model ? "organization" : "main_model",
           hidden: true,
           hiddenReason: "Main model already supports images-in.",
@@ -316,6 +320,7 @@ export function createRoles(options: RolesOptions): RolesService {
         role,
         ...(own.model ? { model: own.model } : {}),
         ...(own.fallback ? { fallback: own.fallback } : {}),
+        ...(own.reasoningEffort ? { reasoningEffort: own.reasoningEffort } : {}),
         source: own.model || own.fallback ? "organization" : "unset",
         hidden: false,
         ...(role === "chat" ? { mainSupportsVision } : {}),
@@ -349,17 +354,35 @@ export function createRoles(options: RolesOptions): RolesService {
     const kind = use.declaration.kind;
     const direct = computeEffectiveRole(kind, snap);
     if (direct.model) {
-      return { model: direct.model, fallback: direct.fallback, role: kind, source: direct.source };
+      return {
+        model: direct.model,
+        fallback: direct.fallback,
+        ...(direct.reasoningEffort ? { reasoningEffort: direct.reasoningEffort } : {}),
+        role: kind,
+        source: direct.source,
+      };
     }
     if (kind === "translation") {
       const secondaryKind: ModelKind = use.declaration.priority === "batch" ? "chat" : "fast";
       const secondary = computeEffectiveRole(secondaryKind, snap);
       const entry = usableEntry(secondary.model, snap);
       if (secondary.model && entry && serves(entry, "translation", use.declaration.needs ?? [])) {
-        return { model: secondary.model, fallback: secondary.fallback, role: kind, source: secondary.source };
+        return {
+          model: secondary.model,
+          fallback: secondary.fallback,
+          ...(secondary.reasoningEffort ? { reasoningEffort: secondary.reasoningEffort } : {}),
+          role: kind,
+          source: secondary.source,
+        };
       }
     }
-    return { model: undefined, fallback: direct.fallback, role: kind, source: direct.source };
+    return {
+      model: undefined,
+      fallback: direct.fallback,
+      ...(direct.reasoningEffort ? { reasoningEffort: direct.reasoningEffort } : {}),
+      role: kind,
+      source: direct.source,
+    };
   }
 
   /** Whether a declared use belongs to `role` for reporting, preview, and change-impact calculation. */
@@ -454,6 +477,7 @@ export function createRoles(options: RolesOptions): RolesService {
       ...(effective.mainSupportsVision !== undefined ? { mainSupportsVision: effective.mainSupportsVision } : {}),
       ...(effective.model ? { model: effective.model } : {}),
       ...(effective.fallback ? { fallback: effective.fallback } : {}),
+      ...(effective.reasoningEffort ? { reasoningEffort: effective.reasoningEffort } : {}),
       source: effective.source,
       version: effective.version,
       ...(effective.updatedBy ? { updatedBy: effective.updatedBy } : {}),
@@ -552,6 +576,7 @@ export function createRoles(options: RolesOptions): RolesService {
     const releaseUse = release?.uses?.[useId];
     if (releaseUse) {
       const releaseRoleFallback = release?.roles?.[roleKind]?.fallback;
+      const effort = releaseUse.reasoningEffort ?? setting?.reasoningEffort ?? baseRole.reasoningEffort;
       return {
         source: "release_use",
         roleKind,
@@ -561,6 +586,7 @@ export function createRoles(options: RolesOptions): RolesService {
           [...(releaseUse.fallbacks ?? []), releaseRoleFallback, baseRole.fallback, ...(setting?.fallbacks ?? [])],
           releaseUse.model,
         ),
+        ...(effort ? { reasoningEffort: effort } : {}),
         ...(release?.releaseId ? { releaseId: release.releaseId } : {}),
         ...(release?.arm ? { arm: release.arm } : {}),
       };
@@ -586,6 +612,7 @@ export function createRoles(options: RolesOptions): RolesService {
         }
       }
       if (releaseRole) {
+        const effort = setting?.reasoningEffort ?? releaseRole.reasoningEffort ?? baseRole.reasoningEffort;
         return {
           source: "release_role",
           roleKind,
@@ -595,27 +622,32 @@ export function createRoles(options: RolesOptions): RolesService {
             [releaseRole.fallback, !releaseRole.fallback ? baseRole.fallback : undefined, ...(setting?.fallbacks ?? [])],
             releaseRole.model,
           ),
+          ...(effort ? { reasoningEffort: effort } : {}),
           ...(release?.releaseId ? { releaseId: release.releaseId } : {}),
           ...(release?.arm ? { arm: release.arm } : {}),
         };
       }
+      const effort = setting?.reasoningEffort ?? baseRole.reasoningEffort;
       return {
         source: baseRole.model ? "role" : "none",
         roleKind,
         followsRole: true,
         ...(baseRole.model ? { primary: baseRole.model } : {}),
         fallbacks: dedupeRefs([baseRole.fallback, ...(setting?.fallbacks ?? [])], baseRole.model),
+        ...(effort ? { reasoningEffort: effort } : {}),
       };
     }
 
     // 3. Explicit per-use override (untouched by role changes or role-only releases).
     if (setting?.model) {
+      const effort = setting.reasoningEffort ?? baseRole.reasoningEffort;
       return {
         source: "use_override",
         roleKind,
         followsRole: false,
         primary: setting.model,
         fallbacks: dedupeRefs(setting.fallbacks, setting.model),
+        ...(effort ? { reasoningEffort: effort } : {}),
       };
     }
 
@@ -625,6 +657,7 @@ export function createRoles(options: RolesOptions): RolesService {
       roleKind,
       followsRole: false,
       fallbacks: dedupeRefs(setting?.fallbacks ?? []),
+      ...(setting?.reasoningEffort ? { reasoningEffort: setting.reasoningEffort } : {}),
     };
   }
 
@@ -705,6 +738,7 @@ export function createRoles(options: RolesOptions): RolesService {
               enabled: row.enabled,
               followsRole: true,
               fallbacks: row.fallbacks,
+              ...(row.reasoningEffort ? { reasoningEffort: row.reasoningEffort } : {}),
               version: row.version,
               changedAt: row.changedAt,
               changedBy: row.changedBy,
@@ -923,11 +957,11 @@ export function createRoles(options: RolesOptions): RolesService {
       };
     }),
 
-    capability<{ role: ModelKind; expectedVersion?: number; model?: ModelRef | null; fallback?: ModelRef | null }>({
+    capability<{ role: ModelKind; expectedVersion?: number; model?: ModelRef | null; fallback?: ModelRef | null; reasoningEffort?: ReasoningEffort | null }>({
       ...change,
       id: "models.role.update",
       acts: [{ act: "edit", resource: "models.use" }],
-      description: "Updates an organization's primary model and/or fallback model for one of the eight named model roles in a single act. Every enabled AI feature use following that role immediately resolves to the new model, explicit overrides stay untouched, no off feature is turned on, and one audit record and one models.use.changed event are emitted.",
+      description: "Updates an organization's primary model, optional fallback model, and optional reasoning effort for one of the eight named model roles in a single act. Every enabled AI feature use following that role immediately resolves to the new model, explicit overrides stay untouched, no off feature is turned on, and one audit record and one models.use.changed event are emitted.",
       input: {
         type: "object",
         required: ["role"],
@@ -937,12 +971,16 @@ export function createRoles(options: RolesOptions): RolesService {
           expectedVersion: { type: "integer", minimum: 0, description: "Optional version read from models.role.list or models.role.get (0 before first org save)." },
           model: { oneOf: [refSchema, { type: "null" }], description: "New primary model for this role, or null to unset." },
           fallback: { oneOf: [refSchema, { type: "null" }], description: "New fallback model inherited by following uses, or null to clear." },
+          reasoningEffort: { oneOf: [{ enum: [...reasoningEfforts] }, { type: "null" }], description: "Optional reasoning effort level for reasoning-capable models (off, low, medium, high), or null to clear." },
         },
       },
       output: roleViewSchema,
     }, async (input, context) => {
       await requireAdmin(context);
       const { role } = input;
+      if (input.reasoningEffort !== undefined && input.reasoningEffort !== null && !isReasoningEffort(input.reasoningEffort)) {
+        throw new WorkspaceError("invalid_input", `Unsupported reasoning effort: ${String(input.reasoningEffort)}.`);
+      }
       const allowedModels = await allowedModelsFor(context.workspace);
 
       const affectedUses = await repository.atomically(async (store) => {
@@ -965,6 +1003,7 @@ export function createRoles(options: RolesOptions): RolesService {
         const defaultModel = snapBefore.defaults.get(role)?.model;
         const nextModel = input.model !== undefined ? (input.model ?? undefined) : (current ? current.model : defaultModel);
         const nextFallback = input.fallback !== undefined ? (input.fallback ?? undefined) : current?.fallback;
+        const nextReasoningEffort = input.reasoningEffort !== undefined ? (input.reasoningEffort ?? undefined) : current?.reasoningEffort;
 
         if (nextModel && nextFallback && same(nextModel, nextFallback)) {
           throw new WorkspaceError("invalid_input", "The fallback model for a role must be different from its primary model.");
@@ -975,6 +1014,7 @@ export function createRoles(options: RolesOptions): RolesService {
           role,
           ...(nextModel ? { model: nextModel } : {}),
           ...(nextFallback ? { fallback: nextFallback } : {}),
+          ...(nextReasoningEffort ? { reasoningEffort: nextReasoningEffort } : {}),
           version: currentVersion + 1,
           updatedBy: context.actor.id,
           updatedAt: now(),
@@ -1018,6 +1058,7 @@ export function createRoles(options: RolesOptions): RolesService {
         const fields = [
           ...(input.model !== undefined ? ["model"] : []),
           ...(input.fallback !== undefined ? ["fallback"] : []),
+          ...(input.reasoningEffort !== undefined ? ["reasoningEffort"] : []),
         ];
         if (!fields.length) fields.push("role");
         await events?.publish(
@@ -1054,6 +1095,7 @@ export function createRoles(options: RolesOptions): RolesService {
           role,
           ...(eff.model ? { model: eff.model } : {}),
           ...(eff.fallback ? { fallback: eff.fallback } : {}),
+          ...(eff.reasoningEffort ? { reasoningEffort: eff.reasoningEffort } : {}),
           source: eff.source,
         };
       });

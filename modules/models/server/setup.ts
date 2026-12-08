@@ -6,10 +6,11 @@ import { holdToConfirmed, type Capability } from "@open-workspace/server-core/ca
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import type { Events } from "@open-workspace/server-core/events";
-import type { ModelKind } from "@open-workspace/server-core/models";
+import { isReasoningEffort, type ModelKind, type ReasoningEffort, type TranscriptResult } from "@open-workspace/server-core/models";
 import type { SetupProbes } from "@open-workspace/server-core/setup";
 import type { Calls } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
+import { speechEngineFor as sdkSpeech, type SpeechEngine } from "./engines/index.ts";
 import { presetOf, presets } from "./presets.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository } from "./repository.ts";
@@ -23,22 +24,25 @@ import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository } from "./
 export const connectionStep: SetupStepDeclaration = {
   id: platformSteps.connection, order: 20, title: "A model that works",
   description: "Connect a model provider with its key or address; it is kept once a model answered through it. It can wait: without a model the workspace works without AI.",
-  capabilities: ["models.preset.list", "models.setup.connect", "models.setup.main"], deployment: true,
+  capabilities: ["models.preset.list", "models.setup.connect", "models.setup.main"], deployment: true, scope: "deployment",
   meanwhile: "Nothing speaks as an agent, and no AI feature can be turned on.",
 };
 export const speechStep: SetupStepDeclaration = {
-  id: platformSteps.speech, order: 25, title: "A model for speech",
-  description: "A model that turns speech into text, for voice input. The same connection may serve it. It can wait.",
-  capabilities: ["models.model.list", "models.setup.speech"], after: [platformSteps.connection], useKinds: ["transcription"], deployment: true,
+  id: platformSteps.speech, order: 25, title: "Speech-to-text model",
+  description: "Connect or choose a speech-to-text model for voice input and meeting transcription. It can wait.",
+  capabilities: ["models.model.list", "models.setup.speech", "models.setup.connectspeech"], after: [platformSteps.connection], useKinds: ["transcription"], deployment: true, scope: "deployment",
   meanwhile: "Voice input is absent and says it waits for a model for speech.",
 };
 export const featuresStep: SetupStepDeclaration = {
-  id: platformSteps.features, order: 40, title: "Features, the few that matter",
+  id: platformSteps.features, order: 30, title: "Features, the few that matter",
   description: "The AI features to turn on first, each with the model it would use. Nothing is on until it is ticked and confirmed.",
-  capabilities: ["models.feature.list", "models.setup.confirm"], after: [platformSteps.connection],
+  capabilities: ["models.feature.list", "models.setup.confirm"], after: [platformSteps.connection], scope: "organization",
   meanwhile: "No AI feature is on.",
 };
 export const setupSteps = [connectionStep, speechStep, featuresStep];
+
+/** Presets that expose an OpenAI-compatible `/audio/transcriptions` speech-to-text endpoint. */
+export const SPEECH_COMPATIBLE_PRESETS = new Set(["openai", "openrouter", "qwen", "openai-compatible", "self-hosted"]);
 
 /** How the module's own data says its steps are done: a role binding or deployment default for each kind (decision 0054, Part R). */
 export function deriveSteps(probes: SetupProbes | undefined, repository: ModelsRepository) {
@@ -49,8 +53,11 @@ export function deriveSteps(probes: SetupProbes | undefined, repository: ModelsR
 }
 
 const ADDRESS = /^https?:\/\/[^\s/$.?#].[^\s]*$/i;
+const MODEL_ID = /^[^\s\x00-\x1f\x7f?#\\]+$/;
 /** How long listing the models and the first answer may take each: a minute, as a person waits on the page. */
 const FIRST_ANSWER_MS = 60_000;
+/** 0.5 seconds of silent 16 kHz mono 16-bit PCM (8,000 samples × 2 bytes) used for live transcription probing. */
+const SPEECH_PROBE_PCM_BYTES = 16_000;
 /** A model's id that names a smaller, quicker one. */
 const SMALL = /mini|nano|flash|haiku|small|lite|turbo|fast/i;
 const same = (left?: ModelRef, right?: ModelRef) => Boolean(left && right && left.connection === right.connection && left.model === right.model);
@@ -72,10 +79,12 @@ const greetingPrompt = (language: string) => [
 ];
 
 export function setupCapabilitiesOf(options: {
-  repository: ModelsRepository; secrets: SecretStore; calls: Calls; events?: Events; providerFor?(endpoint: Endpoint): Provider; now?(): number;
+  repository: ModelsRepository; secrets: SecretStore; calls: Calls; events?: Events;
+  providerFor?(endpoint: Endpoint): Provider; speechFor?(endpoint: Endpoint): SpeechEngine; now?(): number;
 }): Capability[] {
   const { repository, secrets, events, calls } = options;
   const providerFor = options.providerFor ?? sdkProvider;
+  const speechFor = options.speechFor ?? sdkSpeech;
   const now = options.now ?? Date.now;
   const capability = <Input,>(definition: Capability["definition"], run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const deploymentOnly = (context: ExecutionContext) => {
@@ -87,8 +96,8 @@ export function setupCapabilitiesOf(options: {
     if (!serves(model, kind)) throw new WorkspaceError("invalid_input", `${model.model} cannot serve ${kind} uses.`);
     return model;
   }
-  async function confirm(context: ExecutionContext, chosen: [ModelKind, ModelRef | undefined][]) {
-    const given = chosen.filter((entry): entry is [ModelKind, ModelRef] => entry[1] !== undefined);
+  async function confirm(context: ExecutionContext, chosen: [ModelKind, ModelRef | undefined, ReasoningEffort | undefined][]) {
+    const given = chosen.filter((entry): entry is [ModelKind, ModelRef, ReasoningEffort | undefined] => entry[1] !== undefined);
     const validated = new Map<ModelKind, ModelEntry>();
     for (const [kind, ref] of given) validated.set(kind, await modelOf(ref, kind));
     const chatRef = given.find(([kind]) => kind === "chat")?.[1];
@@ -96,7 +105,7 @@ export function setupCapabilitiesOf(options: {
     const chatSupportsVision = Boolean(chatEntry && serves(chatEntry, "vision"));
     const at = now();
     await repository.atomically(async (store) => {
-      for (const [kind, model] of given) {
+      for (const [kind, model, effort] of given) {
         await store.putDefault({ kind, model, changedAt: at, changedBy: context.actor.id });
         // Do not persist a redundant separate vision role binding when vision matches a vision-capable Main model.
         if (kind === "vision" && chatSupportsVision && same(model, chatRef)) {
@@ -108,16 +117,19 @@ export function setupCapabilitiesOf(options: {
         }
         const existingRole = await store.role(context.workspace, kind);
         const fallback = existingRole?.fallback && !same(existingRole.fallback, model) ? existingRole.fallback : undefined;
+        const reasoningEffort = effort !== undefined ? effort : existingRole?.reasoningEffort;
         await store.putRole({
           workspace: context.workspace,
           role: kind,
           model,
           ...(fallback ? { fallback } : {}),
+          ...(reasoningEffort ? { reasoningEffort } : {}),
           version: (existingRole?.version ?? 0) + 1,
           updatedBy: context.actor.id,
           updatedAt: at,
         });
-        await events?.publish(context, "models.use.changed", { kind, role: kind, fields: ["default", "model"] }, { subject: `role:${kind}` });
+        const fields = ["default", "model", ...(effort !== undefined ? ["reasoningEffort"] : [])];
+        await events?.publish(context, "models.use.changed", { kind, role: kind, fields }, { subject: `role:${kind}` });
       }
     });
   }
@@ -183,18 +195,151 @@ export function setupCapabilitiesOf(options: {
       const offered = Object.fromEntries(Object.entries(proposal).filter(([, ref]) => ref !== undefined));
       return { connection: { id, name: connection.name, preset: preset.id, models: listed.length }, greeting, proposal: offered };
     });
-  return [
-    { ...connect, confirmation: async (input: unknown, context: ExecutionContext) => { deploymentOnly(context); return reachOf(input as { preset: string }); } },
 
-    capability<{ main: ModelRef; fast?: ModelRef; vision?: ModelRef }>(setupCapabilities.main, async (input, context) => {
+  const connectSpeech = capability<{ preset: string; name?: string; address?: string; key?: string; model?: string; language?: string }>(setupCapabilities.connectSpeech, async (input, context) => {
+    deploymentOnly(context);
+    holdToConfirmed(context, reachOf(input));
+    const preset = presetOf(input.preset);
+    if (!preset) throw new WorkspaceError("invalid_input", `There is no preset ${input.preset}. The presets are ${presets.map((entry) => entry.id).join(", ")}.`);
+    if (!SPEECH_COMPATIBLE_PRESETS.has(preset.id)) {
+      throw new WorkspaceError("invalid_input", `${preset.name} does not offer an OpenAI-compatible /audio/transcriptions speech-to-text endpoint. Choose OpenAI, OpenRouter, Alibaba Qwen (Bailian), OpenAI-compatible server, or Self-hosted model server instead.`);
+    }
+    const address = input.address?.trim() || undefined;
+    if (!address && !preset.address) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its address.`);
+    if (address && !ADDRESS.test(address)) throw new WorkspaceError("invalid_input", "The address is an http or https URL, such as http://models.example.internal/v1.");
+    const key = input.key?.trim() || undefined;
+    if (preset.key === "required" && !key) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
+    const manualModel = input.model?.trim() || undefined;
+    if (manualModel && (!MODEL_ID.test(manualModel) || manualModel.split("/").includes(".."))) {
+      throw new WorkspaceError("invalid_input", "The transcription model ID cannot contain whitespace, control characters, query/fragment delimiters, backslashes, or '..' segments.");
+    }
+    const id = `c${randomBytes(6).toString("hex")}`;
+    const endpoint: Endpoint = { preset: preset.id, family: preset.family, address: address ?? preset.address!, ...(key ? { key } : {}) };
+    const provider = providerFor(endpoint);
+    const refused = (error: unknown) => new WorkspaceError("precondition_failed", `${failureOf(error).message} Nothing was kept: check the key or the address and try again.`);
+
+    let listed: FoundModel[] = [];
+    try {
+      listed = await provider.listModels(AbortSignal.timeout(FIRST_ANSWER_MS));
+    } catch (error) {
+      const failure = failureOf(error);
+      if (!manualModel || failure.status === 401 || failure.status === 403) {
+        throw refused(error);
+      }
+      // Dedicated speech servers (such as whisper.cpp) may omit /models; verify directly with /audio/transcriptions.
+      listed = [];
+    }
+
+    const entries = listed.map((found) => entryOf(id, found));
+    const discovered = entries.find((entry) => entry.enabled && serves(entry, "transcription"));
+    const targetModelId = manualModel ?? discovered?.model;
+    if (!targetModelId) {
+      throw new WorkspaceError("precondition_failed", `${preset.name} answered, and listed no speech-to-text transcription model. Enter a transcription model ID (such as whisper-1 or whisper-large-v3) to probe and connect it. Nothing was kept.`);
+    }
+
+    // Live probe before persisting anything: send 0.5 s of silent 16 kHz mono 16-bit PCM to /audio/transcriptions.
+    const probePcm = new Uint8Array(SPEECH_PROBE_PCM_BYTES);
+    const language = input.language?.trim() || undefined;
+    const probeStarted = now();
+    let probed: TranscriptResult;
+    try {
+      probed = await speechFor(endpoint).transcribe({
+        model: targetModelId,
+        pcm: probePcm,
+        ...(language ? { language } : {}),
+        signal: AbortSignal.timeout(FIRST_ANSWER_MS),
+      });
+    } catch (error) {
+      const failure = failureOf(error);
+      const hint = failure.status === 404
+        ? ` The provider does not expose an OpenAI-compatible /audio/transcriptions endpoint or does not recognize model "${targetModelId}".`
+        : failure.status === 400 || failure.status === 422
+          ? ` Check that model "${targetModelId}" is a valid speech-to-text model for ${preset.name}.`
+          : "";
+      throw new WorkspaceError("precondition_failed", `Live transcription probe failed for "${targetModelId}": ${failure.message}${hint} Nothing was kept: check the key, address, or model ID and try again.`);
+    }
+    const latencyMs = Math.max(0, Math.round(now() - probeStarted));
+    const transcript = probed.text.trim();
+
+    const existingTarget = entries.find((entry) => entry.model === targetModelId);
+    if (existingTarget) {
+      if (!existingTarget.capabilities.includes("transcription")) {
+        existingTarget.capabilities = [...existingTarget.capabilities, "transcription"];
+        existingTarget.corrected = true;
+      }
+      existingTarget.enabled = true;
+    } else {
+      const built = entryOf(id, { id: targetModelId });
+      if (!built.capabilities.includes("transcription")) {
+        built.capabilities = [...built.capabilities, "transcription"];
+        built.corrected = true;
+      }
+      entries.push(built);
+    }
+
+    const at = now();
+    const keyRef = key ? await secrets.write(key) : undefined;
+    const connection: ModelConnection = {
+      id, name: input.name?.trim() || preset.name, preset: preset.id,
+      ...(address && address !== preset.address ? { address } : {}), ...(keyRef ? { keyRef } : {}),
+      private: preset.private ?? false, limits: { concurrency: 4, timeoutMs: 120_000 }, enabled: true, version: 1, createdAt: at, changedAt: at, changedBy: context.actor.id,
+      health: { at, ok: true, models: entries.length },
+    };
+    const modelRef: ModelRef = { connection: id, model: targetModelId };
+    try {
+      await repository.atomically(async (store) => {
+        await store.putConnection(connection);
+        for (const entry of entries) await store.putModel(entry);
+        await store.putDefault({ kind: "transcription", model: modelRef, changedAt: at, changedBy: context.actor.id });
+        const existingRole = await store.role(context.workspace, "transcription");
+        const fallback = existingRole?.fallback && !same(existingRole.fallback, modelRef) ? existingRole.fallback : undefined;
+        await store.putRole({
+          workspace: context.workspace,
+          role: "transcription",
+          model: modelRef,
+          ...(fallback ? { fallback } : {}),
+          ...(existingRole?.reasoningEffort ? { reasoningEffort: existingRole.reasoningEffort } : {}),
+          version: (existingRole?.version ?? 0) + 1,
+          updatedBy: context.actor.id,
+          updatedAt: at,
+        });
+        await events?.publish(context, "models.connection.changed", { connection: id, change: "created", fields: [] }, { subject: id });
+        await events?.publish(context, "models.connection.changed", { connection: id, change: "tested", fields: ["health", "models"] }, { subject: id });
+        await events?.publish(context, "models.use.changed", { kind: "transcription", role: "transcription", fields: ["default", "model"] }, { subject: "role:transcription" });
+      });
+    } catch (error) {
+      if (keyRef) await secrets.write("", keyRef).catch(() => undefined);
+      throw error;
+    }
+    calls.queue(connection);
+    return {
+      connection: { id, name: connection.name, preset: preset.id, models: entries.length },
+      model: modelRef,
+      probe: {
+        ok: true,
+        latencyMs,
+        ...(transcript ? { transcript } : {}),
+      },
+    };
+  });
+
+  return [
+    { ...connect, confirmation: async (input: unknown, context: ExecutionContext) => { deploymentOnly(context); return reachOf(input as { preset: string; address?: string; key?: string }); } },
+
+    { ...connectSpeech, confirmation: async (input: unknown, context: ExecutionContext) => { deploymentOnly(context); return reachOf(input as { preset: string; address?: string; key?: string }); } },
+
+    capability<{ main: ModelRef; fast?: ModelRef; vision?: ModelRef; reasoningEffort?: ReasoningEffort }>(setupCapabilities.main, async (input, context) => {
       deploymentOnly(context);
-      await confirm(context, [["chat", input.main], ["fast", input.fast], ["vision", input.vision]]);
+      if (input.reasoningEffort !== undefined && !isReasoningEffort(input.reasoningEffort)) {
+        throw new WorkspaceError("invalid_input", `Unsupported reasoning effort: ${String(input.reasoningEffort)}.`);
+      }
+      await confirm(context, [["chat", input.main, input.reasoningEffort], ["fast", input.fast, undefined], ["vision", input.vision, undefined]]);
       return input;
     }),
 
     capability<{ model: ModelRef }>(setupCapabilities.speech, async (input, context) => {
       deploymentOnly(context);
-      await confirm(context, [["transcription", input.model]]);
+      await confirm(context, [["transcription", input.model, undefined]]);
       return input;
     }),
   ];

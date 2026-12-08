@@ -61,31 +61,38 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover-items button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .popover-items .destructive { color: var(--ow-color-error); }
 
-/* The apps launcher, measured on Google's: a 344 px tinted panel with 28 px corners and 8 px of padding around a
-   lighter card with 24 px corners; tiles three to a row, about 109 x 96 px, a 40 px mark and a 14 px name. */
-.popover.apps > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
-.popover.apps > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
-.popover.apps.open > .popover-trigger { background: var(--ow-color-state-active); }
-.popover.apps .popover-items { width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); box-shadow: var(--ow-elevation-popup); }
-.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: var(--ow-radius-24); background: var(--ow-color-page); }
-.popover.apps .apps-card a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; border-radius: var(--ow-radius-16); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: nowrap; }
-.popover.apps .apps-card a:hover { background: var(--ow-color-surface-container); }
-.popover.apps .apps-card a[aria-current] { background: var(--ow-color-primary-container); }
-.popover.apps .apps-card a { position: relative; }
+/* The apps launcher: frosted architectural panel with hairline rims, crisp 3-column grid, and subtle tile spotlight lift. */
+.popover.apps > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.apps > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.popover.apps.open > .popover-trigger { background: var(--ow-color-state-active); color: var(--ow-color-on-surface); }
+.popover.apps .popover-items { width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-28);
+  background: color-mix(in srgb, var(--ow-color-surface-container) 92%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
+:root[data-theme="dark"] .popover.apps .popover-items { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); }
+.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: var(--ow-radius-24); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .popover.apps .apps-card { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
+.popover.apps .apps-card a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; border: 1px solid transparent; border-radius: var(--ow-radius-16);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: nowrap;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.apps .apps-card a:hover { background: color-mix(in srgb, var(--ow-color-primary) 7%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 26%, var(--ow-color-outline-variant)); box-shadow: var(--ow-elevation-control); transform: translate3d(0, -1px, 0); }
+:root[data-theme="dark"] .popover.apps .apps-card a:hover { background: color-mix(in srgb, var(--ow-color-primary) 11%, var(--ow-color-surface-tonal)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
+.popover.apps .apps-card a[aria-current] { background: var(--ow-color-primary-container); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); color: var(--ow-color-on-primary-container); }
 .popover.apps .apps-card .apps-count { position: absolute; top: 8px; inset-inline-start: calc(50% + 10px); min-width: 20px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-pill);
   background: var(--ow-color-error); color: var(--ow-color-on-error); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); text-align: center; }
 /* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
 .popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
 /* The links an organization adds (brand.ts): a second card under the apps, each with its initial where an app has its mark. */
-.popover.apps .apps-links { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; margin-top: 8px; padding: 12px 0; border-radius: var(--ow-radius-24); background: var(--ow-color-page); }
-.popover.apps .apps-links a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; overflow: hidden; border-radius: var(--ow-radius-16); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: normal; }
-.popover.apps .apps-links a:hover { background: var(--ow-color-surface-container); }
+.popover.apps .apps-links { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; margin-top: 8px; padding: 12px 0; border-radius: var(--ow-radius-24); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .popover.apps .apps-links { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
+.popover.apps .apps-links a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; overflow: hidden; border: 1px solid transparent; border-radius: var(--ow-radius-16);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: normal;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.apps .apps-links a:hover { background: color-mix(in srgb, var(--ow-color-primary) 7%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 26%, var(--ow-color-outline-variant)); box-shadow: var(--ow-elevation-control); transform: translate3d(0, -1px, 0); }
+:root[data-theme="dark"] .popover.apps .apps-links a:hover { background: color-mix(in srgb, var(--ow-color-primary) 11%, var(--ow-color-surface-tonal)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
 .popover.apps .apps-links a > span:last-child { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .apps-link-mark { display: grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: .55; }
 
-/* The account picture and its panel, with the measures of Google's: a 32px picture in a 40px button, and a
-   400px panel that hangs 14px under it, its edge 29px in from the button's. */
+/* The account picture and its panel: elevated frosted shell with hairline card boundaries. */
 .avatar { display: grid; place-items: center; flex: none; border-radius: var(--ow-radius-circle); object-fit: cover; color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: 1; user-select: none; }
 /* The organization's own mark before the account (brand.ts): its logo within the height of a header's controls. */
 .account-brand { display: inline-flex; align-items: center; flex: none; min-width: 0; margin-inline: 8px 4px; }
@@ -97,43 +104,74 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
   .account-brand-logo, .account-brand-name { display: none; }
   .account-brand-mark { display: block; }
 }
-.popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); }
-.popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
-.popover.account.open > .popover-trigger { background: var(--ow-color-state-active); }
-.popover.account .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-tonal); box-shadow: var(--ow-elevation-popup); }
+.popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 28%, transparent); }
+.popover.account.open > .popover-trigger { background: var(--ow-color-state-active); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 42%, transparent); }
+.popover.account .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px;
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-28);
+  background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
+:root[data-theme="dark"] .popover.account .popover-items { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); }
 .account-panel { display: flex; flex-direction: column; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
 .popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin-block: 8px 4px; margin-inline: 0 -8px; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
-.account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .account-person { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-person > div { display: grid; gap: 2px; min-width: 0; }
 .account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-22); line-height: var(--ow-control-height-28); text-overflow: ellipsis; white-space: nowrap; }
 .account-person span:not(.avatar) { overflow: hidden; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
-.popover.account .popover-items .account-row { gap: 8px; height: var(--ow-control-height-56); margin-top: 12px; padding: 0 16px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-on-surface) 8%, var(--ow-color-surface)); }
+.popover.account .popover-items .account-row { gap: 8px; height: var(--ow-control-height-56); margin-top: 12px; padding: 0 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+:root[data-theme="dark"] .popover.account .popover-items .account-row { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
+.popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-primary) 6%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 28%, var(--ow-color-outline-variant)); }
+:root[data-theme="dark"] .popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-primary) 10%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
 .account-row svg { color: var(--ow-color-on-surface-variant); }
-.account-note { margin: 12px 0 0; padding: 16px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
+.account-note { margin: 12px 0 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
+:root[data-theme="dark"] .account-note { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-person .account-organization { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); overflow: hidden; }
+:root[data-theme="dark"] .account-group { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-group h3 { margin: 0; padding: 8px 20px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
-.popover.account .popover-items .account-group .account-row { height: var(--ow-control-height-48); margin: 0; border-radius: 0; background: transparent; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-14); }
+.popover.account .popover-items .account-group .account-row { height: var(--ow-control-height-48); margin: 0; border: 0; border-radius: 0; background: transparent; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-14); }
 .popover.account .popover-items .account-group .account-row:hover { background: var(--ow-color-state-hover); }
 .account-group .account-row.current { display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-48); padding: 0 16px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .account-group .account-row.current svg { color: var(--ow-color-primary); }
-.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
+.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .account-invitation { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-invitation > svg { color: var(--ow-color-primary); }
 .account-invitation p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); white-space: normal; }
 .account-invitation div { display: flex; grid-column: 2; justify-content: flex-end; gap: 8px; }
 .popover.account .popover-items .account-invitation .account-text { width: auto; padding: 8px 16px; border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-primary); }
 .popover.account .popover-items .account-invitation .account-text.primary { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 
-/* The sign-in page: a card on a tinted page, the app's name on one side and the ways of signing in on the other. */
-.sign-in { display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 24px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
+/* The sign-in page: architectural atmospheric backdrop; split-stage on desktop for SignInCard (.sign-in-staged), two-column card for consent and no-organization screens. */
+.sign-in { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 32px 24px; background: var(--ow-color-page); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); overflow-x: clip; }
+:root[data-theme="dark"] .sign-in { background: var(--ow-color-surface-container-lowest); }
 .sign-in * { box-sizing: border-box; }
-.sign-in-card { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; width: min(1040px, 100%); min-height: 384px; padding: 36px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
-.sign-in-card h1 { margin: 24px 0 0; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-36); line-height: var(--ow-control-height-44); }
+.sign-in-shell { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1.08fr) minmax(0, 460px); align-items: center; gap: 56px; width: min(1080px, 100%); }
+.sign-in-showcase { display: grid; gap: 20px; align-content: center; min-width: 0; }
+.sign-in-brand { display: inline-flex; align-items: center; gap: 12px; }
+.sign-in-brand-name { font: var(--ow-font-weight-medium) var(--ow-font-size-20)/var(--ow-font-line-28) var(--ow-font-family-display); letter-spacing: -0.015em; color: var(--ow-color-on-surface); }
+.sign-in-tagline { margin: 0; max-width: 44ch; font: var(--ow-font-weight-regular) var(--ow-font-size-18)/var(--ow-font-line-28) var(--ow-font-family-display); letter-spacing: -0.01em; color: var(--ow-color-on-surface-variant); }
+.sign-in-stage { width: 100%; }
+.sign-in-pillars { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sign-in-pillars li { padding: 6px 12px; border-radius: var(--ow-radius-pill); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 80%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface) 76%, transparent); backdrop-filter: blur(12px);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+:root[data-theme="dark"] .sign-in-pillars li { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 64%, transparent); }
+
+.sign-in-card { position: relative; z-index: 1; display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; width: min(1040px, 100%); min-height: 384px; padding: 36px; border-radius: var(--ow-radius-28);
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 78%, transparent); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-dialog); }
+:root[data-theme="dark"] .sign-in-card { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); }
+.sign-in-staged .sign-in-card { grid-template-columns: minmax(0, 1fr); row-gap: 24px; width: 100%; min-height: 0; padding: 40px 36px; }
+.sign-in-head { display: grid; gap: 10px; justify-items: start; }
+.sign-in-staged .sign-in-head > .product-icon { display: none; }
+.sign-in-card h1 { margin: 24px 0 0; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-36); line-height: var(--ow-control-height-44); letter-spacing: -0.02em; }
+.sign-in-staged .sign-in-card h1 { margin: 0; font-size: var(--ow-font-size-30); line-height: var(--ow-font-line-36); }
 .sign-in-card h1 + p { margin: 16px 0 0; font-size: var(--ow-font-size-16); line-height: var(--ow-control-height-24); }
+.sign-in-staged .sign-in-card .sign-in-lead { margin: 0; font-size: var(--ow-font-size-15); line-height: var(--ow-font-line-22); color: var(--ow-color-on-surface-variant); }
 .sign-in-ways { display: flex; flex-direction: column; justify-content: center; gap: 12px; }
 .sign-in-ways p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
-.sign-in-ways a { display: flex; align-items: center; justify-content: center; min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-primary); text-align: center; text-decoration: none; }
+.sign-in-ways a { display: flex; align-items: center; justify-content: center; min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-primary); text-align: center; text-decoration: none; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .sign-in-ways a:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
 .sign-in-ways a:first-of-type { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
 .sign-in-ways a:first-of-type:hover { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
@@ -141,14 +179,16 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .sign-in-ways .sign-in-error { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 4px; color: var(--ow-color-error); }
 .sign-in-error svg { flex: none; margin-top: 2px; }
 /* Who signed in, as Google's password step shows the account: a chip 32px high. */
-.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding-block: 3px; padding-inline: 3px 12px; width: fit-content; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); }
+.sign-in-person { display: flex; align-items: center; gap: 8px; margin: 24px 0 0; padding-block: 3px; padding-inline: 3px 12px; width: fit-content; max-width: 100%; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); overflow-wrap: anywhere; }
+.sign-in-staged .sign-in-person { margin: 4px 0 0; }
 .sign-in-ways h2 { margin: 0; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-16); line-height: var(--ow-control-height-24); }
 .sign-in-invitation { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 12px; padding: 12px 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); }
 .sign-in-invitation > svg { color: var(--ow-color-primary); }
 .sign-in-invitation p { color: var(--ow-color-on-surface); }
-.sign-in-ways button { min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-primary); cursor: pointer; }
+.sign-in-ways button { min-height: var(--ow-control-height-40); padding: 8px 24px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-primary); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .sign-in-ways button:hover { background: color-mix(in srgb, var(--ow-color-primary) 8%, transparent); }
 .sign-in-ways button.primary { border-color: var(--ow-color-primary); background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.sign-in-ways button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
 .sign-in-ways button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .sign-in-ways .sign-in-out { align-self: flex-start; }
 /*
@@ -157,9 +197,10 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
  * the account as a chip 32px high with radius 16px; Next filled at the end of the row.
  */
 .sign-in-ways.own, .sign-in-card.own .sign-in-ways { justify-content: flex-start; padding-top: 24px; }
+.sign-in-staged .sign-in-card.own .sign-in-ways { padding-top: 0; }
 .sign-in-field { display: grid; gap: 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
-.sign-in-field input { box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding: 12px 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-control-height-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.sign-in-field input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; border-color: transparent; box-shadow: none; }
+.sign-in-field input { box-sizing: border-box; width: 100%; height: var(--ow-control-height-52); padding: 12px 14px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); background: color-mix(in srgb, var(--ow-color-surface) 76%, transparent); font: var(--ow-font-weight-regular) var(--ow-font-size-16)/var(--ow-control-height-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.sign-in-field input:focus { outline: 2px solid var(--ow-color-primary); outline-offset: -2px; border-color: transparent; background: var(--ow-color-surface); box-shadow: none; }
 .sign-in-field small { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
 .ow-checkbox { position: relative; display: inline-grid; flex: none; place-items: center; inline-size: var(--ow-control-height-18); block-size: var(--ow-control-height-18); }
 .ow-checkbox input { appearance: none; box-sizing: border-box; width: 100%; height: 100%; margin: 0; border: 2px solid var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-2); background: var(--ow-color-surface); cursor: pointer; }
@@ -183,13 +224,23 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 /* Beside the workspace's own Next, the provider's button is the other way, outlined. */
 .sign-in-card.own .sign-in-ways a:first-of-type { border-color: var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
 
-.sign-in-foot { display: flex; width: min(1040px, 100%); padding: 12px 20px 0; }
+.sign-in-foot { position: relative; z-index: 1; display: flex; width: min(1080px, 100%); padding: 16px 20px 0; }
 .sign-in-foot button { margin-inline-start: -16px; padding: 8px 16px; border: 0; border-radius: var(--ow-radius-8); background: transparent; font: inherit; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface); cursor: pointer; }
 .sign-in-foot button:hover { background: var(--ow-color-state-hover); }
+@media (max-width: 840px) {
+  .sign-in { align-content: start; padding: 24px 16px; }
+  .sign-in-shell { grid-template-columns: minmax(0, 1fr); gap: 20px; width: min(520px, 100%); }
+  .sign-in-showcase { gap: 8px; }
+  .sign-in-tagline { font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
+  .sign-in-stage, .sign-in-pillars { display: none; }
+  .sign-in-staged .sign-in-head > .product-icon { display: inline-grid; }
+  .sign-in-staged .sign-in-card { padding: 28px 20px; border-radius: var(--ow-radius-20); }
+  .sign-in-foot { width: min(520px, 100%); padding: 12px 4px 0; }
+}
 @media (max-width: 600px) {
-  .sign-in { align-content: start; justify-items: stretch; padding: 0; background: var(--ow-color-surface); }
-  .sign-in-card { grid-template-columns: 1fr; row-gap: 32px; min-height: 0; padding: 24px; border-radius: 0; }
-  .sign-in-foot { padding: 0 24px 24px; }
+  .sign-in:not(.sign-in-staged) { align-content: start; justify-items: stretch; padding: 0; background: var(--ow-color-surface); }
+  .sign-in:not(.sign-in-staged) .sign-in-card { grid-template-columns: 1fr; row-gap: 32px; min-height: 0; padding: 24px; border: 0; border-radius: 0; box-shadow: none; }
+  .sign-in:not(.sign-in-staged) .sign-in-foot { padding: 0 24px 24px; }
 }
 
 /* Snackbar */
@@ -336,5 +387,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 /* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself;
    the icons that point along the reading direction are turned by the client core's base.css. */
 @media (prefers-reduced-motion: reduce) {
-  .primary, .secondary, .icon-button, .text-button, .popover > .popover-trigger, .popover-items button, .popover-items a { transition: none; }
+  .primary, .secondary, .icon-button, .text-button, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
+  .popover.apps .apps-card a:hover, .popover.apps .apps-links a:hover { transform: none; }
 }

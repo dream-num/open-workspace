@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { agentColors } from "../platform/core/src/agent-face.ts";
 import { CORE, freshServer, makeAdministrator } from "./support/first-run";
 import { menuItem, row, side } from "./support/workspace";
 import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
@@ -21,8 +22,10 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     const steps = page.getByRole("navigation", { name: "Steps of the set-up" });
     await expect(steps).toContainText("The administrator and the organization");
     await expect(steps).toContainText("A model that works");
-    await expect(steps).toContainText("A model for speech");
+    await expect(steps).toContainText("Speech-to-text model");
     await expect(steps).toContainText("Features, the few that matter");
+    await expect(steps).toContainText("Workspace starter pack");
+    await expect(steps).toContainText("Meet your Workspace Agent");
     await expect(page.getByText("Formats")).toBeVisible();
     await makeAdministrator(page);
 
@@ -43,17 +46,23 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     await expect(page.getByLabel("API key, if it needs one")).toHaveCount(0);
     await page.getByRole("button", { name: "Confirm the main model" }).click();
 
-    // Speech is left for later; the features are confirmed as proposed.
-    await expect(page.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    // Speech is left for later; features are confirmed as proposed; starter pack stays Clean Slate; then the agent.
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
     await page.getByRole("button", { name: "Later" }).click();
+    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeChecked();
+    await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
+    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+
     await expect(page.getByRole("heading", { name: "Meet your Workspace Agent" })).toBeVisible();
     const face = page.getByRole("img", { name: /Ada.*agent/ });
     await expect(face).toBeVisible();
     await expect(face).toHaveAttribute("data-state", "idle");
     const bounds = await face.boundingBox();
-    expect(bounds?.width).toBe(96);
-    expect(bounds?.height).toBe(96);
-    await expect(page.getByText(/^Character:/)).toBeVisible();
+    expect(bounds?.width).toBe(112);
+    expect(bounds?.height).toBe(112);
+    await expect(page.getByLabel("Persona", { exact: true })).toBeVisible();
     await test.info().attach("first-run-agent-wide", { body: await page.locator(".setup-frame").screenshot(), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -70,17 +79,19 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     };
     const initial = await readAgent();
     const different = initial.face.shape === "ghost" ? "star" : "ghost";
+    await page.getByText("More appearance", { exact: true }).click();
     const shape = page.getByRole("combobox", { name: "Shape" });
     await shape.selectOption(different);
     await expect(face).toHaveAttribute("data-shape", different);
     expect((await readAgent()).version).toBe(initial.version);
     await page.getByRole("button", { name: "Skip changes" }).click();
-    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     expect((await readAgent()).face).toEqual(initial.face);
 
     await steps.getByRole("button", { name: "Meet your Workspace Agent" }).click();
+    await page.getByText("More appearance", { exact: true }).click();
     await page.getByRole("radio", { name: "Light eyes" }).click();
-    await page.getByRole("button", { name: "Draw at random" }).click();
+    await page.getByRole("button", { name: "Shuffle", exact: true }).click();
     await expect(page.getByRole("radio", { name: "Dark eyes" })).toHaveAttribute("aria-checked", "true");
     await page.getByRole("button", { name: "Reset", exact: true }).click();
     await expect(face).toHaveAttribute("data-shape", initial.firstFace.shape);
@@ -90,11 +101,11 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     expect(renamed.ok()).toBe(true);
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
     await expect(page.getByRole("alert")).toContainText("changed since it was read");
-    await expect(page.getByRole("heading", { name: "Juniper Grove" })).toBeVisible();
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Juniper Grove");
     await expect(face).toHaveAttribute("data-shape", initial.face.shape);
     await shape.selectOption(different);
     const red = page.getByRole("radiogroup", { name: "Color", exact: true }).getByRole("radio", { name: "Red", exact: true });
-    const redColor = await red.getAttribute("title");
+    const redColor = agentColors.find((entry) => entry.name === "red")!.value;
     await red.click();
     const eyes = page.getByRole("radio", { name: "Light eyes" });
     await eyes.click();
@@ -106,21 +117,18 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
     expect((await face.locator("svg").innerHTML()).toLowerCase()).toContain("#ffffff");
     await expect(page.locator('input[type="file"]')).toHaveCount(0);
     await page.getByRole("button", { name: "Keep this identity and continue" }).click();
-    await expect(page.getByRole("heading", { name: "Features, the few that matter" })).toBeVisible();
-    expect((await readAgent()).face).toEqual({ shape: different, color: redColor, eyes: "#ffffff" });
-    await expect(page.getByRole("checkbox", { name: "Copilot", exact: true })).toBeChecked();
-    await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
+    expect((await readAgent()).face).toEqual({ shape: different, color: redColor, eyes: "#ffffff" });
     await expect(page.getByText("Steps left for later: 1.")).toBeVisible();
 
     // Admin lists what is left, with what it keeps waiting, and opens the step again.
     await page.goto(`${server.origin}/#/admin`);
     const left = page.getByRole("region", { name: "Set up your workspace" });
-    await expect(left).toContainText("A model for speech");
+    await expect(left).toContainText("Speech-to-text model");
     await expect(left).toContainText("Left for later");
     await expect(left).toContainText("Voice input");
     await left.getByRole("link", { name: "Continue" }).click();
-    await expect(page.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
 
     // A second use of the link: nobody new gets in by it.
     const other = await browser.newContext();
@@ -143,6 +151,8 @@ test("SUT-02: with only Drive and Office the workspace opens after the administr
     await expect(steps).toContainText("The administrator and the organization");
     await expect(steps).not.toContainText("A model that works");
     await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await expect(page).toHaveURL(`${server.origin}/#/`);
@@ -157,6 +167,8 @@ test("SUT-10: the first administrator creates the two samples without a model an
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
+    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
     const samples = page.getByRole("region", { name: "Samples in My Drive" });
     const create = samples.getByRole("button", { name: "Create sample files" });
     await expect(create).toBeVisible();
@@ -240,8 +252,10 @@ test("SET-023: a Drive-only server finishes setup without querying Office sample
   page.on("request", request => { if (request.url().includes("/drive.samples.")) calls.push(request.url()); });
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
-    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
     await makeAdministrator(page);
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
+    const listed = page.waitForResponse(response => response.url().endsWith("/workspace.module.list") && response.ok());
+    await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
     await listed;
     await expect(page.getByRole("region", { name: "Samples in My Drive" })).toHaveCount(0);
     await page.getByRole("button", { name: "Open the workspace" }).click();
@@ -262,8 +276,8 @@ test("SUT-12: with reduced motion every step is still and complete; without it, 
     await makeAdministrator(page);
     const rail = page.getByRole("navigation", { name: "Steps of the set-up" });
     const step = page.locator(".setup-page");
-    await rail.getByRole("button", { name: "A model for speech" }).click();
-    await expect(step.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    await rail.getByRole("button", { name: "Speech-to-text model" }).click();
+    await expect(step.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
     expect(await step.evaluate((element) => element.getAnimations().length)).toBe(0);
 
     await page.emulateMedia({ reducedMotion: "no-preference" });

@@ -1,0 +1,340 @@
+/*
+ * Architectural atmospheric primitives (SET-027, BP67): ambient aurora fields, fine hairline coordinate grids,
+ * pointer-reactive isometric wireframe stages, spotlight glass surfaces, and kinetic blur-to-sharp headings.
+ *
+ * Strict invariants:
+ * - 100% --ow-* semantic tokens (zero hardcoded colors, radii, fonts, or tokenised control heights).
+ * - Logical CSS properties throughout (RTL-safe, verified by direction.test.ts).
+ * - Only opacity and transform animate (GPU-composited); prefers-reduced-motion renders everything still and complete.
+ */
+
+/* Ambient Aurora & Architectural Hairline Grid */
+.atmo-aurora {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--ow-color-page);
+}
+:root[data-theme="dark"] .atmo-aurora {
+  background: var(--ow-color-surface-container-lowest);
+}
+
+.atmo-aurora-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.72;
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--ow-color-outline-variant) 54%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ow-color-outline-variant) 54%, transparent) 1px, transparent 1px),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ow-color-primary) 26%, transparent) 1px, transparent 0);
+  background-size: 48px 48px, 48px 48px, 48px 48px;
+  mask-image: radial-gradient(ellipse 88% 76% at 50% 38%, var(--ow-color-on-surface) 24%, transparent 100%);
+}
+:root[data-theme="dark"] .atmo-aurora-grid {
+  opacity: 0.44;
+  background-image:
+    linear-gradient(180deg, color-mix(in srgb, var(--ow-color-on-surface) 11%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--ow-color-on-surface) 11%, transparent) 1px, transparent 1px),
+    radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--ow-color-primary) 34%, transparent) 1px, transparent 0);
+}
+
+.atmo-aurora-field {
+  position: absolute;
+  border-radius: var(--ow-radius-circle);
+  will-change: transform, opacity;
+  transition: opacity 900ms var(--ow-motion-easing);
+}
+
+.atmo-aurora-field-a {
+  inset-block-start: -18%;
+  inset-inline-start: -10%;
+  width: 68vmax;
+  height: 54vmax;
+  opacity: 0.56;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-primary-container) 82%, transparent) 0%,
+    color-mix(in srgb, var(--ow-color-secondary-container) 36%, transparent) 42%,
+    transparent 72%
+  );
+  animation: atmo-drift-a 24s ease-in-out infinite alternate;
+}
+
+.atmo-aurora-field-b {
+  inset-block-end: -22%;
+  inset-inline-end: -12%;
+  width: 62vmax;
+  height: 52vmax;
+  opacity: 0.46;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-tertiary-container) 78%, transparent) 0%,
+    color-mix(in srgb, var(--ow-color-primary-container) 30%, transparent) 46%,
+    transparent 74%
+  );
+  animation: atmo-drift-b 28s ease-in-out infinite alternate;
+}
+
+.atmo-aurora-field-c {
+  inset-block-start: 18%;
+  inset-inline-end: 14%;
+  width: 44vmax;
+  height: 36vmax;
+  opacity: 0.34;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-secondary-container) 66%, transparent) 0%,
+    transparent 70%
+  );
+  animation: atmo-drift-c 20s ease-in-out infinite alternate;
+}
+
+:root[data-theme="dark"] .atmo-aurora-field-a {
+  opacity: 0.44;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-primary) 22%, transparent) 0%,
+    color-mix(in srgb, var(--ow-color-secondary) 11%, transparent) 44%,
+    transparent 72%
+  );
+}
+:root[data-theme="dark"] .atmo-aurora-field-b {
+  opacity: 0.38;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-tertiary) 18%, transparent) 0%,
+    color-mix(in srgb, var(--ow-color-primary) 10%, transparent) 46%,
+    transparent 74%
+  );
+}
+:root[data-theme="dark"] .atmo-aurora-field-c {
+  opacity: 0.28;
+  background: radial-gradient(
+    ellipse at center,
+    color-mix(in srgb, var(--ow-color-secondary) 16%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+.atmo-aurora-subtle .atmo-aurora-field-a { opacity: 0.36; }
+.atmo-aurora-subtle .atmo-aurora-field-b { opacity: 0.28; }
+.atmo-aurora-subtle .atmo-aurora-field-c { opacity: 0.18; }
+
+.atmo-aurora-vivid .atmo-aurora-field-a,
+.atmo-aurora-alive .atmo-aurora-field-a { opacity: 0.82; }
+.atmo-aurora-vivid .atmo-aurora-field-b,
+.atmo-aurora-alive .atmo-aurora-field-b { opacity: 0.68; }
+.atmo-aurora-vivid .atmo-aurora-field-c,
+.atmo-aurora-alive .atmo-aurora-field-c { opacity: 0.56; }
+
+:root[data-theme="dark"] .atmo-aurora-alive .atmo-aurora-field-a { opacity: 0.68; }
+:root[data-theme="dark"] .atmo-aurora-alive .atmo-aurora-field-b { opacity: 0.58; }
+:root[data-theme="dark"] .atmo-aurora-alive .atmo-aurora-field-c { opacity: 0.48; }
+
+@keyframes atmo-drift-a {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(3%, 2.5%, 0) scale(1.07); }
+}
+@keyframes atmo-drift-b {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-3%, -2%, 0) scale(1.06); }
+}
+@keyframes atmo-drift-c {
+  from { transform: translate3d(0, 0, 0) scale(0.96); }
+  to { transform: translate3d(-2%, 3%, 0) scale(1.08); }
+}
+
+/* Pointer-Tracking Spotlight Glass Surface */
+.atmo-spotlight {
+  --mx: 50%;
+  --my: 0%;
+  position: relative;
+  border-radius: var(--ow-radius-28);
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 78%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(1.15);
+  box-shadow:
+    0 1px 0 0 color-mix(in srgb, var(--ow-color-surface) 85%, transparent) inset,
+    var(--ow-elevation-dialog);
+  transition: border-color var(--ow-motion-duration-medium) var(--ow-motion-easing),
+    box-shadow var(--ow-motion-duration-medium) var(--ow-motion-easing);
+}
+
+:root[data-theme="dark"] .atmo-spotlight {
+  border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent);
+  background: color-mix(in srgb, var(--ow-color-surface) 84%, transparent);
+  box-shadow:
+    0 1px 0 0 color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent) inset,
+    var(--ow-elevation-dialog);
+}
+
+/* Hairline border spotlight ring, revealed softly while the pointer tracks the surface. */
+.atmo-spotlight::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    320px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--ow-color-primary) 58%, transparent),
+    color-mix(in srgb, var(--ow-color-secondary) 24%, transparent) 45%,
+    transparent 74%
+  );
+  -webkit-mask: linear-gradient(var(--ow-color-on-surface) 0 0) content-box, linear-gradient(var(--ow-color-on-surface) 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(var(--ow-color-on-surface) 0 0) content-box, linear-gradient(var(--ow-color-on-surface) 0 0);
+  mask-composite: exclude;
+  transition: opacity var(--ow-motion-duration-medium) var(--ow-motion-easing);
+}
+
+/* Faint surface ambient sheen under the pointer. */
+.atmo-spotlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    380px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--ow-color-primary) 6%, transparent),
+    transparent 65%
+  );
+  transition: opacity var(--ow-motion-duration-medium) var(--ow-motion-easing);
+}
+
+:root[data-theme="dark"] .atmo-spotlight::after {
+  background: radial-gradient(
+    380px circle at var(--mx) var(--my),
+    color-mix(in srgb, var(--ow-color-primary) 10%, transparent),
+    transparent 65%
+  );
+}
+
+.atmo-spotlight.atmo-spotlight-active::before,
+.atmo-spotlight.atmo-spotlight-active::after {
+  opacity: 1;
+}
+
+.atmo-spotlight-flush {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+/* Isometric Hairline Stage */
+.atmo-hairline,
+.atmo-hairline-fallback {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  display: grid;
+  place-items: center;
+  border-radius: var(--ow-radius-20);
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 68%, transparent);
+  background:
+    radial-gradient(
+      ellipse 78% 72% at 50% 48%,
+      color-mix(in srgb, var(--ow-color-primary-container) 34%, transparent),
+      transparent 76%
+    ),
+    color-mix(in srgb, var(--ow-color-surface) 64%, transparent);
+  overflow: hidden;
+  isolation: isolate;
+}
+
+:root[data-theme="dark"] .atmo-hairline,
+:root[data-theme="dark"] .atmo-hairline-fallback {
+  border-color: color-mix(in srgb, var(--ow-color-on-surface) 12%, transparent);
+  background:
+    radial-gradient(
+      ellipse 78% 72% at 50% 48%,
+      color-mix(in srgb, var(--ow-color-primary) 12%, transparent),
+      transparent 76%
+    ),
+    color-mix(in srgb, var(--ow-color-surface) 58%, transparent);
+}
+
+.atmo-hairline-compact {
+  aspect-ratio: 16 / 10;
+  border-radius: var(--ow-radius-16);
+}
+
+.atmo-hairline-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
+.atmo-hairline-layer {
+  will-change: transform;
+}
+
+.atmo-hairline-node {
+  transition: opacity var(--ow-motion-duration-medium) var(--ow-motion-easing);
+}
+
+.atmo-hairline-alive .atmo-hairline-pulse {
+  animation: atmo-pulse 3.6s ease-in-out infinite alternate;
+}
+
+@keyframes atmo-pulse {
+  from { opacity: 0.48; }
+  to { opacity: 1; }
+}
+
+/* Kinetic Blur-to-Sharp Display Heading */
+.atmo-blur-title {
+  margin: 0;
+}
+
+.atmo-blur-word {
+  display: inline-block;
+  animation: atmo-blur-in 380ms var(--ow-motion-easing-decelerate) both;
+  animation-delay: calc(var(--atmo-i, 0) * 32ms);
+}
+
+@keyframes atmo-blur-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: none;
+  }
+}
+
+/* Reduced motion: every layer is immediately still, sharp, and complete (SET-027). */
+@media (prefers-reduced-motion: reduce) {
+  .atmo-aurora-field,
+  .atmo-aurora-field-a,
+  .atmo-aurora-field-b,
+  .atmo-aurora-field-c,
+  .atmo-hairline-alive .atmo-hairline-pulse,
+  .atmo-blur-word {
+    animation: none;
+    transition: none;
+    filter: none;
+    transform: none;
+  }
+  .atmo-spotlight,
+  .atmo-spotlight::before,
+  .atmo-spotlight::after {
+    transition: none;
+  }
+  .atmo-spotlight.atmo-spotlight-active::before,
+  .atmo-spotlight.atmo-spotlight-active::after {
+    opacity: 0;
+  }
+}

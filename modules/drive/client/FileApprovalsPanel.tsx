@@ -1,11 +1,51 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { DriveApprovalPolicy, FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
+import type { DriveApprovalPolicy, FileApprovalStepView, FileVersionsAndApprovals } from "@open-workspace/core/drive-approvals";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, isContainer, type WorkspaceFile } from "@open-workspace/client-core/model";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, CircleCheck, History, Lock, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+
+function InlinePerson({ text, userId, name, size = 18 }: { text: string; userId?: string; name?: string; size?: number }) {
+  const [before, after = ""] = text.split("\u0000");
+  return <>{before}{userId ? <PersonChip id={userId} name={name} size={size}/> : name}{after}</>;
+}
+
+function StepApprovers({ step }: { step: FileApprovalStepView }) {
+  if (step.resolvedUsers?.length) {
+    const showGroupLabel = step.targetKind !== "user" && Boolean(step.targetLabel);
+    return <>
+      {showGroupLabel && <span className="dr-approval-step-group"><UserText>{step.targetLabel!}</UserText></span>}
+      <span className="dr-approval-step-chips">
+        {step.resolvedUsers.map((user) => (
+          <PersonChip key={user.id} id={user.id} name={user.name} size={18}/>
+        ))}
+      </span>
+    </>;
+  }
+  if (step.targetKind !== "external" && step.resolvedUserIds?.length) {
+    const showGroupLabel = step.targetKind !== "user" && Boolean(step.targetLabel);
+    return <>
+      {showGroupLabel && <span className="dr-approval-step-group"><UserText>{step.targetLabel!}</UserText></span>}
+      <span className="dr-approval-step-chips">
+        {step.resolvedUserIds.map((uid) => (
+          <PersonChip
+            key={uid}
+            id={uid}
+            name={step.targetKind === "user" && step.resolvedUserIds.length === 1 ? step.targetLabel : undefined}
+            size={18}
+          />
+        ))}
+      </span>
+    </>;
+  }
+  if (step.targetKind === "user" && step.targetId) {
+    return <PersonChip id={step.targetId} name={step.targetLabel} size={18}/>;
+  }
+  return <UserText>{step.targetLabel || step.targetId || ""}</UserText>;
+}
 
 export interface FileApprovalsPanelProps {
   file: WorkspaceFile;
@@ -168,7 +208,16 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
         <Lock size={16}/>
         <div>
           <strong>{lockLabel}</strong>
-          {lock.lockedByName && <p>{t("drive.approvals.lockedByAt", { who: lock.lockedByName, when: when(lock.lockedAt) })}</p>}
+          {(lock.lockedBy || lock.lockedByName) && (
+            <p className="dr-approval-person-line">
+              <InlinePerson
+                text={t("drive.approvals.lockedByAt", { who: "\u0000", when: when(lock.lockedAt) })}
+                userId={lock.lockedBy}
+                name={lock.lockedByName}
+                size={18}
+              />
+            </p>
+          )}
           {lock.note && <p><UserText>{lock.note}</UserText></p>}
         </div>
       </div>
@@ -195,6 +244,16 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
             {t(`drive.approvals.modeShort.${approval.mode}`)}
           </span>
         </div>
+        {approval.requestedBy && (
+          <p className="dr-approval-requester">
+            <InlinePerson
+              text={t("drive.approvals.requestedBy", { who: "\u0000" })}
+              userId={approval.requestedBy}
+              name={approval.requestedByName}
+              size={18}
+            />
+          </p>
+        )}
         {approval.resetCount > 0 && (
           <p className="dr-approval-reset-note">{t("drive.approvals.resetNotice", { count: String(approval.resetCount), version: String(approval.versionNumber) })}</p>
         )}
@@ -206,11 +265,21 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
           {approval.steps.map((step) => <li key={step.id} className="dr-approval-step">
             <span className="dr-approval-step-who">
               {approval.mode === "sequential" ? `${step.stepOrder + 1}. ` : ""}
-              <UserText>{step.targetLabel || step.resolvedUsers?.map((u) => u.name).join(", ") || step.targetId || ""}</UserText>
+              <StepApprovers step={step}/>
             </span>
             <span className={`dr-approval-decision dr-approval-decision-${step.decision}`}>
               {t(`drive.approvals.step.${step.decision}`)}
             </span>
+            {step.decidedBy && step.targetKind !== "user" && (
+              <span className="dr-approval-step-decider">
+                <InlinePerson
+                  text={t("drive.approvals.decidedBy", { who: "\u0000" })}
+                  userId={step.decidedBy}
+                  name={step.decidedByName}
+                  size={16}
+                />
+              </span>
+            )}
             {step.comment && <span className="dr-approval-step-comment">“<UserText>{step.comment}</UserText>”</span>}
           </li>)}
         </ol>
@@ -244,7 +313,12 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
         {data.versions.map((ver) => <li key={ver.id} className="dr-version-item">
           <div className="dr-version-head">
             <strong>{t("drive.approvals.versionTag", { version: String(ver.versionNumber) })}</strong>
-            <span>{ver.createdByName ? `${ver.createdByName} · ` : ""}{when(ver.createdAt)}</span>
+            <span className="dr-version-meta">
+              {ver.createdBy
+                ? <><PersonChip id={ver.createdBy} name={ver.createdByName} size={16}/>{" · "}</>
+                : ver.createdByName ? `${ver.createdByName} · ` : ""}
+              {when(ver.createdAt)}
+            </span>
           </div>
           {ver.approvals.map((stamp) => (
             <div key={stamp.approvalId} className="dr-approval-stamp">

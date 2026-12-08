@@ -58,13 +58,13 @@ export default function Join({ token, user }: { token: string; user?: User }) {
       window.history.replaceState(null, "", window.location.pathname + "#/welcome/" + encodeURIComponent(workspace.id));
       window.location.reload();
     });
-    return <SignInCard title={title} lead={lead} person={user.email ?? user.name} error={error}>
+    return <SignInCard title={title} lead={lead} person={user.email ?? user.name} error={error} stage="profile">
       {summary.kind === "invitation" && <button type="button" className="primary" disabled={busy} onClick={() => void join()}>{t("workspace.join")}</button>}
       {summary.kind === "setup" && <p>{t("workspace.account.signedInAlready")}</p>}
     </SignInCard>;
   }
   if (summary.accountExists) {
-    return <SignInCard title={title} lead={t("workspace.account.signInToJoin")} person={summary.email}>
+    return <SignInCard title={title} lead={t("workspace.account.signInToJoin")} person={summary.email} stage="profile">
       <button type="button" className="primary" onClick={() => window.location.reload()}>{t("workspace.signIn")}</button>
     </SignInCard>;
   }
@@ -86,7 +86,7 @@ export default function Join({ token, user }: { token: string; user?: User }) {
     if (password !== confirm) { setError("workspace.account.passwordsDiffer"); return; }
     created(await accountStep<AccountStep>(accountRoutes.create, { token, name: name.trim(), password }));
   });
-  return <SignInCard className="own" title={title} lead={lead} person={summary.email} error={error} onSubmit={() => void (withPassword ? withChosen() : withPasskey())}>
+  return <SignInCard className="own" title={title} lead={lead} person={summary.email} error={error} stage="profile" onSubmit={() => void (withPassword ? withChosen() : withPasskey())}>
     <SignInField label={t("workspace.account.yourName")} autoComplete="name" autoFocus value={name} onChange={setName}/>
     {withPassword && <>
       <SignInField label={t("workspace.account.createPassword")} type="password" autoComplete="new-password" value={password} onChange={setPassword} hint={t("workspace.account.passwordHint")}/>

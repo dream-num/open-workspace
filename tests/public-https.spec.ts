@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("a deployment operator saves sealed DNS settings in Admin and can turn the service off", async ({ page }) => {
   const server = await freshServer(CORE);
   try {
     await page.goto(server.link); await makeAdministrator(page);
+    await skipStarterPack(page);
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await page.goto(server.origin + "/#/admin/p/console.https");
     const form = page.getByRole("group", { name: "Certificate settings" });

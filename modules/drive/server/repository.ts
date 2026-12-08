@@ -5,7 +5,7 @@ import type {
   FileApprovalHistoryKind, FileApprovalMemberDecision, FileApprovalMode, FileApprovalStatus,
   FileApprovalStepDecision, FileApprovalTargetKind, FileLockReason,
 } from "@open-workspace/core/drive-approvals";
-import type { TeamDrive, TeamDriveMember } from "@open-workspace/core/team-drives";
+import type { DrivePublishStatus, DrivePublishSubmission, TeamDrive, TeamDriveGovernance, TeamDriveMember } from "@open-workspace/core/team-drives";
 import type { DraftReason, WorkspaceFile } from "@open-workspace/core/files";
 import { token } from "@open-workspace/server-core/module";
 import type { PendingState } from "@open-workspace/server-core/storage";
@@ -197,6 +197,23 @@ export interface FilesRepository {
   putTeamDriveMember(workspace: string, id: string, user: string, role: TeamDriveMember["role"] | null): Promise<void>;
   /** Advances the version only if the caller used the current settings. */
   putTeamDriveSettings(workspace: string, drive: Pick<TeamDrive, "id" | "settings" | "locks" | "settingsVersion">): Promise<boolean>;
+  /** Updates a shared drive's governance policy when `expectedVersion` matches `settings_version`, advancing the version. */
+  putTeamDriveGovernance(workspace: string, driveId: string, governance: TeamDriveGovernance, expectedVersion: number): Promise<boolean>;
+  /** Looks up any file in the deployment by its globally unique id, returning its workspace and entry (for cross-organization access checks). */
+  findFileWorkspace(fileId: string): Promise<{ workspace: string; file: OwnedFile } | undefined>;
+  /** Controlled publishing submissions into governed shared drives (migration 701). */
+  putPublishSubmission(submission: DrivePublishSubmission): Promise<void>;
+  publishSubmission(workspace: string, id: string): Promise<DrivePublishSubmission | undefined>;
+  publishSubmissionByRequest(workspace: string, requestId: string): Promise<DrivePublishSubmission | undefined>;
+  publishSubmissions(
+    workspace: string,
+    filter?: { targetDriveId?: string; status?: DrivePublishStatus; submitterId?: string; limit?: number },
+  ): Promise<DrivePublishSubmission[]>;
+  updatePublishSubmission(
+    workspace: string,
+    id: string,
+    patch: Partial<Pick<DrivePublishSubmission, "status" | "approvedCount" | "publishedFileId" | "decidedAt" | "updatedAt">>,
+  ): Promise<DrivePublishSubmission | undefined>;
   /** One person's own files in one organization. */
   list(workspace: string, owner: string): Promise<WorkspaceFile[]>;
   /** Files with their owners. Supplying ids selects just those files and their ancestors in the organization. */

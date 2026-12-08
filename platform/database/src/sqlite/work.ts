@@ -4,6 +4,7 @@ import type { TaskState } from "@open-workspace/core/task";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { OutboxRepository } from "@open-workspace/server-core/events/repository";
 import { resultQuota, temporaryResultKind, type IdempotencyRepository } from "@open-workspace/server-core/idempotency";
+import type { RequestApprovalVote } from "@open-workspace/core/request";
 import type { RequestRecord, RequestRepository } from "@open-workspace/server-core/requests/repository";
 import { positionFromCounts, type TaskPositionCounts, type TaskRepository } from "@open-workspace/server-core/tasks/repository";
 import {
@@ -278,6 +279,7 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
   const waiting = sql(`SELECT ${requestColumns} FROM requests WHERE workspace_id = ? AND key = ? AND state = 'waiting'`);
   const latest = sql(`SELECT ${requestColumns} FROM requests WHERE workspace_id = ? AND key = ? ORDER BY created_at DESC, id DESC LIMIT 1`);
   const end = sql("UPDATE requests SET state = ?, decided_at = ?, decided_by = ?, reason = ?, deciders = '' WHERE id = ? AND state = 'waiting'");
+  const recordApproval = sql("UPDATE requests SET approvals_json = ? WHERE id = ? AND state = 'waiting' AND approvals_json = ?");
   const advance = sql("UPDATE requests SET stage = ?, expires_at = ?, deciders = ? WHERE id = ? AND state = 'waiting' AND stage = ?");
   const use = sql("UPDATE requests SET used_at = ? WHERE id = ? AND state = 'approved' AND used_at IS NULL");
   const expired = sql(`SELECT ${requestColumns} FROM requests WHERE state = 'waiting' AND expires_at <= ? ORDER BY expires_at, id LIMIT ?`);
@@ -310,6 +312,14 @@ export function sqliteRequests(database: SqliteDatabase): RequestRepository {
       return (sql(`SELECT ${requestColumns} FROM requests WHERE ${where.join(" AND ")} ORDER BY ${decidedBy ? "decided_at" : "created_at"} DESC, id DESC LIMIT ?`).all(...values, limit) as RequestRow[]).map(requestRow);
     },
     end: (id, change) => end.run(change.state, change.at, json(change.by), change.reason ?? null, id).changes ? one(get.get(id)) : undefined,
+    recordApproval: (id, vote) => {
+      const row = get.get(id) as RequestRow | undefined;
+      if (!row || row.state !== "waiting") return undefined;
+      const existing = row.approvals_json ? JSON.parse(row.approvals_json) as RequestApprovalVote[] : [];
+      if (existing.some((entry) => entry.id === vote.id)) return undefined;
+      const next = JSON.stringify([...existing, vote]);
+      return recordApproval.run(next, id, row.approvals_json).changes ? one(get.get(id)) : undefined;
+    },
     advance: (id, from, expiresAt) => {
       const request = one(get.get(id));
       if (!request || from + 1 >= request.route.length) return false;

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import { BUILTIN_ROLE_SKILLS, ROLE_INSTRUCTIONS_LIMIT, SKILL_KIND, skillMarkdown } from "@open-workspace/core/skills";
+import type { LocalizationContext } from "@open-workspace/core/localization";
+import { BUILTIN_ROLE_SKILLS, readSkillMarkdown, ROLE_INSTRUCTIONS_LIMIT, SKILL_KIND, skillMarkdown, skillProblem, skillTemplateCategories } from "@open-workspace/core/skills";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { serverSkills } from "@open-workspace/server-core/server-skills";
 import { memoryCopilot } from "./memory.ts";
 import { roleSkillBlock } from "./prompt.ts";
-import { builtinRoleSkill, createSkills, serverSkillsForRun } from "./skills.ts";
+import { agentStep } from "./setup.ts";
+import { skillTemplates } from "./skill-templates.ts";
+import { builtinRoleSkill, createSkills, serverSkillsForRun, words } from "./skills.ts";
 
 function fakeDocuments() {
   const files = new Map<string, { file: WorkspaceFile; snapshot: unknown; revision: number }>();
@@ -203,4 +206,210 @@ test("serverSkillsForRun forwards adminAccess for BP57 specialist admins and enf
     allowedDelegated.some((s) => s.name === "ops-mail-delivery"),
     "delegated app with administer and specialist adminAccess may see ops-* skills",
   );
+});
+
+test("agent setup step is ordered at 40 with personal scope", () => {
+  assert.equal(agentStep.id, "copilot.agent");
+  assert.equal(agentStep.order, 40);
+  assert.equal(agentStep.scope, "personal");
+});
+
+test("enterprise skill catalog ships 28 bilingual templates across 6 categories with 4 featured defaults and zero team-celebration", async () => {
+  const { skills } = makeHarness();
+  const ada = ctx("org-a", "ada", "member");
+  const catalog = await skills.templates(ada);
+  assert.equal(skillTemplates.length, 28);
+  assert.equal(catalog.length, 28);
+  assert.equal(new Set(catalog.map((entry) => entry.id)).size, 28, "every template id is unique");
+  assert.equal(catalog.some((entry) => entry.id === "team-celebration"), false);
+
+  assert.deepEqual(
+    catalog.filter((entry) => entry.featured).map((entry) => entry.id),
+    ["project-summary", "meeting-actions", "external-reply", "shorten-polish"],
+    "only the 4 core defaults are marked featured",
+  );
+
+  const counts = Object.fromEntries(skillTemplateCategories.map((category) => [category, 0]));
+  for (const entry of catalog) {
+    assert.ok(entry.category && entry.category in counts, `${entry.id} has valid category`);
+    counts[entry.category] += 1;
+    assert.ok(entry.name.trim(), `${entry.id} has English name`);
+    assert.ok(entry.description.trim(), `${entry.id} has English description`);
+    assert.ok(entry.outcomeSummary?.trim(), `${entry.id} has English outcomeSummary`);
+    assert.ok(entry.examplePrompt?.trim().startsWith("@"), `${entry.id} has English examplePrompt starting with @`);
+    assert.ok(entry.instructions.trim(), `${entry.id} has English instructions`);
+
+    assert.equal(
+      skillProblem({ name: entry.name, description: entry.description, instructions: entry.instructions }),
+      undefined,
+      `${entry.id} English text passes skillProblem`,
+    );
+    assert.ok(entry.name.length <= 80, `${entry.id} English name <= 80 chars`);
+    assert.ok(entry.description.length <= 300, `${entry.id} English description <= 300 chars`);
+    assert.ok(entry.instructions.length <= 8000, `${entry.id} English instructions <= 8000 chars`);
+
+    const zh = entry.translations?.["zh-CN"];
+    assert.ok(zh, `${entry.id} has zh-CN translation`);
+    const zhName = zh.name ?? "";
+    const zhDescription = zh.description ?? "";
+    const zhInstructions = zh.instructions ?? "";
+    assert.ok(zhName.trim(), `${entry.id} has zh-CN name`);
+    assert.ok(zhDescription.trim(), `${entry.id} has zh-CN description`);
+    assert.ok(zh.outcomeSummary?.trim(), `${entry.id} has zh-CN outcomeSummary`);
+    assert.ok(zh.examplePrompt?.trim().startsWith("@"), `${entry.id} has zh-CN examplePrompt starting with @`);
+    assert.ok(zhInstructions.trim(), `${entry.id} has zh-CN instructions`);
+
+    assert.equal(
+      skillProblem({ name: zhName, description: zhDescription, instructions: zhInstructions }),
+      undefined,
+      `${entry.id} zh-CN text passes skillProblem`,
+    );
+    assert.ok(zhName.length <= 80, `${entry.id} zh-CN name <= 80 chars`);
+    assert.ok(zhDescription.length <= 300, `${entry.id} zh-CN description <= 300 chars`);
+    assert.ok(zhInstructions.length <= 8000, `${entry.id} zh-CN instructions <= 8000 chars`);
+  }
+  assert.deepEqual(counts, {
+    general: 6,
+    "finance-legal": 6,
+    "sales-customer": 5,
+    "hr-operations": 4,
+    "engineering-product": 4,
+    "marketing-data": 3,
+  });
+});
+
+test("creating a skill from a template localizes for zh-CN callers, supports caller overrides, and resolves legacy aliases", async () => {
+  const { skills } = makeHarness();
+  const zhLoc = { uiLocale: "zh-CN" } as unknown as LocalizationContext;
+  const enLoc = { uiLocale: "en-US" } as unknown as LocalizationContext;
+
+  const zhCaller = ctx("org-a", "lin", "member", { localization: zhLoc });
+  const zhSkill = await skills.create(zhCaller, { template: "project-summary" });
+  assert.equal(zhSkill.name, "项目小结");
+  assert.match(zhSkill.description, /项目状态/);
+  assert.match(zhSkill.instructions, /风险与待决策事项/);
+  assert.equal(zhSkill.template, "project-summary");
+
+  // Newly added enterprise templates localize cleanly for both zh-CN and en-US callers.
+  const zhMemo = await skills.create(zhCaller, { template: "executive-pyramid-memo" });
+  assert.equal(zhMemo.name, "金字塔原理高管备忘录");
+  assert.match(zhMemo.description, /高管备忘录/);
+  assert.match(zhMemo.instructions, /SCQA/);
+  assert.equal(zhMemo.template, "executive-pyramid-memo");
+
+  const zhKpi = await skills.create(zhCaller, { template: "kpi-anomaly-analysis" });
+  assert.equal(zhKpi.name, "核心指标异动归因分析");
+  assert.match(zhKpi.description, /指标异动/);
+  assert.match(zhKpi.instructions, /数据质量/);
+  assert.equal(zhKpi.template, "kpi-anomaly-analysis");
+
+  // Caller overrides still win over localized defaults.
+  const overridden = await skills.create(zhCaller, { template: "project-summary", name: "自定义周报" });
+  assert.equal(overridden.name, "自定义周报");
+  assert.match(overridden.instructions, /风险与待决策事项/);
+
+  // Primary subtag fallback ("zh") also matches zh-CN.
+  const zhShort = await skills.create(ctx("org-a", "mei", "member", { localization: { uiLocale: "zh" } as unknown as LocalizationContext }), { template: "external-reply" });
+  assert.equal(zhShort.name, "对外与客户回复起草");
+
+  // English caller receives English defaults for existing and newly added templates.
+  const enCaller = ctx("org-a", "ada", "member", { localization: enLoc });
+  const enSkill = await skills.create(enCaller, { template: "project-summary" });
+  assert.equal(enSkill.name, "Project summary");
+  assert.match(enSkill.instructions, /Risks and decisions needed/);
+
+  const enMemo = await skills.create(enCaller, { template: "executive-pyramid-memo" });
+  assert.equal(enMemo.name, "Executive pyramid memo (SCQA)");
+  assert.match(enMemo.instructions, /Decision ask/);
+
+  const enKpi = await skills.create(enCaller, { template: "kpi-anomaly-analysis" });
+  assert.equal(enKpi.name, "KPI & metric anomaly analysis");
+  assert.match(enKpi.instructions, /data quality check first/i);
+
+  // Legacy template ids resolve cleanly without crashing.
+  const legacyOverview = await skills.create(enCaller, { template: "quick-overview" });
+  assert.equal(legacyOverview.name, "Meeting notes & actions");
+  assert.equal(legacyOverview.template, "quick-overview");
+
+  const legacyShorten = await skills.create(enCaller, { template: "shorten-text" });
+  assert.equal(legacyShorten.name, "Shorten & polish");
+  assert.equal(legacyShorten.template, "shorten-text");
+});
+
+test("open-source SKILL.md import parses single-line and multiline YAML frontmatter cleanly", async () => {
+  const { skills } = makeHarness();
+  const ada = ctx("org-a", "ada", "member");
+  const openSourceMd = [
+    "---",
+    "name: quarterly-kpi-review",
+    "description: >",
+    "  When reviewing quarterly KPI anomalies",
+    "  and checking conversion funnel drops.",
+    "metadata:",
+    "  title: \"Quarterly KPI Review\"",
+    "---",
+    "",
+    "## Steps",
+    "1. Verify tracking health first.",
+    "2. Segment by region and channel.",
+  ].join("\n");
+
+  const parsed = readSkillMarkdown(openSourceMd);
+  assert.equal(parsed.name, "Quarterly KPI Review");
+  assert.equal(parsed.description, "When reviewing quarterly KPI anomalies and checking conversion funnel drops.");
+  assert.match(parsed.instructions, /Verify tracking health first/);
+  assert.equal(skillProblem(parsed), undefined);
+
+  const created = await skills.create(ada, parsed);
+  assert.equal(created.name, "Quarterly KPI Review");
+  assert.equal(created.state, "off");
+  const active = await skills.turnOn(ada, created.id);
+  assert.equal(active.state, "on");
+  assert.equal(active.active, true);
+});
+
+test("automatic skill matching works for both CJK bigrams and Latin word stems without stop-word false positives", async () => {
+  const { skills } = makeHarness();
+  const zhLoc = { uiLocale: "zh-CN" } as unknown as LocalizationContext;
+  const enLoc = { uiLocale: "en-US" } as unknown as LocalizationContext;
+
+  // Verify CJK bigram extraction directly.
+  const zhTokens = words("整理本周项目进展和风险");
+  assert.equal(zhTokens.has("项目"), true);
+  assert.equal(zhTokens.has("进展"), true);
+  assert.equal(zhTokens.has("风险"), true);
+  const stopTokens = words("帮我一下这个什么");
+  assert.equal(stopTokens.has("帮我"), false, "common Chinese stop-bigram is ignored");
+  assert.equal(stopTokens.has("一下"), false, "common Chinese stop-bigram is ignored");
+  assert.equal(stopTokens.has("这个"), false, "common Chinese stop-bigram is ignored");
+  assert.equal(stopTokens.has("什么"), false, "common Chinese stop-bigram is ignored");
+  assert.equal(words("帮我").size, 0);
+
+  // Active Chinese skill matches a Chinese prompt automatically via `fits`.
+  const zhCaller = ctx("org-a", "lin", "member", { localization: zhLoc });
+  const zhProject = await skills.create(zhCaller, { template: "project-summary" });
+  await skills.turnOn(zhCaller, zhProject.id);
+
+  const matchedZh = await skills.forRun(zhCaller, "整理本周项目进展和风险");
+  assert.equal(matchedZh.used.length, 1);
+  assert.equal(matchedZh.used[0].id, zhProject.id);
+  assert.equal(matchedZh.used[0].how, "fits");
+
+  // Generic Chinese filler must not trigger a false fit.
+  const noMatchZh = await skills.forRun(zhCaller, "帮我一下这个什么");
+  assert.equal(noMatchZh.used.length, 0);
+
+  // Explicit @mention matches as `named`.
+  const namedZh = await skills.forRun(zhCaller, "@项目小结 整理本周进展");
+  assert.equal(namedZh.used[0]?.how, "named");
+
+  // Active English skill still matches Latin stems cleanly.
+  const enCaller = ctx("org-a", "ada", "member", { localization: enLoc });
+  const enProject = await skills.create(enCaller, { template: "project-summary" });
+  await skills.turnOn(enCaller, enProject.id);
+
+  const matchedEn = await skills.forRun(enCaller, "Please summarize this project progress and risks");
+  assert.equal(matchedEn.used.length, 1);
+  assert.equal(matchedEn.used[0].id, enProject.id);
+  assert.equal(matchedEn.used[0].how, "fits");
 });

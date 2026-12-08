@@ -1,6 +1,9 @@
 import type { LabelDefinition } from "@open-workspace/core/document-management";
 import type { WorkspaceFile } from "@open-workspace/core/files";
-import { defaultTeamDriveSettings, type TeamDrive, type TeamDriveMember } from "@open-workspace/core/team-drives";
+import {
+  defaultTeamDriveSettings, normalizeTeamDriveGovernance,
+  type DrivePublishSubmission, type TeamDrive, type TeamDriveGovernance, type TeamDriveMember,
+} from "@open-workspace/core/team-drives";
 import type {
   FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
   StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFileVersion, StoredOrganizePlan, StoredUpload,
@@ -25,8 +28,9 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   let marks = new Map<string, FileMark>();
-  let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion">>();
+  let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion"> & { governance: TeamDriveGovernance }>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
+  let publishSubmissionsMap = new Map<string, DrivePublishSubmission>();
   let uploads = new Map<string, StoredUpload>();
   let drafts = new Map<string, StoredDraft & { workspace: string }>();
   let labelDefs = new Map<string, LabelDefinition & { workspace: string }>();
@@ -88,7 +92,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       writing();
       await pause();
       if (files.get(id)?.workspace !== workspace || drives.has(id)) throw new Error("The Drive cannot be registered.");
-      drives.set(id, { settings: { ...defaultTeamDriveSettings }, locks: {}, settingsVersion: 0 });
+      drives.set(id, { settings: { ...defaultTeamDriveSettings }, locks: {}, settingsVersion: 0, governance: normalizeTeamDriveGovernance() });
       members.set(id, new Map([[creator, "manager"]]));
     },
     async teamDrives(workspace, user) {
@@ -113,9 +117,85 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async putTeamDriveSettings(workspace, { id, settings, locks, settingsVersion }) {
       writing();
       await pause();
-      if (!hasDrive(workspace, id) || drives.get(id)?.settingsVersion !== settingsVersion) return false;
-      drives.set(id, { settings: structuredClone(settings), locks: structuredClone(locks), settingsVersion: settingsVersion + 1 });
+      const current = drives.get(id);
+      if (!hasDrive(workspace, id) || !current || current.settingsVersion !== settingsVersion) return false;
+      drives.set(id, {
+        settings: structuredClone(settings),
+        locks: structuredClone(locks),
+        settingsVersion: settingsVersion + 1,
+        governance: structuredClone(current.governance),
+      });
       return true;
+    },
+    async putTeamDriveGovernance(workspace, driveId, governance, expectedVersion) {
+      writing();
+      await pause();
+      const current = drives.get(driveId);
+      if (!hasDrive(workspace, driveId) || !current || current.settingsVersion !== expectedVersion) return false;
+      drives.set(driveId, {
+        settings: structuredClone(current.settings),
+        locks: structuredClone(current.locks),
+        settingsVersion: expectedVersion + 1,
+        governance: normalizeTeamDriveGovernance(governance),
+      });
+      return true;
+    },
+    async findFileWorkspace(fileId) {
+      await pause();
+      const entry = files.get(fileId);
+      if (!entry) return undefined;
+      return { workspace: entry.workspace, file: { ...structuredClone(entry.file), owner: entry.owner } };
+    },
+    async putPublishSubmission(submission) {
+      writing();
+      await pause();
+      publishSubmissionsMap.set(wsKey(submission.workspace, submission.id), structuredClone(submission));
+    },
+    async publishSubmission(workspace, id) {
+      await pause();
+      const found = publishSubmissionsMap.get(wsKey(workspace, id));
+      return found ? structuredClone(found) : undefined;
+    },
+    async publishSubmissionByRequest(workspace, requestId) {
+      await pause();
+      const found = [...publishSubmissionsMap.values()].find(
+        (entry) => entry.workspace === workspace && entry.requestId === requestId,
+      );
+      return found ? structuredClone(found) : undefined;
+    },
+    async publishSubmissions(workspace, filter = {}) {
+      await pause();
+      let list = [...publishSubmissionsMap.values()]
+        .filter((entry) => entry.workspace === workspace
+          && (!filter.targetDriveId || entry.targetDriveId === filter.targetDriveId)
+          && (!filter.status || entry.status === filter.status)
+          && (!filter.submitterId || entry.submitterId === filter.submitterId))
+        .sort((a, b) => b.createdAt - a.createdAt || (b.id < a.id ? -1 : b.id > a.id ? 1 : 0));
+      if (filter.limit !== undefined) list = list.slice(0, filter.limit);
+      return list.map((entry) => structuredClone(entry));
+    },
+    async updatePublishSubmission(workspace, id, patch) {
+      writing();
+      await pause();
+      const key = wsKey(workspace, id);
+      const current = publishSubmissionsMap.get(key);
+      if (!current) return undefined;
+      const updated: DrivePublishSubmission = {
+        ...structuredClone(current),
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.approvedCount !== undefined ? { approvedCount: Math.max(0, patch.approvedCount) } : {}),
+        ...(patch.decidedAt !== undefined ? { decidedAt: patch.decidedAt } : {}),
+        ...(patch.updatedAt !== undefined ? { updatedAt: patch.updatedAt } : {}),
+      };
+      if ("publishedFileId" in patch) {
+        if (patch.publishedFileId === null || patch.publishedFileId === undefined) {
+          delete updated.publishedFileId;
+        } else {
+          updated.publishedFileId = patch.publishedFileId;
+        }
+      }
+      publishSubmissionsMap.set(key, updated);
+      return structuredClone(updated);
     },
     async list(workspace, owner) {
       await pause();
@@ -505,6 +585,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       const before = {
         minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
         files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
         organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
         fileApprovalsMap: new Map(fileApprovalsMap), fileApprovalStepsMap: new Map(fileApprovalStepsMap),
@@ -521,6 +602,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         marks = before.marks;
         drives = before.drives;
         members = before.members;
+        publishSubmissionsMap = before.publishSubmissionsMap;
         uploads = before.uploads;
         drafts = before.drafts;
         labelDefs = before.labelDefs;

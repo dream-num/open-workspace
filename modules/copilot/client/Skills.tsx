@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { useT } from "@open-workspace/client-core/i18n";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText } from "@open-workspace/client-core/shell";
 import { BookOpen, Copy, Plus, Sparkles, UserPlus } from "@open-workspace/client-core/ui/icons";
 import { administers } from "@open-workspace/core/organization";
-import { SKILL_LIMITS, skillCapabilities as ids, type SkillTemplate, type SkillText, type SkillView } from "@open-workspace/core/skills";
-import { changeSkill, loadSkills, useSkills } from "./skill-store";
+import { SKILL_LIMITS, skillCapabilities as ids, skillTemplateCategories, type SkillTemplate, type SkillTemplateCategory, type SkillText, type SkillView } from "@open-workspace/core/skills";
+import { changeSkill, loadSkills, localizedSkillTemplate, useSkills } from "./skill-store";
 
 /*
  * The person's skills (WA6, WSA-006), after Workspace Studio's Skills page (docs/ui/flows.md, "What Studio can do"):
@@ -134,23 +134,41 @@ function Describe({ onDrafted, onCancel }: { onDrafted(text: SkillText): void; o
 
 function Templates({ onPick, onCancel }: { onPick(text: SkillText & { template: string }): void; onCancel(): void }) {
   const t = useT();
+  const locale = useLocale();
   const modelsConfigured = useModelsConfigured();
   const [templates, setTemplates] = useState<SkillTemplate[]>();
+  const [category, setCategory] = useState<"all" | SkillTemplateCategory>("all");
   const [error, setError] = useState("");
   useEffect(() => {
     if (!modelsConfigured) return;
     void callCapability<SkillTemplate[]>("copilot.skill.template.list").then(setTemplates, (failure: unknown) => setError(errorText(failure)));
   }, [modelsConfigured]);
-  // The workspace's templates are shown in the page's language by their id; the organization's as published.
-  const named = (template: SkillTemplate, part: "name" | "description") => template.source === "workspace" ? t(`copilot.skillTemplate.${template.id}.${part}`) : template[part];
+  const visible = (templates ?? []).filter((entry) => category === "all" || entry.category === category || entry.source === "organization");
   return <section className="cp-skill" aria-label={t("copilot.skills.templates")}>
     <h3>{t("copilot.skills.templates")}</h3>
+    <div className="cp-category-pills" role="group" aria-label={t("copilot.skillPicker.categories")}>
+      {(["all", ...skillTemplateCategories] as const).map((entry) => <button
+        key={entry}
+        type="button"
+        className="cp-category-pill"
+        aria-pressed={category === entry}
+        onClick={() => setCategory(entry)}
+      >
+        {entry === "all" ? t("copilot.skillPicker.category.all") : t(`copilot.skillPicker.category.${entry}`)}
+      </button>)}
+    </div>
     {error && <p className="cp-error" role="alert">{error}</p>}
-    <ul className="cp-skill-cards">{(templates ?? []).map((template) => <li key={template.id} className="cp-skill-card">
-      <strong>{named(template, "name")}</strong><span>{named(template, "description")}</span>
-      <button type="button" className="cp-link" aria-label={t("copilot.skills.customizeNamed", { name: named(template, "name") })}
-        onClick={() => onPick({ ...template, name: named(template, "name"), template: template.id })}>{t("copilot.skills.customize")}</button>
-    </li>)}</ul>
+    <ul className="cp-skill-cards">{visible.map((template) => {
+      const loc = template.source === "workspace"
+        ? localizedSkillTemplate(template, locale)
+        : { name: template.name, description: template.description, outcomeSummary: template.description, instructions: template.instructions };
+      return <li key={template.id} className="cp-skill-card">
+        <strong>{loc.name}</strong>
+        <span>{loc.outcomeSummary}</span>
+        <button type="button" className="cp-link" aria-label={t("copilot.skills.customizeNamed", { name: loc.name })}
+          onClick={() => onPick({ name: loc.name, description: loc.description, instructions: loc.instructions, template: template.id })}>{t("copilot.skills.customize")}</button>
+      </li>;
+    })}</ul>
     <button type="button" className="secondary" onClick={onCancel}>{t("copilot.skills.cancel")}</button>
   </section>;
 }

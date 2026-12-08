@@ -36,7 +36,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     await expect(site).toBeVisible();
     await expect(policy).toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
-    expect((await pane.boundingBox())?.width).toBe(560);
+    expect((await pane.boundingBox())?.width).toBe(680);
     await test.info().attach("setup-conversation", { body: await pane.screenshot(), contentType: "image/png" });
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(groups).toBeInViewport();
@@ -55,7 +55,7 @@ test("SUT-07: an administrator confirms each group and each invitation in the se
     await expect(pane.getByText("Which groups and addresses?", { exact: true })).toBeVisible();
     // Reading the current step keeps the help conversation and its next request available.
     await page.getByRole("tab", { name: "Steps", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "A model for speech" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
     await help.click();
     const field = pane.getByRole("textbox", { name: /^Ask / });
     await field.fill(`Create Sales and Support. Invite ${addresses.join(", ")}.`);

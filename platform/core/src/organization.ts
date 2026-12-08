@@ -57,6 +57,8 @@ export interface Member {
   name: string;
   email?: string;
   picture?: string;
+  /** Short personal bio or signature on the account profile (migration 702). */
+  bio?: string;
   /** How the name is read (pinyin, kana, a romanization), given by the member or an administrator (PE1). */
   reading?: string;
   role: WorkspaceRole;

@@ -89,6 +89,7 @@
     "./service-account": "./src/service-account.ts",
     "./session-control": "./src/session-control.ts",
     "./simulated-company": "./src/simulated-company.ts",
+    "./starter-packs": "./src/starter-packs.ts",
     "./skills": "./src/skills.ts",
     "./sign-in-service": "./src/sign-in-service.ts",
     "./sso": "./src/sso.ts",

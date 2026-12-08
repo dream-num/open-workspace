@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { AppointmentSchedule } from "@open-workspace/calendar-contracts/booking";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("BP2: an organizer creates, publishes, updates and withdraws a booking page from Calendar", async ({ page, browser }, info) => {
   test.setTimeout(90_000);
@@ -9,6 +9,7 @@ test("BP2: an organizer creates, publishes, updates and withdraws a booking page
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     await page.goto(`${server.origin}/?ref=private-calendar#/calendar`);
     await page.getByRole("button", { name: "Create", exact: true }).click();

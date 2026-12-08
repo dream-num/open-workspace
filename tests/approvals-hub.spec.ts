@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { accountRoutes } from "../platform/core/src/accounts.ts";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 async function postCap<T = unknown>(page: Page, origin: string, id: string, input: object = {}): Promise<T> {
   const res = await page.request.post(`${origin}/workspace-api/capabilities/${id}`, {
@@ -32,6 +32,7 @@ test("Approvals Hub E2E: publish Discover starter template, live pre-submit rout
     // 1. Admin Ada sets up workspace and invites Grace (requester) and Linus (manager)
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     await page.getByRole("button", { name: "Open the workspace" }).click();
 

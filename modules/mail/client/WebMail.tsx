@@ -423,6 +423,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
+  const composeTo = useMemo(() => new URLSearchParams(route.split("?")[1] ?? "").get("composeTo")?.trim() || undefined, [route]);
   const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
   const answers = useRef(mailboxAnswers()).current;
   const drafts = useMemo(() => draftsOf(sessionStorage, me), [me]);
@@ -611,6 +612,24 @@ export default function WebMail({ app, route }: AppPageProps) {
     }
     if (request === openingDraft.current) setDraft(fresh);
   };
+  const composeRef = useRef(compose);
+  composeRef.current = compose;
+  useEffect(() => {
+    if (!composeTo || !current || !current.rights.sendAs) return;
+    void composeRef.current({ to: composeTo });
+    if (typeof window !== "undefined") {
+      const [hashPath, hashSearch] = window.location.hash.split("?");
+      if (hashSearch) {
+        const params = new URLSearchParams(hashSearch);
+        if (params.has("composeTo")) {
+          params.delete("composeTo");
+          const remaining = params.toString();
+          window.history.replaceState(null, "", remaining ? `${hashPath}?${remaining}` : hashPath);
+          window.dispatchEvent(new Event("hashchange"));
+        }
+      }
+    }
+  }, [composeTo, current?.address, current?.rights.sendAs]);
   const reply = (message: MailMessage, all: boolean, initialText?: string) => {
     if (!current) return;
     const self = current.address;

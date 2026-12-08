@@ -6,7 +6,8 @@
   "description": "Copilot in the page: the side panel beside every app, its page, and the person's agent.md",
   "exports": {
     ".": "./manifest.tsx",
-    "./admin": "./admin.tsx"
+    "./admin": "./admin.tsx",
+    "./setup": "./SetupAgent.tsx"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",

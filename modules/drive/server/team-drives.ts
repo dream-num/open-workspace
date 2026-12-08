@@ -4,17 +4,22 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { planUpdate, type FilePatch, type WorkspaceFile } from "@open-workspace/core/files";
 import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import {
-  teamDriveEvents, teamDriveOperations, teamDriveRoles, teamDriveSchema, teamDriveSettingKeys, type TeamDrive,
-  type TeamDriveMember, type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
+  normalizeTeamDriveGovernance, teamDriveEvents, teamDriveGovernanceEvents, teamDriveGovernanceOperations,
+  teamDriveOperations, teamDriveRoles, teamDriveSchema, teamDriveSettingKeys,
+  type TeamDrive, type TeamDriveGovernance, type TeamDriveGovernancePatch, type TeamDriveMember,
+  type TeamDriveMemberChange, type TeamDrivePatch, type TeamDriveRole, type TeamDriveSetting,
 } from "@open-workspace/core/team-drives";
 import { SHARED_DRIVE_DEFAULT_MAX_MEMBERS } from "@open-workspace/core/drive-ai";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { Requests } from "@open-workspace/server-core/requests";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
+import { resolveEffectiveDriveRole } from "./access.ts";
 import type { Announce } from "./documents.ts";
 import type { FilesRepository, StoredTeamDrive } from "./repository.ts";
+import { DRIVE_GOVERNANCE } from "./requests.ts";
 
 interface TeamDriveOptions {
   repository: FilesRepository;
@@ -23,6 +28,7 @@ interface TeamDriveOptions {
   /** Which ids are service accounts of the organization (decision 0056), which a shared drive takes as members too. */
   serviceAccounts?: ServiceAccounts;
   trustedDomains?: TrustedDomains;
+  requests?: Pick<Requests, "refreshManagers">;
   /** Maximum active members permitted per shared drive (BP32; defaults to 600). */
   maxMembers?: (workspace: string) => Promise<number>;
   create(caller: Caller, name: string): Promise<WorkspaceFile>;
@@ -36,6 +42,11 @@ interface AdminSetting {
   expectedVersion: number;
   /** Leave the lock as it is, remove it, or replace its reason. */
   lock?: string | null;
+}
+interface GovernanceUpdateInput {
+  id: string;
+  governance: TeamDriveGovernancePatch;
+  expectedVersion: number;
 }
 
 const base = { version: 1, module: "drive", execution: "inline", channels: ["http", "mcp", "cli", "automation"], openWorld: false } as const;
@@ -73,21 +84,8 @@ const requireAdmin = (context: ExecutionContext) => {
   if (!administers(context.role)) throw new WorkspaceError("forbidden", "Only the organization's owners and administrators can manage its shared drives from Admin.");
 };
 
-/**
- * Whether the caller stands as a guest for a shared drive's guest setting. The organization's own service accounts
- * have a guest's standing everywhere else, but a drive takes them as the organization's own (K6, the owner's choice):
- * a token of a service account only ever acts in its own organization, so one of another stays an outsider.
- */
-const isGuest = (context: ExecutionContext) => context.role === "guest" && context.actor.kind !== "service";
-
-function roleOf(drive: StoredTeamDrive, context: ExecutionContext): TeamDriveRole | undefined {
-  if (drive.removed || !context.role || context.actor.kind === "system") return undefined;
-  if (isGuest(context) && !drive.settings.allowGuests) return undefined;
-  return drive.role;
-}
-
 /** Root membership and policy changes use the catalog transaction and never pass through a file-content operation. */
-export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, trustedDomains, maxMembers, create }: TeamDriveOptions): Capability[] {
+export function teamDriveCapabilities({ repository, announce, memberships, serviceAccounts, trustedDomains, requests, maxMembers, create }: TeamDriveOptions): Capability[] {
   const capability = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]): Capability => ({
     definition, run,
     availability: () => definition.kind === "command" && repository.readOnly
@@ -98,18 +96,43 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
   const onDrive = <Input,>(definition: CapabilityDefinition, run: Capability<Input>["run"]) =>
     capability<Input>({ ...definition, acts: definition.acts.map(act => ({ ...act, target: "id" })) }, run);
 
+  function departmentChainLoader(context: ExecutionContext): () => Promise<string[]> {
+    let promise: Promise<string[]> | undefined;
+    return () => {
+      if (!promise) {
+        promise = memberships?.departmentChain
+          ? memberships.departmentChain(context.workspace, { user: context.actor.id }).catch(() => [])
+          : Promise.resolve([]);
+      }
+      return promise;
+    };
+  }
+
+  async function effectiveRoleOf(
+    drive: StoredTeamDrive,
+    context: ExecutionContext,
+    getDepartmentChain?: () => Promise<string[]>,
+  ): Promise<TeamDriveRole | undefined> {
+    return resolveEffectiveDriveRole(drive, context, memberships, getDepartmentChain);
+  }
+
   async function findDrive(store: FilesRepository, context: ExecutionContext, id: string, options: { fromAdmin?: boolean; includeTrash?: boolean } = {}) {
     const { fromAdmin, includeTrash } = options;
     if (fromAdmin) requireAdmin(context);
     const drive = (await store.teamDrives(context.workspace, context.actor.id)).find((row) => row.id === id);
-    if (!drive || (!fromAdmin && (!roleOf(drive, context) || (!includeTrash && drive.trashedAt !== undefined)))) throw notFound();
+    const role = drive ? await effectiveRoleOf(drive, context) : undefined;
+    if (!drive || (!fromAdmin && (!role || (!includeTrash && drive.trashedAt !== undefined)))) throw notFound();
     return drive;
   }
 
-  function summary(context: ExecutionContext, drive: StoredTeamDrive, fromAdmin = false): TeamDrive & { trashedAt?: number } {
+  function summary(drive: StoredTeamDrive, role: TeamDriveRole | undefined, fromAdmin = false): TeamDrive & { trashedAt?: number } {
     const { id, name, settings, settingsVersion, locks, trashedAt } = drive;
-    const role = roleOf(drive, context);
-    return { id, name, settings, settingsVersion, locks, ...(role ? { role } : {}), ...(fromAdmin && trashedAt !== undefined ? { trashedAt } : {}) };
+    const governance = normalizeTeamDriveGovernance(drive.governance);
+    return {
+      id, name, settings, settingsVersion, locks, governance,
+      ...(role ? { role } : {}),
+      ...(fromAdmin && trashedAt !== undefined ? { trashedAt } : {}),
+    };
   }
 
   async function workspaceRole(workspace: string, userId: string) {
@@ -131,7 +154,12 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
   }
 
   /** Administrators can revoke dormant memberships without restoring the person's access first. */
-  async function withMembers(context: ExecutionContext, drives: StoredTeamDrive[], fromAdmin = false) {
+  async function withMembers(
+    context: ExecutionContext,
+    drives: StoredTeamDrive[],
+    fromAdmin = false,
+    precomputedRoles?: Map<string, TeamDriveRole | undefined>,
+  ) {
     const members = await Promise.all(drives.map(({ id }) => repository.teamDriveMembers(context.workspace, id)));
     const users = [...new Set(members.flatMap((list) => list.map(({ userId }) => userId)))];
     const roles = memberships?.roles
@@ -150,8 +178,12 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       const role = roles.get(member.userId);
       return role !== undefined && (role !== "guest" || drive.settings.allowGuests);
     };
+    const getDepartmentChain = departmentChainLoader(context);
+    const effectiveRoles = precomputedRoles ?? new Map(await Promise.all(
+      drives.map(async (drive) => [drive.id, await effectiveRoleOf(drive, context, getDepartmentChain)] as const),
+    ));
     return drives.map((drive, index) => ({
-      ...summary(context, drive, fromAdmin),
+      ...summary(drive, effectiveRoles.get(drive.id), fromAdmin),
       members: members[index].flatMap((listed) => {
         const account = accounts.get(listed.userId);
         const member: TeamDriveMember = account ? { ...listed, name: account.name, kind: "service" } : listed;
@@ -165,9 +197,19 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     if (fromAdmin) requireAdmin(context);
     const drives = await repository.teamDrives(context.workspace, context.actor.id);
     if (fromAdmin) return withMembers(context, drives, true);
-    const visible = drives.filter(drive => drive.trashedAt === undefined && roleOf(drive, context));
-    if (!includeMemberCounts) return visible.map(drive => summary(context, drive));
-    return (await withMembers(context, visible)).map(({ members, ...drive }) => ({ ...drive, memberCount: members.length }));
+    const getDepartmentChain = departmentChainLoader(context);
+    const effectiveRoles = new Map<string, TeamDriveRole | undefined>();
+    const visible: StoredTeamDrive[] = [];
+    for (const drive of drives) {
+      if (drive.trashedAt !== undefined) continue;
+      const role = await effectiveRoleOf(drive, context, getDepartmentChain);
+      if (role) {
+        effectiveRoles.set(drive.id, role);
+        visible.push(drive);
+      }
+    }
+    if (!includeMemberCounts) return visible.map((drive) => summary(drive, effectiveRoles.get(drive.id)));
+    return (await withMembers(context, visible, false, effectiveRoles)).map(({ members, ...drive }) => ({ ...drive, memberCount: members.length }));
   }
 
   async function detail(context: ExecutionContext, id: string, fromAdmin = false) {
@@ -199,7 +241,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
     if (settings !== undefined && expectedVersion === undefined) throw new WorkspaceError("invalid_input", "Settings changes require expectedVersion.");
     const drive = await repository.atomically(async (store) => {
       let current = await findDrive(store, context, id);
-      if (roleOf(current, context) !== "manager") throw managerOnly();
+      if (await effectiveRoleOf(current, context) !== "manager") throw managerOnly();
       const changed: Array<"name" | "settings"> = [];
       if (settings) {
         for (const key of teamDriveSettingKeys) {
@@ -218,15 +260,136 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       await notifyChange(context, id, changed);
       return current;
     });
-    if (!roleOf(drive, context)) return summary(context, drive);
+    const role = await effectiveRoleOf(drive, context);
+    if (!role) return summary(drive, role);
     const [result] = await withMembers(context, [drive]);
+    return result;
+  }
+
+  async function governanceGet(id: string, context: ExecutionContext) {
+    const drive = (await repository.teamDrives(context.workspace, context.actor.id)).find((row) => row.id === id);
+    if (!drive) throw notFound();
+    const isAdmin = administers(context.role);
+    const role = await effectiveRoleOf(drive, context);
+    if (!isAdmin && (!role || drive.trashedAt !== undefined)) throw notFound();
+    return {
+      id: drive.id,
+      governance: normalizeTeamDriveGovernance(drive.governance),
+      settingsVersion: drive.settingsVersion,
+    };
+  }
+
+  async function governanceUpdate(input: GovernanceUpdateInput, context: ExecutionContext) {
+    const { id, governance: patch, expectedVersion } = input;
+    if (!Number.isInteger(expectedVersion) || expectedVersion < 0) {
+      throw new WorkspaceError("invalid_input", "expectedVersion must be a non-negative integer.");
+    }
+    const validateApprovalsCount = (value: unknown, field: string) => {
+      if (value === undefined) return;
+      if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) {
+        throw new WorkspaceError("invalid_input", `${field} must be an integer between 1 and 20.`);
+      }
+    };
+    validateApprovalsCount(patch?.accessApproval?.requiredApprovals, "accessApproval.requiredApprovals");
+    validateApprovalsCount(patch?.publishApproval?.requiredApprovals, "publishApproval.requiredApprovals");
+
+    const current = (await repository.teamDrives(context.workspace, context.actor.id)).find((row) => row.id === id);
+    if (!current) throw notFound();
+    const isAdmin = administers(context.role);
+    const role = await effectiveRoleOf(current, context);
+    if (!isAdmin && (!role || current.trashedAt !== undefined)) throw notFound();
+    if (!isAdmin && role !== "manager") throw managerOnly();
+
+    const existingGov = normalizeTeamDriveGovernance(current.governance);
+    const mergedRaw: TeamDriveGovernance = {
+      ownerDepartmentId: patch && "ownerDepartmentId" in patch ? (patch.ownerDepartmentId ?? null) : (existingGov.ownerDepartmentId ?? null),
+      defaultAudience: patch?.defaultAudience ?? existingGov.defaultAudience,
+      defaultAudienceRole: patch?.defaultAudienceRole ?? existingGov.defaultAudienceRole,
+      defaultDepartmentIds: patch?.defaultDepartmentIds ?? existingGov.defaultDepartmentIds,
+      accessApproval: {
+        ...existingGov.accessApproval,
+        ...(patch?.accessApproval ?? {}),
+      },
+      publishApproval: {
+        ...existingGov.publishApproval,
+        ...(patch?.publishApproval ?? {}),
+      },
+    };
+    const normalized = normalizeTeamDriveGovernance(mergedRaw);
+
+    if (memberships?.departmentExists) {
+      const departmentIds = new Set<string>();
+      if (normalized.ownerDepartmentId) departmentIds.add(normalized.ownerDepartmentId);
+      for (const deptId of normalized.defaultDepartmentIds) departmentIds.add(deptId);
+      if (normalized.accessApproval.departmentId) departmentIds.add(normalized.accessApproval.departmentId);
+      if (normalized.publishApproval.departmentId) departmentIds.add(normalized.publishApproval.departmentId);
+      for (const deptId of departmentIds) {
+        if (!await memberships.departmentExists(context.workspace, deptId)) {
+          throw new WorkspaceError("invalid_input", `Department "${deptId}" does not exist in this organization.`);
+        }
+      }
+    }
+
+    const approverIds = [...new Set([
+      ...normalized.accessApproval.approverUserIds,
+      ...normalized.publishApproval.approverUserIds,
+    ])];
+    if (approverIds.length && memberships) {
+      if (memberships.membership) {
+        for (const uid of approverIds) {
+          const member = await memberships.membership(context.workspace, uid);
+          if (!member || member.state !== "active" || member.role === "guest") {
+            throw new WorkspaceError("invalid_input", `Approver "${uid}" must be an active member of this organization.`);
+          }
+        }
+      } else if (memberships.roles) {
+        const rolesMap = await memberships.roles(context.workspace, approverIds);
+        for (const uid of approverIds) {
+          const memberRole = rolesMap.get(uid);
+          if (!memberRole || memberRole === "guest") {
+            throw new WorkspaceError("invalid_input", `Approver "${uid}" must be an active member of this organization.`);
+          }
+        }
+      } else {
+        for (const uid of approverIds) {
+          const memberRole = await workspaceRole(context.workspace, uid);
+          if (!memberRole || memberRole === "guest") {
+            throw new WorkspaceError("invalid_input", `Approver "${uid}" must be an active member of this organization.`);
+          }
+        }
+      }
+    }
+
+    const updated = await repository.atomically(async (store) => {
+      const fresh = (await store.teamDrives(context.workspace, context.actor.id)).find((row) => row.id === id);
+      if (!fresh) throw notFound();
+      const freshRole = await effectiveRoleOf(fresh, context);
+      if (!isAdmin && (!freshRole || fresh.trashedAt !== undefined)) throw notFound();
+      if (!isAdmin && freshRole !== "manager") throw managerOnly();
+      if (expectedVersion !== fresh.settingsVersion) throw changedSettings();
+      if (!await store.putTeamDriveGovernance(context.workspace, id, normalized, expectedVersion)) {
+        throw changedSettings();
+      }
+      const nextVersion = fresh.settingsVersion + 1;
+      await announce(callerOf(context), teamDriveGovernanceEvents.governanceChanged.type, { id, settingsVersion: nextVersion }, id);
+      return { ...fresh, governance: normalized, settingsVersion: nextVersion };
+    });
+
+    if (requests) {
+      await Promise.all([
+        requests.refreshManagers(context.workspace, DRIVE_GOVERNANCE, `${id}:access`).catch(() => undefined),
+        requests.refreshManagers(context.workspace, DRIVE_GOVERNANCE, `${id}:publish`).catch(() => undefined),
+      ]);
+    }
+
+    const [result] = await withMembers(context, [updated], false);
     return result;
   }
 
   async function archive(context: ExecutionContext, id: string) {
     await repository.atomically(async (store) => {
       const drive = await findDrive(store, context, id, { includeTrash: true });
-      if (roleOf(drive, context) !== "manager") throw managerOnly();
+      if (await effectiveRoleOf(drive, context) !== "manager") throw managerOnly();
       if (drive.trashedAt !== undefined) return;
       await changeEntry(store, context, id, { trashedAt: Date.now() });
       await notifyChange(context, id, ["trashedAt"]);
@@ -246,7 +409,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       : undefined;
     const drive = await repository.atomically(async (store) => {
       const current = await findDrive(store, context, id, { fromAdmin });
-      if (!fromAdmin && roleOf(current, context) !== "manager") throw managerOnly();
+      if (!fromAdmin && await effectiveRoleOf(current, context) !== "manager") throw managerOnly();
       if (!standing) throw new WorkspaceError("invalid_input", "Choose an active member or an active service account of this organization.");
       if (standing.role === "guest" && !standing.service && !current.settings.allowGuests) throw new WorkspaceError("forbidden", "The settings do not allow organization guests.");
       const existingMembers = await store.teamDriveMembers(context.workspace, id);
@@ -276,7 +439,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
   async function removeMember({ id, userId }: MemberReference, context: ExecutionContext, fromAdmin = false) {
     await repository.atomically(async (store) => {
       const drive = await findDrive(store, context, id, { fromAdmin });
-      if (!fromAdmin && userId !== context.actor.id && roleOf(drive, context) !== "manager") throw managerOnly();
+      if (!fromAdmin && userId !== context.actor.id && await effectiveRoleOf(drive, context) !== "manager") throw managerOnly();
       const members = await store.teamDriveMembers(context.workspace, id);
       if (!members.some((member) => member.userId === userId)) return;
       await store.putTeamDriveMember(context.workspace, id, userId, null);
@@ -288,7 +451,7 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
   /** Lists active service accounts of the organization for a member who manages this shared drive (K6). */
   async function pickableServiceAccounts(id: string, context: ExecutionContext) {
     const drive = await findDrive(repository, context, id);
-    if (roleOf(drive, context) !== "manager") throw managerOnly();
+    if (await effectiveRoleOf(drive, context) !== "manager") throw managerOnly();
     // Service accounts and organization guests never enumerate the organization's directory or service accounts (decision 0056).
     if (context.actor.kind === "service" || context.role === "guest") {
       throw new WorkspaceError("forbidden", "Only organization members who manage this shared drive can list the organization's service accounts.");
@@ -322,14 +485,16 @@ export function teamDriveCapabilities({ repository, announce, memberships, servi
       const entry = await create(callerOf(context), name.trim());
       return detail(context, entry.id);
     }),
-    capability({ ...query, ...teamDriveOperations.list, description: "Lists the shared drives the caller is a member of, each with its name, its settings and their locks, and the caller's role in it." }, (input: { includeMemberCounts?: boolean }, context) => list(context, false, input.includeMemberCounts)),
+    capability({ ...query, ...teamDriveOperations.list, description: "Lists the shared drives the caller is a member of (explicitly or through dynamic organization or department audience), each with its name, settings, locks, governance policy, and caller's effective role." }, (input: { includeMemberCounts?: boolean }, context) => list(context, false, input.includeMemberCounts)),
     onDrive<{ id: string }>({
-      ...query, ...teamDriveOperations.get, description: "Reads a shared drive's settings and members. The caller must be a member of that shared drive.",
+      ...query, ...teamDriveOperations.get, description: "Reads a shared drive's settings, governance policy, and members. The caller must have explicit or dynamic audience membership on that shared drive.",
     }, ({ id }, context) => detail(context, id)),
     onDrive<TeamDrivePatch>({
       ...command, ...teamDriveOperations.update,
       description: "Changes the name or unlocked settings of a shared drive the caller manages. Supply a name or settings. Settings changes require expectedVersion.",
     }, update),
+    capability<{ id: string }>(teamDriveGovernanceOperations.get, ({ id }, context) => governanceGet(id, context)),
+    capability<GovernanceUpdateInput>(teamDriveGovernanceOperations.update, (input, context) => governanceUpdate(input, context)),
     onDrive<{ id: string }>({
       ...command, ...teamDriveOperations.delete, effect: "destructive",
       description: "Moves a shared drive the caller manages into Trash, keeping its files and membership for restoration.",

@@ -75,6 +75,16 @@ export interface Memberships {
   managerOf?(workspace: string, userId: string): Promise<string | undefined>;
   /** Returns the ordered active department head user ids for `departmentId` in `workspace` (BP51/BP55). */
   departmentHeadsOf?(workspace: string, departmentId: string): Promise<string[]>;
+  /**
+   * Returns active user ids who are department heads of `departmentId` OR hold delegated department
+   * admin scopes covering `departmentId` (directly, via an ancestor `includeDescendants` scope, or via a group).
+   */
+  departmentAdminUsers?(workspace: string, departmentId: string): Promise<string[]>;
+  /**
+   * Idempotently ensures `userId` has at least an active `"guest"` membership in `workspace`
+   * (never downgrades an existing active member/admin/owner, and refuses suspended members).
+   */
+  admitGuest?(workspace: string, userId: string): Promise<void>;
   /** Directory profile attributes (title, manager, primary department, cost center) for active members (BP55). */
   memberProfiles?(
     workspace: string,

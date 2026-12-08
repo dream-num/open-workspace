@@ -1,12 +1,59 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import type { SkillView } from "@open-workspace/core/skills";
+import type { SkillTemplate, SkillView } from "@open-workspace/core/skills";
 
 /*
  * The person's skills as the page shows them in several places at once (WA6): the Skills tab, a skill opened from
  * Drive, and what @ offers in the composer. Read once, and again after each change, so that they agree.
  */
+
+const LEGACY_TEMPLATE_ALIASES: Readonly<Record<string, string>> = {
+  "quick-overview": "meeting-actions",
+  "shorten-text": "shorten-polish",
+};
+
+/** Checks whether a skill's recorded `template` id corresponds to `templateId` (including legacy aliases). */
+export function matchesTemplateId(skillTemplate: string | undefined, templateId: string): boolean {
+  if (!skillTemplate) return false;
+  return skillTemplate === templateId || LEGACY_TEMPLATE_ALIASES[skillTemplate] === templateId;
+}
+
+/** Resolves a skill template's display fields for the active UI locale (for example `zh-CN`), falling back to English. */
+export function localizedSkillTemplate(template: SkillTemplate, locale: string | undefined): {
+  name: string;
+  description: string;
+  outcomeSummary: string;
+  examplePrompt: string;
+  instructions: string;
+} {
+  const base = {
+    name: template.name,
+    description: template.description,
+    outcomeSummary: template.outcomeSummary ?? template.description,
+    examplePrompt: template.examplePrompt ?? `@${template.name}`,
+    instructions: template.instructions,
+  };
+  if (!locale || !template.translations) return base;
+  const normalized = locale.trim().toLowerCase();
+  if (!normalized) return base;
+  const entries = Object.entries(template.translations);
+  const matched = entries.find(([tag]) => tag.toLowerCase() === normalized)?.[1]
+    ?? entries.find(([tag]) => {
+      const primary = tag.toLowerCase().split("-")[0];
+      return normalized === primary || normalized.startsWith(`${primary}-`);
+    })?.[1];
+  if (!matched) return base;
+  const name = matched.name ?? base.name;
+  const description = matched.description ?? base.description;
+  return {
+    name,
+    description,
+    outcomeSummary: matched.outcomeSummary ?? description,
+    examplePrompt: matched.examplePrompt ?? `@${name}`,
+    instructions: matched.instructions ?? base.instructions,
+  };
+}
 
 let skills: SkillView[] | undefined;
 let error = "";

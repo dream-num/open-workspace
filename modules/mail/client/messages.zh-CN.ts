@@ -758,4 +758,5 @@ export default {
   "mail.admin.external.lastSynced": "上次同步",
   "mail.aiDisclosure.sentByAi": "AI 生成 — 由 AI 助手发送",
   "mail.aiDisclosure.containsAi": "包含 AI 生成内容",
+  "mail.personAction.sendEmail": "发邮件",
 } satisfies Record<string, string>;

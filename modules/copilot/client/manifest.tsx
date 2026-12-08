@@ -25,6 +25,10 @@ export const copilot: AppManifest = {
   AgentFace: AgentFaceView,
   requestIdentity: request => request.asker.kind === "service" && request.asker.face ? OrganizationRequestIdentity : undefined,
   memberWelcome: lazy(() => import("./MemberIntroduction")),
+  personalOnboarding: {
+    AgentStep: lazy(() => import("./SetupAgent").then((m) => ({ default: m.AgentIdentityStep }))),
+    SkillsStep: lazy(() => import("./SetupAgent").then((m) => ({ default: m.AgentWorkAndSkillsStep }))),
+  },
   header: lazy(() => import("./AgentCallHeader")),
   sidePanel: { label: "Ask Copilot", icon: PersonalAgentMark, Identity: PersonalIdentity, namedLabel: "copilot.askNamed", Panel: lazy(() => import("./Panel")) },
   title: (_route, _files, t) => t("copilot.pageTitle"),

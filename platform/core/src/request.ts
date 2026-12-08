@@ -230,6 +230,14 @@ export interface RequestRef {
   expiresAt?: number;
 }
 
+/** One distinct approver's recorded approval vote on a multi-approver request. */
+export interface RequestApprovalVote {
+  id: string;
+  name: string;
+  at: number;
+  reason?: string;
+}
+
 /** A request as its asker and its deciders see it. */
 export interface WorkspaceRequest {
   id: string;
@@ -269,6 +277,10 @@ export interface WorkspaceRequest {
   /** The stage in turn, from 0, of `stages`. */
   stage: number;
   stages: number;
+  /** Number of distinct eligible approvers required before the request succeeds (omitted or 1 for single-approver requests). */
+  requiredApprovals?: number;
+  /** Distinct eligible approvers who have approved this request so far. */
+  approvals?: RequestApprovalVote[];
   createdAt: number;
   /** When the stage in turn ends: the request passes to the next stage, or lapses after the last. */
   expiresAt: number;
@@ -337,6 +349,17 @@ export const requestPlanSchema: JsonSchema = {
     },
   },
 };
+export const requestApprovalVoteSchema: JsonSchema = {
+  type: "object",
+  required: ["id", "name", "at"],
+  additionalProperties: false,
+  properties: {
+    id,
+    name: { type: "string" },
+    at: time,
+    reason: { type: "string" },
+  },
+};
 export const requestSchema: JsonSchema = {
   type: "object",
   required: ["id", "workspace", "kind", "state", "asker", "deciders", "stage", "stages", "createdAt", "expiresAt", "link", "mayDecide"],
@@ -350,6 +373,8 @@ export const requestSchema: JsonSchema = {
     rule: { type: "object", required: ["key", "level"], properties: { key: { type: "string" }, level: { type: "string" } } },
     message: { type: "string" }, systemMessage: { enum: ["organizationReview"] }, deciders: { type: "array", items: requestDeciderSchema },
     stage: { type: "integer", minimum: 0 }, stages: { type: "integer", minimum: 1 },
+    requiredApprovals: { type: "integer", minimum: 1, maximum: 20, description: "Distinct approvals required before the request succeeds." },
+    approvals: { type: "array", items: requestApprovalVoteSchema, description: "Distinct eligible approvers who have approved so far." },
     createdAt: time, expiresAt: time, decidedAt: time, usedAt: time,
     decidedBy: { type: "object", required: ["id", "name"], properties: { id, name: { type: "string" } } },
     reason: { type: "string" }, task: { type: "string" }, link: { type: "string" },

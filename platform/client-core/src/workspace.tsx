@@ -34,6 +34,8 @@ const MemberWelcome = lazy(() => import("./MemberWelcome"));
 const Recover = lazy(() => import("./Join").then((module) => ({ default: module.Recover })));
 // The first set-up's pages (FR1), opened from the terminal's link and from Admin's list: a chunk of their own.
 const Setup = lazy(() => import("./setup/Setup"));
+// Track B Personal Onboarding 3-step wizard (`#/onboarding`), lazy-loaded to keep the initial bundle small.
+const PersonalOnboarding = lazy(() => import("./onboarding/PersonalOnboarding"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 /** The changes to files others make, which the lists and the open file follow. */
 const FILE_EVENTS = ["files.file.*"];
@@ -187,9 +189,14 @@ function WorkspacePage({ route }: { route: string }) {
   }
 
   const joined = who?.principal?.workspace;
+  if (joined && scope && /^\/onboarding(?:[/?]|$)/.test(route)) {
+    return <Suspense fallback={<main className="message" role="status"/>}>
+      <PersonalOnboarding key={scope} scope={scope} workspace={joined} who={who!}/>
+    </Suspense>;
+  }
   if (joined && scope && route === `/welcome/${encodeURIComponent(joined.id)}`) {
     return <Suspense fallback={<main className="message" role="status"/>}>
-      <MemberWelcome key={scope} scope={scope} workspace={joined} name={who!.principal!.user.name} servicesOff={who?.servicesOff}/>
+      <MemberWelcome key={scope} scope={scope} workspace={joined} who={who!}/>
     </Suspense>;
   }
   // An app or a device asking for access to the account is answered before anything of the workspace is shown.

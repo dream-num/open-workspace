@@ -331,6 +331,7 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       }
     }
 
+    const org = members.length > 0 ? await repository.organization(context.workspace) : undefined;
     const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
     const adminViewer = isDirectoryAdmin(context);
     const visibleFields = new Set<string>(rules?.visibleFields ?? ["title", "department", "manager", "phone", "location", "customAttributes"]);
@@ -351,6 +352,8 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
         return visibleFields.has(field);
       };
       const card: DirectoryCard = personEntry(member, isGuest && externalMode === "none" && !selfView);
+      if (member.bio) card.bio = member.bio;
+      if (org?.name) card.organizationName = org.name;
       if (sees) {
         const of = (await repository.groupsOf(context.workspace, member.userId)).filter((id) => groupNames.has(id));
         // A group whose members the reader may not see does not say on someone's card that they are in it.

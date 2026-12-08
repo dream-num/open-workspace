@@ -23,7 +23,9 @@ import type { OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import type { AppsRepository } from "./apps-repository.ts";
 import { addressKey, attemptLimits, Blocked } from "./attempts.ts";
 import { hashPassword, verifyPassword } from "./password.ts";
-import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredLink } from "./repository.ts";
+import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredActivationCode, StoredLink } from "./repository.ts";
+import { constantTimeTextEqual, hashActivationSecret, normalizeActivationCode } from "./activation.ts";
+import { effectiveProfilePolicy } from "./profile-onboarding.ts";
 import { isSecurityKey, type Owed, type OwedAnswer } from "./sign-in-requirements.ts";
 import { DEFAULT_POLICY, expired, lengthAgainst, passwordPolicies } from "./password-policy.ts";
 import { noteAudit } from "@open-workspace/server-core/audit";
@@ -63,6 +65,7 @@ export const SECOND_STEP_SIGN_IN_AUDIT = "identity.signin.code";
 export const PASSWORD_SET_AUDIT = "identity.password.set";
 export const PASSKEY_ADD_AUDIT = "identity.passkey.add";
 export const SECOND_STEP_ENABLE_AUDIT = "identity.secondstep.enable";
+export const ACTIVATION_COMPLETE_AUDIT = "identity.account.activate";
 
 export const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 const random = () => randomBytes(32).toString("base64url");
@@ -135,6 +138,7 @@ class Refusal extends Error {
 }
 const WRONG = (): Refusal => new Refusal(401, { message: "Wrong address or password. Try again, or get a link to reset it.", reason: "wrong" });
 const USED = (): Refusal => new Refusal(404, { message: "This link was used already, was withdrawn, or has ended. Ask for a new one.", reason: "used" });
+const ACTIVATION_INVALID = (): Refusal => new Refusal(404, { message: "This activation code or link is invalid, was already used, or has expired. Ask an administrator for a new one.", reason: "used" });
 
 export function ownAccounts(options: OwnAccountsOptions) {
   const { page, repository, memberships, configuration, secrets, mail, events, audit } = options;
@@ -737,15 +741,64 @@ export function ownAccounts(options: OwnAccountsOptions) {
         return signedIn(reply, user.id, now, "link", { alone: true, reset: true });
       });
 
-    route<{ token?: unknown; name?: unknown; securityKey?: unknown }>("POST", accountRoutes.passkeyCreation, "A passkey's creation options",
-      "For a new account, by the link it is made from; or, signed in, for one more passkey of one's own. The challenge works once for five minutes.",
+  /** Looks up a pending, unexpired, unrevoked one-time activation code or link without consuming it. */
+  async function findPendingActivation(
+    input: { email?: unknown; code?: unknown; token?: unknown },
+    now: number,
+  ): Promise<{ record: StoredActivationCode; workspace: { id: string; name: string } } | undefined> {
+    let record: StoredActivationCode | undefined;
+    if (typeof input.token === "string" && /^[\w-]{20,100}$/.test(input.token)) {
+      record = await repository.activationCodeByLinkHash(hashActivationSecret(input.token));
+    } else {
+      const normalized = normalizeActivationCode(input.code);
+      if (!normalized) return undefined;
+      record = await repository.activationCodeByCodeHash(hashActivationSecret(normalized));
+      if (!record) return undefined;
+      if (input.email !== undefined) {
+        if (typeof input.email !== "string" || !constantTimeTextEqual(input.email, record.email)) return undefined;
+      }
+    }
+    if (!record || record.usedAt !== undefined || record.revokedAt !== undefined || record.expiresAt <= now) return undefined;
+    if (await repository.isAdministrator(record.userId)) return undefined;
+    const orgs = await memberships.of(record.userId);
+    const org = orgs.find((entry) => entry.id === record.workspace);
+    if (!org) return undefined;
+    return { record, workspace: { id: org.id, name: org.name } };
+  }
+
+  const activationRateKeys = (email: unknown, ip: string) => {
+    const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase().slice(0, 320) : "";
+    const primary = normalizedEmail ? `activate:${sha256(normalizedEmail)}` : `activate-ip:${addressKey(ip)}`;
+    const keys = normalizedEmail ? [primary, `activate-ip:${addressKey(ip)}`, addressKey(ip)] : [primary, addressKey(ip)];
+    return { primary, keys };
+  };
+
+    route<{ token?: unknown; activationToken?: unknown; activationCode?: unknown; email?: unknown; name?: unknown; securityKey?: unknown }>("POST", accountRoutes.passkeyCreation, "A passkey's creation options",
+      "For a new account, by the link or activation code it is made from; or, signed in, for one more passkey of one's own. The challenge works once for five minutes.",
       async (request, _reply, now) => {
         await admit([addressKey(request.ip)], now);
         const name = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
         let user: { id: string; email: string; name: string };
         let memo: Record<string, unknown>;
         let exclude: string[] = [];
-        if (request.body?.token !== undefined) {
+        if (request.body?.activationToken !== undefined || request.body?.activationCode !== undefined) {
+          const { primary, keys } = activationRateKeys(request.body.email, request.ip);
+          await admit(keys, now);
+          const found = await findPendingActivation({
+            email: request.body.email,
+            code: request.body.activationCode,
+            token: request.body.activationToken,
+          }, now);
+          if (!found) {
+            await limits.fail(primary, request.ip, now);
+            throw ACTIVATION_INVALID();
+          }
+          await options.requireEncrypted?.(found.record.workspace, request.raw);
+          const profile = await repository.userProfile(found.record.userId);
+          user = { id: found.record.userId, email: found.record.email, name: name || profile?.name || found.record.email };
+          memo = { purpose: "activate", user: found.record.userId, activationId: found.record.id };
+          exclude = (await repository.passkeys(found.record.userId)).map((entry) => entry.id);
+        } else if (request.body?.token !== undefined) {
           const link = await linkOf(request.body.token, now);
           const email = link?.invitation?.email ?? (link?.own?.kind === "setup" ? link.own.email : undefined);
           if (!link || !email) throw USED();
@@ -772,7 +825,7 @@ export function ownAccounts(options: OwnAccountsOptions) {
       });
 
     /** A new passkey's answer checked against its ceremony, for this purpose. */
-    async function registered(credential: PasskeyAttestation | undefined, purpose: "create" | "add", now: number) {
+    async function registered(credential: PasskeyAttestation | undefined, purpose: "create" | "add" | "activate", now: number) {
       const challenge = challengeOf(credential?.response?.clientDataJSON);
       const memo = await ceremony(challenge, "passkey-create", now);
       if (!memo || memo.purpose !== purpose) throw new Refusal(400, { message: "The passkey took too long, or answered another request. Try again.", reason: "wrong" });
@@ -781,6 +834,162 @@ export function ownAccounts(options: OwnAccountsOptions) {
       return { passkey, memo };
     }
     const passkeyName = (value: unknown) => typeof value === "string" && value.trim() ? value.trim().slice(0, 100) : "Passkey";
+
+    route<{ email?: unknown; code?: unknown; token?: unknown }>("POST", accountRoutes.activateLookup, "Look up a one-time account activation code or link",
+      "Verifies a pending one-time activation code (optionally paired with email) or link token without consuming it, returning the organization name and whether employee ID verification is required.",
+      async (request, _reply, now) => {
+        const { primary, keys } = activationRateKeys(request.body?.email, request.ip);
+        await admit(keys, now);
+        const found = await findPendingActivation({
+          email: request.body?.email,
+          code: request.body?.code,
+          token: request.body?.token,
+        }, now);
+        if (!found) {
+          await limits.fail(primary, request.ip, now);
+          throw ACTIVATION_INVALID();
+        }
+        await options.requireEncrypted?.(found.record.workspace, request.raw);
+        const [profile, storedPassword, storedPasskeys, profilePolicy] = await Promise.all([
+          repository.userProfile(found.record.userId),
+          repository.password(found.record.userId),
+          repository.passkeys(found.record.userId),
+          effectiveProfilePolicy(found.record.workspace, { repository, configuration, now: clock }),
+        ]);
+        return {
+          workspace: found.record.workspace,
+          workspaceName: found.workspace.name,
+          email: found.record.email,
+          name: profile?.name ?? found.record.email,
+          requireEmployeeId: found.record.requireEmployeeId,
+          expiresAt: found.record.expiresAt,
+          hasCredentials: Boolean(storedPassword) || storedPasskeys.length > 0,
+          canEditName: profilePolicy.canEditName,
+        };
+      });
+
+    route<{
+      email?: unknown;
+      code?: unknown;
+      token?: unknown;
+      employeeId?: unknown;
+      name?: unknown;
+      password?: unknown;
+      credential?: PasskeyAttestation;
+      passkeyName?: unknown;
+    }>("POST", accountRoutes.activateComplete, "Complete one-time account activation",
+      "Verifies a pending one-time activation code or link (and optional directory employee ID), registers the member's passkey or password, atomically claims the activation code, and starts an authenticated session in the organization.",
+      async (request, reply, now) => {
+        const { primary, keys } = activationRateKeys(request.body?.email, request.ip);
+        await admit(keys, now);
+        const found = await findPendingActivation({
+          email: request.body?.email,
+          code: request.body?.code,
+          token: request.body?.token,
+        }, now);
+        if (!found) {
+          await limits.fail(primary, request.ip, now);
+          throw ACTIVATION_INVALID();
+        }
+        await options.requireEncrypted?.(found.record.workspace, request.raw);
+        const blocked = await ownSignInRefused(found.record.userId);
+        if (blocked) throw blocked;
+
+        if (found.record.requireEmployeeId) {
+          const profiles = await memberships.memberProfiles?.(found.record.workspace, [found.record.userId]);
+          const expectedEmployeeId = profiles?.get(found.record.userId)?.employeeId?.trim();
+          const suppliedEmployeeId = typeof request.body?.employeeId === "string" ? request.body.employeeId.trim() : "";
+          if (!expectedEmployeeId || !suppliedEmployeeId || !constantTimeTextEqual(expectedEmployeeId, suppliedEmployeeId)) {
+            await limits.fail(primary, request.ip, now);
+            throw new Refusal(403, {
+              message: "The employee ID does not match your organization's directory. Check it and try again.",
+              reason: "wrong",
+            });
+          }
+        }
+
+        const [profile, profilePolicy] = await Promise.all([
+          repository.userProfile(found.record.userId),
+          effectiveProfilePolicy(found.record.workspace, { repository, configuration, now: clock }),
+        ]);
+        const requestedName = typeof request.body?.name === "string" ? request.body.name.trim().slice(0, 100) : "";
+        const currentName = profile?.name ?? found.record.email;
+        const shouldUpdateName = Boolean(requestedName && profilePolicy.canEditName && requestedName !== currentName);
+        const effectiveName = shouldUpdateName ? requestedName : currentName;
+
+        let passwordHash: string | undefined;
+        let passwordLength: number | undefined;
+        let passkey: Awaited<ReturnType<typeof registered>>["passkey"] | undefined;
+        if (typeof request.body?.password === "string") {
+          const policy = await policies.of(found.record.workspace).catch(() => undefined);
+          if (!policy) throw new Refusal(503, { message: "The organization's password policy could not be read now. Try again." });
+          const problem = await policies.problem(request.body.password, policy, {
+            userId: found.record.userId,
+            email: found.record.email,
+            name: effectiveName,
+          });
+          if (problem) throw new Refusal(400, { message: problemText[problem], reason: problem });
+          passwordHash = await hashPassword(request.body.password);
+          passwordLength = [...request.body.password].length;
+        } else if (request.body?.credential) {
+          const answer = await registered(request.body.credential, "activate", now);
+          if (answer.memo.activationId !== found.record.id || answer.memo.user !== found.record.userId) {
+            throw new Refusal(400, { message: "The passkey was made for another activation request.", reason: "wrong" });
+          }
+          passkey = answer.passkey;
+        } else {
+          throw new Refusal(400, { message: "Create a passkey, or choose a password." });
+        }
+
+        const claimed = await repository.atomically(async (store) => {
+          const taken = await store.claimActivationCode(found.record.id, now);
+          if (!taken) return undefined;
+          const existingEmail = await store.ownAccountOf(found.record.userId);
+          if (!existingEmail) {
+            const created = await store.createOwnAccount(found.record.email, found.record.userId, now);
+            if (!created) {
+              const holder = await store.ownAccount(found.record.email);
+              if (holder?.userId !== found.record.userId) {
+                throw new Refusal(409, { message: `There is an account for ${found.record.email} already. Sign in with it.`, reason: "exists" });
+              }
+            }
+          }
+          const storedProfile = await store.userProfile(found.record.userId);
+          const finalName = shouldUpdateName ? requestedName : (storedProfile?.name ?? found.record.email);
+          await store.putUser({
+            id: found.record.userId,
+            name: finalName,
+            email: found.record.email,
+            picture: storedProfile?.picture,
+          }, now, true);
+          if (shouldUpdateName) {
+            await store.updateUserName(found.record.userId, requestedName, true);
+          }
+          if (passwordHash) await store.putPassword(found.record.userId, passwordHash, now, passwordLength);
+          if (passkey) await store.putPasskey({ ...passkey, userId: found.record.userId, name: passkeyName(request.body?.passkeyName), createdAt: now });
+          return { taken, finalName };
+        });
+
+        if (!claimed) throw ACTIVATION_INVALID();
+
+        await limits.clear(primary);
+        const way: SignInWay = passkey ? wayOf(passkey) : "password";
+        const session = await options.startSession(found.record.userId, now, undefined, undefined, request.raw, way);
+        await options.setSessionWorkspace(session.id, found.record.workspace);
+        reply.header("Set-Cookie", session.cookie);
+        const activatedUser: User = { id: found.record.userId, name: claimed.finalName, email: found.record.email };
+        await auditAccount(found.record.userId, ACTIVATION_COMPLETE_AUDIT, "done", request.id, now, {
+          activationId: found.record.id,
+          way: passkey ? "passkey" : "password",
+        }, activatedUser);
+        await events?.publish(
+          systemContext(found.record.workspace, activatedUser),
+          accountEvents.activationClaimed.type,
+          { account: found.record.userId, activationId: found.record.id, way: passkey ? "passkey" : "password" },
+          { subject: found.record.userId },
+        );
+        return { step: "done", joinedWorkspace: found.record.workspace } satisfies AccountStep;
+      });
 
     route<{ token?: unknown; name?: unknown; password?: unknown; credential?: PasskeyAttestation; passkeyName?: unknown }>("POST", accountRoutes.create, "Make an account from a link",
       "Makes the account an invitation or set-up link is for, with a passkey or a password, takes the link and signs the account in. Without a link there is no account: registration is not open.",

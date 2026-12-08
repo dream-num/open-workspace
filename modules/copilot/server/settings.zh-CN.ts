@@ -188,4 +188,8 @@ export default {
     label: "强制查看详情的段落删除阈值",
     description: "待确认更改删除的文档段落数量超过此值时（默认 10），必须先打开详情再确认。下级范围只能调低此阈值。",
   },
+  "copilot.personalSkills": {
+    label: "成员自建技能",
+    description: "是否允许成员在智能助手与工作流“询问”步骤中使用自己编写的智能体技能。关闭后，个人技能仍保留在云端硬盘中但不会生效；组织发布的技能不受影响。",
+  },
 } satisfies Record<string, SettingTranslation>;

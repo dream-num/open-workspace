@@ -234,7 +234,7 @@ test("an administrator audits meeting recordings stored in Drive in Admin › Re
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
-    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).or(page.getByRole("heading", { name: "Workspace starter pack" })).first()).toBeVisible({ timeout: 60_000 });
 
     const cookies = await page.context().cookies(server.origin);
     const sessionCookie = cookies.find((c) => c.name === "ow_session");
@@ -312,7 +312,7 @@ test("an administrator audits interactive OAuth authorizations and workspace pas
     // 1. Create the administrator account (ada@example.com) with a password on the isolated server.
     await page.goto(server.link);
     await makeAdministrator(page);
-    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).or(page.getByRole("heading", { name: "Workspace starter pack" })).first()).toBeVisible({ timeout: 60_000 });
 
     // 2. Ordinary workspace password sign-in attempts in a fresh browser session: one failure, then one success.
     const wrongPassword = "wrong-audit-secret-password-987654";

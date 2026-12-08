@@ -8,6 +8,7 @@ import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/u
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { administers } from "@open-workspace/core/organization";
 import LearningDataTab from "./LearningData";
+import { modelSupportsReasoningEffort, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "./Setup";
 import "./models.css";
 
 const ReleasesTab = lazy(() => import("./ReleasesTab"));
@@ -50,7 +51,7 @@ interface RoleOverride {
 }
 interface RoleView {
   role: string; name: string; description: string; hidden: boolean; hiddenReason?: string; mainSupportsVision?: boolean;
-  model?: Ref; fallback?: Ref; source: "organization" | "deployment_default" | "main_model" | "unset";
+  model?: Ref; fallback?: Ref; reasoningEffort?: ReasoningEffortLevel; source: "organization" | "deployment_default" | "main_model" | "unset";
   version: number; updatedBy?: string; updatedAt?: number;
   followingFeatureCount: number; followingUseCount: number; followingFeatures: RoleFeature[];
   overrides: RoleOverride[]; spend30dMicros: number; calls30d: number;
@@ -301,6 +302,9 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
               {entry.model ? <>
                 <span>{label(entry.model)}</span>
                 {entry.source === "deployment_default" && <span className="md-sub">{t("models.roles.fromDefault")}</span>}
+                {entry.reasoningEffort && <span className="md-chips md-declared">
+                  <span className="md-chip">{t("models.roles.reasoningEffortBadge", { effort: t(`models.reasoningEffort.${entry.reasoningEffort}`) })}</span>
+                </span>}
               </> : <span className="md-sub">{t("models.roles.unset")}</span>}
             </td>
             <td>{entry.fallback ? <span>{label(entry.fallback)}</span> : <span className="md-sub">{t("models.roles.noFallback")}</span>}</td>
@@ -340,7 +344,7 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
         </Fragment>;
       })}</tbody>
     </table>}
-    {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} enabledConnections={enabledConnections} label={label}
+    {editing && <EditRoleDialog key={`${editing.role}:${editing.version}`} role={editing} models={models.answer ?? []} connections={connections.answer ?? []} enabledConnections={enabledConnections} label={label}
       canEdit={canEdit} canReplay={canReplay}
       onClose={() => setEditingRole(undefined)} onDone={reloadAll}/>}
     {setUp && <QuickSetUp onClose={() => onSetUp(false)} onDone={reloadAll}/>}
@@ -348,8 +352,8 @@ function RolesTab({ setUp, onSetUp, canEdit, canReplay }: { setUp: boolean; onSe
 }
 
 /** Changing a role's primary and fallback models: Part R.3 "Replay first" is the primary save action; "Save immediately" stays secondary. */
-function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canReplay, onClose, onDone }: {
-  role: RoleView; models: Model[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; canEdit: boolean; canReplay: boolean; onClose: () => void; onDone: () => void;
+function EditRoleDialog({ role, models, connections, enabledConnections, label, canEdit, canReplay, onClose, onDone }: {
+  role: RoleView; models: Model[]; connections: Connection[]; enabledConnections?: ReadonlySet<string>; label: (ref: Ref) => string; canEdit: boolean; canReplay: boolean; onClose: () => void; onDone: () => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -357,6 +361,7 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
   const roleName = t(`models.roles.${role.role}`);
   const [modelKey, setModelKey] = useState(role.model ? keyOf(role.model) : "");
   const [fallbackKey, setFallbackKey] = useState(role.fallback ? keyOf(role.fallback) : "");
+  const [reasoningEffort, setReasoningEffort] = useState<string>(role.reasoningEffort ?? "");
   const [preview, setPreview] = useState<RolePreview>();
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewFailure, setPreviewFailure] = useState("");
@@ -385,6 +390,11 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
 
   const selectedModel = refOf(modelKey);
   const selectedFallback = refOf(fallbackKey);
+  const selectedModelEntry = selectedModel ? models.find((entry) => same(entry, selectedModel)) : undefined;
+  const selectedConn = selectedModel ? connections.find((entry) => entry.id === selectedModel.connection) : undefined;
+  const showEffort = Boolean(
+    selectedModelEntry && selectedConn && modelSupportsReasoningEffort(selectedConn.preset, selectedModelEntry.model, selectedModelEntry.capabilities),
+  );
 
   async function replayFirst(event: FormEvent) {
     event.preventDefault();
@@ -400,6 +410,7 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
             [role.role]: {
               model: selectedModel,
               ...(selectedFallback ? { fallback: selectedFallback } : {}),
+              ...(showEffort && reasoningEffort ? { reasoningEffort } : {}),
             },
           },
         },
@@ -434,11 +445,13 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
     setBusyAction("immediate");
     setActionFailure("");
     try {
+      const effortChanged = showEffort && reasoningEffort !== (role.reasoningEffort ?? "");
       await capability("models.role.update", {
         role: role.role,
         expectedVersion: role.version,
         model: selectedModel,
         fallback: selectedFallback,
+        ...(effortChanged ? { reasoningEffort: reasoningEffort || null } : {}),
       });
       onDone();
       onClose();
@@ -476,6 +489,12 @@ function EditRoleDialog({ role, models, enabledConnections, label, canEdit, canR
           {fallbackOptions.map((entry) => <option key={keyOf(entry)} value={keyOf(entry)}>{label(entry)}</option>)}
         </select>
       </label>
+      {showEffort && <label className="md-field">{t("models.roles.selectReasoningEffort")}
+        <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value)}>
+          <option value="">{t("models.reasoningEffort.default")}</option>
+          {REASONING_EFFORT_LEVELS.map((level) => <option key={level} value={level}>{t(`models.reasoningEffort.${level}`)}</option>)}
+        </select>
+      </label>}
       <div className="md-impact" role="region" aria-label={t("models.roles.impactTitle")}>
         <h3>{t("models.roles.impactTitle")}</h3>
         {previewBusy && !preview && <p role="status">{t("models.roles.impactLoading")}</p>}
@@ -1090,6 +1109,36 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
   }
 
   const choosable = (step2Features ?? features.answer?.features ?? []).filter((feature) => !feature.enabled);
+  const readyOnDemand = choosable.filter((feature) => ready(feature) && feature.runs === "asked");
+  const readyBackground = choosable.filter((feature) => ready(feature) && feature.runs === "itself");
+  const readyTotal = readyOnDemand.length + readyBackground.length;
+  const unavailable = choosable.filter((feature) => !ready(feature));
+  const selectGroup = (items: Feature[]) => setTicked((current) => {
+    const next = new Set(current);
+    for (const item of items) next.add(item.id);
+    return next;
+  });
+  const clearGroup = (items: Feature[]) => setTicked((current) => {
+    const next = new Set(current);
+    for (const item of items) next.delete(item.id);
+    return next;
+  });
+  const renderReadyItem = (feature: Feature) => {
+    const name = text.name(feature);
+    const firstUse = feature.uses.find((use) => use.model ?? use.proposal);
+    const model = firstUse ? (firstUse.model ?? firstUse.proposal) : undefined;
+    const roleName = firstUse ? t(`models.roles.${firstUse.role}`) : "";
+    return <li key={feature.id}>
+      <label className="md-check"><input type="checkbox" checked={ticked.has(feature.id)}
+        onChange={(event) => setTicked((current) => { const next = new Set(current); if (event.target.checked) next.add(feature.id); else next.delete(feature.id); return next; })}/>
+        <span><strong>{name}</strong><span className="md-sub">{model && firstUse?.proposalFollowsRole
+          ? t("models.setup.features.followsRole", { role: roleName, model: label(model) })
+          : model
+            ? t("models.features.proposed", { model: label(model) })
+            : ""}</span>
+          <Declared feature={feature}/></span></label>
+    </li>;
+  };
 
   return <Modal className="file-dialog md-dialog" labelledBy="md-dialog-title" onClose={onClose}>
     {step === "roles" ? <form onSubmit={(event) => void saveRolesAndContinue(event)}>
@@ -1122,24 +1171,53 @@ function QuickSetUp({ onClose, onDone }: { onClose: () => void; onDone: () => vo
       <p>{t("models.setup.lead")}</p>
       {(features.failure || failure) && <p className="error" role="alert">{features.failure || failure}</p>}
       {choosable.length === 0 && <p className="md-hint">{t("models.setup.allOn")}</p>}
-      <ul className="md-setup" aria-label={t("models.setup.title")}>{choosable.map((feature) => {
-        const name = text.name(feature);
-        const firstUse = feature.uses.find((use) => use.model ?? use.proposal);
-        const model = firstUse ? (firstUse.model ?? firstUse.proposal) : undefined;
-        const roleName = firstUse ? t(`models.roles.${firstUse.role}`) : "";
-        return <li key={feature.id}>
-          <label className="md-check"><input type="checkbox" checked={ticked.has(feature.id)} disabled={!ready(feature)}
-            onChange={(event) => setTicked((current) => { const next = new Set(current); if (event.target.checked) next.add(feature.id); else next.delete(feature.id); return next; })}/>
-            <span><strong>{name}</strong><span className="md-sub">{!ready(feature)
-              ? (feature.withheld ? t("models.features.withheldWhy") : t("models.setup.noProposal"))
-              : model && firstUse?.proposalFollowsRole
-                ? t("models.setup.features.followsRole", { role: roleName, model: label(model) })
-                : model
-                  ? t("models.features.proposed", { model: label(model) })
-                  : ""}</span>
-              <Declared feature={feature}/></span></label>
-        </li>;
-      })}</ul>
+      {readyTotal > 0 && <div className="md-batch-bar">
+        <div className="md-batch-actions">
+          <button type="button" className="md-batch-button" onClick={() => setTicked(new Set(readyOnDemand.filter((feature) => feature.proposed).map((feature) => feature.id)))}>
+            {t("models.setup.features.batchRecommended")}
+          </button>
+          <button type="button" className="md-batch-button" onClick={() => setTicked(new Set(readyOnDemand.map((feature) => feature.id)))}>
+            {t("models.setup.features.batchAllOnDemand")}
+          </button>
+          <button type="button" className="md-batch-button" onClick={() => setTicked(new Set())}>
+            {t("models.setup.features.batchClearAll")}
+          </button>
+        </div>
+        <span className="md-batch-count">{t("models.setup.features.selectedCount", { selected: ticked.size, ready: readyTotal })}</span>
+      </div>}
+      <div className="md-setup-group-scroll" aria-label={t("models.setup.title")}>
+        {readyOnDemand.length > 0 && <section className="md-feature-group">
+          <div className="md-feature-group-head">
+            <h3>{t("models.setup.features.groupOnDemand")}</h3>
+            <div className="md-feature-group-actions">
+              <button type="button" className="md-link" aria-label={t("models.setup.features.selectAllGroup", { group: t("models.setup.features.groupOnDemand") })} onClick={() => selectGroup(readyOnDemand)}>{t("models.setup.features.selectAll")}</button>
+              <button type="button" className="md-link" aria-label={t("models.setup.features.clearGroup", { group: t("models.setup.features.groupOnDemand") })} onClick={() => clearGroup(readyOnDemand)}>{t("models.setup.features.clear")}</button>
+            </div>
+          </div>
+          <ul className="md-setup">{readyOnDemand.map(renderReadyItem)}</ul>
+        </section>}
+        {readyBackground.length > 0 && <section className="md-feature-group">
+          <div className="md-feature-group-head">
+            <h3>{t("models.setup.features.groupBackground")}</h3>
+            <div className="md-feature-group-actions">
+              <button type="button" className="md-link" aria-label={t("models.setup.features.selectAllGroup", { group: t("models.setup.features.groupBackground") })} onClick={() => selectGroup(readyBackground)}>{t("models.setup.features.selectAll")}</button>
+              <button type="button" className="md-link" aria-label={t("models.setup.features.clearGroup", { group: t("models.setup.features.groupBackground") })} onClick={() => clearGroup(readyBackground)}>{t("models.setup.features.clear")}</button>
+            </div>
+          </div>
+          <ul className="md-setup">{readyBackground.map(renderReadyItem)}</ul>
+        </section>}
+        {unavailable.length > 0 && <details className="setup-fold">
+          <summary>{t("models.setup.features.unavailableSummary", { count: unavailable.length })}</summary>
+          <ul className="md-setup md-unavailable-list">{unavailable.map((feature) => {
+            const name = text.name(feature);
+            return <li key={feature.id}>
+              <label className="md-check"><input type="checkbox" checked={false} disabled/>
+                <span><strong>{name}</strong><span className="md-sub">{feature.withheld ? t("models.features.withheldWhy") : t("models.setup.noProposal")}</span>
+                  <Declared feature={feature}/></span></label>
+            </li>;
+          })}</ul>
+        </details>}
+      </div>
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("models.cancel")}</button>
         <button type="button" className="text-button" disabled={busy} onClick={() => { setFailure(""); setStep("roles"); }}>{t("models.setup.backRoles")}</button>

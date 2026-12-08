@@ -88,7 +88,7 @@ import { agentFeed } from "./feed.ts";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { createWork, validateWakeChange, workSettings } from "./work.ts";
 import { skillCapabilityList, skillEventDefinitions } from "./skill-capabilities.ts";
-import { createSkills, personalSkillsSetting } from "./skills.ts";
+import { personalSkillsSetting, createSkills } from "./skills.ts";
 import { approvalSetting, createFlowAgents } from "./flows.ts";
 import { personalAgentSession } from "./conversation.ts";
 import { CALL_HOST_USE, CALL_HOSTING_FEATURE, CALL_TURN_USE, callAgentLoop, callHostingSettings } from "./call-loop.ts";

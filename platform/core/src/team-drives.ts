@@ -16,6 +16,183 @@ export const defaultTeamDriveSettings: Readonly<TeamDriveSettings> = {
   creatorsManage: true,
 };
 
+export const teamDriveAudienceKinds = ["none", "members", "departments"] as const;
+export type TeamDriveAudienceKind = (typeof teamDriveAudienceKinds)[number];
+
+export const teamDriveDefaultAudienceRoles = ["viewer", "commenter", "contributor"] as const;
+export type TeamDriveDefaultAudienceRole = (typeof teamDriveDefaultAudienceRoles)[number];
+
+export const driveApproverSources = ["drive_managers", "department_heads", "designated", "org_admins"] as const;
+export type DriveApproverSource = (typeof driveApproverSources)[number];
+
+export interface DriveAccessApprovalPolicy {
+  approverSource: DriveApproverSource;
+  /** Number of distinct eligible approvers required before access is granted (1..20). */
+  requiredApprovals: number;
+  /** Explicit approver user ids when approverSource is "designated" (or additional approvers). */
+  approverUserIds: string[];
+  /** Optional department id whose heads/admins decide when approverSource is "department_heads" (defaults to ownerDepartmentId). */
+  departmentId?: string | null;
+  /** Whether members from other departments may request access through this approval policy. */
+  allowCrossDepartmentRequests: boolean;
+  /** Whether members from other organizations may request scoped guest access through this approval policy (also requires allowGuests & trustedDomains). */
+  allowCrossOrganizationRequests: boolean;
+}
+
+export interface DrivePublishApprovalPolicy {
+  enabled: boolean;
+  approverSource: DriveApproverSource;
+  /** Number of distinct eligible approvers required before publishing into this shared drive (1..20). */
+  requiredApprovals: number;
+  approverUserIds: string[];
+  departmentId?: string | null;
+  /** Optional classification label automatically attached to files published into this shared drive (e.g. Policy, Template, Report Format). */
+  defaultLabelId?: string | null;
+  /** Lock newly published files read-only so only drive managers/owners can unlock or supersede them. */
+  lockOnPublish: boolean;
+}
+
+export interface TeamDriveGovernance {
+  /** Optional department that owns this shared drive (used for department-head approvals & cross-department checks). */
+  ownerDepartmentId?: string | null;
+  /** Automatic read/member audience for this shared drive (new joiners automatically inherit!). */
+  defaultAudience: TeamDriveAudienceKind;
+  /** Role automatically granted to members matched by defaultAudience (viewer/commenter/contributor). */
+  defaultAudienceRole: TeamDriveDefaultAudienceRole;
+  /** Department ids automatically granted defaultAudienceRole when defaultAudience is "departments" (includes sub-departments). */
+  defaultDepartmentIds: string[];
+  accessApproval: DriveAccessApprovalPolicy;
+  publishApproval: DrivePublishApprovalPolicy;
+}
+
+export type TeamDriveGovernancePatch = Partial<Omit<TeamDriveGovernance, "accessApproval" | "publishApproval">> & {
+  accessApproval?: Partial<DriveAccessApprovalPolicy>;
+  publishApproval?: Partial<DrivePublishApprovalPolicy>;
+};
+
+export const defaultTeamDriveGovernance: Readonly<TeamDriveGovernance> = {
+  ownerDepartmentId: null,
+  defaultAudience: "none",
+  defaultAudienceRole: "viewer",
+  defaultDepartmentIds: [],
+  accessApproval: {
+    approverSource: "drive_managers",
+    requiredApprovals: 1,
+    approverUserIds: [],
+    departmentId: null,
+    allowCrossDepartmentRequests: true,
+    allowCrossOrganizationRequests: false,
+  },
+  publishApproval: {
+    enabled: false,
+    approverSource: "drive_managers",
+    requiredApprovals: 1,
+    approverUserIds: [],
+    departmentId: null,
+    defaultLabelId: null,
+    lockOnPublish: true,
+  },
+};
+
+function normalizeNullableId(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : null;
+}
+
+function normalizeIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item !== "string") continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function normalizeRequiredApprovals(value: unknown, fallback: number): number {
+  const num = typeof value === "number" && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(20, Math.max(1, num));
+}
+
+function normalizeApproverSource(value: unknown, fallback: DriveApproverSource): DriveApproverSource {
+  return typeof value === "string" && (driveApproverSources as readonly string[]).includes(value)
+    ? value as DriveApproverSource
+    : fallback;
+}
+
+export function normalizeTeamDriveGovernance(raw?: TeamDriveGovernancePatch | null): TeamDriveGovernance {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const accessRaw = source.accessApproval && typeof source.accessApproval === "object" ? source.accessApproval : {};
+  const publishRaw = source.publishApproval && typeof source.publishApproval === "object" ? source.publishApproval : {};
+  const defaultAudience = typeof source.defaultAudience === "string" && (teamDriveAudienceKinds as readonly string[]).includes(source.defaultAudience)
+    ? source.defaultAudience as TeamDriveAudienceKind
+    : defaultTeamDriveGovernance.defaultAudience;
+  const defaultAudienceRole = typeof source.defaultAudienceRole === "string" && (teamDriveDefaultAudienceRoles as readonly string[]).includes(source.defaultAudienceRole)
+    ? source.defaultAudienceRole as TeamDriveDefaultAudienceRole
+    : defaultTeamDriveGovernance.defaultAudienceRole;
+  return {
+    ownerDepartmentId: normalizeNullableId(source.ownerDepartmentId),
+    defaultAudience,
+    defaultAudienceRole,
+    defaultDepartmentIds: normalizeIdList(source.defaultDepartmentIds),
+    accessApproval: {
+      approverSource: normalizeApproverSource(accessRaw.approverSource, defaultTeamDriveGovernance.accessApproval.approverSource),
+      requiredApprovals: normalizeRequiredApprovals(accessRaw.requiredApprovals, defaultTeamDriveGovernance.accessApproval.requiredApprovals),
+      approverUserIds: normalizeIdList(accessRaw.approverUserIds),
+      departmentId: normalizeNullableId(accessRaw.departmentId),
+      allowCrossDepartmentRequests: typeof accessRaw.allowCrossDepartmentRequests === "boolean"
+        ? accessRaw.allowCrossDepartmentRequests
+        : defaultTeamDriveGovernance.accessApproval.allowCrossDepartmentRequests,
+      allowCrossOrganizationRequests: typeof accessRaw.allowCrossOrganizationRequests === "boolean"
+        ? accessRaw.allowCrossOrganizationRequests
+        : defaultTeamDriveGovernance.accessApproval.allowCrossOrganizationRequests,
+    },
+    publishApproval: {
+      enabled: typeof publishRaw.enabled === "boolean" ? publishRaw.enabled : defaultTeamDriveGovernance.publishApproval.enabled,
+      approverSource: normalizeApproverSource(publishRaw.approverSource, defaultTeamDriveGovernance.publishApproval.approverSource),
+      requiredApprovals: normalizeRequiredApprovals(publishRaw.requiredApprovals, defaultTeamDriveGovernance.publishApproval.requiredApprovals),
+      approverUserIds: normalizeIdList(publishRaw.approverUserIds),
+      departmentId: normalizeNullableId(publishRaw.departmentId),
+      defaultLabelId: normalizeNullableId(publishRaw.defaultLabelId),
+      lockOnPublish: typeof publishRaw.lockOnPublish === "boolean"
+        ? publishRaw.lockOnPublish
+        : defaultTeamDriveGovernance.publishApproval.lockOnPublish,
+    },
+  };
+}
+
+export const drivePublishStatuses = ["waiting", "approved", "declined", "cancelled"] as const;
+export type DrivePublishStatus = (typeof drivePublishStatuses)[number];
+
+export interface DrivePublishSubmission {
+  id: string;
+  workspace: string;
+  requestId: string;
+  sourceFileId: string;
+  sourceFileName: string;
+  sourceRevision: number;
+  targetDriveId: string;
+  targetDriveName: string;
+  targetFolderId?: string | null;
+  labelId?: string | null;
+  supersedesFileId?: string | null;
+  publishedFileId?: string | null;
+  submitterId: string;
+  submitterName: string;
+  note?: string;
+  status: DrivePublishStatus;
+  requiredApprovals: number;
+  approvedCount: number;
+  createdAt: number;
+  updatedAt: number;
+  decidedAt?: number;
+}
+
 export interface TeamDriveMember {
   userId: string;
   role: TeamDriveRole;
@@ -38,6 +215,8 @@ export interface TeamDrive {
   settings: TeamDriveSettings;
   settingsVersion: number;
   locks: Partial<Record<TeamDriveSetting, { reason: string; by: string; at: number }>>;
+  /** Optional universal governance policy (audience, access approvals, controlled publishing). */
+  governance?: TeamDriveGovernance;
   /** The caller's Drive role, independent of their role on any individual file. */
   role?: TeamDriveRole;
   members?: TeamDriveMember[];
@@ -65,12 +244,98 @@ const settingProperties = Object.fromEntries(teamDriveSettingKeys.map((key) => [
 const shape = (properties: Record<string, JsonSchema>, required: string[]) =>
   ({ type: "object", properties, required, additionalProperties: false } as const);
 const settingLock = shape({ reason: nameSchema, by: idSchema, at: { type: "number" } }, ["reason", "by", "at"]);
+const nullableIdSchema: JsonSchema = { type: ["string", "null"] };
+const idListSchema: JsonSchema = { type: "array", items: idSchema };
+const requiredApprovalsSchema: JsonSchema = { type: "integer", minimum: 1, maximum: 20 };
+const approverSourceSchema: JsonSchema = { enum: [...driveApproverSources] };
+
+export const driveAccessApprovalPolicySchema = shape({
+  approverSource: approverSourceSchema,
+  requiredApprovals: requiredApprovalsSchema,
+  approverUserIds: idListSchema,
+  departmentId: nullableIdSchema,
+  allowCrossDepartmentRequests: { type: "boolean" },
+  allowCrossOrganizationRequests: { type: "boolean" },
+}, ["approverSource", "requiredApprovals", "approverUserIds", "allowCrossDepartmentRequests", "allowCrossOrganizationRequests"]);
+
+export const drivePublishApprovalPolicySchema = shape({
+  enabled: { type: "boolean" },
+  approverSource: approverSourceSchema,
+  requiredApprovals: requiredApprovalsSchema,
+  approverUserIds: idListSchema,
+  departmentId: nullableIdSchema,
+  defaultLabelId: nullableIdSchema,
+  lockOnPublish: { type: "boolean" },
+}, ["enabled", "approverSource", "requiredApprovals", "approverUserIds", "lockOnPublish"]);
+
+export const teamDriveGovernanceSchema = shape({
+  ownerDepartmentId: nullableIdSchema,
+  defaultAudience: { enum: [...teamDriveAudienceKinds] },
+  defaultAudienceRole: { enum: [...teamDriveDefaultAudienceRoles] },
+  defaultDepartmentIds: idListSchema,
+  accessApproval: driveAccessApprovalPolicySchema,
+  publishApproval: drivePublishApprovalPolicySchema,
+}, ["defaultAudience", "defaultAudienceRole", "defaultDepartmentIds", "accessApproval", "publishApproval"]);
+
+const driveAccessApprovalPolicyPatchSchema = shape({
+  approverSource: approverSourceSchema,
+  requiredApprovals: requiredApprovalsSchema,
+  approverUserIds: idListSchema,
+  departmentId: nullableIdSchema,
+  allowCrossDepartmentRequests: { type: "boolean" },
+  allowCrossOrganizationRequests: { type: "boolean" },
+}, []);
+
+const drivePublishApprovalPolicyPatchSchema = shape({
+  enabled: { type: "boolean" },
+  approverSource: approverSourceSchema,
+  requiredApprovals: requiredApprovalsSchema,
+  approverUserIds: idListSchema,
+  departmentId: nullableIdSchema,
+  defaultLabelId: nullableIdSchema,
+  lockOnPublish: { type: "boolean" },
+}, []);
+
+export const teamDriveGovernanceInputSchema = shape({
+  ownerDepartmentId: nullableIdSchema,
+  defaultAudience: { enum: [...teamDriveAudienceKinds] },
+  defaultAudienceRole: { enum: [...teamDriveDefaultAudienceRoles] },
+  defaultDepartmentIds: idListSchema,
+  accessApproval: driveAccessApprovalPolicyPatchSchema,
+  publishApproval: drivePublishApprovalPolicyPatchSchema,
+}, []);
+
+export const drivePublishSubmissionSchema = shape({
+  id: idSchema,
+  workspace: idSchema,
+  requestId: idSchema,
+  sourceFileId: idSchema,
+  sourceFileName: { type: "string" },
+  sourceRevision: { type: "number" },
+  targetDriveId: idSchema,
+  targetDriveName: { type: "string" },
+  targetFolderId: nullableIdSchema,
+  labelId: nullableIdSchema,
+  supersedesFileId: nullableIdSchema,
+  publishedFileId: nullableIdSchema,
+  submitterId: idSchema,
+  submitterName: { type: "string" },
+  note: { type: "string" },
+  status: { enum: [...drivePublishStatuses] },
+  requiredApprovals: requiredApprovalsSchema,
+  approvedCount: { type: "integer", minimum: 0 },
+  createdAt: { type: "number" },
+  updatedAt: { type: "number" },
+  decidedAt: { type: "number" },
+}, ["id", "workspace", "requestId", "sourceFileId", "sourceFileName", "sourceRevision", "targetDriveId", "targetDriveName", "submitterId", "submitterName", "status", "requiredApprovals", "approvedCount", "createdAt", "updatedAt"]);
+
 export const teamDriveSchema = shape({
   id: idSchema,
   name: { type: "string" },
   settings: shape(settingProperties, [...teamDriveSettingKeys]),
   settingsVersion: versionSchema,
   locks: shape(Object.fromEntries(teamDriveSettingKeys.map((key) => [key, settingLock])), []),
+  governance: teamDriveGovernanceSchema,
   role: roleSchema,
   memberCount: { type: "integer", minimum: 0 },
   members: { type: "array", items: shape({ userId: idSchema, role: roleSchema, name: { type: "string" }, kind: { const: "service" } }, ["userId", "role"]) },
@@ -135,4 +400,142 @@ export const teamDriveEvents = {
     shape({ id: idSchema, userId: idSchema, role: roleSchema, kind: { const: "service" } }, ["id", "userId", "role"])),
   memberRemoved: event("drive.drive.member.removed", "A person's or a service account's membership of a shared drive ended.",
     shape({ id: idSchema, userId: idSchema }, ["id", "userId"])),
+} as const satisfies Record<string, EventDefinition>;
+
+const governanceBase = {
+  version: 1,
+  module: "drive",
+  execution: "inline",
+  channels: ["http", "mcp", "cli", "automation"],
+  openWorld: false,
+} as const;
+
+export const teamDriveGovernanceOperations = {
+  get: {
+    ...governanceBase,
+    id: "drive.drive.governance.get",
+    kind: "query",
+    effect: "none",
+    idempotent: true,
+    requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "drive.drive", target: "id" }],
+    description: "Reads a shared drive's governance policy, including its owning department, default automatic audience, cross-department and cross-organization access approval quorum, and controlled publishing settings.",
+    input: byId,
+    output: shape({
+      id: idSchema,
+      governance: teamDriveGovernanceSchema,
+      settingsVersion: versionSchema,
+    }, ["id", "governance", "settingsVersion"]),
+  },
+  update: {
+    ...governanceBase,
+    id: "drive.drive.governance.update",
+    kind: "command",
+    effect: "write",
+    idempotent: true,
+    requires: { scopes: ["write"] },
+    acts: [{ act: "manage_access", resource: "drive.drive", target: "id", reaches: ["people"] }],
+    description: "Updates a shared drive's governance policy (owning department, automatic default audience, access approval quorum, and controlled publishing settings) using optimistic concurrency on expectedVersion.",
+    input: shape({
+      id: idSchema,
+      governance: teamDriveGovernanceInputSchema,
+      expectedVersion: versionSchema,
+    }, ["id", "governance", "expectedVersion"]),
+    output: teamDriveSchema,
+  },
+} as const satisfies Record<string, CapabilityDefinition>;
+
+export const drivePublishOperations = {
+  request: {
+    ...governanceBase,
+    id: "drive.publish.request",
+    kind: "command",
+    effect: "write",
+    idempotent: false,
+    requires: { scopes: ["write"] },
+    acts: [
+      { act: "read", resource: "drive.file", target: "sourceFileId" },
+      { act: "publish", resource: "drive.drive", target: "targetDriveId" },
+    ],
+    description: "Submits a Drive file for controlled publishing into a governed shared drive, creating a multi-approver publication request bound to the source file's current revision, optional target folder, label, and superseded file.",
+    input: shape({
+      sourceFileId: idSchema,
+      targetDriveId: idSchema,
+      targetFolderId: nullableIdSchema,
+      labelId: nullableIdSchema,
+      supersedesFileId: nullableIdSchema,
+      note: { type: "string", maxLength: 1000 },
+    }, ["sourceFileId", "targetDriveId"]),
+    output: drivePublishSubmissionSchema,
+  },
+  list: {
+    ...governanceBase,
+    id: "drive.publish.list",
+    kind: "query",
+    effect: "none",
+    idempotent: true,
+    requires: { scopes: ["read"] },
+    acts: [{ act: "reach", resource: "drive.drive", target: "targetDriveId" }],
+    description: "Lists controlled Drive publish submissions visible to the caller, optionally filtered by target shared drive id and submission status, ordered newest first.",
+    input: shape({
+      targetDriveId: idSchema,
+      status: { enum: [...drivePublishStatuses] },
+    }, []),
+    output: shape({
+      submissions: { type: "array", items: drivePublishSubmissionSchema },
+    }, ["submissions"]),
+  },
+  get: {
+    ...governanceBase,
+    id: "drive.publish.get",
+    kind: "query",
+    effect: "none",
+    idempotent: true,
+    requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "drive.file" }],
+    description: "Reads one controlled Drive publish submission by id, including its source file revision, target shared drive, approval progress, current status, and resulting published file id.",
+    input: byId,
+    output: drivePublishSubmissionSchema,
+  },
+} as const satisfies Record<string, CapabilityDefinition>;
+
+export const teamDriveGovernanceEvents = {
+  governanceChanged: event(
+    "drive.drive.governance.changed",
+    "A shared drive's governance policy (default audience, access approval quorum, or controlled publishing settings) changed.",
+    shape({ id: idSchema, settingsVersion: versionSchema }, ["id", "settingsVersion"]),
+  ),
+  publishRequested: event(
+    "drive.publish.requested",
+    "A file was submitted for controlled publishing into a governed shared drive and waits for its required approvers.",
+    shape({
+      id: idSchema,
+      requestId: idSchema,
+      sourceFileId: idSchema,
+      targetDriveId: idSchema,
+      submitterId: idSchema,
+    }, ["id", "requestId", "sourceFileId", "targetDriveId", "submitterId"]),
+  ),
+  publishCompleted: event(
+    "drive.publish.completed",
+    "A controlled Drive publish submission reached its required approvals and published a file into the target shared drive.",
+    shape({
+      id: idSchema,
+      requestId: idSchema,
+      sourceFileId: idSchema,
+      targetDriveId: idSchema,
+      publishedFileId: idSchema,
+    }, ["id", "requestId", "sourceFileId", "targetDriveId", "publishedFileId"]),
+  ),
+  publishDeclined: event(
+    "drive.publish.declined",
+    "A controlled Drive publish submission was declined or cancelled before publishing.",
+    shape({
+      id: idSchema,
+      requestId: idSchema,
+      sourceFileId: idSchema,
+      targetDriveId: idSchema,
+      status: { enum: ["declined", "cancelled"] },
+    }, ["id", "requestId", "sourceFileId", "targetDriveId", "status"]),
+  ),
 } as const satisfies Record<string, EventDefinition>;

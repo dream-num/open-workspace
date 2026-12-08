@@ -3,24 +3,266 @@ import type { ServiceDisplay } from "./configuration.ts";
 import type { ExecutionContext } from "./context.ts";
 import type { ResourceRef } from "./resource.ts";
 
+/** Maximum characters retained for `prefix` and `suffix` context on a text-bearing anchor quote (E.8, E.10). */
+export const QUOTE_CONTEXT_MAX_CHARS = 32;
+
+/**
+ * Exact excerpt and surrounding context (at most 32 characters on each side) for re-anchoring
+ * text-bearing passages when an underlying document, message, mail, or transcript changes (E.8, E.10).
+ */
+export interface PassageAnchorQuote {
+  exact: string;
+  prefix?: string;
+  suffix?: string;
+}
+
+/** All 19 canonical `PassageAnchor` kinds across workspace resources, mail, calls, tasks, outside records, and decisions (E.8). */
+export const PASSAGE_ANCHOR_KINDS = [
+  "file",
+  "paragraph",
+  "cell",
+  "range",
+  "chart",
+  "comment",
+  "baseRecord",
+  "boardElement",
+  "page",
+  "source",
+  "slide",
+  "message",
+  "minutes",
+  "mailPart",
+  "transcriptSegment",
+  "calendarEvent",
+  "task",
+  "outsideRecord",
+  "decision",
+] as const;
+export type PassageAnchorKind = (typeof PASSAGE_ANCHOR_KINDS)[number];
+
+/** The 7 text-bearing `PassageAnchor` kinds that carry an optional `quote` for text re-anchoring (E.8). */
+export const TEXT_BEARING_ANCHOR_KINDS = [
+  "paragraph",
+  "cell",
+  "comment",
+  "message",
+  "mailPart",
+  "transcriptSegment",
+  "minutes",
+] as const;
+export type TextBearingAnchorKind = (typeof TEXT_BEARING_ANCHOR_KINDS)[number];
+
 /**
  * A location inside a particular revision. Document offsets use UTF-16; rows and columns start at zero. A message is
  * found in its conversation, and in its thread when it is a reply: `thread` is the thread's root message.
  */
 export type PassageAnchor =
   | { kind: "file" }
-  | { kind: "paragraph"; start: number; segmentId?: string }
-  | { kind: "cell"; sheetId: string; row: number; column: number }
+  | { kind: "paragraph"; start: number; segmentId?: string; quote?: PassageAnchorQuote }
+  | { kind: "cell"; sheetId: string; row: number; column: number; quote?: PassageAnchorQuote }
   | { kind: "range"; sheetId: string; startRow: number; endRow: number; startColumn: number; endColumn: number }
   | { kind: "chart"; sheetId: string; chartId: string }
-  | { kind: "comment"; subUnitId: string; threadId: string; commentId: string }
+  | { kind: "comment"; subUnitId: string; threadId: string; commentId: string; quote?: PassageAnchorQuote }
   | { kind: "baseRecord"; tableId: string; recordId: string }
   | { kind: "boardElement"; pageId?: string; elementId: string }
   | { kind: "page"; page: number }
   | { kind: "source"; href: string }
   | { kind: "slide"; slideId: string; elementId?: string }
-  | { kind: "message"; conversation: string; thread?: string }
-  | { kind: "minutes"; item: number; revision: number; segmentId: string; startMs: number; endMs: number; href: string };
+  | { kind: "message"; conversation: string; thread?: string; quote?: PassageAnchorQuote }
+  | { kind: "minutes"; item: number; revision: number; segmentId: string; startMs: number; endMs: number; href: string; quote?: PassageAnchorQuote }
+  | { kind: "mailPart"; mailboxId: string; messageId: string; mimePart: string; startOffset: number; quote?: PassageAnchorQuote }
+  | { kind: "transcriptSegment"; callId: string; transcriptRevision: string; segmentId: string; startMs: number; endMs: number; quote?: PassageAnchorQuote }
+  | { kind: "calendarEvent"; calendarId: string; eventId: string; occurrence?: string }
+  | { kind: "task"; listId: string; taskId: string }
+  | { kind: "outsideRecord"; connectionId: string; recordId: string; field?: string }
+  | { kind: "decision"; decisionId: string; optionId?: string; version?: number };
+
+export type TextBearingPassageAnchor = Extract<PassageAnchor, { kind: TextBearingAnchorKind }>;
+
+export function isTextBearingAnchorKind(kind: unknown): kind is TextBearingAnchorKind {
+  return typeof kind === "string" && (TEXT_BEARING_ANCHOR_KINDS as readonly string[]).includes(kind);
+}
+
+function sliceStartSafe(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let end = maxChars;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end -= 1;
+  return text.slice(0, end);
+}
+
+function sliceEndSafe(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text;
+  let start = text.length - maxChars;
+  const first = text.charCodeAt(start);
+  if (first >= 0xdc00 && first <= 0xdfff) start += 1;
+  return text.slice(start);
+}
+
+/**
+ * Normalizes a `PassageAnchorQuote` so `prefix` retains at most the trailing 32 characters before `exact`
+ * and `suffix` retains at most the leading 32 characters after `exact` without splitting UTF-16 surrogate pairs.
+ * Returns `undefined` when `exact` is missing or empty.
+ */
+export function normalizeAnchorQuote(quote: PassageAnchorQuote | undefined): PassageAnchorQuote | undefined {
+  if (!quote || typeof quote.exact !== "string" || quote.exact.length === 0 || quote.exact.trim().length === 0) {
+    return undefined;
+  }
+  const exact = quote.exact.length > 4000 ? sliceStartSafe(quote.exact, 4000) : quote.exact;
+  const prefix = typeof quote.prefix === "string" && quote.prefix.length > 0
+    ? sliceEndSafe(quote.prefix, QUOTE_CONTEXT_MAX_CHARS)
+    : undefined;
+  const suffix = typeof quote.suffix === "string" && quote.suffix.length > 0
+    ? sliceStartSafe(quote.suffix, QUOTE_CONTEXT_MAX_CHARS)
+    : undefined;
+  return {
+    exact,
+    ...(prefix !== undefined && prefix.length > 0 ? { prefix } : {}),
+    ...(suffix !== undefined && suffix.length > 0 ? { suffix } : {}),
+  };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPosInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
+}
+
+function hasOnlyKeys(record: Record<string, unknown>, allowed: readonly string[]): boolean {
+  for (const key of Object.keys(record)) {
+    if (!allowed.includes(key)) return false;
+  }
+  return true;
+}
+
+export function isPassageAnchorQuote(value: unknown): value is PassageAnchorQuote {
+  if (!isPlainRecord(value)) return false;
+  if (!hasOnlyKeys(value, ["exact", "prefix", "suffix"])) return false;
+  if (!isNonEmptyString(value.exact) || value.exact.length > 4000) return false;
+  if (value.prefix !== undefined && (typeof value.prefix !== "string" || value.prefix.length > QUOTE_CONTEXT_MAX_CHARS)) return false;
+  if (value.suffix !== undefined && (typeof value.suffix !== "string" || value.suffix.length > QUOTE_CONTEXT_MAX_CHARS)) return false;
+  return true;
+}
+
+function isOptionalQuote(value: unknown): boolean {
+  return value === undefined || isPassageAnchorQuote(value);
+}
+
+/** Runtime validator matching `passageAnchorSchema` across all 19 `PassageAnchor` kinds (E.8). */
+export function isPassageAnchor(value: unknown): value is PassageAnchor {
+  if (!isPlainRecord(value) || typeof value.kind !== "string") return false;
+  switch (value.kind) {
+    case "file":
+      return hasOnlyKeys(value, ["kind"]);
+    case "paragraph":
+      return hasOnlyKeys(value, ["kind", "start", "segmentId", "quote"])
+        && isNonNegInt(value.start)
+        && (value.segmentId === undefined || isNonEmptyString(value.segmentId))
+        && isOptionalQuote(value.quote);
+    case "cell":
+      return hasOnlyKeys(value, ["kind", "sheetId", "row", "column", "quote"])
+        && isNonEmptyString(value.sheetId)
+        && isNonNegInt(value.row)
+        && isNonNegInt(value.column)
+        && isOptionalQuote(value.quote);
+    case "range":
+      return hasOnlyKeys(value, ["kind", "sheetId", "startRow", "endRow", "startColumn", "endColumn"])
+        && isNonEmptyString(value.sheetId)
+        && isNonNegInt(value.startRow)
+        && isNonNegInt(value.endRow)
+        && isNonNegInt(value.startColumn)
+        && isNonNegInt(value.endColumn);
+    case "chart":
+      return hasOnlyKeys(value, ["kind", "sheetId", "chartId"])
+        && isNonEmptyString(value.sheetId)
+        && isNonEmptyString(value.chartId);
+    case "comment":
+      return hasOnlyKeys(value, ["kind", "subUnitId", "threadId", "commentId", "quote"])
+        && isNonEmptyString(value.subUnitId)
+        && isNonEmptyString(value.threadId)
+        && isNonEmptyString(value.commentId)
+        && isOptionalQuote(value.quote);
+    case "baseRecord":
+      return hasOnlyKeys(value, ["kind", "tableId", "recordId"])
+        && isNonEmptyString(value.tableId)
+        && isNonEmptyString(value.recordId);
+    case "boardElement":
+      return hasOnlyKeys(value, ["kind", "pageId", "elementId"])
+        && (value.pageId === undefined || isNonEmptyString(value.pageId))
+        && isNonEmptyString(value.elementId);
+    case "page":
+      return hasOnlyKeys(value, ["kind", "page"]) && isPosInt(value.page);
+    case "source":
+      return hasOnlyKeys(value, ["kind", "href"])
+        && typeof value.href === "string"
+        && /^#\/[a-zA-Z0-9]/.test(value.href);
+    case "slide":
+      return hasOnlyKeys(value, ["kind", "slideId", "elementId"])
+        && isNonEmptyString(value.slideId)
+        && (value.elementId === undefined || isNonEmptyString(value.elementId));
+    case "message":
+      return hasOnlyKeys(value, ["kind", "conversation", "thread", "quote"])
+        && isNonEmptyString(value.conversation)
+        && (value.thread === undefined || isNonEmptyString(value.thread))
+        && isOptionalQuote(value.quote);
+    case "minutes":
+      return hasOnlyKeys(value, ["kind", "item", "revision", "segmentId", "startMs", "endMs", "href", "quote"])
+        && isNonNegInt(value.item)
+        && isNonNegInt(value.revision)
+        && isNonEmptyString(value.segmentId)
+        && isNonNegInt(value.startMs)
+        && isNonNegInt(value.endMs)
+        && typeof value.href === "string"
+        && /^#\/meet\/minutes\//.test(value.href)
+        && isOptionalQuote(value.quote);
+    case "mailPart":
+      return hasOnlyKeys(value, ["kind", "mailboxId", "messageId", "mimePart", "startOffset", "quote"])
+        && isNonEmptyString(value.mailboxId)
+        && isNonEmptyString(value.messageId)
+        && isNonEmptyString(value.mimePart)
+        && isNonNegInt(value.startOffset)
+        && isOptionalQuote(value.quote);
+    case "transcriptSegment":
+      return hasOnlyKeys(value, ["kind", "callId", "transcriptRevision", "segmentId", "startMs", "endMs", "quote"])
+        && isNonEmptyString(value.callId)
+        && isNonEmptyString(value.transcriptRevision)
+        && isNonEmptyString(value.segmentId)
+        && isNonNegInt(value.startMs)
+        && isNonNegInt(value.endMs)
+        && isOptionalQuote(value.quote);
+    case "calendarEvent":
+      return hasOnlyKeys(value, ["kind", "calendarId", "eventId", "occurrence"])
+        && isNonEmptyString(value.calendarId)
+        && isNonEmptyString(value.eventId)
+        && (value.occurrence === undefined || isNonEmptyString(value.occurrence));
+    case "task":
+      return hasOnlyKeys(value, ["kind", "listId", "taskId"])
+        && isNonEmptyString(value.listId)
+        && isNonEmptyString(value.taskId);
+    case "outsideRecord":
+      return hasOnlyKeys(value, ["kind", "connectionId", "recordId", "field"])
+        && isNonEmptyString(value.connectionId)
+        && isNonEmptyString(value.recordId)
+        && (value.field === undefined || isNonEmptyString(value.field));
+    case "decision":
+      return hasOnlyKeys(value, ["kind", "decisionId", "optionId", "version"])
+        && isNonEmptyString(value.decisionId)
+        && (value.optionId === undefined || isNonEmptyString(value.optionId))
+        && (value.version === undefined || isPosInt(value.version));
+    default:
+      return false;
+  }
+}
 
 export const passageFields = ["body", "formula", "chart", "namedRange", "comment", "record"] as const;
 export type PassageField = typeof passageFields[number];
@@ -272,20 +514,32 @@ const resource = object({
   workspace: nonempty, type: nonempty, id: nonempty, source: object({ connection: nonempty, id: nonempty }),
 }, ["workspace", "type", "id"]);
 
+export const passageAnchorQuoteSchema: JsonSchema = object({
+  exact: { type: "string", minLength: 1, maxLength: 4000 },
+  prefix: { type: "string", maxLength: QUOTE_CONTEXT_MAX_CHARS },
+  suffix: { type: "string", maxLength: QUOTE_CONTEXT_MAX_CHARS },
+}, ["exact"]);
+
 export const passageAnchorSchema: JsonSchema = { oneOf: [
   object({ kind: { const: "file" } }),
-  object({ kind: { const: "paragraph" }, start: offset, segmentId: nonempty }, ["kind", "start"]),
-  object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset }),
+  object({ kind: { const: "paragraph" }, start: offset, segmentId: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "start"]),
+  object({ kind: { const: "cell" }, sheetId: nonempty, row: offset, column: offset, quote: passageAnchorQuoteSchema }, ["kind", "sheetId", "row", "column"]),
   object({ kind: { const: "range" }, sheetId: nonempty, startRow: offset, endRow: offset, startColumn: offset, endColumn: offset }),
   object({ kind: { const: "chart" }, sheetId: nonempty, chartId: nonempty }),
-  object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty }),
+  object({ kind: { const: "comment" }, subUnitId: nonempty, threadId: nonempty, commentId: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "subUnitId", "threadId", "commentId"]),
   object({ kind: { const: "baseRecord" }, tableId: nonempty, recordId: nonempty }),
   object({ kind: { const: "boardElement" }, pageId: nonempty, elementId: nonempty }, ["kind", "elementId"]),
   object({ kind: { const: "page" }, page: { type: "integer", minimum: 1 } }),
   object({ kind: { const: "source" }, href: { type: "string", pattern: "^#/[a-zA-Z0-9]" } }),
   object({ kind: { const: "slide" }, slideId: nonempty, elementId: nonempty }, ["kind", "slideId"]),
-  object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty }, ["kind", "conversation"]),
-  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" } }),
+  object({ kind: { const: "message" }, conversation: nonempty, thread: nonempty, quote: passageAnchorQuoteSchema }, ["kind", "conversation"]),
+  object({ kind: { const: "minutes" }, item: offset, revision: offset, segmentId: nonempty, startMs: offset, endMs: offset, href: { type: "string", pattern: "^#/meet/minutes/" }, quote: passageAnchorQuoteSchema }, ["kind", "item", "revision", "segmentId", "startMs", "endMs", "href"]),
+  object({ kind: { const: "mailPart" }, mailboxId: nonempty, messageId: nonempty, mimePart: nonempty, startOffset: offset, quote: passageAnchorQuoteSchema }, ["kind", "mailboxId", "messageId", "mimePart", "startOffset"]),
+  object({ kind: { const: "transcriptSegment" }, callId: nonempty, transcriptRevision: nonempty, segmentId: nonempty, startMs: offset, endMs: offset, quote: passageAnchorQuoteSchema }, ["kind", "callId", "transcriptRevision", "segmentId", "startMs", "endMs"]),
+  object({ kind: { const: "calendarEvent" }, calendarId: nonempty, eventId: nonempty, occurrence: nonempty }, ["kind", "calendarId", "eventId"]),
+  object({ kind: { const: "task" }, listId: nonempty, taskId: nonempty }),
+  object({ kind: { const: "outsideRecord" }, connectionId: nonempty, recordId: nonempty, field: nonempty }, ["kind", "connectionId", "recordId"]),
+  object({ kind: { const: "decision" }, decisionId: nonempty, optionId: nonempty, version: { type: "integer", minimum: 1 } }, ["kind", "decisionId"]),
 ] };
 
 const temporalPoint: JsonSchema = {

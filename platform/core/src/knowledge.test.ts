@@ -13,8 +13,16 @@ const sample: KnowledgePassage = {
 
 test("a passage identifies its source and exact revision and can point at each Office location and at a message", () => {
   const anchors: PassageAnchor[] = [{ kind: "file" }, { kind: "paragraph", start: 0, segmentId: "body" },
-    { kind: "cell", sheetId: "sheet-2", row: 0, column: 7 }, { kind: "slide", slideId: "p1", elementId: "box" },
-    { kind: "message", conversation: "c1" }, { kind: "message", conversation: "c1", thread: "m1" }];
+    { kind: "paragraph", start: 12, quote: { exact: "契約更新", prefix: "来期の", suffix: "について" } },
+    { kind: "cell", sheetId: "sheet-2", row: 0, column: 7, quote: { exact: "42" } },
+    { kind: "slide", slideId: "p1", elementId: "box" },
+    { kind: "message", conversation: "c1" }, { kind: "message", conversation: "c1", thread: "m1" },
+    { kind: "mailPart", mailboxId: "mb1", messageId: "m1", mimePart: "1", startOffset: 0, quote: { exact: "Approved" } },
+    { kind: "transcriptSegment", callId: "call-1", transcriptRevision: "rev-1", segmentId: "s1", startMs: 0, endMs: 5000 },
+    { kind: "calendarEvent", calendarId: "cal-1", eventId: "e1", occurrence: "2026-12-08T09:00:00Z" },
+    { kind: "task", listId: "list-1", taskId: "task-1" },
+    { kind: "outsideRecord", connectionId: "conn-1", recordId: "opp-1", field: "stage" },
+    { kind: "decision", decisionId: "dec-1", optionId: "opt-1", version: 1 }];
   for (const anchor of anchors) assert.ok(accepts({ ...sample, anchor }));
   for (const anchor of [{ kind: "paragraph", start: -1 }, { kind: "cell", sheetId: "x", row: 1.5, column: 0 },
     { kind: "slide" }, { kind: "message" }, { kind: "message", conversation: "c1", text: "hello" }, { kind: "file", href: "https://example.com" }]) assert.equal(accepts({ ...sample, anchor }), false);

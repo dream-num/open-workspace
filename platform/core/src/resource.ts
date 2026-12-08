@@ -13,11 +13,22 @@ export interface ResourceRef {
   source?: { connection: string; id: string };
 }
 
-/** A specific record identified by an outside read. Its location and display text come from the service. */
+/**
+ * A specific record identified by an outside read (Y.4).
+ * Its location, system, and last observed status come from the service; the workspace keeps no copy of ERP/CRM state.
+ */
 export interface ExternalRecordReference {
   label: string;
   recordId?: string;
   href?: string;
+  /** Outside connection id in `automation.connection` that owns this business record (Y.4). */
+  connectionId?: string;
+  /** Human-readable name of the outside system, e.g. "Salesforce", "SAP", or "Acme CRM" (Y.4). */
+  systemName?: string;
+  /** Last status reported by the outside system, displayed as "status as of <time>, from <system>" (Y.4). */
+  lastStatus?: string;
+  /** ISO-8601 timestamp when `lastStatus` was last seen from the outside system (Y.4). */
+  lastStatusSeenAt?: string;
 }
 
 /** Keep outside record locations safe for display, including links stored in conversation history. */
@@ -47,6 +58,10 @@ export const externalRecordSchema: JsonSchema = {
     label: { type: "string", minLength: 1, maxLength: 300 },
     recordId: { type: "string", minLength: 1, maxLength: 2048 },
     href: { type: "string", maxLength: 2048, pattern: "^https://" },
+    connectionId: { type: "string", minLength: 1, maxLength: 200 },
+    systemName: { type: "string", minLength: 1, maxLength: 200 },
+    lastStatus: { type: "string", minLength: 1, maxLength: 300 },
+    lastStatusSeenAt: { type: "string", minLength: 4, maxLength: 64 },
   },
 };
 

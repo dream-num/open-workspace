@@ -198,7 +198,7 @@
   .ml-nav { position: absolute; z-index: 25; top: 64px; bottom: 0; inset-inline-start: 0; background: var(--ow-color-page); box-shadow: var(--ow-elevation-drawer); }
   .ml-panel { margin: 0; border-radius: 0; }
   .ml-row-who { flex-basis: 120px; padding-inline-end: 8px; }
-  .ml-subject, .ml-answers, .ml-thread > .ml-why { margin-inline-start: 16px; }
+  .ml-subject, .ml-answers, .ml-thread > .ml-why, .ml-anchor-banner { margin-inline-start: 16px; }
   .ml-body-text, .ml-attachments, .ml-html, .ml-cards, .ml-delivery, .ml-protection, .ml-invite { margin-inline-start: 0; }
   .ml-invite-head { flex-wrap: wrap; }
   .ml-merge-row { grid-template-columns: 1fr; }
@@ -402,4 +402,34 @@
   font-weight: 500;
   background: var(--ow-color-secondary-container);
   color: var(--ow-color-on-secondary-container);
+}
+/* BP87: mailPart passage anchor highlight and resolution status banners (GM3 tokens, light & dark). */
+.ml-anchor-highlight,
+[data-anchor-highlight="true"] {
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
+  border-radius: var(--ow-radius-xs, 4px);
+  padding: 1px 4px;
+  box-shadow: inset 3px 0 0 var(--ow-color-primary);
+}
+.ml-anchor-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px 12px;
+  margin-inline: 72px 16px;
+  padding: 8px 12px;
+  border-radius: var(--ow-radius-sm, 8px);
+  font: 500 13px/18px var(--ow-font-family-body);
+}
+.ml-anchor-banner.moved {
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
+}
+.ml-anchor-banner.unavailable {
+  background: var(--ow-color-error-container);
+  color: var(--ow-color-on-error-container);
+}
+.ml-panel > .ml-anchor-banner {
+  margin-inline: 16px;
 }

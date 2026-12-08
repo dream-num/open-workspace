@@ -1,4 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
+import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type {
   DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
   DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
@@ -44,6 +46,8 @@ export const mailApi = {
   search: (mailbox: string, query: SearchQuery & { folder?: MailFolder; label?: string }, position = 0) =>
     callCapability<MailPageAnswer>("mail.message.search", { mailbox, ...query, limit: PAGE_SIZE, position }),
   thread: (mailbox: string, message: string) => callCapability<ThreadAnswer>("mail.thread.get", { mailbox, message }),
+  resolveAnchor: (input: { mailbox: string; message: string; mimePart: string; startOffset: number; quote?: PassageAnchorQuote; revision?: string }) =>
+    callCapability<AnchorResolutionResult>("mail.anchor.resolve", input),
   star: (mailbox: string, message: string, starred: boolean) => callCapability("mail.message.star", { mailbox, message, starred }),
   mark: (mailbox: string, messages: string[], seen: boolean) => callCapability("mail.message.mark", { mailbox, messages, seen }),
   attachment: (mailbox: string, message: string, attachment: MailAttachment) =>

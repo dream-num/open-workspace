@@ -7,7 +7,8 @@
   "description": "Mail in the page: Admin \u203a Apps \u203a Mail now, Web Mail after it",
   "exports": {
     ".": "./manifest.tsx",
-    "./admin": "./admin.tsx"
+    "./admin": "./admin.tsx",
+    "./knowledge-navigation": "./knowledge-navigation.ts"
   },
   "dependencies": {
     "@open-workspace/client-core": "workspace:*",

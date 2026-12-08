@@ -34,6 +34,7 @@ import { sqliteLanguagePacks } from "../sqlite/language-packs.ts";
 import { postgresConfig } from "../postgres/config.ts";
 import { postgresCopilot } from "../postgres/copilot.ts";
 import { postgresAiFeedback } from "../postgres/ai-feedback.ts";
+import { postgresCalendarCoexistence } from "../postgres/calendar-coexistence.ts";
 import { openPostgres } from "../postgres/database.ts";
 import { postgresFiles } from "../postgres/files.ts";
 import type { ModelBudgetReservation } from "@open-workspace/models-server/repository";
@@ -65,6 +66,7 @@ import { sqliteCollaboration } from "../sqlite/collaboration.ts";
 import { sqliteConfig } from "../sqlite/config.ts";
 import { sqliteCopilot } from "../sqlite/copilot.ts";
 import { sqliteAiFeedback } from "../sqlite/ai-feedback.ts";
+import { sqliteCalendarCoexistence } from "../sqlite/calendar-coexistence.ts";
 import { openDatabase } from "../sqlite/database.ts";
 import { sqliteFiles } from "../sqlite/files.ts";
 import { postgresKnowledge } from "../postgres/knowledge.ts";
@@ -679,6 +681,22 @@ async function seeded() {
     evalCandidateState: "accepted", evalCaseId: "eval-move-1", expectedGuidance: "Include final budget figure",
     createdAt: now + 20,
   });
+  // BP81 calendar coexistence tables (migrations 710-711): provider connections, external accounts, minimal busy-span cache.
+  const calCoex = sqliteCalendarCoexistence(database);
+  await calCoex.putProviderConnection({
+    id: "cal-conn-move-1", workspace: "default", kind: "microsoft", displayName: "Contoso M365",
+    endpointUrl: "https://graph.microsoft.com", clientId: "m365-client-move", secretSealed: "secret:00000000-0000-0000-0000-000000000710",
+    abilities: { readEvents: true, writeEvents: true, freeBusy: true, invitations: true, rooms: true, changeNotifications: true },
+    orgWriteAllowed: true, enabled: true, createdBy: "u-ada", createdAt: now, updatedAt: now + 5,
+  });
+  await calCoex.putExternalAccount({
+    id: "cal-acct-move-1", workspace: "default", userId: "u-ada", connectionId: "cal-conn-move-1",
+    externalAccountLabel: "ada@contoso.test", credentialSealed: "secret:00000000-0000-0000-0000-000000000711",
+    userWriteEnabled: true, status: "connected", lastSyncedAt: now + 10, createdAt: now + 1, updatedAt: now + 10,
+  });
+  await calCoex.replaceExternalBusySpans("default", "cal-acct-move-1", "u-ada", { from: now, to: now + 7_200_000 }, [
+    { startAt: now + 600_000, endAt: now + 3_600_000, busyKind: "meeting", fetchedAt: now + 10, expiresAt: now + 86_400_000 },
+  ]);
   // BP55 Step 2 approvals tables (migrations 635-639): templates, versions, requests, steps, comments, chat cards, away delegates, agent delegations.
   const approvals = sqliteApprovals(database);
   await approvals.putTemplate({
@@ -1212,6 +1230,7 @@ function expectedTables() {
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
     { table: "calendar_buildings", rows: 0 }, { table: "calendar_resources", rows: 0 }, { table: "calendar_event_resources", rows: 0 },
     { table: "calendar_work_locations", rows: 0 }, { table: "calendar_subscriptions", rows: 0 }, { table: "calendar_mail_imports", rows: 0 },
+    { table: "calendar_provider_connections", rows: 1 }, { table: "calendar_external_accounts", rows: 1 }, { table: "calendar_external_busy_cache", rows: 1 },
     { table: "region_regions", rows: 0 }, { table: "region_assignments", rows: 0 }, { table: "region_migrations", rows: 0 }, { table: "region_department_assignments", rows: 0 },
     { table: "office_document_locales", rows: 0 }, { table: "office_exports", rows: 0 },
     { table: "office_document_reviews", rows: 0 }, { table: "office_worktrees", rows: 0 }, { table: "office_spoken_documents", rows: 0 }, { table: "office_ai_provenance", rows: 0 },
@@ -1468,6 +1487,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await fbMoved.listRequests("default"), await fbBefore.listRequests("default"));
   assert.deepEqual(await fbMoved.listPromptsForUser("default", "u-ada"), await fbBefore.listPromptsForUser("default", "u-ada"));
   assert.deepEqual(await fbMoved.listFeedback("default"), await fbBefore.listFeedback("default"));
+  const [calCoexBefore, calCoexMoved] = [sqliteCalendarCoexistence(source), postgresCalendarCoexistence(target)];
+  assert.deepEqual(await calCoexMoved.providerConnections("default"), await calCoexBefore.providerConnections("default"));
+  assert.deepEqual(await calCoexMoved.externalAccounts("default"), await calCoexBefore.externalAccounts("default"));
+  assert.deepEqual(
+    await calCoexMoved.externalBusySpans("default", "u-ada", 0, 9_999_999_999_999, 0),
+    await calCoexBefore.externalBusySpans("default", "u-ada", 0, 9_999_999_999_999, 0),
+  );
   const [approvalsBefore, approvalsMoved] = [sqliteApprovals(source), postgresApprovals(target)];
   assert.deepEqual(await approvalsMoved.listTemplates("default"), await approvalsBefore.listTemplates("default"));
   assert.deepEqual(await approvalsMoved.listTemplateVersions("default", "tmpl-move-1"), await approvalsBefore.listTemplateVersions("default", "tmpl-move-1"));

@@ -9,7 +9,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
-import { Building, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Compass, EllipsisVertical, House, ListChecks, Mail, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
+import { Building, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Compass, EllipsisVertical, Globe, House, ListChecks, Mail, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
 import { calendarApi, members, shareGroups, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
@@ -18,6 +18,7 @@ import { EventDetails, NewCalendarDialog, SharingDialog } from "./Dialogs";
 import { DiscoverCalendarsDialog } from "./DiscoverCalendarsDialog";
 import { EventDialog, type Draft } from "./EventDialog";
 import { EventsFromMailDialog } from "./EventsFromMailDialog";
+import { ExternalCalendarsDialog } from "./ExternalCalendarsDialog";
 import { dateText, datesText, hourText, offsetLabel, timeText } from "./format";
 import { daysOf, inAllDayRow, layOut, monthDays, onDate, placeOf, routeOf, step, type Place, type View } from "./layout";
 import { Tasks } from "./Tasks";
@@ -54,6 +55,7 @@ type Dialog =
   | { kind: "workLocation"; date: PlainDate }
   | { kind: "insights" }
   | { kind: "mailEvents" }
+  | { kind: "externalCalendars" }
   | { kind: "appointments"; create?: true }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
@@ -357,6 +359,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "insights" })}><ChartColumn size={16} aria-hidden/> {t("calendar.insights.title")}</button>
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "workLocation", date: place.date })}><House size={16} aria-hidden/> {t("calendar.workloc.title")}</button>
           <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "externalCalendars" })}><Globe size={16} aria-hidden/> {t("calendar.coex.title")}</button>
         </section>
         {canSchedule && <section className="cal-list" aria-label={t("calendar.schedule.pages")}>
           <h2><button type="button" className="cal-pages-button" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
@@ -393,6 +396,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "workLocation" && <WorkLocationDialog date={dialog.date} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "insights" && <TimeInsightsDialog from={from} to={to} zone={zone} onClose={() => setDialog(undefined)}/>}
     {dialog?.kind === "mailEvents" && <EventsFromMailDialog zone={zone} onClose={() => setDialog(undefined)} onSynced={(msg) => { setSnack(msg); load(); }}/>}
+    {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
   </div>;

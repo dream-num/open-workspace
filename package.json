@@ -1,6 +1,7 @@
 {
   "name": "open-workspace",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@10.33.4",
@@ -29,6 +30,7 @@
     "serve": "node scripts/modules.mjs --server && node --env-file-if-exists=.env.local --experimental-strip-types apps/api/src/main.ts",
     "cli": "node --experimental-strip-types --no-warnings=ExperimentalWarning apps/cli/src/main.ts",
     "license:sync": "node scripts/sync-license.mjs",
+    "sbom": "node scripts/sbom.mjs",
     "stability:baseline": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stability-baseline.mjs",
     "stability:freeze": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/stability-freeze.mjs",
     "postgres": "node scripts/postgres.mjs",

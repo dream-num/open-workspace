@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/automation-server",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Flows across modules on the server: flows kept as files, checked before they run, run step by step as tasks",

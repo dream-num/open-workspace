@@ -31,6 +31,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | L3 | Pending to-dos from minutes: each action item proposed once to its owner or the organizer, confirmed, edited, given to someone or dismissed; the link back to the minutes at the action item | done ([#892](https://github.com/dream-num/open-workspace/pull/892)) |
 | L4 | A person hands an open to-do to their private agent, reviews the editable draft and marks the task complete (LAT-20). Employees may preview and accept one suggestion, or opt in to planning and confirmation rules. The owner can undo the agent’s work. | done, LAT-20 to LAT-22 ([#914](https://github.com/dream-num/open-workspace/pull/914)) |
 | CA4 | Lists shared with `chat.conversation`; space-bound shared lists (`space:<conversation>`), idempotent private commitment proposals, and owner-only completion via `SPACE_TODOS` (AGH-230, AGH-231, AGH-234) | in review ([#1028](https://github.com/dream-num/open-workspace/issues/1028)) |
+| BP83, BP88 | Decision execution-plan task links and availability constraint (`BP83`), and `task` anchors (`BP88`) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

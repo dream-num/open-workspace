@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/copilot-server",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Copilot on the server: context, profiles, runs, and the agent provider pi",

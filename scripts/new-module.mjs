@@ -67,7 +67,7 @@ write("module.json", json({
 
 if (server) {
   write("server/package.json", json({
-    name: `@open-workspace/${id}-server`, version: "0.0.0", private: true, type: "module", description: `${id[0].toUpperCase()}${id.slice(1)} on the server`,
+    name: `@open-workspace/${id}-server`, version: "0.0.0", license: "Apache-2.0", private: true, type: "module", description: `${id[0].toUpperCase()}${id.slice(1)} on the server`,
     exports: { ".": "./index.ts" },
     dependencies: { "@open-workspace/core": "workspace:*", "@open-workspace/server-core": "workspace:*" },
     openWorkspace: { server: [{ export: camel, order }] },
@@ -111,7 +111,7 @@ if (appName) {
   }
   const color = option("color") ?? "#1a73e8";
   write("client/package.json", json({
-    name: `@open-workspace/${id}-client`, version: "0.0.0", private: true, type: "module", description: `${appName} in the page`,
+    name: `@open-workspace/${id}-client`, version: "0.0.0", license: "Apache-2.0", private: true, type: "module", description: `${appName} in the page`,
     exports: { ".": "./manifest.tsx" },
     dependencies: { "@open-workspace/client-core": "workspace:*", "@open-workspace/core": "workspace:*", "@open-workspace/intl": "workspace:*" },
     openWorkspace: { client: [{ export: camel, order }] },

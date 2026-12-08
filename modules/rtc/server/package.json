@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/rtc-server",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Calls on the server: their state, admission, join grants, signaling and the media service's client",

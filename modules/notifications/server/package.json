@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/notifications-server",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Notifications on the server: what each person is told, their choices, their devices, the push services, administrators' notices, and the workspace's own mail",

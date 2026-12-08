@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/interface-google",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "The default interface pack: Google Workspace's look, its design tokens and the pack that names them",

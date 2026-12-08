@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/connector-google-chat",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Google Chat as a chat platform: interaction events checked by Google Chat's bearer token, replies with the Chat API as the app, the configuration of the Chat app",

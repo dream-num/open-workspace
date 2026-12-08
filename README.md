@@ -1,8 +1,8 @@
 # Open Workspace
 
-A browser workspace for organizing local files and working with documents, smart docs, spreadsheets, presentations, smart tables, whiteboards and PDFs. The seven editors use Univer Office SDK **1.6.0** and the same workspace catalog. Their menus follow Google Workspace; [docs/ui/menus](docs/ui/menus) records each entry.
+**Open Workspace is a self-hostable system of record for decisions, built on a complete workspace** ([decision 0083](docs/decisions/0083-positioning-system-of-record-for-decisions.md)). In one place under one set of rights, people and their agents prepare, discuss, decide, carry out, and review everyday work while keeping the context of every decision — what was known and when, who discussed it, which options were weighed, who decided and why, what was done, and what came of it. That same grounded context serves as the organization's AI context platform for its own secretary and for outside agents connected over MCP and the CLI. A model is strongly recommended, never required.
 
-The project is growing from this suite into a platform that other clients, storage and services plug into; [docs/architecture.md](docs/architecture.md) describes where it is going and what exists today, and [docs/README.md](docs/README.md) lists every document.
+The suite brings together Drive, seven editors built on Univer Office SDK **1.6.0** (documents, smart docs, spreadsheets, presentations, smart tables, whiteboards, and PDFs), Mail, Calendar, Tasks, Contacts, Chat, Meet, Sites, Forms, Approvals, Flows, Knowledge, Copilot, and Admin. The default interface follows Google Workspace; [docs/ui/menus](docs/ui/menus) records each entry. [docs/architecture.md](docs/architecture.md) describes the target architecture and current state, and [docs/README.md](docs/README.md) lists every document.
 
 ## Run locally
 
@@ -76,7 +76,7 @@ File cards show a file-kind icon until a cover is available. To draw first-page 
 
 Exports are not limited while the server's Univer license is in order. With one that has run out the SDK allows ten exports a month, and the server says so when it starts.
 
-**Licenses.** The repository comes with the Univer runtime development license that [univer-workspace](https://github.com/dream-num/univer-workspace) ships, which dream-num allows this project to carry ([decision 0007](docs/decisions/0007-development-license.md)). Univer accepts it on `localhost` and `127.0.0.1`, so a copy of the repository runs licensed there with nothing to set up. It rotates every 90 days: `pnpm license:sync` fetches the current one into `platform/core/src/license.ts` and `platform/server-core/src/license.ts`, and the two files are then committed. For any other origin, copy `.env.example` to `.env.local` and set licenses of your own: `VITE_UNIVER_LICENSE`, a browser license valid for that origin, which is embedded in the client build, and `UNIVER_LICENSE` with `UNIVER_LICENSE_KEY` as a pair, which stay on the server. This is not the license of the repository's source.
+**Licenses.** Open Workspace source code is licensed under **Apache-2.0** ([decision 0085](docs/decisions/0085-apache-2-license.md)). Univer's SDK packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are licensed separately under Univer's own terms. The repository comes with the Univer runtime development license that [univer-workspace](https://github.com/dream-num/univer-workspace) ships, which dream-num allows this project to carry ([decision 0007](docs/decisions/0007-development-license.md)). Univer accepts it on `localhost` and `127.0.0.1`, so a copy of the repository runs licensed there with nothing to set up. It rotates every 90 days: `pnpm license:sync` fetches the current one into `platform/core/src/license.ts` and `platform/server-core/src/license.ts`, and the two files are then committed. For any other origin, copy `.env.example` to `.env.local` and set licenses of your own: `VITE_UNIVER_LICENSE`, a browser license valid for that origin, which is embedded in the client build, and `UNIVER_LICENSE` with `UNIVER_LICENSE_KEY` as a pair, which stay on the server. This runtime license is separate from Open Workspace's Apache-2.0 source license.
 
 ```sh
 pnpm check
@@ -111,4 +111,6 @@ Interface icons are [Material Symbols](https://fonts.google.com/icons) (Apache-2
 | [docs/guides](docs/guides) | Installing a server, adding an app or a server module, accounts, tools for MCP clients |
 | [docs/ui](docs/ui) | The default client: Drive, the home pages, the editors and their menus |
 | [docs/decisions](docs/decisions) | Decisions and their reasons |
+| [docs/standards.md](docs/standards.md) | Aligned and exchanged standards, mappings, and rules |
+| [docs/glossary.md](docs/glossary.md) | Shared definitions for decisions, evidence, policies, and cross-system work |
 | [AGENTS.md](AGENTS.md) | How to work in this repository, for people and agents |

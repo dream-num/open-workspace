@@ -40,6 +40,7 @@ The catalog distinguishes writing a draft, previewing it and publishing to its a
 | BP38 | Business Plus Sites parity: org `sites.publicPublishing` policy, anonymous public publishing on separate sandboxed origin (`/p/*`, `#/public-sites/*`), custom domains, search engine `noindex` control, announcement banners, immediate unpublish (`sites.release.unpublish`), and privacy-safe page view analytics (`sites.analytics.get`, migration 577) (ORG-BP-004) | done (`apps/api/src/org-region-sites-bp38.test.ts`, `tests/org-region-sites-bp38.spec.ts`) |
 | Later | Grants on a binding (SAT-09), snapshots, builds | planned |
 | G8 | A site's languages, routing and direction; visitors negotiated within them; bindings in typed values (GAT-29) | done: `server/languages.test.ts`, `apps/api/src/sites-languages.test.ts` over HTTP, MCP and the page's bridge on both databases; the page's test is written in `tests/sites-languages.spec.ts` and not yet run ([PLAN.md](PLAN.md#g8-a-sites-languages)) |
+| BP84 | Optional `"Policies"` Site template listing in-force policies from Drive strictly under each visitor's read rights (`Z.16`) | planned |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

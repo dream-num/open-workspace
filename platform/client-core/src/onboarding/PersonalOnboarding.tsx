@@ -691,7 +691,7 @@ export default function PersonalOnboarding({
           <div className="setup-track">
             <p className="setup-track-label">{t("workspace.onboarding.trackLabel")}</p>
             <ol>
-              {visibleSteps.map((step) => {
+              {visibleSteps.map((step, index) => {
                 const done = completedSet.has(step);
                 return (
                   <li
@@ -699,7 +699,11 @@ export default function PersonalOnboarding({
                     className={done ? "setup-done" : undefined}
                     aria-current={step === activeStep ? "step" : undefined}
                   >
-                    <span className="setup-step-dot" aria-hidden="true"/>
+                    <span className="setup-step-dot" aria-hidden="true">
+                      {done
+                        ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                        : index + 1}
+                    </span>
                     <div className="setup-step-meta">
                       <button type="button" onClick={() => selectStep(step)}>
                         {t(`workspace.onboarding.step.${step}`)}

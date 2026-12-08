@@ -60,7 +60,10 @@ export function describeSurface(): SurfaceDescription {
   } catch {
     // A provider that cannot answer, as an editor still loading, leaves the general description of the same page.
     const below = providers.at(-2)?.provider;
-    return below ? below() : { moduleId: "workspace", surfaceId: "#/", resources: [], providerId: GENERAL_CONTEXT };
+    if (below) {
+      try { return below(); } catch { /* fall through to default surface */ }
+    }
+    return { moduleId: "workspace", surfaceId: "#/", resources: [], providerId: GENERAL_CONTEXT };
   }
 }
 

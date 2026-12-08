@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState, useSyncExternalStore } from "react";
+import { Component, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "./account";
 import { appName, apps, panelLabel, StaticIdentity, turnedOff, type AppManifest } from "./apps";
@@ -32,6 +32,36 @@ export function openPanel(id: string | undefined, beside = opened?.beside ?? "")
   for (const listener of listeners) listener(id);
 }
 
+interface PanelBoundaryProps {
+  onClose: () => void;
+  errorLabel: string;
+  retryLabel: string;
+  closeLabel: string;
+  children: ReactNode;
+}
+interface PanelBoundaryState {
+  failed: boolean;
+  attempt: number;
+}
+/** Isolates lazy chunk or render failures inside a side panel so the main workspace never crashes. */
+class PanelErrorBoundary extends Component<PanelBoundaryProps, PanelBoundaryState> {
+  state: PanelBoundaryState = { failed: false, attempt: 0 };
+  static getDerivedStateFromError(): Partial<PanelBoundaryState> { return { failed: true }; }
+  componentDidCatch(error: unknown) { console.error("Side panel error:", error); }
+  render() {
+    if (this.state.failed) {
+      return <div className="side-panel-error" role="alert">
+        <p>{this.props.errorLabel}</p>
+        <div>
+          <button type="button" className="secondary" onClick={() => this.setState((prev) => ({ failed: false, attempt: prev.attempt + 1 }))}>{this.props.retryLabel}</button>
+          <button type="button" className="text-button" onClick={this.props.onClose}>{this.props.closeLabel}</button>
+        </div>
+      </div>;
+    }
+    return <span key={this.state.attempt} style={{ display: "contents" }}>{this.props.children}</span>;
+  }
+}
+
 export function AppPanels({ current }: { current: string }) {
   const t = useT();
   const session = useSession();
@@ -52,16 +82,21 @@ export function AppPanels({ current }: { current: string }) {
   const shown: AppManifest | undefined = offered.find((app) => app.id === open);
   if (!offered.length) return null;
   return <>
-    {offered.map((app) => <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
-      aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
-      onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><ProductIcon kind={app.id} size={24}/></button>)}
+    {offered.map((app) => {
+      const Icon = app.Mark ?? app.icon;
+      return <button key={app.id} type="button" className={`ow-panel-button ${open === app.id ? "open" : ""}`} aria-label={appName(app)} title={appName(app)}
+        aria-pressed={open === app.id} aria-controls={open === app.id ? `ow-panel-${app.id}` : undefined}
+        onClick={() => openPanel(open === app.id ? undefined : app.id, current)}><Icon size={24}/></button>;
+    })}
     {shown?.panel && <aside id={`ow-panel-${shown.id}`} className="ow-panel" aria-label={appName(shown)}>
       <header className="ow-panel-head">
         <ProductIcon kind={shown.id} size={24}/><h2>{appName(shown)}</h2>
         <button type="button" className="ow-panel-close" aria-label={t("workspace.close")} title={t("workspace.close")} onClick={() => openPanel(undefined)}><X size={20}/></button>
       </header>
       <div className="ow-panel-body">
-        <Suspense fallback={null}><shown.panel current={current} onClose={() => openPanel(undefined)}/></Suspense>
+        <PanelErrorBoundary key={shown.id} onClose={() => openPanel(undefined)} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>
+          <Suspense fallback={null}><shown.panel current={current} onClose={() => openPanel(undefined)}/></Suspense>
+        </PanelErrorBoundary>
       </div>
     </aside>}
   </>;
@@ -132,8 +167,10 @@ export function PanelHost() {
   if (!app) return null;
   const { Panel, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
   return <Identity>{identity => <aside className="side-panel" aria-label={identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app)} data-panel={app.id}>
-    <Suspense fallback={<div className="side-panel-loading" role="status"/>}>
-      <Panel app={app} close={closePanel}/>
-    </Suspense>
+    <PanelErrorBoundary key={app.id} onClose={closePanel} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>
+      <Suspense fallback={<div className="side-panel-loading" role="status"/>}>
+        <Panel app={app} close={closePanel}/>
+      </Suspense>
+    </PanelErrorBoundary>
   </aside>}</Identity>;
 }

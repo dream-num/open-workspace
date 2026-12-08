@@ -727,9 +727,10 @@ export default function WebMail({ app, route }: AppPageProps) {
   const counted = folders && folders.mailbox === address ? folders : undefined;
   const count = (folder: MailFolder) => counted?.folders.find((entry) => entry.folder === folder);
 
+  const hasDrawer = Boolean(!problem && status && mailboxes && (mailboxes.length || place.mailbox));
   const bar = <header className="ph-bar ml-bar">
     <div className="ph-bar-start">
-      <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
+      {hasDrawer && <button type="button" className="ph-icon-button" aria-label={t("mail.web.mainMenu")} title={t("mail.web.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>}
       <a className="ph-logo" href="#/mail"><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
     </div>
     <div className="ml-search-place">

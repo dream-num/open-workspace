@@ -21,9 +21,9 @@
 
 /* Bar */
 .dr-bar { grid-column: 1 / -1; display: flex; align-items: center; height: var(--ow-control-height-64); padding-inline-end: 12px; }
-.dr-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); list-style: none; }
+.dr-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); list-style: none; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .dr-icon::-webkit-details-marker { display: none; }
-.dr-icon:hover { background: var(--ow-color-state-hover); }
+.dr-icon:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .dr-nav-toggle { display: none; margin-inline-start: 8px; }
 .dr-logo { display: flex; align-items: center; flex: 0 0 236px; height: var(--ow-control-height-48); margin-inline-start: 20px; padding-inline-start: 4px; }
 .dr-logo > span:last-child { padding-inline-start: 4px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); color: var(--ow-color-on-surface); }

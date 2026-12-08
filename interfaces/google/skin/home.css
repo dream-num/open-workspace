@@ -27,8 +27,9 @@
 :root[data-theme="dark"] .ph-bar { border-bottom-color: color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent); }
 :root[data-theme="dark"] .ph-bar::before { background: color-mix(in srgb, var(--ow-color-surface) 88%, transparent); }
 .ph-bar-start, .ph-bar-end { display: flex; align-items: center; }
-.ph-bar-end { justify-content: flex-end; gap: 6px; padding-inline-end: 4px; }
-.ph-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ph-bar-start { gap: 4px; }
+.ph-bar-end { justify-content: flex-end; gap: 4px; padding-inline-end: 4px; }
+.ph-icon-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .ph .ph-icon-button { color: var(--ow-color-on-surface-variant); }
 .ph-icon-button:hover, .ph-language:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ph-menu-button { margin: 0 4px; }

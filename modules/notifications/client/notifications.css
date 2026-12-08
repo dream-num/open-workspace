@@ -3,9 +3,9 @@
  * launcher beside it, with a count on its upper right; the panel is a surface of the workspace's menus, wide enough
  * for two lines of text beside a 40px mark. The page lays its cards out like the workspace's settings.
  */
-.popover.nt-bell > .popover-trigger { position: relative; width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
-.popover.nt-bell > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
-.popover.nt-bell.open > .popover-trigger { background: var(--ow-color-state-active); }
+.popover.nt-bell > .popover-trigger { position: relative; width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.nt-bell > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.popover.nt-bell.open > .popover-trigger { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .nt-badge { position: absolute; top: 2px; inset-inline-end: 0; min-width: 16px; height: var(--ow-control-height-16); padding: 0 4px; box-sizing: border-box; border-radius: var(--ow-radius-8); background: var(--ow-color-error); color: var(--ow-color-on-primary);
   font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); text-align: center; }
 .popover.nt-bell .popover-items { width: 380px; max-width: calc(100vw - 16px); min-width: 0; padding: 0; border-radius: var(--ow-radius-16); box-shadow: var(--ow-elevation-popup); overflow: hidden; }

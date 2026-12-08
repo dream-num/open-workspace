@@ -122,15 +122,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
   const paused = pausedUntil !== null && pausedUntil > Date.now();
 
+  const hasDrawer = Boolean(status && (ready || storage));
   const bar = <header className="ch-bar">
     <div className="ch-bar-start">
-      <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
+      <button type="button" className="ch-icon-button" aria-label={t("chat.mainMenu")} title={t("chat.mainMenu")} aria-expanded={hasDrawer ? drawer : false} disabled={!hasDrawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
       <a className="ch-logo" href={appPath(app)}><ProductIcon kind={app.id} size={40}/><span>{appName(app, locale)}</span></a>
     </div>
     {ready ? <form className="ch-search-box" role="search" onSubmit={submit}>
       <button type="submit" aria-label={t("chat.search")} title={t("chat.search")}><Search size={22}/></button>
       <input type="search" aria-label={t("chat.searchInChat")} placeholder={t("chat.searchInChat")} value={search} onChange={(event) => setSearch(event.target.value)}/>
-      {search && <button type="button" aria-label={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={22}/></button>}
+      {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={22}/></button>}
     </form> : <div/>}
     <div className="ch-bar-end">
       {ready && <Popover className="ch-menu" label={t("chat.notificationSettings")} icon={paused ? <BellOff size={22}/> : <Bell size={22}/>}>
@@ -154,13 +155,23 @@ export default function Chat({ app, route, files }: AppPageProps) {
 
   // The private agent uses its own conversation service, including on an installation without a Matrix server.
   if (status && !ready) {
-    if (place.view === "agent" && privateConversation) return <main className="ch">{bar}<div className="ch-content ch-agent-only">{privateConversation}</div></main>;
-    return <main className="ch">{bar}
-      <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
-        <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
-        <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
-        {agentLink}
-      </section>
+    return <main className={`ch ${drawer ? "drawer-open" : ""}`}>
+      {bar}
+      <div className="ch-layout">
+        <nav className="ch-drawer" aria-label={t("chat.navigation")}>
+          <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20}/><span>{t("chat.home")}</span></a>
+          {agentLink && <><h2>{t("chat.directMessages")}</h2>{agentLink}</>}
+        </nav>
+        {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
+        <div className={`ch-content ${place.view === "agent" && privateConversation ? "ch-agent-only" : ""}`}>
+          {place.view === "agent" && privateConversation ? privateConversation : (
+            <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
+              <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
+              <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
+            </section>
+          )}
+        </div>
+      </div>
     </main>;
   }
 

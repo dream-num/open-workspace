@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/identity-client",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "The identity module's pages: which apps people may give access to their accounts (Admin), My agents, connecting an AI assistant, and signing in and security (the account menu)",

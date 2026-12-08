@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/server-core",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "What every server module is built on: settings, identity, the module contract, the capability registry and its pipeline, ports between modules",

@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/mail-client",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Mail in the page: Admin \u203a Apps \u203a Mail now, Web Mail after it",

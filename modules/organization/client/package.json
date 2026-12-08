@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/organization-client",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "The organization's pages in Admin: users, groups, roles, domains, the organization's settings and, for the deployment, its organizations",

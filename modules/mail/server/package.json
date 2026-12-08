@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/mail-server",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Mail on the server: the contract's service, its capabilities and settings, Web Mail's people's and shared mailboxes and sends, the Stalwart provider over JMAP, and the Gmail, Microsoft 365 and IMAP with SMTP providers of the mailboxes people connect",

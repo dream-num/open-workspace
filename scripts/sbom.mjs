@@ -17,6 +17,26 @@ const CYCLONEDX_SCHEMA = "http://cyclonedx.org/schema/bom-1.5.schema.json";
 const UNIVER_PACKAGE_RE = /^@(univerjs|univerjs-pro|univer-cli)\//;
 const UNIVER_DEFAULT_LICENSE = "Univer Office SDK Licensing";
 
+/**
+ * Deterministic license fallbacks for OS-exclusive optional lockfile packages not installed on other hosts
+ * (for example, macOS-only `fsevents` on Linux/Windows CI), keeping SBOM components and serialNumber identical across OSes.
+ */
+const OS_OPTIONAL_LICENSES = new Map([
+  ["fsevents", "MIT"],
+  ["libsql", "MIT"],
+]);
+
+/** Last-resort fallback for platform-specific native binding families when no host sibling is installed. */
+const PLATFORM_FAMILY_FALLBACK_LICENSES = new Map([
+  ["@embedded-postgres/*", "MIT"],
+  ["@esbuild/*", "MIT"],
+  ["@libsql/*", "MIT"],
+  ["@rollup/rollup-*", "MIT"],
+  ["@tailwindcss/oxide-*", "MIT"],
+  ["lightningcss-*", "MPL-2.0"],
+  ["sqlite-vec-*", "MIT OR Apache"],
+]);
+
 /** Known single SPDX license identifiers used to distinguish SPDX IDs / expressions from free-text license names. */
 const KNOWN_SPDX_IDS = new Set([
   "0BSD",
@@ -211,16 +231,22 @@ function integrityToHashes(integrity) {
   return [{ alg, content }];
 }
 
-/** Normalizes a platform-specific native package name to its OS-independent family key for cross-OS license lookup. */
-function platformFamilyKey(name, version) {
+/** Normalizes a platform-specific native package name to its OS-independent family prefix (without version). */
+function platformFamilyPrefix(name) {
   const osPattern = "(?:aix|android|darwin|freebsd|linux|netbsd|openbsd|openharmony|sunos|win32|windows)";
   const scopedOs = new RegExp(`^(@[^/]+)/${osPattern}(?:-[a-z0-9]+)*$`);
   const suffixedOs = new RegExp(`^(.+)-${osPattern}(?:-[a-z0-9]+)*$`);
   const mScoped = scopedOs.exec(name);
-  if (mScoped) return `${mScoped[1]}/*@${version}`;
+  if (mScoped) return `${mScoped[1]}/*`;
   const mSuffixed = suffixedOs.exec(name);
-  if (mSuffixed) return `${mSuffixed[1]}-*@${version}`;
+  if (mSuffixed) return `${mSuffixed[1]}-*`;
   return undefined;
+}
+
+/** Normalizes a platform-specific native package name to its OS-independent family key for cross-OS license lookup. */
+function platformFamilyKey(name, version) {
+  const prefix = platformFamilyPrefix(name);
+  return prefix ? `${prefix}@${version}` : undefined;
 }
 
 /** Reads installed package.json license metadata from node_modules/.pnpm (and node_modules fallback). */
@@ -519,8 +545,11 @@ export function generateSbom({ root, version, timestamp, prod = false } = {}) {
     lockKeyToPurl.set(pkg.key, purl);
     if (componentsByPurl.has(purl)) continue;
     const { group, name } = splitPackageName(pkg.name);
+    const familyPrefix = platformFamilyPrefix(pkg.name);
     const rawLicense = installedLicenses.exact.get(pkg.key)
-      ?? installedLicenses.byFamily.get(platformFamilyKey(pkg.name, pkg.version));
+      ?? (familyPrefix ? installedLicenses.byFamily.get(`${familyPrefix}@${pkg.version}`) : undefined)
+      ?? (pkg.platformSpecific ? OS_OPTIONAL_LICENSES.get(pkg.name) : undefined)
+      ?? (pkg.platformSpecific && familyPrefix ? PLATFORM_FAMILY_FALLBACK_LICENSES.get(familyPrefix) : undefined);
     const licenses = toCycloneDxLicenses(rawLicense, pkg.name);
     const hashes = integrityToHashes(pkg.integrity);
     const component = {

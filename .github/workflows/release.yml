@@ -1,7 +1,7 @@
 name: Release artifacts, SBOM, and signing
 # Builds release bundles, the typed client (X3), a deterministic CycloneDX 1.5 SBOM, SHA-256 checksums,
 # and Sigstore / GitHub provenance attestations (RD.2, AC 18).
-# Respects Owner Decision A5: container images are NOT auto-published before v1.0.0.
+# Respects Owner Decision A5: container images are NOT auto-published before stable v1.0.0+.
 on:
   push:
     tags:
@@ -10,6 +10,11 @@ on:
     types: [published]
   workflow_dispatch:
     inputs:
+      version:
+        description: "Optional release version/tag override (e.g. v1.0.0); defaults to package.json version"
+        type: string
+        required: false
+        default: ""
       dry_run:
         description: "Build, generate SBOM, and verify checksums without signing, attesting, uploading, or publishing"
         type: boolean
@@ -18,6 +23,10 @@ on:
         description: "Build, publish, and sign the OCI container image to GHCR (requires dry_run=false)"
         type: boolean
         default: false
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || github.ref_name || github.run_id }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -32,12 +41,12 @@ jobs:
       id-token: write
       attestations: write
     env:
-      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'true' || 'false' }}
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
       source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      stable_v1_plus: ${{ steps.meta.outputs.stable_v1_plus }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -55,6 +64,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [ "$EVENT_NAME" = "release" ]; then
             TAG="$RELEASE_TAG_NAME"
@@ -62,7 +72,19 @@ jobs:
             TAG="$REF_NAME"
           else
             PKG_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
-            TAG="v${PKG_VERSION}-dry-run.$(git rev-parse --short=12 HEAD)"
+            SHORT_SHA="$(git rev-parse --short=12 HEAD)"
+            if [ "$DRY_RUN" = "true" ]; then
+              BASE_VERSION="${INPUT_VERSION:-$PKG_VERSION}"
+              BASE_VERSION="${BASE_VERSION#v}"
+              TAG="v${BASE_VERSION}-dry-run.${SHORT_SHA}"
+            elif [ -n "$INPUT_VERSION" ]; then
+              case "$INPUT_VERSION" in
+                v*) TAG="$INPUT_VERSION" ;;
+                *) TAG="v${INPUT_VERSION}" ;;
+              esac
+            else
+              TAG="v${PKG_VERSION}-manual.${SHORT_SHA}"
+            fi
           fi
           VERSION="${TAG#v}"
 
@@ -76,10 +98,18 @@ jobs:
           validate_ident "release tag" "$TAG"
           validate_ident "release version" "$VERSION"
 
+          # Strict Owner Decision A5 semver gate: only stable v1.0.0+ releases qualify for automatic container publishing.
+          if [[ "$TAG" =~ ^v[1-9][0-9]*\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            STABLE_V1_PLUS="true"
+          else
+            STABLE_V1_PLUS="false"
+          fi
+
           EPOCH="$(git log -1 --format=%ct)"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "source_date_epoch=${EPOCH}" >> "$GITHUB_OUTPUT"
+          echo "stable_v1_plus=${STABLE_V1_PLUS}" >> "$GITHUB_OUTPUT"
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
@@ -111,7 +141,8 @@ jobs:
             --group=0 \
             --numeric-owner \
             --exclude='dist/release' \
-            -czf "dist/release/open-workspace-${RELEASE_TAG}.tar.gz" \
+            --use-compress-program="gzip -n" \
+            -cf "dist/release/open-workspace-${RELEASE_TAG}.tar.gz" \
             LICENSE NOTICE dist
           (
             cd dist/release
@@ -145,8 +176,9 @@ jobs:
             dist/release/SHA256SUMS \
             dist/release/openapi.json \
             dist/release/*.tgz; do
-            cosign sign-blob --yes --bundle "${file}.sigstore.json" "$file"
+            cosign sign-blob --yes --new-bundle-format --bundle "${file}.sigstore.json" "$file"
             cosign verify-blob \
+              --new-bundle-format \
               --bundle "${file}.sigstore.json" \
               --certificate-identity-regexp "$WORKFLOW_IDENTITY_RE" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -186,26 +218,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes --draft
+          if [ "$EVENT_NAME" = "push" ]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              IS_DRAFT="$(gh release view "$TAG" --json isDraft --jq .isDraft)"
+              if [ "$IS_DRAFT" != "true" ]; then
+                echo "Release ${TAG} is already published (isDraft=${IS_DRAFT}); skipping tag-push upload."
+                exit 0
+              fi
+            else
+              gh release create "$TAG" --generate-notes --draft
+            fi
+          else
+            gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes --draft
+          fi
           gh release upload "$TAG" dist/release/* --clobber
 
       - name: Publish the typed client to the public registry
-        if: env.DRY_RUN != 'true' && github.event_name == 'release' && env.NPM_TOKEN != ''
-        # Provenance needs a public repository; a private one publishes without it.
-        run: npm publish packages/client/dist/*.tgz --access public ${{ github.event.repository.private == false && '--provenance' || '' }}
+        if: env.DRY_RUN != 'true' && github.event_name == 'release'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "NPM_TOKEN secret is not configured; skipping npm registry publish."
+            exit 0
+          fi
+          # Provenance needs a public repository; a private one publishes without it.
+          if [ "$IS_PRIVATE" = "false" ]; then
+            npm publish packages/client/dist/*.tgz --access public --provenance
+          else
+            npm publish packages/client/dist/*.tgz --access public
+          fi
 
   container-image:
     name: Build, publish, and sign container image (v1.0+ only)
     needs: release-artifacts
-    # Owner Decision A5: never auto-publish container images before v1.0.0.
-    # Runs only on stable v1.0+ tags (excluding v0.* and pre-release tags with '-') or explicit manual dispatch.
+    # Owner Decision A5: never auto-publish container images before stable v1.0.0+.
+    # Gated strictly to published GitHub Releases with stable_v1_plus == 'true' (or explicit manual opt-in).
     if: >-
       (
-        (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') && !startsWith(github.event.release.tag_name, 'v0.') && !contains(github.event.release.tag_name, '-'))
-        || (github.event_name == 'push' && startsWith(github.ref_name, 'v') && !startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-'))
+        (github.event_name == 'release' && needs.release-artifacts.outputs.stable_v1_plus == 'true')
         || (github.event_name == 'workflow_dispatch' && inputs.publish_container == true && inputs.dry_run == false)
       )
     runs-on: ubuntu-latest
@@ -254,7 +308,7 @@ jobs:
         env:
           IMAGE: ${{ steps.oci.outputs.image }}
           DIGEST: ${{ steps.image.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+        run: cosign sign --yes --new-bundle-format "${IMAGE}@${DIGEST}"
 
       - name: Attest build provenance for container image
         uses: actions/attest-build-provenance@v2

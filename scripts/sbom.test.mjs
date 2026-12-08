@@ -123,6 +123,7 @@ test("SECURITY.md covers private reporting, supported versions, advisories, and 
   assert.match(text, /Security Advisories/i);
   assert.match(text, /CycloneDX 1\.5/i);
   assert.match(text, /cosign verify-blob/);
+  assert.match(text, /--new-bundle-format/);
   assert.match(text, /gh attestation verify/);
   assert.match(text, /docs\/guides\/security-response\.md/);
 
@@ -304,20 +305,116 @@ test("scripts/sbom.mjs prunes unresolved optional or skipped peer refs from depe
   assert.equal(pkgDeps.dependsOn, undefined, "unresolved optional peer must be pruned");
 });
 
-test(".github/workflows/release.yml validates version, isolates dry_run, creates draft release on tag push, and signs releases (RD.2, AC 18)", () => {
+test("scripts/sbom.mjs produces identical SBOM and MIT licenses on Linux when macOS-only fsevents is absent", (context) => {
+  const base = mkdtempSync(join(tmpdir(), "open-workspace-sbom-cross-os-"));
+  context.after(() => rmSync(base, { recursive: true, force: true }));
+
+  const createFixture = (name, installFsevents) => {
+    const dir = join(base, name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "cross-os-app", version: "1.0.0", license: "Apache-2.0" }));
+    writeFileSync(join(dir, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    writeFileSync(join(dir, "pnpm-lock.yaml"), [
+      "lockfileVersion: '9.0'",
+      "",
+      "importers:",
+      "",
+      "  .:",
+      "    dependencies:",
+      "      chokidar:",
+      "        specifier: 3.6.0",
+      "        version: 3.6.0",
+      "",
+      "packages:",
+      "",
+      "  chokidar@3.6.0:",
+      "    resolution: {integrity: sha512-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==}",
+      "",
+      "  fsevents@2.3.2:",
+      "    resolution: {integrity: sha512-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB==}",
+      "    os: [darwin]",
+      "",
+      "  fsevents@2.3.3:",
+      "    resolution: {integrity: sha512-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC==}",
+      "    os: [darwin]",
+      "",
+      "snapshots:",
+      "",
+      "  chokidar@3.6.0:",
+      "    optionalDependencies:",
+      "      fsevents: 2.3.3",
+      "",
+      "  fsevents@2.3.2: {}",
+      "",
+      "  fsevents@2.3.3: {}",
+      "",
+    ].join("\n"));
+
+    mkdirSync(join(dir, "node_modules/.pnpm/chokidar@3.6.0/node_modules/chokidar"), { recursive: true });
+    writeFileSync(
+      join(dir, "node_modules/.pnpm/chokidar@3.6.0/node_modules/chokidar/package.json"),
+      JSON.stringify({ name: "chokidar", version: "3.6.0", license: "MIT" }),
+    );
+    if (installFsevents) {
+      for (const ver of ["2.3.2", "2.3.3"]) {
+        const fsDir = join(dir, `node_modules/.pnpm/fsevents@${ver}/node_modules/fsevents`);
+        mkdirSync(fsDir, { recursive: true });
+        writeFileSync(join(fsDir, "package.json"), JSON.stringify({ name: "fsevents", version: ver, license: "MIT" }));
+      }
+    }
+    return dir;
+  };
+
+  const linuxBom = generateSbom({ root: createFixture("linux", false) });
+  const macosBom = generateSbom({ root: createFixture("macos", true) });
+
+  assertDependencyReferentialIntegrity(linuxBom);
+  for (const component of linuxBom.components) {
+    assertValidCycloneDxLicenses(component.licenses, component.purl);
+  }
+  for (const ver of ["2.3.2", "2.3.3"]) {
+    const fsevents = linuxBom.components.find((c) => c.purl === `pkg:npm/fsevents@${ver}`);
+    assert.ok(fsevents, `expected fsevents@${ver} in Linux SBOM`);
+    assert.deepEqual(fsevents.licenses, [{ license: { id: "MIT" } }]);
+    assert.equal(fsevents.scope, "optional");
+  }
+  assert.equal(linuxBom.serialNumber, macosBom.serialNumber, "serialNumber must be identical on Linux and macOS");
+  assert.equal(JSON.stringify(linuxBom), JSON.stringify(macosBom), "SBOM output must be byte-for-byte identical across OSes");
+});
+
+test(".github/workflows/release.yml validates version, isolates dry_run, prevents races, and signs releases (RD.2, AC 18)", () => {
   const path = join(root, ".github/workflows/release.yml");
   assert.ok(existsSync(path), ".github/workflows/release.yml must exist");
   const yaml = readFileSync(path, "utf8");
 
-  // Triggers and dry-run support.
+  // Triggers, tag-scoped concurrency, and dry-run/version inputs.
   assert.match(yaml, /tags:\s*\n\s*-\s*["']?v\*["']?/);
   assert.match(yaml, /release:\s*\n\s*types:\s*\[published\]/);
   assert.match(yaml, /workflow_dispatch:/);
   assert.match(yaml, /dry_run:/);
+  assert.match(yaml, /concurrency:\s*\n\s+group:\s*release-\$\{\{/);
+  assert.match(yaml, /cancel-in-progress:\s*false/);
 
-  // Strict VERSION / TAG validation in Resolve release version.
+  // Strict VERSION / TAG validation and Owner Decision A5 semver gate in Resolve release version.
   assert.match(yaml, /name:\s*Resolve release version/);
   assert.match(yaml, /\^\[0-9A-Za-z\._-\]\+\$/);
+  assert.match(yaml, /\^v\[1-9\]\[0-9\]\*\\\.\(0\|\[1-9\]\[0-9\]\*\)\\\.\(0\|\[1-9\]\[0-9\]\*\)\$/);
+  assert.match(yaml, /stable_v1_plus:\s*\$\{\{\s*steps\.meta\.outputs\.stable_v1_plus\s*\}\}/);
+
+  // workflow_dispatch uses -dry-run. only for DRY_RUN=true and -manual. / INPUT_VERSION otherwise.
+  assert.match(yaml, /INPUT_VERSION:/);
+  assert.match(yaml, /-manual\./);
+
+  // NPM_TOKEN must NOT be exposed at job level; scoped strictly to Publish the typed client step.
+  const jobEnvBlock = yaml.split("steps:")[0];
+  assert.doesNotMatch(jobEnvBlock, /NPM_TOKEN/);
+  assert.match(
+    yaml,
+    /name:\s*Publish the typed client to the public registry\n\s+if:\s*env\.DRY_RUN != 'true' && github\.event_name == 'release'\n\s+env:\n\s+NODE_AUTH_TOKEN:\s*\$\{\{\s*secrets\.NPM_TOKEN\s*\}\}/,
+  );
+
+  // Deterministic tar.gz without wall-clock gzip headers.
+  assert.match(yaml, /GZIP=-n|--use-compress-program=["']gzip -n["']/);
 
   // dry_run isolation: live signing, attestations, release upload, and npm publish are gated on DRY_RUN != 'true'.
   assert.match(yaml, /DRY_RUN:\s*\$\{\{\s*github\.event_name == 'workflow_dispatch' && inputs\.dry_run == true && 'true' \|\| 'false'\s*\}\}/);
@@ -325,10 +422,10 @@ test(".github/workflows/release.yml validates version, isolates dry_run, creates
   assert.match(yaml, /name:\s*Attest build provenance for release artifacts\n\s+if:\s*env\.DRY_RUN != 'true'/);
   assert.match(yaml, /name:\s*Attest CycloneDX SBOM for release artifacts\n\s+if:\s*env\.DRY_RUN != 'true'/);
   assert.match(yaml, /name:\s*Attach release bundle, SBOM, checksums, signatures, and client to the GitHub Release\n\s+if:\s*env\.DRY_RUN != 'true'/);
-  assert.match(yaml, /name:\s*Publish the typed client to the public registry\n\s+if:\s*env\.DRY_RUN != 'true'/);
 
-  // Ensure tag push creates a draft GitHub Release before gh release upload.
-  assert.match(yaml, /gh release view "\$TAG" >\/dev\/null 2>&1 \|\| gh release create "\$TAG" --generate-notes --draft/);
+  // Tag-push draft guard skips already-published releases and creates a draft release if missing.
+  assert.match(yaml, /--json isDraft --jq \.isDraft/);
+  assert.match(yaml, /gh release create "\$TAG" --generate-notes --draft/);
   assert.match(yaml, /gh release upload "\$TAG" dist\/release\/\* --clobber/);
 
   // Existing typed client workflow preserved (X3 / AGT-09).
@@ -336,16 +433,20 @@ test(".github/workflows/release.yml validates version, isolates dry_run, creates
   assert.match(yaml, /pnpm test:client/);
   assert.match(yaml, /npm publish packages\/client\/dist\/\*\.tgz --access public/);
 
-  // Required OIDC and attestation permissions, SBOM, checksums, Sigstore signing, and GitHub attestations.
+  // Required OIDC and attestation permissions, SBOM, checksums, Sigstore new bundle format, and GitHub attestations.
   assert.match(yaml, /id-token:\s*write/);
   assert.match(yaml, /attestations:\s*write/);
   assert.match(yaml, /pnpm sbom --out dist\/open-workspace\.sbom\.cdx\.json/);
   assert.match(yaml, /SHA256SUMS/);
-  assert.match(yaml, /cosign sign-blob/);
-  assert.match(yaml, /cosign sign /);
+  assert.match(yaml, /cosign sign-blob --yes --new-bundle-format/);
+  assert.match(yaml, /cosign verify-blob \\\n\s+--new-bundle-format/);
+  assert.match(yaml, /cosign sign --yes --new-bundle-format/);
   assert.match(yaml, /actions\/attest-build-provenance@v2/);
   assert.match(yaml, /actions\/attest-sbom@v2/);
 
-  // Owner Decision A5: container images must not auto-publish before v1.0.
-  assert.match(yaml, /!startsWith\(.*'v0\.'\)/);
+  // Owner Decision A5: container-image gated strictly to published release + stable_v1_plus (never tag push).
+  const containerSection = yaml.split("container-image:")[1];
+  assert.ok(containerSection, "container-image job must exist");
+  assert.match(containerSection, /github\.event_name == 'release' && needs\.release-artifacts\.outputs\.stable_v1_plus == 'true'/);
+  assert.doesNotMatch(containerSection, /github\.event_name == 'push'/);
 });

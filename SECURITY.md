@@ -67,8 +67,11 @@ gh attestation verify open-workspace-v1.0.0.tar.gz \
 
 ### Verifying Sigstore Blob Signatures
 
+Release `.sigstore.json` bundles use the standard Sigstore bundle format (`--new-bundle-format` in Cosign v2; default in Cosign v3):
+
 ```sh
 cosign verify-blob \
+  --new-bundle-format \
   --bundle open-workspace.sbom.cdx.json.sigstore.json \
   --certificate-identity-regexp '^https://github\.com/dream-num/open-workspace/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
@@ -77,10 +80,11 @@ cosign verify-blob \
 
 ### Verifying Published Container Images (`v1.0+`)
 
-Container images are published to GitHub Container Registry only from `v1.0.0` onward (or when explicitly triggered by a maintainer). Verify any published image by immutable digest:
+Container images are published to GitHub Container Registry only from stable `v1.0.0+` releases (or when explicitly triggered by a maintainer). Verify any published image by immutable digest:
 
 ```sh
 cosign verify \
+  --new-bundle-format \
   --certificate-identity-regexp '^https://github\.com/dream-num/open-workspace/\.github/workflows/release\.yml@' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   ghcr.io/dream-num/open-workspace@sha256:<digest>

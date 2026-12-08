@@ -137,6 +137,33 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await page.keyboard.press("Escape");
       await expect(page.locator(".apps-card")).toHaveCount(0);
 
+      // Opening the account popover at the far right of the header must not cause a horizontal scroll/resize flicker.
+      await page.evaluate(() => {
+        const state = { maxScrollX: 0, maxOverflow: 0 };
+        const sample = () => {
+          state.maxScrollX = Math.max(state.maxScrollX, window.scrollX);
+          state.maxOverflow = Math.max(state.maxOverflow, document.documentElement.scrollWidth - window.innerWidth);
+        };
+        const onScroll = () => sample();
+        window.addEventListener("scroll", onScroll, { passive: true });
+        const observer = new MutationObserver(sample);
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true });
+        (window as unknown as { __owPopoverSample?: () => { maxScrollX: number; maxOverflow: number } }).__owPopoverSample = () => {
+          sample();
+          window.removeEventListener("scroll", onScroll);
+          observer.disconnect();
+          return state;
+        };
+      });
+      await page.locator(".popover.account > .popover-trigger").click();
+      await expect(page.locator(".account-panel")).toBeVisible();
+      await expect(page.locator(".popover.account .popover-positioner")).toHaveCSS("position", "fixed");
+      const popoverSample = await page.evaluate(() => (window as unknown as { __owPopoverSample?: () => { maxScrollX: number; maxOverflow: number } }).__owPopoverSample!());
+      expect(popoverSample.maxScrollX, "Account popover should not scroll the viewport horizontally").toBe(0);
+      expect(popoverSample.maxOverflow, "Account popover should not overflow document width").toBeLessThanOrEqual(1);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".account-panel")).toHaveCount(0);
+
       await page.locator(".nt-bell > .popover-trigger").click();
       await expect(page.locator(".nt-panel")).toBeVisible();
       const todoChip = page.locator(".nt-bell-filters .nt-filter button").first();

@@ -100,15 +100,26 @@ test("DEC-AT-104 (Acceptance #4): quote sheet comment re-anchors after cell move
 
   const pinnedCommentRevision = commentPassage.revision;
   const pinnedCellRevision = cellPassage.revision;
+  const historyBeforeReshape = await request.get(`${SERVER}/universer-api/history/${sheet.id}/list?length=50`);
+  const historyBody = historyBeforeReshape.ok()
+    ? (await historyBeforeReshape.json()) as { entities?: { datas?: Record<string, { endRevision?: number }> } }
+    : undefined;
+  const pinnedNativeRev = Math.max(
+    1,
+    ...Object.values(historyBody?.entities?.datas ?? {})
+      .map((entry) => entry?.endRevision ?? 1),
+  );
   const commentEvidenceHref = `/#/file/${sheet.id}?${new URLSearchParams({
     passage: commentPassage.id,
     revision: pinnedCommentRevision,
+    nativeRevision: String(pinnedNativeRev),
     quote: quoteText,
     anchorKind: "comment",
   }).toString()}`;
   const cellEvidenceHref = `/#/file/${sheet.id}?${new URLSearchParams({
     passage: cellPassage.id,
     revision: pinnedCellRevision,
+    nativeRevision: String(pinnedNativeRev),
     quote: uniqueCellText,
     anchorKind: "cell",
   }).toString()}`;
@@ -146,6 +157,29 @@ test("DEC-AT-104 (Acceptance #4): quote sheet comment re-anchors after cell move
   await page.goto(cellEvidenceHref);
   await expect(movedToast).toHaveText("This passage moved.", { timeout: 30_000 });
   await expect(movedToast).toHaveAttribute("data-anchor-status", "moved");
+  // Verify the active sheet selection actually landed on B3 via the editor surface context.
+  const copilotBtn = page.locator('button[data-panel="copilot"]');
+  await expect(copilotBtn).toBeVisible({ timeout: 15_000 });
+  const surfaceResolved = page.waitForResponse((r) => r.url().endsWith("/capabilities/copilot.context.resolve") && r.ok());
+  if (await copilotBtn.getAttribute("aria-pressed") === "true") await copilotBtn.click();
+  await copilotBtn.click();
+  const surface = await (await surfaceResolved).json() as { selection?: { range?: string } };
+  await copilotBtn.click();
+  expect(surface.selection?.range).toBe("B3");
+
+  // Regression check (E.8): when URL omits `?quote=` and revision changed, do NOT self-match the new revision's quote.
+  const noQuoteChangedHref = `/#/file/${sheet.id}?${new URLSearchParams({
+    passage: movedCellPassage.id,
+    revision: pinnedCellRevision,
+    nativeRevision: String(pinnedNativeRev),
+    anchorKind: "cell",
+  }).toString()}`;
+  await page.goto("/#/drive");
+  await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible({ timeout: 15_000 });
+  await page.goto(noQuoteChangedHref);
+  const changedToast = page.locator('.editor-toast[role="status"]');
+  await expect(changedToast).toHaveText("This passage has changed since.", { timeout: 30_000 });
+  await expect(changedToast).toHaveAttribute("data-anchor-status", "changed_readonly");
 
   // Step 3 (Deleted comment, retained pinned revision): delete the comment and wait for index update.
   if (commentPassage.anchor.kind !== "comment") throw new Error("Expected comment anchor");
@@ -171,15 +205,14 @@ test("DEC-AT-104 (Acceptance #4): quote sheet comment re-anchors after cell move
   await page.goto("/#/drive");
   await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible({ timeout: 15_000 });
   await page.goto(commentEvidenceHref);
-  const changedToast = page.locator('.editor-toast[role="status"]');
   await expect(changedToast).toHaveText("This passage has changed since.", { timeout: 30_000 });
   await expect(changedToast).toHaveAttribute("data-anchor-status", "changed_readonly");
   await expect(page.getByText("Edit History").first()).toBeVisible({ timeout: 20_000 });
 
-  // Step 4 (Unretained revision): non-retained revision explains exact reason cleanly.
+  // Step 4 (Unretained revision): a bogus 64-char SHA-256 without a matching Drive version or native revision is NOT accepted as retained.
   const unretainedHref = `/#/file/${sheet.id}?${new URLSearchParams({
     passage: commentPassage.id,
-    revision: "expired-unretained-revision",
+    revision: "a".repeat(64),
     quote: quoteText,
     anchorKind: "comment",
   }).toString()}`;
@@ -190,6 +223,69 @@ test("DEC-AT-104 (Acceptance #4): quote sheet comment re-anchors after cell move
   await expect(unavailToast).toHaveText("The source location is unavailable: version not retained.", { timeout: 30_000 });
   await expect(unavailToast).toHaveAttribute("data-anchor-status", "unavailable");
   await expect(unavailToast).toHaveAttribute("data-anchor-reason", "version_not_retained");
+
+  // Step 5 (Rights-first fail-closed): when batch_allowed denies View OR fails, navigation fails closed to
+  // "no longer readable" WITHOUT falling through to knowledge.passage.get, knowledge.search, drive.approval.get, or history/:id/list.
+  const leakedRoutes: string[] = [];
+  const trackLeaks = (req: { url(): string }) => {
+    const url = req.url();
+    if (
+      url.includes("knowledge.passage.get")
+      || url.includes("knowledge.search")
+      || url.includes("drive.approval.get")
+      || url.includes("/universer-api/history/")
+    ) {
+      leakedRoutes.push(url);
+    }
+  };
+  let authMode: "deny" | "abort" = "deny";
+  await page.route("**/universer-api/authz/-/object/-/batch_allowed", async (route) => {
+    const body = route.request().postDataJSON() as { requests?: { unitID: string; objectID: string; actions: number[] }[] } | null;
+    const isNavCheck = Boolean(
+      body?.requests?.length === 1
+      && body.requests[0].unitID === sheet.id
+      && body.requests[0].actions.length === 2
+      && body.requests[0].actions.includes(0)
+      && body.requests[0].actions.includes(44),
+    );
+    if (!isNavCheck) {
+      await route.continue();
+      return;
+    }
+    if (authMode === "abort") {
+      await route.abort("failed");
+      return;
+    }
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: 1, message: "" },
+        objectActions: [{
+          unitID: sheet.id,
+          objectID: sheet.id,
+          actions: [{ action: 0, allowed: false }, { action: 44, allowed: false }],
+        }],
+      }),
+    });
+  });
+  page.on("request", trackLeaks);
+  try {
+    for (const mode of ["deny", "abort"] as const) {
+      authMode = mode;
+      await page.goto("/#/drive");
+      await expect(page.getByRole("searchbox", { name: "Search in Drive" })).toBeVisible({ timeout: 15_000 });
+      leakedRoutes.length = 0;
+      await page.goto(commentEvidenceHref);
+      await expect(unavailToast).toHaveText("The source location is unavailable: no longer readable.", { timeout: 30_000 });
+      await expect(unavailToast).toHaveAttribute("data-anchor-status", "unavailable");
+      await expect(unavailToast).toHaveAttribute("data-anchor-reason", "unreadable");
+      expect(leakedRoutes).toEqual([]);
+    }
+  } finally {
+    page.off("request", trackLeaks);
+    await page.unroute("**/universer-api/authz/-/object/-/batch_allowed");
+  }
 });
 
 test("E.9 click-landing verification: chart, baseRecord, boardElement, and PDF page citations navigate cleanly", async ({ page, request }) => {

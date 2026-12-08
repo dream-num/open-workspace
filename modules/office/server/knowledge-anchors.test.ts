@@ -161,3 +161,49 @@ test("officeCanonicalPassages captures comment quotes and excludes unanchored pr
     quote: { exact: "Standard 80%" },
   });
 });
+
+test("Office quote capture runs in bounded linear time on a 2,000-paragraph document and preserves UTF-16 surrogate pairs", () => {
+  const paragraphCount = 2_000;
+  // Include astral emoji (surrogate pairs) so window boundaries land inside surrogate pairs if unclamped.
+  const paragraphs = Array.from(
+    { length: paragraphCount },
+    (_, i) => `Paragraph ${i}: \u{1F680}`.repeat(4) + ` target-${i}`,
+  );
+  const dataStream = `${paragraphs.join("\r")}\r\n`;
+
+  const startedAt = performance.now();
+  const passages = officePassages("doc", { locale: "enUS", body: { dataStream } });
+  const elapsedMs = performance.now() - startedAt;
+
+  assert.equal(passages.length, paragraphCount);
+  assert.ok(elapsedMs < 2_000, `Expected bounded linear-time quote capture (<2000ms), took ${elapsedMs.toFixed(1)}ms`);
+
+  const hasLoneSurrogate = (value: string) => {
+    for (let i = 0; i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = value.charCodeAt(i + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) i++;
+        else return true;
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  for (const sample of [passages[0], passages[1], passages[1_000], passages[paragraphCount - 1]]) {
+    assert.equal(sample.anchor.kind, "paragraph");
+    if (sample.anchor.kind !== "paragraph") continue;
+    assert.ok(sample.anchor.quote);
+    assert.equal(sample.anchor.quote.exact, sample.text);
+    if (sample.anchor.quote.prefix) {
+      assert.ok([...sample.anchor.quote.prefix].length <= QUOTE_CONTEXT_MAX_CHARS);
+      assert.equal(hasLoneSurrogate(sample.anchor.quote.prefix), false, "prefix must not split UTF-16 surrogate pairs");
+    }
+    if (sample.anchor.quote.suffix) {
+      assert.ok([...sample.anchor.quote.suffix].length <= QUOTE_CONTEXT_MAX_CHARS);
+      assert.equal(hasLoneSurrogate(sample.anchor.quote.suffix), false, "suffix must not split UTF-16 surrogate pairs");
+    }
+  }
+});

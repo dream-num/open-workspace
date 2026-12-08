@@ -5,7 +5,7 @@ import {
   type IDocumentData,
   type IWorkbookData,
 } from "@univerjs/core";
-import { UnitAction } from "@univerjs/protocol";
+import { ErrorCode, UnitAction } from "@univerjs/protocol";
 import {
   anchorQuoteOf,
   findQuoteInText,
@@ -38,9 +38,9 @@ const COMMENT_RESOURCES: Record<string, string> = {
   board: "BOARD_UNIVER_THREAD_COMMENT_PLUGIN",
 };
 
-const SHA256_REVISION_RE = /^[0-9a-f]{64}(?::(?:protected|upload:.+))?$/;
 const NATIVE_REVISION_RE = /^(\d+)(?::[0-9a-f]{64})?$/;
 const A1_RANGE_RE = /^[A-Z]+\d+(?::[A-Z]+\d+)?$/i;
+const FULL_TEXT_EXACT_MATCH_BONUS = 1_000;
 
 interface SavedCommentReply {
   id?: string;
@@ -167,31 +167,46 @@ function readEditorSnapshot(session: EditorSession): unknown {
   }
 }
 
+class ReadDeniedError extends Error {
+  constructor() {
+    super("no longer readable");
+  }
+}
+
 /**
  * Checks caller's live current rights against the collaboration authz route BEFORE inspecting
- * existence, quote matches, or version history (E.8 rights-first).
+ * existence, quote matches, or version history (E.8 rights-first, fail-closed on denial or error).
  */
-async function checkLiveRights(file: string, hasCollaboration: boolean): Promise<{ canRead: boolean; canReadHistory: boolean }> {
+async function checkLiveRights(
+  file: string,
+  hasCollaboration: boolean,
+  signal?: AbortSignal,
+): Promise<{ canRead: boolean; canReadHistory: boolean }> {
   if (!hasCollaboration) return { canRead: true, canReadHistory: false };
   try {
     const response = await fetch(`${window.location.origin}/universer-api/authz/-/object/-/batch_allowed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
+      signal,
       body: JSON.stringify({
         requests: [{ unitID: file, objectID: file, actions: [UnitAction.View, UnitAction.ViewHistory] }],
       }),
     });
-    if (response.status === 401 || response.status === 403) {
+    if (response.status === 401 || response.status === 403 || !response.ok) {
       return { canRead: false, canReadHistory: false };
     }
-    if (!response.ok) return { canRead: false, canReadHistory: false };
     const body = await response.json().catch(() => undefined) as {
+      error?: { code?: number };
       objectActions?: { actions?: { action?: number; allowed?: boolean }[] }[];
     } | undefined;
-    const actions = body?.objectActions?.[0]?.actions ?? [];
-    const allowed = (action: UnitAction) => Boolean(actions.find((entry) => entry.action === action)?.allowed);
-    return { canRead: allowed(UnitAction.View), canReadHistory: allowed(UnitAction.ViewHistory) };
+    if (!body || (typeof body.error?.code === "number" && body.error.code !== ErrorCode.OK)) {
+      return { canRead: false, canReadHistory: false };
+    }
+    const actions = body.objectActions?.[0]?.actions ?? [];
+    const allowed = (action: UnitAction) => actions.find((entry) => entry.action === action)?.allowed === true;
+    const canRead = allowed(UnitAction.View);
+    return { canRead, canReadHistory: canRead && allowed(UnitAction.ViewHistory) };
   } catch {
     return { canRead: false, canReadHistory: false };
   }
@@ -200,6 +215,7 @@ async function checkLiveRights(file: string, hasCollaboration: boolean): Promise
 async function fetchLiveCollabComments(
   file: string,
   threadIds: readonly string[],
+  signal?: AbortSignal,
 ): Promise<Map<string, { replyId: string; text: string }[]>> {
   const result = new Map<string, { replyId: string; text: string }[]>();
   if (!threadIds.length) return result;
@@ -208,8 +224,9 @@ async function fetchLiveCollabComments(
   try {
     const response = await fetch(
       `${window.location.origin}/universer-api/comment/unit/${encodeURIComponent(file)}/list?${params.toString()}`,
-      { cache: "no-store" },
+      { cache: "no-store", signal },
     );
+    if (response.status === 401 || response.status === 403) throw new ReadDeniedError();
     if (!response.ok) return result;
     const body = await response.json().catch(() => undefined) as {
       comments?: Record<string, { replies?: { replyId?: string; content?: string }[] }>;
@@ -223,7 +240,8 @@ async function fetchLiveCollabComments(
       }
       if (items.length) result.set(threadId, items);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof ReadDeniedError) throw error;
     // Fall back to inline snapshot comments or authorized knowledge search.
   }
   return result;
@@ -315,11 +333,12 @@ async function searchLiveCommentByQuote(
   quote: PassageAnchorQuote,
   snapshot: unknown,
   hasCollaboration: boolean,
+  signal?: AbortSignal,
 ): Promise<Extract<MovedTarget, { kind: "comment" }> | undefined> {
   const anchored = anchoredThreadsFromSnapshot(kind, snapshot);
   if (!anchored.length) return undefined;
   const remoteBodies = hasCollaboration
-    ? await fetchLiveCollabComments(file, anchored.map((entry) => entry.threadId))
+    ? await fetchLiveCollabComments(file, anchored.map((entry) => entry.threadId), signal)
     : new Map<string, { replyId: string; text: string }[]>();
 
   let best: Extract<MovedTarget, { kind: "comment" }> | undefined;
@@ -329,7 +348,8 @@ async function searchLiveCommentByQuote(
     for (const candidate of candidates) {
       const match = findQuoteInText(candidate.text, quote);
       if (!match) continue;
-      if (!best || match.score > best.score) {
+      const score = match.score + (candidate.text === quote.exact ? FULL_TEXT_EXACT_MATCH_BONUS : 0);
+      if (!best || score > best.score) {
         best = {
           kind: "comment",
           anchor: {
@@ -341,7 +361,7 @@ async function searchLiveCommentByQuote(
           },
           ref: entry.ref || undefined,
           text: candidate.text,
-          score: match.score,
+          score,
         };
       }
     }
@@ -372,12 +392,13 @@ function searchLiveSheetCellByQuote(
           const text = plainText(raw);
           const match = findQuoteInText(text, quote);
           if (!match) continue;
-          if (!best || match.score > best.score) {
+          const score = match.score + (text === quote.exact ? FULL_TEXT_EXACT_MATCH_BONUS : 0);
+          if (!best || score > best.score) {
             best = {
               kind: "cell",
               anchor: { kind: "cell", sheetId, row, column, quote },
               text,
-              score: match.score,
+              score,
             };
           }
         }
@@ -452,12 +473,14 @@ async function searchIndexedFilePassagesByQuote(
       const ref = passage.anchor.kind === "comment"
         ? refByThread.get(`${passage.anchor.subUnitId}:${passage.anchor.threadId}`)
         : undefined;
-      if (!best || match.score > best.score) {
-        best = { kind: "passage", passage, ref, score: match.score };
+      const score = match.score + (passage.text === quote.exact ? FULL_TEXT_EXACT_MATCH_BONUS : 0);
+      if (!best || score > best.score) {
+        best = { kind: "passage", passage, ref, score };
       }
     }
     return best;
-  } catch {
+  } catch (error) {
+    if (isDeniedError(error)) throw new ReadDeniedError();
     return undefined;
   }
 }
@@ -469,9 +492,10 @@ async function searchMovedQuoteTarget(
   quote: PassageAnchorQuote,
   hasCollaboration: boolean,
   preferredKind?: string,
+  signal?: AbortSignal,
 ): Promise<MovedTarget | undefined> {
   const snapshot = readEditorSnapshot(session);
-  const tryComments = () => searchLiveCommentByQuote(session, file, kind, quote, snapshot, hasCollaboration);
+  const tryComments = () => searchLiveCommentByQuote(session, file, kind, quote, snapshot, hasCollaboration, signal);
   const tryCells = () => (kind === "sheet" ? searchLiveSheetCellByQuote(snapshot, quote) : undefined);
   const tryParagraphs = () => (kind === "doc" || kind === "smartdoc" ? searchLiveDocParagraphByQuote(snapshot, quote) : undefined);
 
@@ -493,6 +517,7 @@ async function searchMovedQuoteTarget(
   const para = preferredKind !== "paragraph" ? tryParagraphs() : undefined;
   if (para) return para;
 
+  if (signal?.aborted) return undefined;
   return searchIndexedFilePassagesByQuote(file, kind, quote, snapshot, preferredKind);
 }
 
@@ -503,6 +528,7 @@ async function isPinnedRevisionRetained(
   hasHistoryViewer: boolean,
   docVersionParam?: string,
   nativeRevParam?: string,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   if (!pinnedRevision || !canReadHistory || !hasHistoryViewer) return false;
 
@@ -517,15 +543,19 @@ async function isPinnedRevisionRetained(
         break;
       }
     }
-  } catch {
+  } catch (error) {
+    if (isDeniedError(error)) throw new ReadDeniedError();
     // Approvals/version metadata may be absent in minimal module sets; fall back to Univer edit history.
   }
+
+  if (signal?.aborted) return false;
 
   try {
     const response = await fetch(
       `${window.location.origin}/universer-api/history/${encodeURIComponent(file)}/list?length=50`,
-      { cache: "no-store" },
+      { cache: "no-store", signal },
     );
+    if (response.status === 401 || response.status === 403) return false;
     if (!response.ok) return false;
     const body = await response.json().catch(() => undefined) as {
       entities?: {
@@ -557,9 +587,7 @@ async function isPinnedRevisionRetained(
       const lowerBound = minRev <= 2 ? 0 : minRev;
       return revisions.includes(nativeMatch) || (nativeMatch >= lowerBound && nativeMatch <= maxRev);
     }
-    if (driveVersionMatched) return true;
-    // Standard knowledge passage revision hashes are 64-char SHA-256 digests backed by retained edit history.
-    return SHA256_REVISION_RE.test(pinnedRevision);
+    return driveVersionMatched;
   } catch {
     return false;
   }
@@ -678,6 +706,7 @@ function renderStatusBanner(
 async function waitForHistoryOpener(
   session: EditorSession,
   stillActive: () => boolean,
+  scheduleDelay: (ms: number) => Promise<void>,
   timeoutMs = 4_000,
 ): Promise<(() => unknown) | undefined> {
   const deadline = Date.now() + timeoutMs;
@@ -685,7 +714,7 @@ async function waitForHistoryOpener(
     const open = session.collaboration?.history;
     if (open) return open;
     if (Date.now() >= deadline) return undefined;
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await scheduleDelay(50);
   }
   return undefined;
 }
@@ -700,10 +729,42 @@ async function waitForHistoryOpener(
  */
 export function watchPassage(container: HTMLElement, session: EditorSession, file: string, kind: string, locale: Locale) {
   let ticket = 0;
+  let disposed = false;
   let status: HTMLElement | undefined;
+  let activeController: AbortController | undefined;
+  const activeTimers = new Set<{ id: ReturnType<typeof setTimeout>; resolve: () => void }>();
+
+  const isAlive = (request: number) => !disposed && request === ticket;
+
+  function clearPendingTimers() {
+    for (const entry of activeTimers) {
+      clearTimeout(entry.id);
+      entry.resolve();
+    }
+    activeTimers.clear();
+  }
+
+  function scheduleDelay(ms: number): Promise<void> {
+    if (disposed) return Promise.resolve();
+    return new Promise((resolve) => {
+      const entry = {
+        id: setTimeout(() => {
+          activeTimers.delete(entry);
+          resolve();
+        }, ms),
+        resolve,
+      };
+      activeTimers.add(entry);
+    });
+  }
 
   async function follow() {
+    if (disposed) return;
     const request = ++ticket;
+    activeController?.abort();
+    clearPendingTimers();
+    const controller = new AbortController();
+    activeController = controller;
     status?.remove();
     status = undefined;
     const [path, query = ""] = location.hash.slice(1).split("?", 2);
@@ -731,9 +792,13 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     );
     const hasCollaboration = Boolean(session.collaboration);
 
-    // Step 0 (E.8 rights-first): verify live current read permission BEFORE existence, quote, or history checks.
-    const rights = await checkLiveRights(file, hasCollaboration);
-    if (request !== ticket) return;
+    // Step 0 (E.8 rights-first, fail-closed): verify live current read permission BEFORE existence, quote, or history checks.
+    const rights = await checkLiveRights(file, hasCollaboration, controller.signal);
+    if (!isAlive(request)) return;
+    if (!rights.canRead) {
+      status = renderStatusBanner(container, locale, { status: "unavailable", reason: "unreadable" });
+      return;
+    }
 
     let fetchedPassage: KnowledgePassage | undefined;
     let movedTarget: MovedTarget | undefined;
@@ -755,83 +820,105 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     const result = await resolvePinnedAnchor(pinned, {
       canRead: () => rights.canRead,
       async inspect() {
-        let passageDenied = false;
-        if (id) {
-          try {
-            const candidate = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id });
-            if (candidate.id === id && candidate.resource.type === FILE_RESOURCE_TYPE && candidate.resource.id === file) {
-              fetchedPassage = candidate;
+        try {
+          let passageDenied = false;
+          if (id) {
+            try {
+              const candidate = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id });
+              if (!isAlive(request)) return { exists: false, readable: true };
+              if (candidate.id === id && candidate.resource.type === FILE_RESOURCE_TYPE && candidate.resource.id === file) {
+                fetchedPassage = candidate;
+              }
+            } catch (error) {
+              if (isDeniedError(error)) passageDenied = true;
             }
-          } catch (error) {
-            if (isDeniedError(error)) passageDenied = true;
           }
-        }
-        if (passageDenied) return { exists: false, readable: false };
+          if (passageDenied) return { exists: false, readable: false };
+          if (!isAlive(request)) return { exists: false, readable: true };
 
-        const effectiveQuote = urlQuote ?? (fetchedPassage ? anchorQuoteOf(fetchedPassage.anchor) : undefined);
-        const preferredKind = anchorKindHint ?? fetchedPassage?.anchor.kind;
+          const isSameRevision = Boolean(fetchedPassage && (!revision || fetchedPassage.revision === revision));
+          // Never reuse the current revision's mutated quote as a pinned quote when the revision has changed.
+          const effectiveQuote = urlQuote ?? (isSameRevision && fetchedPassage ? anchorQuoteOf(fetchedPassage.anchor) : undefined);
+          const preferredKind = anchorKindHint ?? fetchedPassage?.anchor.kind;
 
-        // Step 1: exact match when pinned revision equals current revision (or unpinned exact passage read).
-        if (fetchedPassage && (!revision || fetchedPassage.revision === revision)) {
-          return {
-            exists: true,
-            readable: true,
-            currentRevision: fetchedPassage.revision,
-            structuralMatch: true,
-            ...(effectiveQuote ? { textAtPinned: effectiveQuote.exact } : {}),
-          };
-        }
-
-        // Step 2: revision changed or passage missing -> search quote in live comments, cells, and paragraphs.
-        if (effectiveQuote) {
-          movedTarget = await searchMovedQuoteTarget(session, file, kind, effectiveQuote, hasCollaboration, preferredKind);
-          if (movedTarget) {
-            const movedAnchor = movedTarget.kind === "passage" ? movedTarget.passage.anchor : movedTarget.anchor;
+          // Step 1: exact match when pinned revision equals current revision (or unpinned exact passage read).
+          if (isSameRevision && fetchedPassage) {
             return {
               exists: true,
               readable: true,
-              ...(fetchedPassage?.revision ? { currentRevision: fetchedPassage.revision } : {}),
-              structuralMatch: false,
-              movedAnchor,
+              currentRevision: fetchedPassage.revision,
+              structuralMatch: true,
+              ...(effectiveQuote ? { textAtPinned: effectiveQuote.exact } : {}),
             };
           }
-        }
 
-        // Step 3: not found in live revision -> check if pinned historical revision is retained for read-only view.
-        const retained = await isPinnedRevisionRetained(
-          file,
-          revision,
-          rights.canReadHistory,
-          hasCollaboration && kind !== "pdf",
-          docVersionParam,
-          nativeRevParam,
-        );
-        return {
-          exists: true,
-          readable: true,
-          ...(fetchedPassage?.revision ? { currentRevision: fetchedPassage.revision } : {}),
-          structuralMatch: false,
-          pinnedRevisionRetained: retained,
-        };
+          // Step 2: revision changed or passage missing -> search quote in live comments, cells, and paragraphs.
+          if (effectiveQuote) {
+            movedTarget = await searchMovedQuoteTarget(
+              session,
+              file,
+              kind,
+              effectiveQuote,
+              hasCollaboration,
+              preferredKind,
+              controller.signal,
+            );
+            if (!isAlive(request)) return { exists: false, readable: true };
+            if (movedTarget) {
+              const movedAnchor = movedTarget.kind === "passage" ? movedTarget.passage.anchor : movedTarget.anchor;
+              return {
+                exists: true,
+                readable: true,
+                ...(fetchedPassage?.revision ? { currentRevision: fetchedPassage.revision } : {}),
+                structuralMatch: false,
+                movedAnchor,
+              };
+            }
+          }
+
+          // Step 3: not found in live revision -> check if pinned historical revision is retained for read-only view.
+          const retained = await isPinnedRevisionRetained(
+            file,
+            revision,
+            rights.canReadHistory,
+            hasCollaboration && kind !== "pdf",
+            docVersionParam,
+            nativeRevParam,
+            controller.signal,
+          );
+          if (!isAlive(request)) return { exists: false, readable: true };
+          return {
+            exists: true,
+            readable: true,
+            ...(fetchedPassage?.revision ? { currentRevision: fetchedPassage.revision } : {}),
+            structuralMatch: false,
+            pinnedRevisionRetained: retained,
+          };
+        } catch (error) {
+          if (error instanceof ReadDeniedError || isDeniedError(error)) {
+            return { exists: false, readable: false };
+          }
+          throw error;
+        }
       },
     });
 
-    if (request !== ticket) return;
+    if (!isAlive(request)) return;
 
     if (result.status === "exact" && fetchedPassage) {
       const { anchor } = fetchedPassage;
       const opened = anchor.kind === "comment"
         ? await openCommentTarget(session, kind, file, anchor.subUnitId, anchor.threadId)
         : await safeFocusPassage(session, kind, file, fetchedPassage);
+      if (!isAlive(request)) return;
       if (opened || anchor.kind === "file") return;
-      if (request !== ticket) return;
       status = renderStatusBanner(container, locale, { status: "unavailable", reason: "not_found" });
       return;
     }
 
     if (result.status === "moved" && movedTarget) {
       const focused = await focusMovedTarget(session, kind, file, movedTarget, result.currentRevision ?? revision ?? "current");
-      if (request !== ticket) return;
+      if (!isAlive(request)) return;
       if (focused) {
         status = renderStatusBanner(container, locale, result);
         return;
@@ -841,27 +928,43 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
     }
 
     if (result.status === "changed_readonly") {
+      let openedHistory = false;
       try {
-        const openHistory = await waitForHistoryOpener(session, () => request === ticket);
-        if (request !== ticket) return;
-        await openHistory?.();
+        const openHistory = await waitForHistoryOpener(session, () => isAlive(request), scheduleDelay);
+        if (!isAlive(request)) return;
+        if (openHistory) {
+          const outcome = await Promise.resolve(openHistory());
+          openedHistory = outcome !== false;
+        }
       } catch {
-        // Still display the read-only change notice even if history UI was already open.
+        openedHistory = false;
       }
-      if (request !== ticket) return;
-      status = renderStatusBanner(container, locale, result);
+      if (!isAlive(request)) return;
+      status = renderStatusBanner(
+        container,
+        locale,
+        openedHistory ? result : { status: "unavailable", reason: "version_not_retained" },
+      );
       return;
     }
 
+    if (!isAlive(request)) return;
     status = renderStatusBanner(container, locale, result);
   }
 
-  const change = () => { void follow(); };
+  const change = () => {
+    if (!disposed) void follow();
+  };
   window.addEventListener("hashchange", change);
   change();
   return () => {
+    disposed = true;
     ticket++;
+    activeController?.abort();
+    activeController = undefined;
+    clearPendingTimers();
     window.removeEventListener("hashchange", change);
     status?.remove();
+    status = undefined;
   };
 }

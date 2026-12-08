@@ -130,10 +130,54 @@ test("Acceptance #6 (E.12): refuses adding an unmigrated 11th legacy citation sh
       `Expected E.12 refusal for RogueWidgetCitation, got: ${rogueResult.problems.join("\n")}`,
     );
 
-    // 3. Replacing it with a shape that wraps PinnedAnchor / PassageAnchor passes E.12 cleanly.
+    // 3. Adding an unmigrated `export type` alias or attempting a comment-only PassageAnchor bypass is refused.
     writeFileSync(
       join(tempCoreDir, "rogue.ts"),
-      "import type { PinnedAnchor } from './anchors.ts';\nexport interface UnifiedWidgetCitation {\n  pinned: PinnedAnchor;\n}\n",
+      [
+        "import type { PinnedAnchor } from './anchors.ts';",
+        "export interface RogueCommentBypassCitation {",
+        "  // TODO: migrate to PassageAnchor later (and } fake brace in comment)",
+        "  url: string;",
+        "}",
+        "export type RogueAliasCitation = {",
+        "  url: string;",
+        "  snippet: string;",
+        "}",
+        "export type RogueInlineProvenance = { source: string }",
+        "export interface SeparateUnifiedEvidence {",
+        "  pinned: PinnedAnchor;",
+        "}",
+      ].join("\n"),
+      "utf8",
+    );
+    const rogueTypeResult = verifyAnchors({ root, coreSrcDir: tempCoreDir });
+    assert.equal(rogueTypeResult.ok, false);
+    assert.ok(
+      rogueTypeResult.problems.some((problem) => /RogueCommentBypassCitation/.test(problem)),
+      `Expected E.12 refusal for RogueCommentBypassCitation comment bypass, got: ${rogueTypeResult.problems.join("\n")}`,
+    );
+    assert.ok(
+      rogueTypeResult.problems.some((problem) => /RogueAliasCitation/.test(problem)),
+      `Expected E.12 refusal for RogueAliasCitation export type, got: ${rogueTypeResult.problems.join("\n")}`,
+    );
+    assert.ok(
+      rogueTypeResult.problems.some((problem) => /RogueInlineProvenance/.test(problem)),
+      `Expected E.12 refusal for RogueInlineProvenance export type, got: ${rogueTypeResult.problems.join("\n")}`,
+    );
+
+    // 4. Replacing them with shapes (interface + multi-property export type with semicolons) wrapping PinnedAnchor / PassageAnchor passes E.12 cleanly.
+    writeFileSync(
+      join(tempCoreDir, "rogue.ts"),
+      [
+        "import type { PassageAnchor, PinnedAnchor } from './anchors.ts';",
+        "export interface UnifiedWidgetCitation {",
+        "  pinned: PinnedAnchor;",
+        "}",
+        "export type UnifiedAliasCitation = {",
+        "  label: string;",
+        "  anchor: PassageAnchor;",
+        "};",
+      ].join("\n"),
       "utf8",
     );
     const unifiedResult = verifyAnchors({ root, coreSrcDir: tempCoreDir });

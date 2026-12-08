@@ -590,3 +590,46 @@ test("findQuoteInText disambiguates repeated quotes via prefix/suffix context an
   assert.equal(anchorQuoteOf({ kind: "file" }), undefined);
   assert.equal(anchorQuoteOf({ kind: "chart", sheetId: "s", chartId: "c1" }), undefined);
 });
+
+test("findQuoteInText handles CRLF/CR context, Unicode code-point comparison, and 500,000 repeated characters (E.8)", () => {
+  // CRLF line endings normalize to LF so Section B disambiguates cleanly at exact offset 45.
+  const crlfDoc = "Section A\r\n85% approved\r\nNotes A\r\nSection B\r\n85% approved\r\nNotes B";
+  const crlfMatch = findQuoteInText(crlfDoc, {
+    exact: "85% approved",
+    prefix: "Section B\n",
+    suffix: "\nNotes B",
+  });
+  assert.ok(crlfMatch);
+  assert.equal(crlfMatch.start, 45);
+  assert.equal(crlfDoc.slice(crlfMatch.start, crlfMatch.end), "85% approved");
+
+  // Distinct astral emojis sharing the same UTF-16 high surrogate (\uD83D) must NOT falsely score +1.
+  const emojiDoc = "\u{1F680}85% first | \u{1F600}85% second";
+  const emojiMatch = findQuoteInText(emojiDoc, { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(emojiMatch);
+  assert.equal(emojiMatch.start, emojiDoc.indexOf("\u{1F600}85%") + "\u{1F600}".length);
+  const unrelatedEmoji = findQuoteInText("\u{1F680}85%", { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(unrelatedEmoji);
+  assert.equal(unrelatedEmoji.score, 0, "distinct emojis sharing a high surrogate must score 0");
+
+  // 500,000 repeated characters stay strictly bounded in time and memory.
+  const repeated = "a".repeat(500_000);
+  const startPartial = performance.now();
+  const partial = findQuoteInText(repeated, { exact: "a", prefix: "zzz", suffix: "yyy" });
+  const partialElapsed = performance.now() - startPartial;
+  assert.ok(partial);
+  assert.equal(partial.start, 0);
+  assert.equal(partial.score, 0);
+  assert.ok(partialElapsed < 250, `Expected bounded partial scan (<250ms), took ${partialElapsed.toFixed(1)}ms`);
+
+  // Exact `prefix + exact + suffix` near the end of a 500,000-character repeated string still resolves instantly.
+  const needlePos = 450_000;
+  const withExact = `${"a".repeat(needlePos)}[CTX]a[/CTX]${"a".repeat(50_000)}`;
+  const startExact = performance.now();
+  const exact = findQuoteInText(withExact, { exact: "a", prefix: "[CTX]", suffix: "[/CTX]" });
+  const exactElapsed = performance.now() - startExact;
+  assert.ok(exact);
+  assert.equal(exact.start, needlePos + "[CTX]".length);
+  assert.equal(exact.end, exact.start + 1);
+  assert.ok(exactElapsed < 250, `Expected fast exact scan (<250ms), took ${exactElapsed.toFixed(1)}ms`);
+});

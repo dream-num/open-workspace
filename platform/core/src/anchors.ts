@@ -627,77 +627,115 @@ export function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undef
   }
 }
 
-function commonSuffixLength(a: string, b: string): number {
-  const limit = Math.min(a.length, b.length);
-  let matched = 0;
-  while (matched < limit && a.charCodeAt(a.length - 1 - matched) === b.charCodeAt(b.length - 1 - matched)) {
-    matched++;
-  }
-  return matched;
-}
+/** Maximum candidate occurrences scored during partial-context quote disambiguation (E.8). */
+export const MAX_QUOTE_CANDIDATES = 256;
 
-function commonPrefixLength(a: string, b: string): number {
-  const limit = Math.min(a.length, b.length);
-  let matched = 0;
-  while (matched < limit && a.charCodeAt(matched) === b.charCodeAt(matched)) {
-    matched++;
-  }
-  return matched;
-}
+const normalizeLineEndings = (value: string) => value.replace(/\r\n|\r/gu, "\n");
 
-function scoreQuoteContext(text: string, idx: number, quote: PassageAnchorQuote): number {
+function scoreQuoteContext(
+  text: string,
+  idx: number,
+  exactLength: number,
+  prefixPoints: readonly string[],
+  prefixUnitBound: number,
+  suffixPoints: readonly string[],
+  suffixUnitBound: number,
+): number {
   let score = 0;
-  if (quote.prefix) {
-    const before = text.slice(Math.max(0, idx - quote.prefix.length), idx);
-    const matched = commonSuffixLength(before, quote.prefix);
+  if (prefixPoints.length > 0) {
+    const before = Array.from(normalizeLineEndings(text.slice(Math.max(0, idx - prefixUnitBound), idx)));
+    const limit = Math.min(before.length, prefixPoints.length);
+    let matched = 0;
+    while (matched < limit && before[before.length - 1 - matched] === prefixPoints[prefixPoints.length - 1 - matched]) {
+      matched++;
+    }
     score += matched;
-    if (before === quote.prefix) score += quote.prefix.length;
+    if (matched === prefixPoints.length) score += prefixPoints.length;
   }
-  if (quote.suffix) {
-    const afterStart = idx + quote.exact.length;
-    const after = text.slice(afterStart, afterStart + quote.suffix.length);
-    const matched = commonPrefixLength(after, quote.suffix);
+  if (suffixPoints.length > 0) {
+    const afterStart = idx + exactLength;
+    const after = Array.from(normalizeLineEndings(text.slice(afterStart, afterStart + suffixUnitBound)));
+    const limit = Math.min(after.length, suffixPoints.length);
+    let matched = 0;
+    while (matched < limit && after[matched] === suffixPoints[matched]) {
+      matched++;
+    }
     score += matched;
-    if (after === quote.suffix) score += quote.suffix.length;
+    if (matched === suffixPoints.length) score += suffixPoints.length;
   }
   return score;
 }
 
 /**
  * Pure quote-search helper for E.8 re-anchoring. Locates `quote.exact` in `text`, disambiguating
- * repeated occurrences by scoring adjacent `prefix` and `suffix` context (up to 32 code points each).
+ * repeated occurrences by scoring adjacent `prefix` and `suffix` context (up to 32 code points each)
+ * in O(1) space with CRLF/CR normalization, Unicode code-point comparison, fast full-context scan,
+ * early exit on maximum context score, and a strict `MAX_QUOTE_CANDIDATES` cap on partial-context scoring.
  */
 export function findQuoteInText(text: string, quote: PassageAnchorQuote | undefined): QuoteMatch | undefined {
   const normalized = normalizeAnchorQuote(quote);
   if (!normalized || !text) return undefined;
-  const candidates: number[] = [];
-  let cursor = 0;
-  while (cursor <= text.length) {
-    const idx = text.indexOf(normalized.exact, cursor);
-    if (idx === -1) break;
-    candidates.push(idx);
-    cursor = idx + 1;
+
+  const normPrefix = normalized.prefix ? normalizeLineEndings(normalized.prefix) : "";
+  const normSuffix = normalized.suffix ? normalizeLineEndings(normalized.suffix) : "";
+  if (!normPrefix && !normSuffix) {
+    const first = text.indexOf(normalized.exact);
+    if (first === -1) return undefined;
+    return {
+      start: first,
+      end: first + normalized.exact.length,
+      exact: normalized.exact,
+      score: 0,
+    };
   }
-  if (candidates.length === 0) return undefined;
-  if (candidates.length === 1) {
-    const start = candidates[0];
+
+  const prefixPoints = normPrefix ? Array.from(normPrefix) : [];
+  const suffixPoints = normSuffix ? Array.from(normSuffix) : [];
+  const maxPossibleScore = prefixPoints.length * 2 + suffixPoints.length * 2;
+
+  // Fast path: locate a verbatim `prefix + exact + suffix` match in a single native scan.
+  const fullNeedle = `${normPrefix}${normalized.exact}${normSuffix}`;
+  const fullIdx = text.indexOf(fullNeedle);
+  if (fullIdx !== -1) {
+    const start = fullIdx + normPrefix.length;
     return {
       start,
       end: start + normalized.exact.length,
       exact: normalized.exact,
-      score: scoreQuoteContext(text, start, normalized),
+      score: maxPossibleScore,
     };
   }
 
-  let bestIndex = candidates[0];
+  // Bound local context slices to 2x length (covering worst-case `\n` -> `\r\n` expansion).
+  const prefixUnitBound = normPrefix.length * 2;
+  const suffixUnitBound = normSuffix.length * 2;
+
+  let bestIndex = -1;
   let bestScore = -1;
-  for (const idx of candidates) {
-    const score = scoreQuoteContext(text, idx, normalized);
+  let inspected = 0;
+  let cursor = 0;
+  while (cursor <= text.length && inspected < MAX_QUOTE_CANDIDATES) {
+    const idx = text.indexOf(normalized.exact, cursor);
+    if (idx === -1) break;
+    inspected++;
+    const score = scoreQuoteContext(
+      text,
+      idx,
+      normalized.exact.length,
+      prefixPoints,
+      prefixUnitBound,
+      suffixPoints,
+      suffixUnitBound,
+    );
     if (score > bestScore) {
       bestScore = score;
       bestIndex = idx;
+      if (bestScore === maxPossibleScore) break;
     }
+    cursor = idx + 1;
   }
+
+  if (bestIndex === -1) return undefined;
   return {
     start: bestIndex,
     end: bestIndex + normalized.exact.length,

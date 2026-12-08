@@ -298,6 +298,17 @@ function verifyWebAnnotationMapping(kind, sampleAnchor, mapToWebAnnotation, prob
   }
 }
 
+/**
+ * Strips `//` and `/* ... *\/` comments while keeping string/template literals intact and
+ * preserving line structure, so comments can neither corrupt brace scanning nor spoof E.12 matches.
+ */
+function stripComments(source) {
+  return source.replace(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\/\*[\s\S]*?\*\/|\/\/[^\n]*/gu,
+    (match) => (match[0] === "/" ? (match[1] === "*" ? match.replace(/[^\n]/gu, " ") : "") : match),
+  );
+}
+
 function extractDeclarationBody(source, matchIndex, keyword) {
   const after = source.slice(matchIndex);
   if (keyword === "interface") {
@@ -313,8 +324,53 @@ function extractDeclarationBody(source, matchIndex, keyword) {
     }
     return after;
   }
-  const semi = after.indexOf(";");
-  return semi === -1 ? after : after.slice(0, semi + 1);
+
+  // `export type` alias: balance `{}` / `()` / `[]` so multi-line object types and ASI-terminated aliases
+  // are extracted accurately without stopping at inner semicolons or bleeding into the next declaration.
+  const eq = after.indexOf("=");
+  if (eq === -1) return after.slice(0, 200);
+  let braceDepth = 0;
+  let parenDepth = 0;
+  let bracketDepth = 0;
+  let quote = "";
+  let escaped = false;
+  for (let i = eq + 1; i < after.length; i++) {
+    const ch = after[i];
+    if (quote) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === quote) {
+        quote = "";
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "{") braceDepth++;
+    else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+    else if (ch === "(") parenDepth++;
+    else if (ch === ")") parenDepth = Math.max(0, parenDepth - 1);
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]") bracketDepth = Math.max(0, bracketDepth - 1);
+
+    if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0) {
+      if (ch === ";") return after.slice(0, i + 1);
+      if (ch === "\n") {
+        const beforeTrim = after.slice(eq + 1, i).trimEnd();
+        const rest = after.slice(i + 1);
+        const nextLine = rest.trimStart();
+        const continues = beforeTrim.length === 0
+          || /[=|&?,:(]\s*$/u.test(beforeTrim)
+          || /^[|&?]/u.test(nextLine);
+        if (!continues) return after.slice(0, i);
+      }
+    }
+  }
+  return after;
 }
 
 function verifyLegacyCitationShapes(root, coreSrcDir, legacyShapes, problems) {
@@ -358,7 +414,7 @@ function verifyLegacyCitationShapes(root, coreSrcDir, legacyShapes, problems) {
     return;
   }
 
-  const declPattern = /export\s+(interface|type)\s+([A-Za-z0-9_]+(?:Citation|Provenance|Evidence|EvidenceItem))\b/g;
+  const declPattern = /export\s+(?:declare\s+)?(interface|type)\s+([A-Za-z0-9_]*(?:Citation|Provenance|Evidence|EvidenceItem))\b/g;
   const unifiedRefPattern = /\b(PassageAnchor|PinnedAnchor|EvidenceItem|EvidenceProvenance)\b/;
 
   for (const name of readdirSync(coreSrcDir)) {
@@ -367,12 +423,12 @@ function verifyLegacyCitationShapes(root, coreSrcDir, legacyShapes, problems) {
     const abs = join(coreSrcDir, name);
     if (!statSync(abs).isFile()) continue;
     const relPath = posix.join("platform/core/src", name);
-    const content = readFileSync(abs, "utf8");
+    const stripped = stripComments(readFileSync(abs, "utf8"));
     const allowedInFile = allowedByFile.get(relPath);
-    for (const match of content.matchAll(declPattern)) {
+    for (const match of stripped.matchAll(declPattern)) {
       const [, keyword, typeName] = match;
       if (allowedInFile?.has(typeName)) continue;
-      const body = extractDeclarationBody(content, match.index ?? 0, keyword);
+      const body = extractDeclarationBody(stripped, match.index ?? 0, keyword);
       if (!unifiedRefPattern.test(body)) {
         problems.push(
           `E.12 violation: new citation/provenance/evidence shape "${typeName}" in ${relPath} does not wrap PassageAnchor, PinnedAnchor, EvidenceProvenance, or EvidenceItem.`,

@@ -33,6 +33,7 @@ import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repositor
 import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
+import { CALENDAR_COEXISTENCE_REPOSITORY } from "@open-workspace/calendar-server/coexistence-repository";
 import { CONTACTS_REPOSITORY } from "@open-workspace/contacts-server/repository";
 import { TODO_REPOSITORY } from "@open-workspace/todos-server/repository";
 import { MAIL_REPOSITORY } from "@open-workspace/mail-server/repository";
@@ -563,6 +564,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISIONS_REPOSITORY, database.decisions)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
+    .bind(CALENDAR_COEXISTENCE_REPOSITORY, database.calendarCoexistence)
     .bind(CONTACTS_REPOSITORY, database.contacts)
     .bind(TODO_REPOSITORY, database.todos)
     .bind(MAIL_REPOSITORY, database.mail)

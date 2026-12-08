@@ -17,8 +17,11 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
   const server = await freshServer();
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
-    // The link is out of the address at once (SET-051), and the steps of what was installed are shown.
+    // The link is out of the address at once (SET-051), and reloading before submitting still keeps setup open.
     await expect(page).toHaveURL(`${server.origin}/#/setup`);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page).toHaveURL(`${server.origin}/#/setup`);
+    await expect(page.getByRole("heading", { name: "The administrator and the organization" })).toBeVisible();
     const steps = page.getByRole("navigation", { name: "Steps of the set-up" });
     await expect(steps).toContainText("The administrator and the organization");
     await expect(steps).toContainText("A model that works");
@@ -31,6 +34,7 @@ test("SUT-01, SUT-03, SUT-04, SUT-05, SUT-06: the link opens the steps of what w
 
     // A wrong key is not kept and says why; the right one brings the agent's first words, and only then the main model.
     await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible({ timeout: 30_000 });
+    expect(await page.evaluate(() => window.sessionStorage.getItem("ow:setup:pending-token"))).toBeNull();
     await page.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
     await page.getByLabel("Address of its API").fill(stub.url);
     await page.getByLabel("API key, if it needs one").fill("not-the-key");

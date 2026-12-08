@@ -19,11 +19,27 @@ import "./setup.css";
  */
 
 const ADMINISTRATOR = platformSteps.administrator;
+const SETUP_TOKEN_KEY = "ow:setup:pending-token";
+const TOKEN_PATTERN = /^[\w-]{20,100}$/;
 
 /** Reads the set-up token from `#/setup/<link>` purely during render; cleared after commit (SET-051). */
 function readLink(route: string): string | undefined {
   const match = /^\/setup\/([\w-]{20,100})$/.exec(route);
   return match ? match[1] : undefined;
+}
+function readStoredToken(): string | undefined {
+  try {
+    const value = window.sessionStorage.getItem(SETUP_TOKEN_KEY) ?? undefined;
+    return value && TOKEN_PATTERN.test(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function writeStoredToken(value: string) {
+  try { window.sessionStorage.setItem(SETUP_TOKEN_KEY, value); } catch { /* storage unavailable */ }
+}
+function clearStoredToken() {
+  try { window.sessionStorage.removeItem(SETUP_TOKEN_KEY); } catch { /* storage unavailable */ }
 }
 const asked = (route: string) => new URLSearchParams(route.split("?")[1] ?? "").get("step") ?? undefined;
 const titleOf = (step: Pick<SetupStepView, "id" | "title">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.title`, step.title);
@@ -46,13 +62,28 @@ const isPersonalStep = (step: SetupStepView) =>
 
 export default function Setup({ route, who }: { route: string; who: Session | null }) {
   const t = useT();
-  const [token] = useState(() => readLink(route));
+  const [token, setToken] = useState<string | undefined>(() => {
+    const fromRoute = readLink(route);
+    if (fromRoute) {
+      writeStoredToken(fromRoute);
+      return fromRoute;
+    }
+    return readStoredToken();
+  });
   useEffect(() => {
-    if (!token) return;
+    const fromRoute = readLink(route);
+    if (fromRoute) {
+      writeStoredToken(fromRoute);
+      setToken(fromRoute);
+    }
     if (/^#\/setup\/([\w-]{20,100})$/.test(window.location.hash)) {
       history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
     }
-  }, [token]);
+  }, [route]);
+  const consumeToken = useCallback(() => {
+    clearStoredToken();
+    setToken(undefined);
+  }, []);
   const [state, setState] = useState<SetupState | null>();
   const [view, setView] = useState<SetupView | null>();
   const [current, setCurrent] = useState<string | undefined>(() => asked(route));
@@ -67,7 +98,11 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const read = useCallback(async () => {
     const answer = await fetch(setupRoutes.state, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<SetupState> : null, () => null);
     setState(answer);
-    if (answer?.administrator && principal) setView(await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null));
+    if (answer?.administrator) {
+      clearStoredToken();
+      setToken(undefined);
+      if (principal) setView(await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null));
+    }
     return answer;
   }, [principal]);
   useEffect(() => { void read(); }, [read]);
@@ -119,9 +154,10 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <section className="setup-step">
       <BlurTitle as="h1" text={t("workspace.setup.linkEnded")}/>
       <p className="setup-lead">{t("workspace.setup.linkEndedLead")}</p>
+      <div className="setup-actions"><a className="primary" href="#/">{t("workspace.signIn")}</a></div>
     </section>;
   } else if (!state.administrator) {
-    body = <Administrator token={token} begun={holder} done={finishAdministrator}
+    body = <Administrator token={token} begun={holder} done={finishAdministrator} onTokenUsed={consumeToken}
       known={{ ...(principal && principal.user.name !== "Set-up" ? { name: principal.user.name } : {}), ...(principal?.workspace?.name ? { organization: principal.workspace.name } : {}) }}/>;
   } else if (!principal) {
     body = <section className="setup-step">
@@ -203,15 +239,22 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
           <div className="setup-track" key={track.id}>
             {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
             <ol>
-              {track.steps.map((step) => <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
-                <span className="setup-step-dot" aria-hidden="true"/>
-                <div className="setup-step-meta">
-                  {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-                    ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
-                    : <span>{named(step)}</span>}
-                  <small>{label(step)}</small>
-                </div>
-              </li>)}
+              {track.steps.map((step) => {
+                const index = steps.findIndex((entry) => entry.id === step.id) + 1;
+                return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
+                  <span className="setup-step-dot" aria-hidden="true">
+                    {step.state === "done"
+                      ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                      : index}
+                  </span>
+                  <div className="setup-step-meta">
+                    {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
+                      ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
+                      : <span>{named(step)}</span>}
+                    <small>{label(step)}</small>
+                  </div>
+                </li>;
+              })}
             </ol>
           </div>
         ))}

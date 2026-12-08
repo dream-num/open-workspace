@@ -1,10 +1,13 @@
 // `pnpm start`: one-command startup for Open Workspace.
 // Builds the web app automatically when `dist/index.html` is missing, defaults to multi-user
-// accounts mode with an embedded worker and automatic free-port selection, respects existing
-// environment / `.env.local` settings, and prints one clean startup summary box.
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { createServer } from "node:net";
+// accounts mode with an embedded worker and automatic free-port selection, optionally enrolls
+// and serves LAN HTTPS (`--https`, `--ip`, `--trust`), respects existing environment / `.env.local`
+// settings, and prints one clean startup summary box.
+import { spawn, spawnSync } from "node:child_process";
+import { X509Certificate } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, isIP } from "node:net";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
@@ -55,6 +58,105 @@ export function parsePort(raw, flag = "--port") {
   return value;
 }
 
+const VIRTUAL_IFACE_PATTERN = /^(lo|utun|tun|tap|docker|br-|veth|virbr|vmnet|vboxnet|tailscale|wg|bridge|awdl|llw|anpi|gif|stf|ap|vethernet|wsl|hyper-v)/i;
+
+/** Returns true when `ip` is a single RFC 1918 private IPv4 address (`10/8`, `172.16/12`, `192.168/16`). */
+export function isPrivateIpv4(ip) {
+  if (typeof ip !== "string" || isIP(ip) !== 4) return false;
+  const [first, second] = ip.split(".").map(Number);
+  return first === 10 || (first === 192 && second === 168) || (first === 172 && second >= 16 && second <= 31);
+}
+
+/** Detects the best private IPv4 LAN address on this machine, preferring physical LAN/Wi-Fi adapters. */
+export function detectPrivateIpv4(interfaces = networkInterfaces()) {
+  const physical = [];
+  const virtual = [];
+  for (const [name, entries] of Object.entries(interfaces ?? {})) {
+    if (!Array.isArray(entries)) continue;
+    const isVirtual = VIRTUAL_IFACE_PATTERN.test(name);
+    for (const entry of entries) {
+      if (!entry || entry.internal) continue;
+      if (entry.family !== "IPv4" && entry.family !== 4) continue;
+      if (!isPrivateIpv4(entry.address)) continue;
+      (isVirtual ? virtual : physical).push(entry.address);
+    }
+  }
+  return physical[0] ?? virtual[0];
+}
+
+/** Parses and validates a private IPv4 address for `--ip`. */
+export function parsePrivateIp(raw, flag = "--ip") {
+  const value = typeof raw === "string" ? raw.trim() : "";
+  if (!isPrivateIpv4(value)) {
+    throw new Error(`${flag} must be a private IPv4 address from 10/8, 172.16/12, or 192.168/16.`);
+  }
+  return value;
+}
+
+/** Maps a Node `process.platform` value to the canonical LAN trust artifact format. */
+export function trustFormatForPlatform(platform = process.platform) {
+  if (platform === "darwin") return "command";
+  if (platform === "win32") return "ps1";
+  return "sh";
+}
+
+/** Builds the OS command and arguments to run the generated local root CA trust script. */
+export function localTrustCommand(platform, scriptPath, { elevated = false } = {}) {
+  if (platform === "darwin") {
+    return { command: "bash", args: [scriptPath] };
+  }
+  if (platform === "win32") {
+    if (elevated) {
+      return {
+        command: "powershell.exe",
+        args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
+      };
+    }
+    const escaped = scriptPath.replaceAll("'", "''");
+    return {
+      command: "powershell.exe",
+      args: [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        `Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList @('-NoProfile','-ExecutionPolicy','Bypass','-File','${escaped}')`,
+      ],
+    };
+  }
+  return { command: "sh", args: [scriptPath] };
+}
+
+/** Checks whether the enrolled LAN HTTPS root CA is already trusted by the current operating system. */
+export function isRootTrustedLocally({ sha1, fingerprint, platform = process.platform, run = spawnSync, exists = existsSync, readFile = readFileSync }) {
+  const normalizedSha1 = String(sha1 ?? "").replaceAll(":", "").toUpperCase();
+  const normalizedFp = String(fingerprint ?? "").toUpperCase();
+  if (!normalizedSha1 && !normalizedFp) return false;
+  try {
+    if (platform === "darwin") {
+      const certs = run("security", ["find-certificate", "-a", "-Z", "/Library/Keychains/System.keychain"], { encoding: "utf8" });
+      if (certs.status !== 0 || !String(certs.stdout ?? "").toUpperCase().includes(normalizedSha1)) return false;
+      const trust = run("security", ["dump-trust-settings", "-d"], { encoding: "utf8" });
+      return trust.status === 0 && String(trust.stdout ?? "").toUpperCase().includes(normalizedSha1);
+    }
+    if (platform === "win32") {
+      const check = run("certutil.exe", ["-verifystore", "Root", normalizedSha1], { encoding: "utf8" });
+      return check.status === 0;
+    }
+    const shortFp = normalizedFp.replaceAll(":", "").toLowerCase().slice(0, 12);
+    const filename = `open-workspace-${shortFp}.crt`;
+    for (const dir of ["/usr/local/share/ca-certificates", "/etc/pki/ca-trust/source/anchors"]) {
+      const candidate = join(dir, filename);
+      if (!exists(candidate)) continue;
+      const installed = new X509Certificate(readFile(candidate));
+      if (installed.fingerprint256.toUpperCase() === normalizedFp) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 /** Parses command-line arguments for `scripts/start.mjs`. */
 export function parseStartArgs(argv = []) {
   const result = {
@@ -63,6 +165,9 @@ export function parseStartArgs(argv = []) {
     fresh: false,
     local: false,
     accounts: false,
+    https: false,
+    trust: false,
+    ip: undefined,
     open: false,
     build: false,
     port: undefined,
@@ -93,6 +198,19 @@ export function parseStartArgs(argv = []) {
       result.local = true;
     } else if (arg === "--accounts") {
       result.accounts = true;
+    } else if (arg === "--https" || arg === "--lan") {
+      result.https = true;
+    } else if (arg === "--trust") {
+      result.trust = true;
+      result.https = true;
+    } else if (arg === "--ip") {
+      const next = argv[++index];
+      if (isDev && next !== undefined) result.devArgs.push(next);
+      result.ip = parsePrivateIp(next, "--ip");
+      result.https = true;
+    } else if (arg.startsWith("--ip=")) {
+      result.ip = parsePrivateIp(arg.slice("--ip=".length), "--ip");
+      result.https = true;
     } else if (arg === "--open") {
       result.open = true;
     } else if (arg === "--build") {
@@ -110,6 +228,12 @@ export function parseStartArgs(argv = []) {
 
   if (result.local && result.accounts) {
     throw new Error("Choose either --local or --accounts, not both.");
+  }
+  if (result.https && result.local) {
+    throw new Error("LAN HTTPS requires multi-user accounts mode. Remove --local to use --https.");
+  }
+  if (result.https && result.dev) {
+    throw new Error("--https is supported with `pnpm start`, not --dev.");
   }
   if (!result.help && unknown.length) {
     throw new Error(`Unknown option: ${unknown[0]}. Run \`pnpm start --help\` for usage.`);
@@ -135,6 +259,7 @@ export function resolveStartEnv({
   port,
   root,
   freshDir,
+  lanIp,
 } = {}) {
   const valueFrom = (source, key) => {
     const raw = source?.[key];
@@ -144,8 +269,12 @@ export function resolveStartEnv({
   };
   const defined = (key) => valueFrom(env, key) ?? valueFrom(envFile, key);
   const childEnv = { ...env };
+  const useHttps = Boolean(args.https);
 
-  const host = defined("HOST") ?? "127.0.0.1";
+  const host = useHttps ? "127.0.0.1" : (defined("HOST") ?? "127.0.0.1");
+  if (useHttps && defined("HOST") && defined("HOST") !== "127.0.0.1") {
+    childEnv.HOST = "127.0.0.1";
+  }
   const envPort = defined("PORT");
   const portPinned = args.port !== undefined || envPort !== undefined;
   let resolvedPort;
@@ -161,7 +290,10 @@ export function resolveStartEnv({
 
   // `WORKSPACE_AUTH` accepts "local", "accounts", or "oidc" (platform/server-core/src/config.ts).
   let auth;
-  if (args.local) {
+  if (useHttps) {
+    auth = "accounts";
+    childEnv.WORKSPACE_AUTH = "accounts";
+  } else if (args.local) {
     auth = "local";
     childEnv.WORKSPACE_AUTH = "local";
   } else if (args.accounts) {
@@ -199,7 +331,14 @@ export function resolveStartEnv({
 
   const existingUrl = defined("WORKSPACE_URL");
   let url;
-  if (existingUrl) {
+  if (useHttps) {
+    const resolvedLanIp = lanIp ?? args.ip;
+    if (!resolvedLanIp) {
+      throw new Error("LAN HTTPS requires a private IPv4 address.");
+    }
+    url = `https://${resolvedLanIp}:${resolvedPort}`;
+    childEnv.WORKSPACE_URL = url;
+  } else if (existingUrl) {
     url = existingUrl;
   } else {
     url = `http://${urlHostOf(host)}:${resolvedPort}`;
@@ -226,6 +365,7 @@ export function resolveStartEnv({
       data,
       webRoot,
       portPinned,
+      ...(useHttps ? { https: true, lanIp: lanIp ?? args.ip } : {}),
     },
   };
 }
@@ -270,13 +410,19 @@ function formatMode({ auth = "accounts", database = "sqlite", data = ".data" }) 
 }
 
 /** Formats the uncluttered startup summary box printed once the server is ready. */
-export function formatBanner({ url, setupUrl, auth = "accounts", database = "sqlite", data = ".data" }) {
+export function formatBanner({ url, setupUrl, auth = "accounts", database = "sqlite", data = ".data", https = false, fingerprint, trusted }) {
   const rule = "=".repeat(60);
   const lines = [
     rule,
     "  Open Workspace is ready",
     `  URL:        ${url}`,
     ...(setupUrl ? [`  Setup link: ${setupUrl}`] : []),
+    ...(https && fingerprint
+      ? [`  HTTPS CA:   SHA-256 ${fingerprint} (${trusted ? "trusted on this device" : "not yet trusted on this device"})`]
+      : []),
+    ...(https && fingerprint && !trusted
+      ? ["  Trust tip:  Run `pnpm start --https --trust` once, or open Admin › HTTPS and device trust"]
+      : []),
     `  Mode:       ${formatMode({ auth, database, data })}`,
     "  Stop:       Press Ctrl+C",
     rule,
@@ -290,6 +436,9 @@ export function formatHelp() {
     "Usage: pnpm start [options]",
     "",
     "  (default)        Build if needed and start Open Workspace (multi-user accounts)",
+    "  --https          Serve LAN HTTPS on your private IPv4 with an enrolled local CA",
+    "  --ip <ipv4>      Pin the private IPv4 for LAN HTTPS (implies --https)",
+    "  --trust          Trust the local HTTPS root CA on this device once (macOS/Windows/Linux; implies --https)",
     "  --fresh          Use a clean temporary data directory under .data/fresh-*",
     "  --local          Start in single-user local mode without accounts",
     "  --accounts       Force multi-user accounts mode (WORKSPACE_AUTH=accounts)",
@@ -320,19 +469,27 @@ export function openInBrowser(url, platform = process.platform) {
   }
 }
 
-/** Probes `start..end` on `host` and returns the first free TCP port. */
-export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_PORT_END, host = "127.0.0.1") {
+/** Probes `start..end` on `host` (and any extra bind hosts) and returns the first port free on all of them. */
+export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_PORT_END, host = "127.0.0.1", extraHosts = []) {
+  const hosts = [...new Set([host, ...extraHosts].filter(Boolean))];
   for (let port = start; port <= end; port++) {
-    const free = await new Promise((resolvePort) => {
-      const probe = createServer();
-      probe.unref();
-      probe.once("error", () => resolvePort(false));
-      probe.once("listening", () => probe.close(() => resolvePort(true)));
-      probe.listen(port, host);
-    });
+    let free = true;
+    for (const bindHost of hosts) {
+      const ok = await new Promise((resolvePort) => {
+        const probe = createServer();
+        probe.unref();
+        probe.once("error", () => resolvePort(false));
+        probe.once("listening", () => probe.close(() => resolvePort(true)));
+        probe.listen(port, bindHost);
+      });
+      if (!ok) {
+        free = false;
+        break;
+      }
+    }
     if (free) return port;
   }
-  throw new Error(`No free port found between ${start} and ${end} on ${host}. Free a port or pass --port <number>.`);
+  throw new Error(`No free port found between ${start} and ${end} on ${hosts.join(", ")}. Free a port or pass --port <number>.`);
 }
 
 /** Runs `pnpm <args>` cross-platform and resolves when the command exits with code 0. */
@@ -354,8 +511,72 @@ function runPnpm(args, { cwd }) {
 function isSuppressedServerLine(line) {
   const clean = stripAnsi(line).trim();
   return clean.startsWith("Workspace server is running at ")
+    || clean.startsWith("Workspace LAN HTTPS is running at ")
     || clean.startsWith("Set up the workspace:")
     || clean.startsWith("The link works once, within 24 hours.");
+}
+
+/** Runs `scripts/lan-https-setup.ts` and returns trimmed stdout (throwing stderr message on failure). */
+function runLanSetupHelper(root, helperArgs) {
+  const helper = fileURLToPath(new URL("./lan-https-setup.ts", import.meta.url));
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", helper, ...helperArgs],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(result.stderr?.trim() || result.stdout?.trim() || "LAN HTTPS setup failed.");
+  }
+  return result.stdout;
+}
+
+/** Ensures `<dataDir>/lan-https/` exists for the chosen or existing private IPv4 and returns its CA info. */
+function ensureLanHttps(root, { dataDir, ip, explicitIp }) {
+  const helperArgs = ["init", "--data", dataDir];
+  if (ip) helperArgs.push("--ip", ip);
+  if (explicitIp) helperArgs.push("--explicit");
+  const raw = runLanSetupHelper(root, helperArgs).trim();
+  return JSON.parse(raw);
+}
+
+/** Returns true when the current Windows process already holds Administrator privileges. */
+function isWindowsElevated() {
+  const check = spawnSync("net", ["session"], { stdio: "ignore" });
+  return check.status === 0;
+}
+
+/** Installs local OS trust for the enrolled LAN HTTPS root CA via one native confirmation prompt. */
+function installLocalRootTrust({ root, dataDir, ip, fingerprint, sha1, rootPemPath, platform = process.platform }) {
+  const format = trustFormatForPlatform(platform);
+  const scriptContent = runLanSetupHelper(root, ["script", "--data", dataDir, "--ip", ip, "--format", format]);
+  const extension = format === "ps1" ? "ps1" : format === "command" ? "command" : "sh";
+  const stage = mkdtempSync(join(tmpdir(), "open-workspace-trust-"));
+  const scriptPath = join(stage, `trust.${extension}`);
+  try {
+    writeFileSync(scriptPath, scriptContent, { mode: 0o700 });
+    const elevated = platform === "win32" ? isWindowsElevated() : false;
+    const { command, args } = localTrustCommand(platform, scriptPath, { elevated });
+    console.log(`Installing local HTTPS root CA trust for ${ip} (SHA-256 ${fingerprint})...`);
+    const ran = spawnSync(command, args, { stdio: "inherit" });
+    if (ran.error) throw ran.error;
+    // On Linux desktops, also enroll into user NSS DB (`~/.pki/nssdb`) when available so Chromium/Chrome trust immediately.
+    if (platform === "linux" && ran.status === 0 && rootPemPath) {
+      const nssdb = join(homedir(), ".pki", "nssdb");
+      if (existsSync(nssdb)) {
+        spawnSync("certutil", ["-d", `sql:${nssdb}`, "-A", "-t", "C,,", "-n", `Open Workspace local HTTPS (${ip})`, "-i", rootPemPath], {
+          stdio: "ignore",
+        });
+      }
+    }
+    const trusted = isRootTrustedLocally({ sha1, fingerprint, platform });
+    if (!trusted) {
+      console.warn("Local HTTPS root trust was not completed. You can retry with `pnpm start --https --trust` or use Admin › HTTPS and device trust.");
+    }
+    return trusted;
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
+  }
 }
 
 async function main() {
@@ -397,13 +618,45 @@ async function main() {
     writeModuleLists(root, { quiet: true, mode: "production" });
   }
 
-  const host = process.env.HOST?.trim() || envFile.HOST?.trim() || "127.0.0.1";
-  const envPort = process.env.PORT?.trim() || envFile.PORT?.trim();
-  const probedPort = args.port === undefined && !envPort
-    ? await findFreePort(DEFAULT_PORT_START, DEFAULT_PORT_END, host)
-    : undefined;
   const freshDir = args.fresh ? uniqueFreshDir(root, ".data") : undefined;
   if (freshDir) mkdirSync(resolve(root, freshDir), { recursive: true });
+
+  const configuredData = freshDir
+    ?? process.env.WORKSPACE_DATA?.trim()
+    ?? envFile.WORKSPACE_DATA?.trim()
+    ?? ".data";
+  const resolvedDataDir = resolve(root, configuredData);
+
+  let lanInfo;
+  let trustedLocally;
+  if (args.https) {
+    const candidateIp = args.ip ?? detectPrivateIpv4();
+    if (!candidateIp && !existsSync(join(resolvedDataDir, "lan-https", "ip"))) {
+      throw new Error("No private IPv4 LAN address found. Connect to a local network or pass --ip <PRIVATE_IPV4>.");
+    }
+    lanInfo = ensureLanHttps(root, {
+      dataDir: resolvedDataDir,
+      ip: candidateIp,
+      explicitIp: Boolean(args.ip),
+    });
+    trustedLocally = isRootTrustedLocally(lanInfo);
+    if (args.trust && !trustedLocally) {
+      trustedLocally = installLocalRootTrust({
+        root,
+        dataDir: resolvedDataDir,
+        ip: lanInfo.ip,
+        fingerprint: lanInfo.fingerprint,
+        sha1: lanInfo.sha1,
+        rootPemPath: lanInfo.rootPemPath,
+      });
+    }
+  }
+
+  const host = args.https ? "127.0.0.1" : (process.env.HOST?.trim() || envFile.HOST?.trim() || "127.0.0.1");
+  const envPort = process.env.PORT?.trim() || envFile.PORT?.trim();
+  const probedPort = args.port === undefined && !envPort
+    ? await findFreePort(DEFAULT_PORT_START, DEFAULT_PORT_END, host, lanInfo ? [lanInfo.ip] : [])
+    : undefined;
 
   const { env: childEnv, summary } = resolveStartEnv({
     args,
@@ -412,15 +665,19 @@ async function main() {
     port: probedPort,
     root,
     freshDir,
+    lanIp: lanInfo?.ip,
   });
 
   const displayData = summary.data.startsWith(root)
     ? (relative(root, summary.data) || ".")
     : summary.data;
 
+  const serverArgs = ["--env-file-if-exists=.env.local", "--experimental-strip-types", "apps/api/src/main.ts"];
+  if (args.https) serverArgs.push("--serve-lan-https");
+
   const server = spawn(
     process.execPath,
-    ["--env-file-if-exists=.env.local", "--experimental-strip-types", "apps/api/src/main.ts"],
+    serverArgs,
     { cwd: root, env: childEnv, stdio: ["inherit", "pipe", "inherit", "ipc"] },
   );
 
@@ -433,7 +690,13 @@ async function main() {
     if (bannerPrinted) return;
     bannerPrinted = true;
     if (bannerTimer) clearTimeout(bannerTimer);
-    console.log(`\n${formatBanner({ ...summary, data: displayData, setupUrl })}\n`);
+    console.log(`\n${formatBanner({
+      ...summary,
+      data: displayData,
+      setupUrl,
+      fingerprint: lanInfo?.fingerprint,
+      trusted: trustedLocally,
+    })}\n`);
     if (args.open) {
       openInBrowser(setupUrl ?? summary.url);
     }

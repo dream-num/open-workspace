@@ -350,6 +350,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const gusAsk = (await ws.http<{ join: JoinAnswer }>("meet.session.join", { code: meeting.code, clientKind: "page" }, "gus")).join;
     await ws.http("rtc.participant.admit", { call, participant: gusAsk.participant, admit: true }, "ada");
     await ws.eventually(async () => (await ws.http<CallSnapshot>("rtc.call.get", { call }, "ada")).call.listening, (list) => !list || list.length === 0, "hearing turns off when guest joins");
+    await ws.eventually(() => ws.voice.sessions(), (sessions) => sessions.length === 0, "voice session closes when guest joins");
     await ws.refused("meet.listening.set", { call, on: true }, "ada", 403, /guest/);
 
     // Remove guest, re-enable hearing, speak, then stop agent -> listening ends and kept transcript finalizes!

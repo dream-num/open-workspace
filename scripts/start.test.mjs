@@ -1,22 +1,29 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   browserOpenCommand,
+  detectPrivateIpv4,
   extractSetupUrl,
   extractViteLocalUrl,
   findFreePort,
   formatBanner,
   formatHelp,
   freshDataDir,
+  isPrivateIpv4,
+  isRootTrustedLocally,
+  localTrustCommand,
   parseStartArgs,
   readEnvFile,
   resolveStartEnv,
   rewriteOriginUrl,
   stripAnsi,
+  trustFormatForPlatform,
 } from "./start.mjs";
 import { parseDevArgs, resolveDevEnv } from "./dev.mjs";
 
@@ -29,6 +36,9 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     fresh: false,
     local: false,
     accounts: false,
+    https: false,
+    trust: false,
+    ip: undefined,
     open: false,
     build: false,
     port: undefined,
@@ -41,6 +51,9 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     fresh: true,
     local: true,
     accounts: false,
+    https: false,
+    trust: false,
+    ip: undefined,
     open: true,
     build: true,
     port: 3099,
@@ -52,10 +65,26 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
   assert.equal(parseStartArgs(["-h"]).help, true);
   assert.equal(parseStartArgs(["--help"]).help, true);
   assert.equal(parseStartArgs(["--accounts"]).accounts, true);
+  assert.equal(parseStartArgs(["--https"]).https, true);
+  assert.equal(parseStartArgs(["--lan"]).https, true);
+  assert.deepEqual(
+    { https: parseStartArgs(["--ip", "192.168.1.42"]).https, ip: parseStartArgs(["--ip", "192.168.1.42"]).ip },
+    { https: true, ip: "192.168.1.42" },
+  );
+  assert.equal(parseStartArgs(["--ip=10.0.5.12"]).ip, "10.0.5.12");
+  assert.deepEqual(
+    { https: parseStartArgs(["--trust"]).https, trust: parseStartArgs(["--trust"]).trust },
+    { https: true, trust: true },
+  );
 });
 
-test("parseStartArgs validates conflicting flags, invalid ports, and unknown options", () => {
+test("parseStartArgs validates conflicting flags, invalid ports, invalid LAN IPs, and unknown options", () => {
   assert.throws(() => parseStartArgs(["--local", "--accounts"]), /Choose either --local or --accounts/);
+  assert.throws(() => parseStartArgs(["--https", "--local"]), /LAN HTTPS requires multi-user accounts mode/);
+  assert.throws(() => parseStartArgs(["--https", "--dev"]), /--https is supported with `pnpm start`, not --dev/);
+  assert.throws(() => parseStartArgs(["--ip", "127.0.0.1"]), /private IPv4/);
+  assert.throws(() => parseStartArgs(["--ip", "8.8.8.8"]), /private IPv4/);
+  assert.throws(() => parseStartArgs(["--ip"]), /private IPv4/);
   assert.throws(() => parseStartArgs(["--port"]), /--port must be a port number/);
   assert.throws(() => parseStartArgs(["--port", "0"]), /--port must be a port number/);
   assert.throws(() => parseStartArgs(["--port", "70000"]), /--port must be a port number/);
@@ -268,10 +297,13 @@ test("formatBanner renders uncluttered summary with and without first-run setup 
 test("formatHelp, browserOpenCommand, and freshDataDir produce clean platform values", () => {
   const help = formatHelp();
   assert.match(help, /Usage: pnpm start/);
+  assert.match(help, /--https/);
+  assert.match(help, /--ip/);
+  assert.match(help, /--trust/);
   assert.match(help, /--fresh/);
   assert.match(help, /--local/);
   assert.match(help, /--dev/);
-  assert.ok(help.split("\n").length <= 12);
+  assert.ok(help.split("\n").length <= 16);
 
   assert.deepEqual(browserOpenCommand("http://127.0.0.1:3010", "darwin"), { command: "open", args: ["http://127.0.0.1:3010"] });
   assert.deepEqual(browserOpenCommand("http://127.0.0.1:3010", "linux"), { command: "xdg-open", args: ["http://127.0.0.1:3010"] });
@@ -349,4 +381,161 @@ test("parseDevArgs and resolveDevEnv stay backwards compatible and support --acc
   assert.equal("WORKSPACE_WORKER" in preserved.env, false);
 
   assert.throws(() => parseDevArgs(["--accounts", "--local"]), /Choose either --local or --accounts/);
+});
+
+test("isPrivateIpv4 and detectPrivateIpv4 prefer physical LAN interfaces over virtual tunnels", () => {
+  assert.equal(isPrivateIpv4("10.0.0.1"), true);
+  assert.equal(isPrivateIpv4("172.16.4.8"), true);
+  assert.equal(isPrivateIpv4("172.31.255.254"), true);
+  assert.equal(isPrivateIpv4("192.168.1.50"), true);
+  assert.equal(isPrivateIpv4("172.32.0.1"), false);
+  assert.equal(isPrivateIpv4("127.0.0.1"), false);
+  assert.equal(isPrivateIpv4("8.8.8.8"), false);
+
+  assert.equal(detectPrivateIpv4({
+    lo0: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+    utun3: [{ address: "10.99.0.2", family: "IPv4", internal: false }],
+    docker0: [{ address: "172.17.0.1", family: "IPv4", internal: false }],
+    en0: [
+      { address: "fe80::1", family: "IPv6", internal: false },
+      { address: "192.168.31.20", family: "IPv4", internal: false },
+    ],
+  }), "192.168.31.20");
+
+  // Falls back to virtual private IPv4 when no physical LAN interface exists.
+  assert.equal(detectPrivateIpv4({
+    utun0: [{ address: "10.8.0.5", family: "IPv4", internal: false }],
+  }), "10.8.0.5");
+
+  assert.equal(detectPrivateIpv4({
+    lo: [{ address: "127.0.0.1", family: "IPv4", internal: true }],
+    eth0: [{ address: "203.0.113.10", family: "IPv4", internal: false }],
+  }), undefined);
+});
+
+test("resolveStartEnv and formatBanner support LAN HTTPS with loopback backend and trust status", () => {
+  const { env, summary } = resolveStartEnv({
+    args: parseStartArgs(["--https", "--port", "3443"]),
+    env: { HOST: "0.0.0.0" },
+    envFile: { WORKSPACE_AUTH: "local" },
+    root: "/repo",
+    lanIp: "192.168.50.10",
+  });
+  assert.equal(env.HOST, "127.0.0.1");
+  assert.equal(env.WORKSPACE_AUTH, "accounts");
+  assert.equal(env.WORKSPACE_URL, "https://192.168.50.10:3443");
+  assert.equal(summary.https, true);
+  assert.equal(summary.lanIp, "192.168.50.10");
+  assert.equal(summary.url, "https://192.168.50.10:3443");
+
+  const untrustedBanner = formatBanner({
+    ...summary,
+    setupUrl: "https://192.168.50.10:3443/#/setup/tok123",
+    fingerprint: "AA:BB:CC",
+    trusted: false,
+  });
+  assert.match(untrustedBanner, /HTTPS CA:\s+SHA-256 AA:BB:CC \(not yet trusted on this device\)/);
+  assert.match(untrustedBanner, /Trust tip:\s+Run `pnpm start --https --trust`/);
+
+  const trustedBanner = formatBanner({
+    ...summary,
+    fingerprint: "AA:BB:CC",
+    trusted: true,
+  });
+  assert.match(trustedBanner, /HTTPS CA:\s+SHA-256 AA:BB:CC \(trusted on this device\)/);
+  assert.doesNotMatch(trustedBanner, /Trust tip:/);
+});
+
+test("trustFormatForPlatform, localTrustCommand, and isRootTrustedLocally handle macOS, Windows, and Linux", () => {
+  assert.equal(trustFormatForPlatform("darwin"), "command");
+  assert.equal(trustFormatForPlatform("win32"), "ps1");
+  assert.equal(trustFormatForPlatform("linux"), "sh");
+
+  assert.deepEqual(localTrustCommand("darwin", "/tmp/trust.command"), { command: "bash", args: ["/tmp/trust.command"] });
+  assert.deepEqual(localTrustCommand("linux", "/tmp/trust.sh"), { command: "sh", args: ["/tmp/trust.sh"] });
+  assert.deepEqual(localTrustCommand("win32", "C:\\temp\\trust.ps1", { elevated: true }), {
+    command: "powershell.exe",
+    args: ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "C:\\temp\\trust.ps1"],
+  });
+  const winUac = localTrustCommand("win32", "C:\\Users\\O'Neil\\trust.ps1", { elevated: false });
+  assert.equal(winUac.command, "powershell.exe");
+  assert.match(winUac.args.at(-1), /Start-Process powershell\.exe -Verb RunAs -Wait/);
+  assert.match(winUac.args.at(-1), /O''Neil/);
+
+  // macOS trust check requires presence in System.keychain AND explicit trust settings.
+  assert.equal(isRootTrustedLocally({
+    sha1: "AABBCC",
+    fingerprint: "11:22",
+    platform: "darwin",
+    run: (_cmd, args) => ({ status: 0, stdout: args[0] === "find-certificate" ? "SHA-1 hash: AABBCC" : "Cert 1: AABBCC" }),
+  }), true);
+  assert.equal(isRootTrustedLocally({
+    sha1: "AABBCC",
+    fingerprint: "11:22",
+    platform: "darwin",
+    run: (_cmd, args) => ({ status: 0, stdout: args[0] === "find-certificate" ? "SHA-1 hash: AABBCC" : "" }),
+  }), false);
+
+  // Windows trust check delegates to `certutil.exe -verifystore Root <sha1>`.
+  assert.equal(isRootTrustedLocally({
+    sha1: "AABBCC",
+    fingerprint: "11:22",
+    platform: "win32",
+    run: (cmd, args) => ({ status: cmd === "certutil.exe" && args[0] === "-verifystore" && args[2] === "AABBCC" ? 0 : 1 }),
+  }), true);
+});
+
+test("scripts/lan-https-setup.ts initializes local CA idempotently and emits verified scripts for macOS, Windows, and Linux", (context) => {
+  const dir = mkdtempSync(join(tmpdir(), "start-lan-https-"));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+  const helper = fileURLToPath(new URL("./lan-https-setup.ts", import.meta.url));
+  const callHelper = (args) => spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", helper, ...args],
+    { encoding: "utf8" },
+  );
+
+  const first = callHelper(["init", "--data", dir, "--ip", "192.168.77.20"]);
+  assert.equal(first.status, 0, first.stderr);
+  const parsed = JSON.parse(first.stdout);
+  assert.equal(parsed.ip, "192.168.77.20");
+  assert.equal(parsed.created, true);
+  assert.match(parsed.fingerprint, /^[0-9A-F]{2}(?::[0-9A-F]{2}){31}$/);
+  assert.match(parsed.sha1, /^[0-9A-F]{40}$/);
+
+  // Second call reuses the enrolled authority without regenerating it.
+  const second = callHelper(["init", "--data", dir, "--ip", "192.168.77.20"]);
+  assert.equal(second.status, 0, second.stderr);
+  const parsed2 = JSON.parse(second.stdout);
+  assert.equal(parsed2.created, false);
+  assert.equal(parsed2.fingerprint, parsed.fingerprint);
+
+  // Explicit conflicting `--ip` is refused cleanly.
+  const conflict = callHelper(["init", "--data", dir, "--ip", "10.0.0.5", "--explicit"]);
+  assert.notEqual(conflict.status, 0);
+  assert.match(conflict.stderr, /already enrolled for LAN HTTPS at 192\.168\.77\.20/);
+
+  // Trust scripts for all 3 desktop OSes emit expected commands and SHA-256 checks.
+  const macScript = callHelper(["script", "--data", dir, "--ip", "192.168.77.20", "--format", "command"]);
+  assert.equal(macScript.status, 0, macScript.stderr);
+  assert.match(macScript.stdout, /security add-trusted-cert -d -r trustRoot/);
+
+  const winScript = callHelper(["script", "--data", dir, "--ip", "192.168.77.20", "--format", "ps1"]);
+  assert.equal(winScript.status, 0, winScript.stderr);
+  assert.match(winScript.stdout, /certutil\.exe -addstore -f Root/);
+
+  const linuxScript = callHelper(["script", "--data", dir, "--ip", "192.168.77.20", "--format", "sh"]);
+  assert.equal(linuxScript.status, 0, linuxScript.stderr);
+  assert.match(linuxScript.stdout, /update-ca-certificates/);
+
+  // Linux trust detection verifies the installed PEM against the enrolled SHA-256 fingerprint.
+  const rootBytes = readFileSync(parsed.rootPemPath);
+  const expectedShort = parsed.fingerprint.replaceAll(":", "").toLowerCase().slice(0, 12);
+  assert.equal(isRootTrustedLocally({
+    sha1: parsed.sha1,
+    fingerprint: parsed.fingerprint,
+    platform: "linux",
+    exists: (p) => p.endsWith(`open-workspace-${expectedShort}.crt`),
+    readFile: () => rootBytes,
+  }), true);
 });

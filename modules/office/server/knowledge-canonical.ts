@@ -8,7 +8,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { SourcePassage } from "@open-workspace/core/knowledge";
 import type { CanonicalPassages } from "@open-workspace/server-core/knowledge";
-import { addPassage, officePassages, sourceLanguage } from "./knowledge.ts";
+import { addPassage, officePassages, quoteForText, sourceLanguage } from "./knowledge.ts";
 import { commentLocations, visibleSheets } from "./knowledge-comments.ts";
 import { sheetBlockIndex, type Position } from "./knowledge-sheet-blocks.ts";
 import { indexCell } from "./knowledge-sheet.ts";
@@ -87,7 +87,11 @@ export function officeCanonicalPassages(service: UniverCollabService, comments: 
       const add = addPassage(passages, sourceLanguage((snapshot as IWorkbookData).locale));
       for (const row of rows) {
         const subUnitId = threads?.get(row.threadID);
-        if (subUnitId) add({ kind: "comment", subUnitId, threadId: row.threadID, commentId: row.replyID }, commentText(row.content), "comment");
+        if (subUnitId) {
+          const text = commentText(row.content);
+          const quote = quoteForText(text);
+          add({ kind: "comment", subUnitId, threadId: row.threadID, commentId: row.replyID, ...(quote ? { quote } : {}) }, text, "comment");
+        }
       }
       return passages;
     },

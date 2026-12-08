@@ -7,7 +7,9 @@ import { Ajv } from "ajv";
 import {
   ANCHOR_RESOLUTION_STATUSES,
   ANCHOR_UNAVAILABLE_REASONS,
+  anchorQuoteOf,
   anchorResolutionResultSchema,
+  findQuoteInText,
   isPinnedAnchor,
   LEGACY_CITATION_SHAPES,
   pinnedAnchorSchema,
@@ -535,4 +537,99 @@ test("LEGACY_CITATION_SHAPES lists 10 unique unmigrated shapes and every path re
     const content = readFileSync(abs, "utf8");
     assert.match(content, new RegExp(`export\\s+(?:interface|type)\\s+${entry.name}\\b`), `${entry.name} not exported by ${entry.path}`);
   }
+});
+
+test("findQuoteInText disambiguates repeated quotes via prefix/suffix context and handles partial edits (E.8)", () => {
+  // Unique occurrence returns exact start/end offsets.
+  const single = findQuoteInText(
+    "Manager note: 85% is fine, this order only, with a full year paid in advance.",
+    { exact: "85% is fine, this order only, with a full year paid in advance" },
+  );
+  assert.ok(single);
+  assert.equal(single.start, "Manager note: ".length);
+  assert.equal(single.end, single.start + "85% is fine, this order only, with a full year paid in advance".length);
+  assert.equal(single.exact, "85% is fine, this order only, with a full year paid in advance");
+
+  // Three occurrences of "85%": prefix + suffix cleanly pick the middle or third occurrence.
+  const multi = "Q1 floor: 85% minimum. Q2 quote: 85% with full prepayment. Q3 target: 85% standard.";
+  const second = findQuoteInText(multi, { exact: "85%", prefix: "Q2 quote: ", suffix: " with full prepayment." });
+  assert.ok(second);
+  assert.equal(second.start, multi.indexOf("Q2 quote: 85%") + "Q2 quote: ".length);
+
+  const third = findQuoteInText(multi, { exact: "85%", prefix: "Q3 target: ", suffix: " standard." });
+  assert.ok(third);
+  assert.equal(third.start, multi.indexOf("Q3 target: 85%") + "Q3 target: ".length);
+
+  // Nearby prefix edit: remaining adjacent characters still outscore unrelated earlier occurrence.
+  const edited = "Draft 85% baseline. Revised quote: 85% with full prepayment.";
+  const partialPrefix = findQuoteInText(edited, {
+    exact: "85%",
+    prefix: "Original quote: ",
+    suffix: " with full prepayment.",
+  });
+  assert.ok(partialPrefix);
+  assert.equal(partialPrefix.start, edited.indexOf("Revised quote: 85%") + "Revised quote: ".length);
+
+  // CJK + surrogate-pair context normalized to <= 32 code points.
+  const cjk = "方案A：85%折扣（标准）。方案B：85%折扣（仅限本单，预付全年）。";
+  const cjkMatch = findQuoteInText(cjk, { exact: "85%折扣", prefix: "方案B：", suffix: "（仅限本单" });
+  assert.ok(cjkMatch);
+  assert.equal(cjkMatch.start, cjk.indexOf("方案B：85%折扣") + "方案B：".length);
+
+  // Missing / empty inputs return undefined cleanly.
+  assert.equal(findQuoteInText(multi, { exact: "99%" }), undefined);
+  assert.equal(findQuoteInText("", { exact: "85%" }), undefined);
+  assert.equal(findQuoteInText(multi, { exact: "   " }), undefined);
+  assert.equal(findQuoteInText(multi, undefined), undefined);
+
+  // anchorQuoteOf extracts normalized quote for text-bearing anchors only.
+  assert.deepEqual(anchorQuoteOf({ kind: "cell", sheetId: "s", row: 0, column: 0, quote: { exact: "85%", prefix: "x".repeat(40) } }), {
+    exact: "85%",
+    prefix: "x".repeat(32),
+  });
+  assert.equal(anchorQuoteOf({ kind: "file" }), undefined);
+  assert.equal(anchorQuoteOf({ kind: "chart", sheetId: "s", chartId: "c1" }), undefined);
+});
+
+test("findQuoteInText handles CRLF/CR context, Unicode code-point comparison, and 500,000 repeated characters (E.8)", () => {
+  // CRLF line endings normalize to LF so Section B disambiguates cleanly at exact offset 45.
+  const crlfDoc = "Section A\r\n85% approved\r\nNotes A\r\nSection B\r\n85% approved\r\nNotes B";
+  const crlfMatch = findQuoteInText(crlfDoc, {
+    exact: "85% approved",
+    prefix: "Section B\n",
+    suffix: "\nNotes B",
+  });
+  assert.ok(crlfMatch);
+  assert.equal(crlfMatch.start, 45);
+  assert.equal(crlfDoc.slice(crlfMatch.start, crlfMatch.end), "85% approved");
+
+  // Distinct astral emojis sharing the same UTF-16 high surrogate (\uD83D) must NOT falsely score +1.
+  const emojiDoc = "\u{1F680}85% first | \u{1F600}85% second";
+  const emojiMatch = findQuoteInText(emojiDoc, { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(emojiMatch);
+  assert.equal(emojiMatch.start, emojiDoc.indexOf("\u{1F600}85%") + "\u{1F600}".length);
+  const unrelatedEmoji = findQuoteInText("\u{1F680}85%", { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(unrelatedEmoji);
+  assert.equal(unrelatedEmoji.score, 0, "distinct emojis sharing a high surrogate must score 0");
+
+  // 500,000 repeated characters stay strictly bounded in time and memory.
+  const repeated = "a".repeat(500_000);
+  const startPartial = performance.now();
+  const partial = findQuoteInText(repeated, { exact: "a", prefix: "zzz", suffix: "yyy" });
+  const partialElapsed = performance.now() - startPartial;
+  assert.ok(partial);
+  assert.equal(partial.start, 0);
+  assert.equal(partial.score, 0);
+  assert.ok(partialElapsed < 250, `Expected bounded partial scan (<250ms), took ${partialElapsed.toFixed(1)}ms`);
+
+  // Exact `prefix + exact + suffix` near the end of a 500,000-character repeated string still resolves instantly.
+  const needlePos = 450_000;
+  const withExact = `${"a".repeat(needlePos)}[CTX]a[/CTX]${"a".repeat(50_000)}`;
+  const startExact = performance.now();
+  const exact = findQuoteInText(withExact, { exact: "a", prefix: "[CTX]", suffix: "[/CTX]" });
+  const exactElapsed = performance.now() - startExact;
+  assert.ok(exact);
+  assert.equal(exact.start, needlePos + "[CTX]".length);
+  assert.equal(exact.end, exact.start + 1);
+  assert.ok(exactElapsed < 250, `Expected fast exact scan (<250ms), took ${exactElapsed.toFixed(1)}ms`);
 });

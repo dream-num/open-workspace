@@ -603,7 +603,16 @@ export function toWebAnnotationTarget(
   return buildSpecificResource(targetSource, selectors, revision);
 }
 
-function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
+/** A match returned by `findQuoteInText` with UTF-16 offsets and disambiguation score (E.8). */
+export interface QuoteMatch {
+  start: number;
+  end: number;
+  exact: string;
+  score: number;
+}
+
+/** Extracts and normalizes the optional `quote` on any text-bearing `PassageAnchor` kind. */
+export function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   switch (anchor.kind) {
     case "paragraph":
     case "cell":
@@ -618,39 +627,125 @@ function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   }
 }
 
-function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
-  const candidates: number[] = [];
-  let cursor = 0;
-  while (cursor <= text.length) {
-    const idx = text.indexOf(quote.exact, cursor);
-    if (idx === -1) break;
-    candidates.push(idx);
-    cursor = idx + 1;
-  }
-  if (candidates.length === 0) return undefined;
-  if (candidates.length === 1) return candidates[0];
+/** Maximum candidate occurrences scored during partial-context quote disambiguation (E.8). */
+export const MAX_QUOTE_CANDIDATES = 256;
 
-  let bestIndex = candidates[0];
+const normalizeLineEndings = (value: string) => value.replace(/\r\n|\r/gu, "\n");
+
+function scoreQuoteContext(
+  text: string,
+  idx: number,
+  exactLength: number,
+  prefixPoints: readonly string[],
+  prefixUnitBound: number,
+  suffixPoints: readonly string[],
+  suffixUnitBound: number,
+): number {
+  let score = 0;
+  if (prefixPoints.length > 0) {
+    const before = Array.from(normalizeLineEndings(text.slice(Math.max(0, idx - prefixUnitBound), idx)));
+    const limit = Math.min(before.length, prefixPoints.length);
+    let matched = 0;
+    while (matched < limit && before[before.length - 1 - matched] === prefixPoints[prefixPoints.length - 1 - matched]) {
+      matched++;
+    }
+    score += matched;
+    if (matched === prefixPoints.length) score += prefixPoints.length;
+  }
+  if (suffixPoints.length > 0) {
+    const afterStart = idx + exactLength;
+    const after = Array.from(normalizeLineEndings(text.slice(afterStart, afterStart + suffixUnitBound)));
+    const limit = Math.min(after.length, suffixPoints.length);
+    let matched = 0;
+    while (matched < limit && after[matched] === suffixPoints[matched]) {
+      matched++;
+    }
+    score += matched;
+    if (matched === suffixPoints.length) score += suffixPoints.length;
+  }
+  return score;
+}
+
+/**
+ * Pure quote-search helper for E.8 re-anchoring. Locates `quote.exact` in `text`, disambiguating
+ * repeated occurrences by scoring adjacent `prefix` and `suffix` context (up to 32 code points each)
+ * in O(1) space with CRLF/CR normalization, Unicode code-point comparison, fast full-context scan,
+ * early exit on maximum context score, and a strict `MAX_QUOTE_CANDIDATES` cap on partial-context scoring.
+ */
+export function findQuoteInText(text: string, quote: PassageAnchorQuote | undefined): QuoteMatch | undefined {
+  const normalized = normalizeAnchorQuote(quote);
+  if (!normalized || !text) return undefined;
+
+  const normPrefix = normalized.prefix ? normalizeLineEndings(normalized.prefix) : "";
+  const normSuffix = normalized.suffix ? normalizeLineEndings(normalized.suffix) : "";
+  if (!normPrefix && !normSuffix) {
+    const first = text.indexOf(normalized.exact);
+    if (first === -1) return undefined;
+    return {
+      start: first,
+      end: first + normalized.exact.length,
+      exact: normalized.exact,
+      score: 0,
+    };
+  }
+
+  const prefixPoints = normPrefix ? Array.from(normPrefix) : [];
+  const suffixPoints = normSuffix ? Array.from(normSuffix) : [];
+  const maxPossibleScore = prefixPoints.length * 2 + suffixPoints.length * 2;
+
+  // Fast path: locate a verbatim `prefix + exact + suffix` match in a single native scan.
+  const fullNeedle = `${normPrefix}${normalized.exact}${normSuffix}`;
+  const fullIdx = text.indexOf(fullNeedle);
+  if (fullIdx !== -1) {
+    const start = fullIdx + normPrefix.length;
+    return {
+      start,
+      end: start + normalized.exact.length,
+      exact: normalized.exact,
+      score: maxPossibleScore,
+    };
+  }
+
+  // Bound local context slices to 2x length (covering worst-case `\n` -> `\r\n` expansion).
+  const prefixUnitBound = normPrefix.length * 2;
+  const suffixUnitBound = normSuffix.length * 2;
+
+  let bestIndex = -1;
   let bestScore = -1;
-  for (const idx of candidates) {
-    let score = 0;
-    if (quote.prefix) {
-      const before = text.slice(Math.max(0, idx - quote.prefix.length), idx);
-      if (before === quote.prefix) score += 2;
-      else if (before.endsWith(quote.prefix.slice(-Math.min(8, quote.prefix.length)))) score += 1;
-    }
-    if (quote.suffix) {
-      const afterStart = idx + quote.exact.length;
-      const after = text.slice(afterStart, afterStart + quote.suffix.length);
-      if (after === quote.suffix) score += 2;
-      else if (after.startsWith(quote.suffix.slice(0, Math.min(8, quote.suffix.length)))) score += 1;
-    }
+  let inspected = 0;
+  let cursor = 0;
+  while (cursor <= text.length && inspected < MAX_QUOTE_CANDIDATES) {
+    const idx = text.indexOf(normalized.exact, cursor);
+    if (idx === -1) break;
+    inspected++;
+    const score = scoreQuoteContext(
+      text,
+      idx,
+      normalized.exact.length,
+      prefixPoints,
+      prefixUnitBound,
+      suffixPoints,
+      suffixUnitBound,
+    );
     if (score > bestScore) {
       bestScore = score;
       bestIndex = idx;
+      if (bestScore === maxPossibleScore) break;
     }
+    cursor = idx + 1;
   }
-  return bestIndex;
+
+  if (bestIndex === -1) return undefined;
+  return {
+    start: bestIndex,
+    end: bestIndex + normalized.exact.length,
+    exact: normalized.exact,
+    score: bestScore,
+  };
+}
+
+function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
+  return findQuoteInText(text, quote)?.start;
 }
 
 function unavailableResult(

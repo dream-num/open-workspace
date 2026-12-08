@@ -1,6 +1,6 @@
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Actor } from "@open-workspace/core/context";
-import { agentMeters, type ModelAllowance, type ModelKind } from "@open-workspace/server-core/models";
+import { agentMeters, type ModelAllowance, type ModelKind, type ReasoningEffort } from "@open-workspace/server-core/models";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -112,6 +112,8 @@ export interface ModelRoleBinding {
   role: ModelKind;
   model?: ModelRef;
   fallback?: ModelRef;
+  /** Optional reasoning effort level applied to uses following this role (migration 699). */
+  reasoningEffort?: ReasoningEffort;
   version: number;
   updatedBy: string;
   updatedAt: number;
@@ -168,6 +170,8 @@ export interface UseSetting {
   overrideBy?: string;
   /** Timestamp when the explicit override was set. */
   overrideAt?: number;
+  /** Optional per-use reasoning effort override for reasoning-capable models (migration 699). */
+  reasoningEffort?: ReasoningEffort;
   version: number;
   changedAt: number;
   changedBy: string;

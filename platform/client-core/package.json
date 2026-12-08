@@ -18,6 +18,7 @@
     "./ai-feedback": "./src/ai-feedback.ts",
     "./setup": "./src/setup/index.ts",
     "./apps": "./src/apps.ts",
+    "./atmosphere": "./src/atmosphere/index.ts",
     "./attention": "./src/attention.ts",
     "./base.css": "./src/base.css",
     "./brand": "./src/brand.ts",

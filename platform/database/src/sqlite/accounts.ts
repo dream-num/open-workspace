@@ -1,6 +1,10 @@
 import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SessionHolder, SignInAttempt, SignInWay, StoredLink, StoredPasskey } from "@open-workspace/identity-server/repository";
 import { administratorSignIn, agentAccountRow, agentAccountSelect, PASSWORD_HISTORY, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
+import {
+  activationCodeRow, personalOnboardingRow, userAvatarRow, userProfileRow,
+  type ActivationCodeDbRow, type PersonalOnboardingDbRow, type UserAvatarDbRow, type UserProfileDbRow,
+} from "../schema/onboarding.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -30,7 +34,11 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     WHERE email IS NOT NULL AND email_verified = 1 AND lower(email) IN (SELECT value FROM json_each(?)) ORDER BY id`);
   const putUser = database.prepare(`
     INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
+    ON CONFLICT (id) DO UPDATE SET
+      name = CASE WHEN users.name_customized = 1 THEN users.name ELSE excluded.name END,
+      email = excluded.email,
+      picture = CASE WHEN users.avatar_customized = 1 THEN users.picture ELSE excluded.picture END,
+      email_verified = excluded.email_verified
   `);
   const link = database.prepare("INSERT INTO user_identities (issuer, subject, user_id) VALUES (?, ?, ?)");
   const putSession = database.prepare("INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent, seen_at, method) VALUES (?, ?, ?, ?, ?, ?, ?)");
@@ -113,6 +121,35 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
     SELECT * FROM account_links WHERE kind = ? AND used_at IS NULL AND expires_at > ? AND (user_id = ? OR email = ?) ORDER BY created_at
   `);
   const endedLinks = database.prepare("DELETE FROM account_links WHERE expires_at <= ?");
+
+  // Self-service profile, avatars, personal onboarding and activation codes (migrations 695-697).
+  const userProfile = database.prepare("SELECT id, name, email, picture, name_customized, avatar_customized FROM users WHERE id = ?");
+  const updateUserName = database.prepare("UPDATE users SET name = ?, name_customized = ? WHERE id = ?");
+  const userAvatar = database.prepare("SELECT user_id, media_type, data, sha256, updated_at FROM identity_user_avatars WHERE user_id = ?");
+  const setUserPictureCustom = database.prepare("UPDATE users SET picture = ?, avatar_customized = 1 WHERE id = ?");
+  const putUserAvatar = database.prepare(`
+    INSERT INTO identity_user_avatars (user_id, media_type, data, sha256, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (user_id) DO UPDATE SET media_type = excluded.media_type, data = excluded.data, sha256 = excluded.sha256, updated_at = excluded.updated_at
+  `);
+  const deleteUserAvatar = database.prepare("DELETE FROM identity_user_avatars WHERE user_id = ?");
+  const clearUserPictureCustom = database.prepare("UPDATE users SET picture = NULL, avatar_customized = 0 WHERE id = ?");
+  const personalOnboarding = database.prepare("SELECT workspace_id, user_id, state, completed_steps, updated_at FROM identity_personal_onboarding WHERE workspace_id = ? AND user_id = ?");
+  const putPersonalOnboarding = database.prepare(`
+    INSERT INTO identity_personal_onboarding (workspace_id, user_id, state, completed_steps, updated_at) VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, user_id) DO UPDATE SET state = excluded.state, completed_steps = excluded.completed_steps, updated_at = excluded.updated_at
+  `);
+  const putActivationCode = database.prepare(`
+    INSERT INTO identity_activation_codes (id, workspace_id, user_id, email, code_hash, link_hash, require_employee_id, issued_by, created_at, expires_at, used_at, revoked_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const activationById = database.prepare("SELECT * FROM identity_activation_codes WHERE workspace_id = ? AND id = ?");
+  const activationByGlobalId = database.prepare("SELECT * FROM identity_activation_codes WHERE id = ?");
+  const activationByCodeHash = database.prepare("SELECT * FROM identity_activation_codes WHERE code_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const activationByLinkHash = database.prepare("SELECT * FROM identity_activation_codes WHERE link_hash = ? ORDER BY created_at DESC, id DESC LIMIT 1");
+  const listActivations = database.prepare("SELECT * FROM identity_activation_codes WHERE workspace_id = ? ORDER BY created_at DESC, id DESC");
+  const listUserActivations = database.prepare("SELECT * FROM identity_activation_codes WHERE workspace_id = ? AND user_id = ? ORDER BY created_at DESC, id DESC");
+  const claimActivation = database.prepare("UPDATE identity_activation_codes SET used_at = ? WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?");
+  const revokeActivation = database.prepare("UPDATE identity_activation_codes SET revoked_at = ? WHERE workspace_id = ? AND id = ? AND used_at IS NULL AND revoked_at IS NULL");
 
   return repositoryOf<AccountsRepository>(database, {
     ownAccount(email) {
@@ -231,10 +268,61 @@ export function sqliteAccounts(database: SqliteDatabase): AccountsRepository {
       || renameAgentAccount.run(entry.name, entry.updatedAt, entry.workspace, entry.id, entry.person).changes > 0,
     pauseAgentAccount: (workspace, person, pausedAt, now) => pauseAgentAccount.run(pausedAt ?? null, now, workspace, person, pausedAt === undefined ? 0 : 1).changes > 0,
     memberNamed: (workspace, name) => Boolean(memberNamed.get(workspace, name, name)),
+    userProfile(userId) {
+      const row = userProfile.get(userId) as UserProfileDbRow | undefined;
+      return row && userProfileRow(row);
+    },
+    updateUserName: (userId, name, customized = true) => updateUserName.run(name, customized ? 1 : 0, userId).changes > 0,
+    userAvatar(userId) {
+      const row = userAvatar.get(userId) as UserAvatarDbRow | undefined;
+      return row && userAvatarRow(row);
+    },
+    putUserAvatar(avatar, pictureUrl) {
+      if (setUserPictureCustom.run(pictureUrl, avatar.userId).changes === 0) return false;
+      putUserAvatar.run(avatar.userId, avatar.mediaType, Buffer.from(avatar.data), avatar.sha256, avatar.updatedAt);
+      return true;
+    },
+    removeUserAvatar(userId) {
+      deleteUserAvatar.run(userId);
+      return clearUserPictureCustom.run(userId).changes > 0;
+    },
+    personalOnboarding(workspace, userId) {
+      const row = personalOnboarding.get(workspace, userId) as PersonalOnboardingDbRow | undefined;
+      return row && personalOnboardingRow(row);
+    },
+    putPersonalOnboarding: (entry) => void putPersonalOnboarding.run(
+      entry.workspace, entry.userId, entry.state, JSON.stringify(entry.completedSteps), entry.updatedAt,
+    ),
+    putActivationCode: (entry) => void putActivationCode.run(
+      entry.id, entry.workspace, entry.userId, entry.email.trim().toLowerCase(),
+      entry.codeHash, entry.linkHash, entry.requireEmployeeId ? 1 : 0, entry.issuedBy,
+      entry.createdAt, entry.expiresAt, entry.usedAt ?? null, entry.revokedAt ?? null,
+    ),
+    activationCodeById(workspace, id) {
+      const row = activationById.get(workspace, id) as ActivationCodeDbRow | undefined;
+      return row && activationCodeRow(row);
+    },
+    activationCodeByCodeHash(codeHash) {
+      const row = activationByCodeHash.get(codeHash) as ActivationCodeDbRow | undefined;
+      return row && activationCodeRow(row);
+    },
+    activationCodeByLinkHash(linkHash) {
+      const row = activationByLinkHash.get(linkHash) as ActivationCodeDbRow | undefined;
+      return row && activationCodeRow(row);
+    },
+    activationCodes: (workspace, userId) => (
+      (userId ? listUserActivations.all(workspace, userId) : listActivations.all(workspace)) as ActivationCodeDbRow[]
+    ).map(activationCodeRow),
+    claimActivationCode(id, now) {
+      if (claimActivation.run(now, id, now).changes === 0) return undefined;
+      const row = activationByGlobalId.get(id) as ActivationCodeDbRow | undefined;
+      return row && activationCodeRow(row);
+    },
+    revokeActivationCode: (workspace, id, now) => revokeActivation.run(now, workspace, id).changes > 0,
     sweep(now, attemptsBefore) {
       endedSessions.run(now);
       staleAttempts.run(attemptsBefore);
       endedLinks.run(now);
     },
-  }, { joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt"] });
+  }, { joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt", "userProfile", "userAvatar", "personalOnboarding", "activationCodeById", "activationCodes"] });
 }

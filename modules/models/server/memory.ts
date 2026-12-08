@@ -121,6 +121,7 @@ export function memoryModels(options: { pending?: string[]; pendingRoleMoves?: s
         ...(setting.overrideReason !== undefined ? { overrideReason: setting.overrideReason } : {}),
         ...(setting.overrideBy !== undefined ? { overrideBy: setting.overrideBy } : {}),
         ...(setting.overrideAt !== undefined ? { overrideAt: setting.overrideAt } : {}),
+        ...(setting.reasoningEffort !== undefined ? { reasoningEffort: setting.reasoningEffort } : {}),
         version: setting.version,
         changedAt: setting.changedAt,
         changedBy: setting.changedBy,

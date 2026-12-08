@@ -2,6 +2,10 @@ import type { User } from "@open-workspace/core/api";
 import type { AccountsRepository, SignInWay } from "@open-workspace/identity-server/repository";
 import { linkOf, passkeyOf } from "../sqlite/accounts.ts";
 import { administratorSignIn, agentAccountRow, agentAccountSelect, PASSWORD_HISTORY, sessionColumns, sessionRow, type AgentAccountRow, type SessionDbRow } from "../schema/accounts.ts";
+import {
+  activationCodeRow, personalOnboardingRow, userAvatarRow, userProfileRow,
+  type ActivationCodeDbRow, type PersonalOnboardingDbRow, type UserAvatarDbRow, type UserProfileDbRow,
+} from "../schema/onboarding.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 interface UserRow { id: string; name: string; email: string | null; picture: string | null }
@@ -123,7 +127,11 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     async putUser(on, user, now, emailVerified = false) {
       await on.query(`
         INSERT INTO users (id, name, email, picture, created_at, email_verified) VALUES ($1, $2, $3, $4, $5, $6)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, picture = excluded.picture, email_verified = excluded.email_verified
+        ON CONFLICT (id) DO UPDATE SET
+          name = CASE WHEN users.name_customized THEN users.name ELSE excluded.name END,
+          email = excluded.email,
+          picture = CASE WHEN users.avatar_customized THEN users.picture ELSE excluded.picture END,
+          email_verified = excluded.email_verified
       `, [user.id, user.name, user.email ?? null, user.picture ?? null, now, emailVerified ? 1 : 0]);
     },
     async link(on, issuer, subject, userId) {
@@ -205,10 +213,101 @@ export function postgresAccounts(database: PostgresDatabase): AccountsRepository
     },
     memberNamed: async (on, workspace, name) => (await on.query(`SELECT 1 FROM memberships m JOIN users u ON u.id = m.user_id
       WHERE m.workspace_id = $1 AND m.state = 'active' AND (lower(u.name) = lower($2) OR lower(u.name) LIKE lower($2) || ' %') LIMIT 1`, [workspace, name])).rowCount! > 0,
+    async userProfile(on, userId) {
+      const [row] = (await on.query<UserProfileDbRow>(
+        "SELECT id, name, email, picture, name_customized, avatar_customized FROM users WHERE id = $1", [userId],
+      )).rows;
+      return row && userProfileRow(row);
+    },
+    updateUserName: async (on, userId, name, customized = true) =>
+      ((await on.query("UPDATE users SET name = $1, name_customized = $2 WHERE id = $3", [name, customized, userId])).rowCount ?? 0) > 0,
+    async userAvatar(on, userId) {
+      const [row] = (await on.query<UserAvatarDbRow>(
+        "SELECT user_id, media_type, data, sha256, updated_at FROM identity_user_avatars WHERE user_id = $1", [userId],
+      )).rows;
+      return row && userAvatarRow(row);
+    },
+    async putUserAvatar(on, avatar, pictureUrl) {
+      const updated = await on.query("UPDATE users SET picture = $1, avatar_customized = TRUE WHERE id = $2", [pictureUrl, avatar.userId]);
+      if (!updated.rowCount) return false;
+      await on.query(`
+        INSERT INTO identity_user_avatars (user_id, media_type, data, sha256, updated_at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (user_id) DO UPDATE SET media_type = excluded.media_type, data = excluded.data, sha256 = excluded.sha256, updated_at = excluded.updated_at
+      `, [avatar.userId, avatar.mediaType, Buffer.from(avatar.data), avatar.sha256, avatar.updatedAt]);
+      return true;
+    },
+    async removeUserAvatar(on, userId) {
+      await on.query("DELETE FROM identity_user_avatars WHERE user_id = $1", [userId]);
+      return ((await on.query("UPDATE users SET picture = NULL, avatar_customized = FALSE WHERE id = $1", [userId])).rowCount ?? 0) > 0;
+    },
+    async personalOnboarding(on, workspace, userId) {
+      const [row] = (await on.query<PersonalOnboardingDbRow>(
+        "SELECT workspace_id, user_id, state, completed_steps, updated_at FROM identity_personal_onboarding WHERE workspace_id = $1 AND user_id = $2",
+        [workspace, userId],
+      )).rows;
+      return row && personalOnboardingRow(row);
+    },
+    async putPersonalOnboarding(on, entry) {
+      await on.query(`
+        INSERT INTO identity_personal_onboarding (workspace_id, user_id, state, completed_steps, updated_at) VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (workspace_id, user_id) DO UPDATE SET state = excluded.state, completed_steps = excluded.completed_steps, updated_at = excluded.updated_at
+      `, [entry.workspace, entry.userId, entry.state, JSON.stringify(entry.completedSteps), entry.updatedAt]);
+    },
+    async putActivationCode(on, entry) {
+      await on.query(`
+        INSERT INTO identity_activation_codes (id, workspace_id, user_id, email, code_hash, link_hash, require_employee_id, issued_by, created_at, expires_at, used_at, revoked_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      `, [
+        entry.id, entry.workspace, entry.userId, entry.email.trim().toLowerCase(),
+        entry.codeHash, entry.linkHash, Boolean(entry.requireEmployeeId), entry.issuedBy,
+        entry.createdAt, entry.expiresAt, entry.usedAt ?? null, entry.revokedAt ?? null,
+      ]);
+    },
+    async activationCodeById(on, workspace, id) {
+      const [row] = (await on.query<ActivationCodeDbRow>(
+        "SELECT * FROM identity_activation_codes WHERE workspace_id = $1 AND id = $2", [workspace, id],
+      )).rows;
+      return row && activationCodeRow(row);
+    },
+    async activationCodeByCodeHash(on, codeHash) {
+      const [row] = (await on.query<ActivationCodeDbRow>(
+        'SELECT * FROM identity_activation_codes WHERE code_hash = $1 ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT 1',
+        [codeHash],
+      )).rows;
+      return row && activationCodeRow(row);
+    },
+    async activationCodeByLinkHash(on, linkHash) {
+      const [row] = (await on.query<ActivationCodeDbRow>(
+        'SELECT * FROM identity_activation_codes WHERE link_hash = $1 ORDER BY created_at DESC, id COLLATE "C" DESC LIMIT 1',
+        [linkHash],
+      )).rows;
+      return row && activationCodeRow(row);
+    },
+    activationCodes: async (on, workspace, userId) => (await (userId
+      ? on.query<ActivationCodeDbRow>(
+          'SELECT * FROM identity_activation_codes WHERE workspace_id = $1 AND user_id = $2 ORDER BY created_at DESC, id COLLATE "C" DESC',
+          [workspace, userId],
+        )
+      : on.query<ActivationCodeDbRow>(
+          'SELECT * FROM identity_activation_codes WHERE workspace_id = $1 ORDER BY created_at DESC, id COLLATE "C" DESC',
+          [workspace],
+        )
+    )).rows.map(activationCodeRow),
+    async claimActivationCode(on, id, now) {
+      const [row] = (await on.query<ActivationCodeDbRow>(
+        "UPDATE identity_activation_codes SET used_at = $2 WHERE id = $1 AND used_at IS NULL AND revoked_at IS NULL AND expires_at > $2 RETURNING *",
+        [id, now],
+      )).rows;
+      return row && activationCodeRow(row);
+    },
+    revokeActivationCode: async (on, workspace, id, now) => ((await on.query(
+      "UPDATE identity_activation_codes SET revoked_at = $3 WHERE workspace_id = $1 AND id = $2 AND used_at IS NULL AND revoked_at IS NULL",
+      [workspace, id, now],
+    )).rowCount ?? 0) > 0,
     async sweep(on, now, attemptsBefore) {
       await on.query("DELETE FROM sessions WHERE expires_at <= $1", [now]);
       await on.query("DELETE FROM sign_in_attempts WHERE created_at < $1", [attemptsBefore]);
       await on.query("DELETE FROM account_links WHERE expires_at <= $1", [now]);
     },
-  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt"] });
+  }, { lock: "identity", joinMethods: ["putAgentAccount"], readJoins: ["hasAdministratorSignIn", "isAdministrator", "verifiedAccounts", "signedOutAt", "userProfile", "userAvatar", "personalOnboarding", "activationCodeById", "activationCodes"] });
 }

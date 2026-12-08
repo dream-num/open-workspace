@@ -1,6 +1,6 @@
 import { checkedAudioSeconds, linePoolMeters } from "@open-workspace/models-server/repository";
 import type { Actor } from "@open-workspace/core/context";
-import type { ModelAllowance, ModelKind } from "@open-workspace/server-core/models";
+import type { ModelAllowance, ModelKind, ReasoningEffort } from "@open-workspace/server-core/models";
 import type {
   ConnectionHealth, FeatureArrival, FeatureSetting, KindDefault, ModelBudgetReservation, ModelBudgetTotals, ModelCapability, ModelConnection, ModelEntry, ModelMeter, ModelRef, ModelRoleBinding, UsageOutcome, UsagePlace, UsageRecord, UseSetting, UseUsageSummary,
 } from "@open-workspace/models-server/repository";
@@ -198,6 +198,11 @@ const roleMovesSeed = `
   ON CONFLICT (workspace_id) DO NOTHING;
 `;
 
+const reasoningEffortColumns = `
+  ALTER TABLE models_role_bindings ADD COLUMN reasoning_effort TEXT;
+  ALTER TABLE models_uses ADD COLUMN reasoning_effort TEXT;
+`;
+
 export const modelsMigrations: Migration[] = [
   { id: 14, name: "connections, models, uses and usage of models", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   // Speech is counted in seconds of audio (V1; docs/design/voice-input.md, section 4).
@@ -215,6 +220,8 @@ export const modelsMigrations: Migration[] = [
   { id: 650, name: "per-organization model role bindings (Part R, BP61)", sqlite: roleBindingsTable("INTEGER"), postgres: roleBindingsTable("BIGINT") },
   { id: 651, name: "use role-following and override metadata columns (Part R, BP61)", sqlite: useRoleColumns("INTEGER"), postgres: useRoleColumns("BIGINT") },
   { id: 652, name: "seed model role bindings from defaults and queue upgrade reconciliation (Part R, BP61)", sqlite: roleMovesSeed, postgres: roleMovesSeed },
+  // Onboarding redesign: configurable reasoning effort per model role binding and per model use override.
+  { id: 699, name: "reasoning effort columns on model role bindings and uses", sqlite: reasoningEffortColumns, postgres: reasoningEffortColumns },
 ];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
@@ -263,6 +270,7 @@ export interface RoleBindingRow {
   model_id: string | null;
   fallback_connection_id: string | null;
   fallback_model_id: string | null;
+  reasoning_effort?: string | null;
   version: number;
   updated_by: string;
   updated_at: number | string;
@@ -274,6 +282,7 @@ export const roleBindingValues = (entry: ModelRoleBinding) => [
   entry.model?.model ?? null,
   entry.fallback?.connection ?? null,
   entry.fallback?.model ?? null,
+  entry.reasoningEffort ?? null,
   entry.version,
   entry.updatedBy,
   entry.updatedAt,
@@ -283,6 +292,7 @@ export const roleBindingRow = (row: RoleBindingRow): ModelRoleBinding => ({
   role: row.role_kind as ModelKind,
   ...(row.connection_id !== null && row.model_id !== null ? { model: { connection: row.connection_id, model: row.model_id } } : {}),
   ...(row.fallback_connection_id !== null && row.fallback_model_id !== null ? { fallback: { connection: row.fallback_connection_id, model: row.fallback_model_id } } : {}),
+  ...(row.reasoning_effort ? { reasoningEffort: row.reasoning_effort as ReasoningEffort } : {}),
   version: Number(row.version),
   updatedBy: row.updated_by,
   updatedAt: Number(row.updated_at),
@@ -306,11 +316,13 @@ export const usageSummaryOfRows = (rows: UseUsageSummaryRow[]): Record<string, U
 export interface UseRow {
   workspace_id: string; use_id: string; enabled: number | boolean; model: string | null; fallbacks: string;
   follows_role?: number | boolean; override_reason?: string | null; override_by?: string | null; override_at?: number | string | null;
+  reasoning_effort?: string | null;
   version: number; changed_at: number | string; changed_by: string;
 }
 export const useValues = (entry: UseSetting) => [
   entry.workspace, entry.use, entry.enabled ? 1 : 0, json(entry.model), JSON.stringify(entry.fallbacks),
   entry.followsRole ? 1 : 0, entry.overrideReason ?? null, entry.overrideBy ?? null, entry.overrideAt ?? null,
+  entry.reasoningEffort ?? null,
   entry.version, entry.changedAt, entry.changedBy,
 ];
 export const useRow = (row: UseRow): UseSetting => ({
@@ -321,6 +333,7 @@ export const useRow = (row: UseRow): UseSetting => ({
   ...(row.override_reason !== null && row.override_reason !== undefined ? { overrideReason: row.override_reason } : {}),
   ...(row.override_by !== null && row.override_by !== undefined ? { overrideBy: row.override_by } : {}),
   ...(row.override_at !== null && row.override_at !== undefined ? { overrideAt: Number(row.override_at) } : {}),
+  ...(row.reasoning_effort ? { reasoningEffort: row.reasoning_effort as ReasoningEffort } : {}),
   version: Number(row.version), changedAt: Number(row.changed_at), changedBy: row.changed_by,
 });
 

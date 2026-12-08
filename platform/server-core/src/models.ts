@@ -24,12 +24,74 @@ export type ModelKind = (typeof modelKinds)[number];
 /** The eight administrator-facing model roles in display order (Part R, R.2). */
 export const modelRoleOrder = ["chat", "fast", "vision", "embedding", "transcription", "speech", "image", "translation"] as const satisfies readonly ModelKind[];
 
+/** Reasoning effort levels supported for reasoning-capable models. */
+export const reasoningEfforts = ["off", "low", "medium", "high"] as const;
+export type ReasoningEffort = (typeof reasoningEfforts)[number];
+
+export function isReasoningEffort(value: unknown): value is ReasoningEffort {
+  return typeof value === "string" && (reasoningEfforts as readonly string[]).includes(value);
+}
+
+/** Three simplified administrator-facing intelligence tiers mapped onto BP61's eight model roles. */
+export const modelTierOrder = ["high", "medium", "low"] as const;
+export type ModelTierId = (typeof modelTierOrder)[number];
+
+export interface ModelTierMetadata {
+  tier: ModelTierId;
+  name: string;
+  zhCN: string;
+  description: string;
+  /** BP61 model roles grouped under this tier. */
+  roles: readonly ModelKind[];
+  /** Recommended default reasoning effort when the bound model supports reasoning. */
+  defaultReasoningEffort: ReasoningEffort;
+}
+
+/** High / Medium / Low tier groupings over BP61's eight named roles without changing `modelKinds` or `modelRoleOrder`. */
+export const MODEL_TIERS: Readonly<Record<ModelTierId, ModelTierMetadata>> = {
+  high: {
+    tier: "high",
+    name: "High intelligence",
+    zhCN: "高智能档",
+    description: "Primary reasoning and complex tasks: Copilot conversations, autonomous work, writing, minutes, and deep analysis.",
+    roles: ["chat"],
+    defaultReasoningEffort: "medium",
+  },
+  medium: {
+    tier: "medium",
+    name: "Balanced & multimodal",
+    zhCN: "均衡与多模态档",
+    description: "Multimodal understanding, translation, image generation, and spoken audio.",
+    roles: ["vision", "translation", "image", "speech"],
+    defaultReasoningEffort: "low",
+  },
+  low: {
+    tier: "low",
+    name: "Fast & low-cost",
+    zhCN: "快速低成本档",
+    description: "Low-latency triage, short completions, live speech transcription, and vector embeddings.",
+    roles: ["fast", "transcription", "embedding"],
+    defaultReasoningEffort: "off",
+  },
+};
+
+/** Returns the tier metadata grouping a BP61 model role. */
+export function modelTierOfRole(role: ModelKind): ModelTierMetadata {
+  if (role === "chat") return MODEL_TIERS.high;
+  if (role === "fast" || role === "transcription" || role === "embedding") return MODEL_TIERS.low;
+  return MODEL_TIERS.medium;
+}
+
 /** Display metadata for one named model role (Part R, R.2). */
 export interface ModelRoleMetadata {
   role: ModelKind;
   name: string;
   zhCN: string;
   description: string;
+  /** Simplified tier grouping (High / Medium / Low) over BP61's eight roles. */
+  tier?: ModelTierId;
+  /** Default reasoning effort proposed when a reasoning-capable model is bound to this role. */
+  defaultReasoningEffort?: ReasoningEffort;
 }
 
 /** Named metadata for the eight model roles (Part R, R.2). */
@@ -39,48 +101,64 @@ export const MODEL_ROLE_META: Readonly<Record<ModelKind, ModelRoleMetadata>> = {
     name: "Main model",
     zhCN: "主模型",
     description: "The secretary's model: Copilot conversations, autonomous work, writing help, minutes, flows, and knowledge answers.",
+    tier: "high",
+    defaultReasoningEffort: "medium",
   },
   fast: {
     role: "fast",
     name: "Fast model",
     zhCN: "快速模型",
     description: "Quick, lower-cost model for triage, turn decisions in calls, and tidying speech.",
+    tier: "low",
+    defaultReasoningEffort: "off",
   },
   vision: {
     role: "vision",
     name: "Images in",
     zhCN: "图像理解",
     description: "Reads images when the main model cannot. Hidden when the main model already reads images.",
+    tier: "medium",
+    defaultReasoningEffort: "low",
   },
   embedding: {
     role: "embedding",
     name: "Embeddings",
     zhCN: "向量嵌入",
     description: "Turns text into vectors for knowledge search.",
+    tier: "low",
+    defaultReasoningEffort: "off",
   },
   transcription: {
     role: "transcription",
     name: "Voice input",
     zhCN: "语音输入",
     description: "Dictation, voice messages, meeting transcripts, and live captions.",
+    tier: "low",
+    defaultReasoningEffort: "off",
   },
   speech: {
     role: "speech",
     name: "Reading aloud",
     zhCN: "语音朗读",
     description: "Answers read aloud, spoken summaries, meeting agent voice, and interpretation.",
+    tier: "medium",
+    defaultReasoningEffort: "off",
   },
   image: {
     role: "image",
     name: "Images out",
     zhCN: "图像生成",
     description: "Generates images and illustrations.",
+    tier: "medium",
+    defaultReasoningEffort: "off",
   },
   translation: {
     role: "translation",
     name: "Translation",
     zhCN: "翻译",
     description: "Chat and document translation.",
+    tier: "medium",
+    defaultReasoningEffort: "low",
   },
 };
 
@@ -235,6 +313,8 @@ export interface GenerateInput {
   priority?: "interactive" | "batch";
   maxOutputTokens?: number;
   temperature?: number;
+  /** Optional reasoning effort override for reasoning-capable models; defaults to the resolved role/use setting. */
+  reasoningEffort?: ReasoningEffort;
   /** Streams the answer: each piece of text as it arrives. Once a piece has arrived the call does not fall back to
    * another model; a failure after it ends the call.
    */
@@ -562,6 +642,7 @@ export interface ModelReference {
 export interface ReleaseRoleBinding {
   model: ModelReference;
   fallback?: ModelReference;
+  reasoningEffort?: ReasoningEffort;
 }
 
 /**
@@ -575,7 +656,7 @@ export interface ReleaseModelOverride {
   /** Role-level bindings for this release: applies to every use following that role. */
   roles?: Partial<Record<ModelKind, ReleaseRoleBinding>>;
   /** Narrow use-level overrides (single-use experiments or specialist models). */
-  uses?: Record<string, { model: ModelReference; fallbacks?: ModelReference[] }>;
+  uses?: Record<string, { model: ModelReference; fallbacks?: ModelReference[]; reasoningEffort?: ReasoningEffort }>;
 }
 
 /**
@@ -596,6 +677,8 @@ export interface ResolvedModelBinding {
   followsRole: boolean;
   primary?: ModelReference;
   fallbacks: ModelReference[];
+  /** Effective reasoning effort resolved from the use override or role binding, when configured. */
+  reasoningEffort?: ReasoningEffort;
   releaseId?: string;
   arm?: string;
   /** Resolved AI task card id when task-level override/constraints apply (BP59 Part M.7). */
@@ -604,6 +687,15 @@ export interface ResolvedModelBinding {
   minConfidence?: number;
   /** Constraint refusal reason when privateOnly/costCeilingUsd/latencyCeilingMs filtered out all candidates. */
   constraintReason?: string;
+}
+
+/** Summary of one organization model role binding returned by `ModelRolesPort.listRoles`. */
+export interface ModelRoleSummary {
+  role: ModelKind;
+  model?: ModelReference;
+  fallback?: ModelReference;
+  reasoningEffort?: ReasoningEffort;
+  source: "organization" | "deployment_default" | "main_model" | "unset";
 }
 
 /**
@@ -619,12 +711,7 @@ export interface ModelRolesPort {
     callContext?: Pick<ExecutionContext, "workspace"> & Partial<ExecutionContext>,
   ): Promise<ResolvedModelBinding>;
   /** Lists the workspace's effective role bindings across all 8 roles. */
-  listRoles(workspace: string): Promise<Array<{
-    role: ModelKind;
-    model?: ModelReference;
-    fallback?: ModelReference;
-    source: "organization" | "deployment_default" | "main_model" | "unset";
-  }>>;
+  listRoles(workspace: string): Promise<ModelRoleSummary[]>;
 }
 
 export const MODEL_ROLES_PORT = token<ModelRolesPort>(

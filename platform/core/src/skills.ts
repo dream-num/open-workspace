@@ -106,10 +106,33 @@ export interface SkillView extends SkillText {
   updatedAt: number;
 }
 
+/** Categories grouping skill templates for browsing during onboarding and in Copilot Skills. */
+export const skillTemplateCategories = [
+  "featured",
+  "finance-legal",
+  "sales-support",
+  "hr-management",
+  "engineering-ops",
+] as const;
+export type SkillTemplateCategory = (typeof skillTemplateCategories)[number];
+
+/** Localized strings for one skill template in a language tag (such as `"zh-CN"`). */
+export interface SkillTemplateTranslation {
+  name?: string;
+  description?: string;
+  outcomeSummary?: string;
+  examplePrompt?: string;
+  instructions?: string;
+}
+
 /** A skill to start from, offered by the workspace or published by the organization (WSA-006). */
 export interface SkillTemplate extends SkillText {
   id: string;
   source: "workspace" | "organization";
+  category?: SkillTemplateCategory;
+  outcomeSummary?: string;
+  examplePrompt?: string;
+  translations?: Record<string, SkillTemplateTranslation>;
 }
 
 /** A skill a run or a step used, as it names it. */
@@ -149,6 +172,10 @@ export const skillEvents = {
 
 /** The setting by which an organization switches its people's own skills off (WSA-006). */
 export const PERSONAL_SKILLS_SETTING = "copilot.personalSkills";
+
+/** The setting mapping department ids to default welcome skill ids recommended to new members in that department. */
+export const skillWelcomeDepartmentSetting = "organization.welcomeSkillDepartments";
+export type WelcomeSkillDepartmentMap = Record<string, string[]>;
 
 /** A name as the Agent Skills format writes it: lower case letters, digits and single hyphens, at most 64 characters. */
 export function skillSlug(name: string): string {

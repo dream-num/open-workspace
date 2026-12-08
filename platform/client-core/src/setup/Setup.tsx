@@ -2,8 +2,11 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { adminPages, setupStepPages } from "../admin";
+import { homeApp } from "../apps";
+import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "../atmosphere";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
+import { ProductIcon } from "../shell";
 import { Administrator } from "./Administrator";
 import { stillness } from "./Typed";
 import "./setup.css";
@@ -27,6 +30,21 @@ function takeLink(route: string): string | undefined {
 const asked = (route: string) => new URLSearchParams(route.split("?")[1] ?? "").get("step") ?? undefined;
 const titleOf = (step: Pick<SetupStepView, "id" | "title">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.title`, step.title);
 const describe = (step: Pick<SetupStepView, "id" | "description">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.description`, step.description);
+
+/** Maps the active set-up step to its architectural isometric HairlineStage scene. */
+function stageVariant(stepId?: string): HairlineVariant {
+  if (!stepId) return "starter";
+  if (stepId === platformSteps.administrator || stepId.startsWith("identity.")) return "profile";
+  if (stepId === platformSteps.connection) return "models";
+  if (stepId === platformSteps.speech || stepId.includes("speech") || stepId.includes("voice")) return "speech";
+  if (stepId === platformSteps.agent || stepId.includes("agent")) return "agent";
+  if (stepId === platformSteps.features || stepId.includes("feature")) return "features";
+  if (stepId.includes("skill")) return "skills";
+  return "starter";
+}
+
+const isPersonalStep = (step: SetupStepView) =>
+  step.id === platformSteps.agent || step.id.startsWith("copilot.") || step.id.includes("personal") || step.id.includes("profile") || step.id.includes("skill");
 
 export default function Setup({ route, who }: { route: string; who: Session | null }) {
   const t = useT();
@@ -83,8 +101,8 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     await next(step.id);
   };
 
-  if (state === undefined) return <main className="setup" role="status">{t("workspace.setup.opening")}</main>;
-  if (state === null) return <main className="setup" role="alert">{t("workspace.setup.unavailable")}</main>;
+  if (state === undefined) return <main className="setup" role="status"><AuroraStage intensity="subtle"/>{t("workspace.setup.opening")}</main>;
+  if (state === null) return <main className="setup" role="alert"><AuroraStage intensity="subtle"/>{t("workspace.setup.unavailable")}</main>;
   // Before the administrator exists, only whoever opened the link has a session: that is who goes on (SET-002).
   const holder = Boolean(principal && !state.administrator);
   const openWorkspace = () => { window.location.assign(`${window.location.pathname}#/`); };
@@ -92,7 +110,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   let body;
   if (!state.administrator && !token && !holder) {
     body = <section className="setup-step">
-      <h1>{t("workspace.setup.linkEnded")}</h1>
+      <BlurTitle as="h1" text={t("workspace.setup.linkEnded")}/>
       <p className="setup-lead">{t("workspace.setup.linkEndedLead")}</p>
     </section>;
   } else if (!state.administrator) {
@@ -100,18 +118,18 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
       known={{ ...(principal && principal.user.name !== "Set-up" ? { name: principal.user.name } : {}), ...(principal?.workspace?.name ? { organization: principal.workspace.name } : {}) }}/>;
   } else if (!principal) {
     body = <section className="setup-step">
-      <h1>{t("workspace.setup.signIn")}</h1>
+      <BlurTitle as="h1" text={t("workspace.setup.signIn")}/>
       <div className="setup-actions"><a className="primary" href="#/">{t("workspace.signIn")}</a></div>
     </section>;
   } else if (view === null || (view && !principal.scopes.includes("admin") && principal.workspace?.role !== "owner" && principal.workspace?.role !== "admin")) {
-    body = <section className="setup-step"><h1>{t("workspace.setup.notAdministrator")}</h1>
+    body = <section className="setup-step"><BlurTitle as="h1" text={t("workspace.setup.notAdministrator")}/>
       <div className="setup-actions"><button type="button" className="primary" onClick={openWorkspace}>{t("workspace.setup.open")}</button></div></section>;
   } else if (!view) {
     body = <p role="status">{t("workspace.setup.opening")}</p>;
   } else if (!shown) {
     const waiting = view.steps.filter((step) => step.state === "later" || step.state === "todo").length;
     body = <section className="setup-step">
-      <h1>{t("workspace.setup.finishedTitle")}</h1>
+      <BlurTitle as="h1" text={t("workspace.setup.finishedTitle")}/>
       <p className="setup-lead">{waiting ? t("workspace.setup.leftLead", { count: waiting }) : t("workspace.setup.finishedLead")}</p>
       {adminPages().map(({ id, setupCompletion: Complete }) => Complete &&
         <Suspense key={JSON.stringify([id, principal.user.id, principal.workspace?.id])} fallback={null}><Complete servicesOff={who?.servicesOff}/></Suspense>)}
@@ -125,7 +143,7 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
         <Step step={shown} done={() => void next(shown.id)} alive={() => setAlive(true)} {...(deferrable ? { later: () => void later(shown)() } : {})}/>
       </Suspense>
       : <section className="setup-step">
-        <h1>{titleOf(shown)}</h1>
+        <BlurTitle as="h1" text={titleOf(shown)}/>
         <p className="setup-lead">{describe(shown)}</p>
         <p>{t("workspace.setup.byCapabilities")}</p>
         <ul className="setup-capabilities">{shown.capabilities.map((id) => <li key={id}><code>{id}</code></li>)}</ul>
@@ -139,20 +157,60 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const named = (step: SetupStepView) => step.id === ADMINISTRATOR ? t("workspace.setup.administrator.title") : titleOf(step);
   const label = (step: SetupStepView) => step.state === "done" ? t("workspace.setup.state.done") : step.state === "later" ? t("workspace.setup.state.later")
     : step.state === "dismissed" ? t("workspace.setup.state.dismissed") : step.waitingFor.length ? t("workspace.setup.state.waiting") : t("workspace.setup.state.todo");
-  const canAsk = Boolean(Help && view && (alive || steps.some(step => step.id === platformSteps.connection && step.state === "done")));
+  const stepClass = (step: SetupStepView) => step.state === "done" ? "setup-done"
+    : step.state === "later" ? "setup-step-later"
+    : step.waitingFor.length ? "setup-step-waiting"
+    : undefined;
+
+  // BP70: keep AI help controls strictly hidden when no model is configured.
+  const connectionDone = steps.some((step) => step.id === platformSteps.connection && step.state === "done");
+  const modelReady = alive || (connectionDone && who?.modelsConfigured !== false);
+  const canAsk = Boolean(Help && view && modelReady);
   const showingHelp = canAsk && helpOpen;
+
+  const workspaceSteps = steps.filter((step) => !isPersonalStep(step));
+  const personalSteps = steps.filter(isPersonalStep);
+  const tracks = [
+    ...(workspaceSteps.length ? [{ id: "workspace", label: "workspace.setup.track.workspace", steps: workspaceSteps }] : []),
+    ...(personalSteps.length ? [{ id: "personal", label: "workspace.setup.track.personal", steps: personalSteps }] : []),
+  ];
+  const totalSteps = steps.length;
+  const doneSteps = steps.filter((step) => step.state === "done" || step.state === "dismissed").length;
+  const progress = totalSteps > 0 ? doneSteps / totalSteps : 0;
+
   return <main className={`setup${alive ? " setup-alive" : ""}`}>
+    <AuroraStage alive={alive} intensity={alive ? "vivid" : "subtle"}/>
     <div className="setup-frame">
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
-        <p className="setup-product">{t("workspace.setup.title")}</p>
-        <ol>
-          {steps.map((step) => <li key={step.id} className={step.state === "done" ? "setup-done" : undefined} aria-current={step.id === open ? "step" : undefined}>
-            {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-              ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
-              : <span>{named(step)}</span>}
-            <small>{label(step)}</small>
-          </li>)}
-        </ol>
+        <div className="setup-rail-head">
+          <ProductIcon kind={homeApp().id} size={28}/>
+          <p className="setup-product">{t("workspace.setup.title")}</p>
+        </div>
+        {totalSteps > 0 && <div className="setup-progress">
+          <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
+          <div className="setup-progress-track" aria-hidden="true">
+            <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+          </div>
+        </div>}
+        {tracks.map((track) => (
+          <div className="setup-track" key={track.id}>
+            {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
+            <ol>
+              {track.steps.map((step) => <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
+                <span className="setup-step-dot" aria-hidden="true"/>
+                <div className="setup-step-meta">
+                  {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
+                    ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
+                    : <span>{named(step)}</span>}
+                  <small>{label(step)}</small>
+                </div>
+              </li>)}
+            </ol>
+          </div>
+        ))}
+        <div className="setup-rail-stage" aria-hidden="true">
+          <LazyHairlineStage variant={stageVariant(open)} alive={alive} compact/>
+        </div>
       </nav>
       <div className="setup-content">
         {!window.isSecureContext && <p className="setup-note" role="note">
@@ -174,7 +232,9 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
           })}
         </div>}
         <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
-          <div className="setup-page" key={`${open ?? "end"}:${turn}`}>{body}</div>
+          <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
+            <SpotlightSurface flush className="setup-spotlight">{body}</SpotlightSurface>
+          </div>
         </div>
         {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
           {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}

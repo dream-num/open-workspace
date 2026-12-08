@@ -7,6 +7,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupJoinRequest, GroupPost, GroupRole, GroupSettings, GroupTopic, TargetAudience } from "@open-workspace/core/groups";
 import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder } from "@open-workspace/core/org-roles";
 import type { Group, GroupMember, Invitation, InvitationDestination, Member, Organization, OrganizationDomain } from "@open-workspace/core/organization";
+import type { AppliedStarterPack } from "@open-workspace/core/starter-packs";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
 import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "./repository.ts";
@@ -46,6 +47,7 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
     directoryAttributes: new Map<string, DirectoryAttributeDefinition>(),
     dynamicGroupRules: new Map<string, DynamicGroupRuleRecord>(),
     memberCustomAttributes: new Map<string, MemberCustomAttribute>(),
+    starterPacks: new Map<string, AppliedStarterPack>(),
     /** Invitation links: the hash of a link's token, to its invitation's id. */
     links: new Map<string, string>(),
   };
@@ -841,6 +843,17 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       const existing = state.orgRoleConflicts.get(id);
       if (!existing || existing.workspaceId !== workspace) return false;
       return state.orgRoleConflicts.delete(id);
+    },
+    starterPacks: async (workspace) => [...state.starterPacks.values()]
+      .filter((entry) => entry.workspace === workspace)
+      .sort((a, b) => a.appliedAt - b.appliedAt || a.packId.localeCompare(b.packId))
+      .map((entry) => structuredClone(entry)),
+    starterPack: async (workspace, packId) => {
+      const entry = state.starterPacks.get(key(workspace, packId));
+      return entry ? structuredClone(entry) : undefined;
+    },
+    putStarterPack: async (entry) => {
+      state.starterPacks.set(key(entry.workspace, entry.packId), structuredClone(entry));
     },
     // All or nothing: what the change stored is put back when it fails.
     async atomically(change) {

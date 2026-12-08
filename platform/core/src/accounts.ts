@@ -50,7 +50,40 @@ export const accountRoutes = {
    * `passkeyCreation` asks for a key that is carried rather than synced.
    */
   presentSecondStep: `${ACCOUNT}/second-step/present`,
+  /** GET `${avatar}/${userId}`: serves a user's stored avatar image bytes. */
+  avatar: `${API}/identity/avatar`,
+  /** POST `{ code?, token? }`: looks up a pending one-time activation code or link without consuming it. */
+  activateLookup: `${ACCOUNT}/activate/lookup`,
+  /** POST `{ code?, token?, employeeId?, name?, password?, credential? }`: activates an invited/imported account once and signs it in. */
+  activateComplete: `${ACCOUNT}/activate/complete`,
 } as const;
+
+/** Builds the URL for a user's stored avatar image, with an optional cache-busting version token. */
+export const avatarUrl = (userId: string, version?: string): string =>
+  version
+    ? `${API}/identity/avatar/${encodeURIComponent(userId)}?v=${encodeURIComponent(version)}`
+    : `${API}/identity/avatar/${encodeURIComponent(userId)}`;
+
+/** Organization settings governing whether members may edit their own display name and avatar. */
+export const accountProfileSettings = {
+  memberCanEditName: "identity.memberCanEditName",
+  memberCanEditAvatar: "identity.memberCanEditAvatar",
+} as const;
+
+/** Avatar upload constraints: PNG, JPEG, GIF or WebP up to 2 MiB. SVG is strictly rejected to avoid script injection. */
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+export const AVATAR_MAX_BASE64_LENGTH = Math.ceil((AVATAR_MAX_BYTES * 4) / 3) + 4;
+export const avatarMediaTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type AvatarMediaType = (typeof avatarMediaTypes)[number];
+
+export function isAllowedAvatarMediaType(value: string): value is AvatarMediaType {
+  return (avatarMediaTypes as readonly string[]).includes(value);
+}
+
+/** One-time activation code format & lifecycle constants for CSV/bulk employee onboarding. */
+export const ACTIVATION_CODE_LENGTH = 8;
+export const activationStatuses = ["pending", "used", "revoked", "expired"] as const;
+export type ActivationStatus = (typeof activationStatuses)[number];
 
 /**
  * The answer of a step of signing in. `done`: a session was started; after a recovery link it carries `reset`, a
@@ -164,6 +197,274 @@ export interface WaysIn {
 /** The link an administrator issues once. */
 export interface RecoveryLink { link: string; expiresAt: number }
 
+/* ---- Self-service profile, avatar and activation code contracts ---- */
+
+export interface UpdateProfileInput {
+  name: string;
+}
+
+export interface ProfileView {
+  id: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  nameCustomized: boolean;
+  avatarCustomized: boolean;
+}
+
+export interface SetAvatarInput {
+  mediaType: AvatarMediaType;
+  /** Base64-encoded image bytes (PNG, JPEG, GIF or WebP; max 2 MiB; SVG rejected). */
+  dataBase64: string;
+}
+
+export interface AvatarView {
+  userId: string;
+  picture?: string;
+  mediaType?: AvatarMediaType;
+  sha256?: string;
+  updatedAt?: number;
+  avatarCustomized: boolean;
+}
+
+export interface ActivationBatchItemInput {
+  userId: string;
+  email: string;
+  requireEmployeeId?: boolean;
+}
+
+export interface IssueActivationBatchInput {
+  items: ActivationBatchItemInput[];
+  /** Hours until issued codes expire (server applies its default when omitted). */
+  expiresInHours?: number;
+  /** Default `requireEmployeeId` applied to batch items that omit it. */
+  requireEmployeeId?: boolean;
+}
+
+/** One issued activation entry returned ONCE at issuance; plaintext code and link are never persisted. */
+export interface IssuedActivationCode {
+  id: string;
+  userId: string;
+  email: string;
+  /** Random one-time 8-character activation code. */
+  code: string;
+  /** One-time activation URL carrying the link token. */
+  link: string;
+  requireEmployeeId: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface IssueActivationBatchOutput {
+  issued: IssuedActivationCode[];
+}
+
+/** Non-secret activation metadata listed for administrators. Never carries codes, links or hashes. */
+export interface ActivationSummary {
+  id: string;
+  workspace: string;
+  userId: string;
+  email: string;
+  requireEmployeeId: boolean;
+  status: ActivationStatus;
+  issuedBy: string;
+  createdAt: number;
+  expiresAt: number;
+  usedAt?: number;
+  revokedAt?: number;
+}
+
+export interface ActivationLookupInput {
+  code?: string;
+  token?: string;
+}
+
+export interface ActivationLookupResult {
+  workspace: string;
+  workspaceName: string;
+  email: string;
+  name: string;
+  requireEmployeeId: boolean;
+  expiresAt: number;
+}
+
+export interface ActivationCompleteInput {
+  code?: string;
+  token?: string;
+  employeeId?: string;
+  name?: string;
+  password?: string;
+  credential?: PasskeyAttestation;
+}
+
+export const updateProfileInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  required: ["name"],
+  additionalProperties: false,
+  properties: {
+    name: { type: "string", minLength: 1, maxLength: 100, description: "The person's new display name." },
+  },
+};
+
+export const profileViewSchema: JsonSchema = {
+  type: "object",
+  required: ["id", "name", "nameCustomized", "avatarCustomized"],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string", description: "The account's user id." },
+    name: { type: "string", description: "The account's display name." },
+    email: { type: "string", description: "The account's email address, when present." },
+    picture: { type: "string", description: "The account's avatar URL, when set." },
+    nameCustomized: { type: "boolean", description: "Whether the member customized their display name so IdP syncs preserve it." },
+    avatarCustomized: { type: "boolean", description: "Whether the member customized their avatar so IdP syncs preserve it." },
+  },
+};
+
+export const setAvatarInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  required: ["mediaType", "dataBase64"],
+  additionalProperties: false,
+  properties: {
+    mediaType: { enum: [...avatarMediaTypes], description: "Allowed raster image media type (PNG, JPEG, GIF, or WebP; SVG is rejected)." },
+    dataBase64: { type: "string", minLength: 1, maxLength: AVATAR_MAX_BASE64_LENGTH, description: "Base64-encoded image bytes, at most 2 MiB decoded." },
+  },
+};
+
+export const avatarViewSchema: JsonSchema = {
+  type: "object",
+  required: ["userId", "avatarCustomized"],
+  additionalProperties: false,
+  properties: {
+    userId: { type: "string", description: "The account's user id." },
+    picture: { type: "string", description: "The served avatar URL, absent when removed." },
+    mediaType: { enum: [...avatarMediaTypes], description: "Stored avatar image media type." },
+    sha256: { type: "string", description: "SHA-256 hex digest of the stored image bytes." },
+    updatedAt: { type: "number", description: "Epoch milliseconds when the avatar was stored." },
+    avatarCustomized: { type: "boolean", description: "Whether a custom avatar is active." },
+  },
+};
+
+export const issueActivationBatchInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  required: ["items"],
+  additionalProperties: false,
+  properties: {
+    items: {
+      type: "array",
+      minItems: 1,
+      maxItems: 500,
+      description: "Members to issue one-time activation codes and links for.",
+      items: {
+        type: "object",
+        required: ["userId", "email"],
+        additionalProperties: false,
+        properties: {
+          userId: { type: "string", minLength: 1, description: "The member's user id." },
+          email: { type: "string", minLength: 3, maxLength: 320, description: "The member's email address." },
+          requireEmployeeId: { type: "boolean", description: "Whether claiming this activation code requires confirming the member's employee id." },
+        },
+      },
+    },
+    expiresInHours: { type: "integer", minimum: 1, maximum: 720, description: "Hours until the activation codes expire (1 to 720)." },
+    requireEmployeeId: { type: "boolean", description: "Default employee-id verification requirement for items that omit it." },
+  },
+};
+
+export const issueActivationBatchOutputSchema: JsonSchema = {
+  type: "object",
+  required: ["issued"],
+  additionalProperties: false,
+  properties: {
+    issued: {
+      type: "array",
+      description: "Issued activation entries shown once in this response.",
+      items: {
+        type: "object",
+        required: ["id", "userId", "email", "code", "link", "requireEmployeeId", "createdAt", "expiresAt"],
+        additionalProperties: false,
+        properties: {
+          id: { type: "string" },
+          userId: { type: "string" },
+          email: { type: "string" },
+          code: { type: "string", minLength: ACTIVATION_CODE_LENGTH, maxLength: ACTIVATION_CODE_LENGTH, description: "One-time random 8-character activation code." },
+          link: { type: "string", description: "One-time activation URL carrying the activation link token." },
+          requireEmployeeId: { type: "boolean" },
+          createdAt: { type: "number" },
+          expiresAt: { type: "number" },
+        },
+      },
+    },
+  },
+};
+
+export const activationSummarySchema: JsonSchema = {
+  type: "object",
+  required: ["id", "workspace", "userId", "email", "requireEmployeeId", "status", "issuedBy", "createdAt", "expiresAt"],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string" },
+    workspace: { type: "string" },
+    userId: { type: "string" },
+    email: { type: "string" },
+    requireEmployeeId: { type: "boolean" },
+    status: { enum: [...activationStatuses] },
+    issuedBy: { type: "string" },
+    createdAt: { type: "number" },
+    expiresAt: { type: "number" },
+    usedAt: { type: "number" },
+    revokedAt: { type: "number" },
+  },
+};
+
+export const revokeActivationInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  required: ["id"],
+  additionalProperties: false,
+  properties: {
+    id: { type: "string", minLength: 1, description: "The activation record id to revoke, from identity.account.activation.list." },
+  },
+};
+
+export const listActivationsInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    userId: { type: "string", minLength: 1, description: "Optional user id filter." },
+    status: { enum: [...activationStatuses], description: "Optional status filter." },
+  },
+};
+
+export const listActivationsOutputSchema: JsonSchema = {
+  type: "object",
+  required: ["activations"],
+  additionalProperties: false,
+  properties: {
+    activations: { type: "array", items: activationSummarySchema },
+  },
+};
+
+export const activationLookupInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    code: { type: "string", minLength: 1, maxLength: 32, description: "The 8-character activation code." },
+    token: { type: "string", minLength: 1, maxLength: 256, description: "The one-time activation link token." },
+  },
+};
+
+export const activationCompleteInputSchema: JsonSchema & { type: "object" } = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    code: { type: "string", minLength: 1, maxLength: 32, description: "The 8-character activation code." },
+    token: { type: "string", minLength: 1, maxLength: 256, description: "The one-time activation link token." },
+    employeeId: { type: "string", minLength: 1, maxLength: 128, description: "The member's employee id when requireEmployeeId is enabled." },
+    name: { type: "string", minLength: 1, maxLength: 100, description: "Optional updated display name." },
+    password: { type: "string", minLength: PASSWORD_MIN, maxLength: PASSWORD_MAX, description: "Initial workspace account password." },
+    credential: { type: "object", description: "WebAuthn passkey attestation when activating with a passkey." },
+  },
+};
+
 const none: JsonSchema & { type: "object" } = { type: "object", additionalProperties: false, properties: {} };
 const id: JsonSchema = { type: "string", minLength: 1, maxLength: 1024, description: "The passkey's id, as identity.account.get gives it." };
 const passkey: JsonSchema = {
@@ -239,6 +540,57 @@ export const accountCapabilities = {
       automation: "A recovery link signs someone in, so no flow issues one: an administrator does, on the page, and it is audited.",
     },
   },
+  updateProfile: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
+    id: "identity.account.profile.update", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.account" }],
+    description: "Updates the signed-in person's display name when allowed by the organization's identity.memberCanEditName setting, marks the name as customized so subsequent identity provider syncs preserve it, and returns the updated profile.",
+    input: updateProfileInputSchema,
+    output: profileViewSchema,
+  },
+  setAvatar: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
+    id: "identity.account.avatar.set", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.account" }],
+    description: "Uploads and stores a raster avatar image (PNG, JPEG, GIF, or WebP up to 2 MiB; SVG rejected) for the signed-in person when allowed by identity.memberCanEditAvatar, marks the avatar as customized, and returns the served avatar URL and metadata.",
+    input: setAvatarInputSchema,
+    output: avatarViewSchema,
+  },
+  removeAvatar: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, channels: ["http", "mcp", "cli", "automation"],
+    id: "identity.account.avatar.remove", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "delete", resource: "identity.account" }],
+    description: "Removes the signed-in person's custom uploaded avatar image when allowed by identity.memberCanEditAvatar, clears the custom avatar flag, and returns the updated avatar state.",
+    input: none,
+    output: avatarViewSchema,
+  },
+  issueActivationBatch: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, audited: true, oneTimeResult: true,
+    channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.account.activation.batch", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "identity.credential" }],
+    description: "Issues one-time 8-character activation codes and single-use activation links for a batch of pre-created organization members (such as from CSV import), storing only cryptographic hashes and returning plaintext codes and links once for administrator distribution.",
+    input: issueActivationBatchInputSchema,
+    output: issueActivationBatchOutputSchema,
+  },
+  revokeActivation: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true, audited: true,
+    channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.account.activation.revoke", kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
+    acts: [{ act: "revoke", resource: "identity.credential", target: "id" }],
+    description: "Revokes a pending account activation code and its companion link in the caller's organization so they can no longer be claimed. Returns whether an active pending activation record was revoked.",
+    input: revokeActivationInputSchema,
+    output: { type: "object", required: ["revoked"], additionalProperties: false, properties: { revoked: { type: "boolean", description: "Whether a pending activation record was revoked." } } },
+  },
+  listActivations: {
+    version: 1, module: "identity", execution: "inline", openWorld: false, administrative: true,
+    channels: ["http", "cli"], leftOut: administrationLeftOut,
+    id: "identity.account.activation.list", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.credential" }],
+    description: "Lists account activation records issued for members of the caller's organization with their lifecycle status (pending, used, revoked, or expired) and timestamps. Never exposes activation codes, links, or hashes.",
+    input: listActivationsInputSchema,
+    output: listActivationsOutputSchema,
+  },
 } satisfies Record<string, CapabilityDefinition>;
 
 /** The type of the resource an account is, in events and the audit. */
@@ -267,6 +619,18 @@ export const accountEvents = {
     passkey: { type: "string", description: "The passkey's id." },
   }),
   secondStepReset: event("secondstep.reset", "An administrator took a member's second step off, for someone who lost their authenticator and their recovery codes: the member's sessions ended, and they set a second step up again where their organization requires one."),
+  profileChanged: event("profile.changed", "A person updated their own profile display name or avatar image.", {
+    fields: { type: "array", items: { enum: ["name", "avatar"] }, description: "Which profile fields changed." },
+  }),
+  activationIssued: event("activation.issued", "An administrator issued a one-time account activation code and link for a member. Carries metadata only, never the code or link.", {
+    activationId: { type: "string", description: "The activation record id." },
+    expiresAt: { type: "number", description: "When the activation code expires, in epoch milliseconds." },
+    requireEmployeeId: { type: "boolean", description: "Whether claiming requires verifying the member's employee id." },
+  }),
+  activationClaimed: event("activation.claimed", "A member claimed a one-time account activation code or link and registered their sign-in credential.", {
+    activationId: { type: "string", description: "The activation record id." },
+    way: { enum: ["passkey", "password"], description: "How the activated account signs in." },
+  }),
 } satisfies Record<string, EventDefinition>;
 
 const memberInput = { userId: { type: "string", minLength: 1, description: "The member's user id, as organization.member.list gives it." } } as const;

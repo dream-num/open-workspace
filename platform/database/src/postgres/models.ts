@@ -87,10 +87,11 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
       return row && roleBindingRow(row);
     },
     async putRole(on, entry) {
-      await on.query(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, version, updated_by, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      await on.query(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, reasoning_effort, version, updated_by, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (workspace_id, role_kind) DO UPDATE SET connection_id = excluded.connection_id, model_id = excluded.model_id,
           fallback_connection_id = excluded.fallback_connection_id, fallback_model_id = excluded.fallback_model_id,
+          reasoning_effort = excluded.reasoning_effort,
           version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
       roleBindingValues(entry));
     },
@@ -100,10 +101,11 @@ export function postgresModels(database: PostgresDatabase): ModelsRepository {
     uses: async (on, workspace) => (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 ORDER BY use_id", [workspace])).rows.map(useRow),
     use: async (on, workspace, id) => { const row = (await on.query<UseRow>("SELECT * FROM models_uses WHERE workspace_id = $1 AND use_id = $2", [workspace, id])).rows[0]; return row && useRow(row); },
     async putUse(on, entry) {
-      await on.query(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, version, changed_at, changed_by)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      await on.query(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, reasoning_effort, version, changed_at, changed_by)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks,
           follows_role = excluded.follows_role, override_reason = excluded.override_reason, override_by = excluded.override_by, override_at = excluded.override_at,
+          reasoning_effort = excluded.reasoning_effort,
           version = excluded.version, changed_at = excluded.changed_at, changed_by = excluded.changed_by`, useValues(entry));
     },
     async addUsage(on, entry) {

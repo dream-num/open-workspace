@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.2
-Date: 2026-11-23
+Version: 1.3
+Date: 2026-12-08
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
@@ -10,6 +10,8 @@ Written in English from the owner's draft of 2026-11-21, which was in Chinese, a
 Version 1.1, of the same day, records the owner's further answers: a person added to a conversation brings in as many earlier messages as the one adding chooses, within what the organization's administrators set; the figures of section 4 hold, as settings administrators control where they are limits, and are proven by load tests; a file can be granted to a conversation from the first release.
 
 Version 1.2, of 2026-11-23, adds CHAT-016 with CAT-44 to CAT-46 from the owner's statements of that day, made after Google Chat was read with a second account writing in another language ([ui/chat.md](ui/chat.md#with-a-second-person-measured-on-2026-11-23)): translation in Chat is automatic, as Google's is, off by default, and set by the deployment's administrators, an organization's administrators and each person; a reader can still translate one message by hand; an administrator chooses the translator, which may be a model, and without one nothing is offered ([decision 0053](decisions/0053-automatic-translation-and-dedicated-services.md)).
+
+Version 1.3, of 2026-12-08, adds CHAT-112 to CHAT-117 with CHAT-AT-112 to CHAT-AT-117 for organization-configured message recall: an organization chooses between Google Chat's unlimited removal (default) and time-limited recall with a notice, client-only re-edit, notification withdrawal, bridged-platform propagation, retention and legal-hold preservation, and content-free audit.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -254,6 +256,26 @@ Matrix is verified before product code: two people exchanging thread messages li
 **CHAT-111 P0 Chat stands alone**
 Chat is an optional module (COM-01): the file suite works without it, and people writing to people needs no agent service, Copilot or AG-UI (SUP-01).
 
+### 3.12 Message recall
+
+**CHAT-112 P1 Organization policy for taking back messages**
+An organization sets `chat.messageTakeBack` to choose how authors take back messages they sent: `"remove"` (the default, matching Google Chat: authors remove their own messages without a time limit, leaving "Message removed") or `"recall"` (matching WeChat, Feishu and DingTalk: authors recall their own messages within a configured time window, leaving a recall notice). Three companion organization settings govern recall mode: `chat.recallWindowMinutes` (default `1440` minutes / 24 hours from Feishu's published administrator default; range `2` to `10080` minutes, with the 2-minute minimum from WeChat and up to 7 days), `chat.recallReedit` (boolean, default `true`, whether authors may re-edit recalled text in their client), and `chat.recallReeditMinutes` (default `5` minutes from WeChat; range `1` to `60`). Changing the mode or window affects only later actions: every removed or recalled message persists its removal kind (`remove` or `recall`) and the policy mode in effect at the time so earlier notices never change retroactively.
+
+**CHAT-113 P1 Author recall within window, agents and window-free moderation**
+When `chat.messageTakeBack` is `"recall"`, recall replaces remove for a message's author across direct messages, group conversations, spaces, threads and the conversation with oneself, served through the single capability `chat.message.remove`. Within `chat.recallWindowMinutes` of the message's server timestamp, the author may recall it; once the window has passed, the server refuses with `recall_window_passed` and the reason naming the configured window, and the client shows the Recall action disabled with that reason rather than faking removal. Agents posting on a person's behalf, secretary posts and delegated undo (`identity.activity.undo`) are bound by the same author recall window and receive `recall_window_passed` after it elapses. Space managers and organization administrators retain window-free moderation: they can remove another member's message at any time regardless of `chat.messageTakeBack` or `chat.recallWindowMinutes`, recorded and attributed as moderation removal rather than an author recall; taking back their own messages follows the author policy.
+
+**CHAT-114 P1 Recall notice, client-only re-edit and notification withdrawal**
+Recalling a message replaces its body in the timeline with a recall notice ("You recalled a message" for the author; "<name> recalled a message" for other members) while keeping any thread under it readable (CHAT-012) and clearing translations and link previews. When `chat.recallReedit` is enabled and the recalled message had text, `chat.message.remove` returns `recalledText` (text, mentions and everyone flag) once to the recalling author alone; the server never stores or re-serves the recalled text for re-edit. The author's client holds `recalledText` in memory for `chat.recallReeditMinutes` and offers an inline **Re-edit** action beside the recall notice that restores the draft into the composer; the action disappears when the timer expires, when the page reloads, or once used. Recalling a message withdraws notifications caused by it in both Chat (`chat_notifications`) and the shared notifications module (`withdraw(..., "all")`) so unread and already-delivered inbox alerts disappear across devices.
+
+**CHAT-115 P1 Bridged platforms recall and warnings (BR9)**
+When a natively posted message synced to a bridged external platform ([requirements-chat-bridges.md](requirements-chat-bridges.md), BRG-052) is recalled, Chat propagates platform recall to Feishu/Lark, DingTalk and WeCom, and platform delete to Slack, Microsoft Teams, Google Chat and Discord. If a bridged platform refuses the recall (for example, Feishu's own 24-hour recall limit or missing permission), the local recall still stands and `chat.message.remove` returns structured `bridgeWarnings` identifying the platform and reason so the caller is informed without rolling back the local recall. When an external author recalls or deletes a bridged message on a paired platform while `chat.messageTakeBack` is `"recall"`, the native timeline displays `<name> (<platform>) recalled a message`, withdraws its notifications and removes its Knowledge passage.
+
+**CHAT-116 P1 Retention, legal holds, Knowledge, decision evidence and content-free audit**
+Recalled messages remain subject to the organization's retention rules and legal holds through `RETENTION_PORT` (CHAT-071): an active legal hold or keep rule prevents permanent purge of the underlying retention record while the recalled message stays hidden from timeline readers, search and Knowledge. Emitting `chat.message.removed` removes the message's passage from the Knowledge content index so search and space-agent answers no longer return it. Citations and decision-log evidence referencing a recalled message render as unavailable: `"the source location is unavailable: recalled by its author"`. Every recall and moderation removal writes an audit record naming the actor, role (`author`, `manager`, `administrator`, or agent), conversation, message id, mode, removal kind, outcome and any bridge warnings, never recording or logging the message's text (CHAT-127).
+
+**CHAT-117 P1 Administration, localization and program parity**
+Organization administrators configure the take-back mode, recall window (with unit selector), re-edit toggle and re-edit duration in Admin › Apps › Chat › **Taking back messages**, with an inline note explaining manager moderation, retention/legal holds and non-retroactivity. Every label, notice, refusal reason and help text is localized through message ids in English and Chinese (CHAT-125). Policy reads and updates (`chat.policy.get`, `chat.policy.update`), message removal and recall (`chat.message.remove`), and the `chat.message.removed` event (carrying `by` and `kind`) are available equivalently over HTTP, MCP, the command line and Flows ([requirements-agent-friendly.md](requirements-agent-friendly.md)).
+
 ## 4. Non-functional requirements
 
 Measured on the light tier, one machine, unless stated. The owner confirmed these figures. Those that are limits, such as members in a space, messages a second from one person, the size of an upload and the history N, are settings the organization's administrators set within what the deployment allows.
@@ -279,6 +301,7 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 | After the first release | CAT-40 to CAT-46 |
 | GitHub and app events | CAT-50 to CAT-56 |
 | Agent tasks | CAT-60 to CAT-66 |
+| Message recall | CHAT-AT-112 to CHAT-AT-117 |
 
 GitHub and agent tasks need apps' identities and installation grants; agent tasks also need people's delegation (K1, W9) and one configured agent adapter. They are verified one by one after the first release.
 
@@ -333,6 +356,14 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CAT-64 | The result comes from a file that some members of the thread cannot read | It stays in the task's view; posting it to the thread checks the audience |
 | CAT-65 | A guest mentions `@workspacebot` | No task; the reason is shown |
 | CAT-66 | The organization's policy keeps the file inside the company and the agent is outside | The task does not send it, and says why |
+| CHAT-AT-112 | An administrator switches `chat.messageTakeBack` from `"remove"` (default) to `"recall"` with a configured window and re-edit settings, then switches back | New organizations default to `"remove"`; earlier removed or recalled messages keep their recorded notice and mode; changing the policy applies only to later actions |
+| CHAT-AT-113a | In recall mode, an author recalls a message within `chat.recallWindowMinutes`, then attempts to recall an older message (directly, via an agent posting on their behalf, or via `identity.activity.undo`) | The in-window message is recalled; after the window elapses, the server refuses with `recall_window_passed` and the client shows Recall disabled with the reason naming the window |
+| CHAT-AT-113b | In recall mode, a space manager or organization administrator removes another member's message after `chat.recallWindowMinutes` has elapsed | The removal succeeds without a window check and is attributed as moderation removal (distinct from author recall) in the timeline and audit record |
+| CHAT-AT-114 | An author recalls a text message with `chat.recallReedit` enabled while another member has an unread notification for it | The author sees "You recalled a message" with an inline **Re-edit** button, other members see "<name> recalled a message", any thread under it stays readable, `recalledText` is returned once to the author only and never stored on the server, **Re-edit** restores the draft into the composer and vanishes after `chat.recallReeditMinutes` or reload, and Chat plus shared notifications are withdrawn (`withdraw(..., "all")`) |
+| CHAT-AT-115a | A natively posted message bridged to external platforms (BR9) is recalled, including one where Feishu refuses past its 24-hour ceiling | Recall propagates to Feishu/Lark/DingTalk/WeCom and delete propagates to Slack/Teams/Google Chat/Discord; when a platform refuses, the local recall stands and `bridgeWarnings` reports the platform and reason |
+| CHAT-AT-115b | An external author recalls a bridged message on a paired platform while `chat.messageTakeBack` is `"recall"` | The native timeline renders `<name> (<platform>) recalled a message`, withdraws notifications for it and removes its passage from Knowledge |
+| CHAT-AT-116 | A message under an active legal hold (or cited as decision evidence) is recalled | `RETENTION_PORT` preserves the underlying retention record while the message stays hidden from normal readers, search and Knowledge; decision evidence renders `"the source location is unavailable: recalled by its author"`; the audit log records actor, role, mode, kind, outcome and warnings with no message text |
+| CHAT-AT-117 | An administrator configures **Taking back messages** in Admin › Apps › Chat and a program reads/updates policy and recalls a message | Admin UI saves mode, window with unit selector, re-edit toggle and minutes in English and Chinese; HTTP, MCP, CLI and Flows expose `chat.policy.get`, `chat.policy.update`, `chat.message.remove` and `chat.message.removed` identically under the same authorization rules |
 
 ## 6. Relation to the main requirements
 
@@ -346,6 +377,7 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CHAT-080 to CHAT-084 | AG-02, AG-03, AG-08, EVT-01, EVT-02, EVT-05, EVT-06; app sign-in ([decision 0023](decisions/0023-apps-sign-in-with-oauth.md)) |
 | CHAT-100 to CHAT-105 | AG-02, AG-04; tasks ([decision 0021](decisions/0021-tasks-events-and-audit.md)); models' policies ([design/models.md](design/models.md)) |
 | CHAT-110, CHAT-111 | COM-01, COM-08, SUP-01; [decision 0006](decisions/0006-chat-and-meet-built-here.md) |
+| CHAT-112 to CHAT-117 | CHAT-012, CHAT-071, CHAT-125, CHAT-127; bridged platforms ([requirements-chat-bridges.md](requirements-chat-bridges.md), BRG-052); program channels ([requirements-agent-friendly.md](requirements-agent-friendly.md)); retention holds (`RETENTION_PORT`), shared notifications (`modules/notifications`), Knowledge index and `identity.activity.undo` |
 
 ## 7. Settled and open
 

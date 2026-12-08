@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/protocol-ag-ui",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Copilot's runs as AG-UI 1.0 events, an interaction adapter that can be left out",

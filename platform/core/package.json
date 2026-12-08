@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/core",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "What page and server both need: routes, wire types, the contracts of capabilities, events, settings and localization, the file catalog's rules",
@@ -125,6 +126,8 @@
     "./transport": "./src/transport.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts",
-    "./outside-connections": "./src/outside-connections.ts"
+    "./outside-connections": "./src/outside-connections.ts",
+    "./anchors": "./src/anchors.ts",
+    "./decisions": "./src/decisions.ts"
   }
 }

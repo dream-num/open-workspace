@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/connector-dingtalk",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "DingTalk robot mentions signed by the app's secret, robot message requests and the app's configuration",

@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/admin-client",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Admin in the page: the settings of every module, as forms drawn from their definitions",

@@ -1,3 +1,9 @@
+export {
+  externalRecordLocator,
+  externalRecordSchema,
+  type ExternalRecordReference,
+} from "./resource.ts";
+
 /*
  * Unified outside connections and Copilot workspace contracts (V.1–V.6; decisions 0055, 0073, 0080).
  *

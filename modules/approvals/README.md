@@ -30,3 +30,4 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | Step | Delivers | State |
 | --- | --- | --- |
 | BP55 Step 2 | Unified Approvals hub, versioned templates, DoA chains, 6 special cases, strict record visibility, Chat cards, phone links, Bases read-only sync, BP21/BP54 hooks, GM3 UI | done |
+| BP73, BP76 | Approval requests registered as decision sources via `DECISION_SOURCE_PORT` (`BP73`) and approval templates synchronized as decision types (`BP76`) | planned |

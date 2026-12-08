@@ -11,18 +11,29 @@ import "./models.css";
 
 /*
  * The set-up's models steps (FR1; modules/models/DESIGN.md, "The set-up's models"): a model that works, kept once it
- * answered, with its answer as the agent's first words and High / Medium / Low tier confirmation (SET-011, SUT-03);
- * a speech-to-text model (picking an existing one or connecting a dedicated speech provider in place with a live
- * transcription probe); and organization AI features grouped by On-demand vs Automatic background alongside merged
- * organization AI safety boundaries (SET-013, SUT-06). Each calls the same capabilities a program calls; keys are
- * forgotten immediately after sending.
+ * answered, with its answer as the agent's first words and direct Primary + optional Fast model confirmation (SET-011,
+ * SUT-03); voice models for speech-to-text and optional text-to-speech reading aloud (picking existing models or
+ * connecting dedicated providers with curated built-in model lists, custom IDs, and live audio probes); and
+ * organization AI features grouped by On-demand vs Automatic background alongside merged organization AI safety
+ * boundaries (SET-013, SUT-06). Each calls the same capabilities a program calls; keys are forgotten immediately after
+ * sending.
  */
 
-interface Preset { id: string; name: string; address?: string; key: "required" | "optional"; description: string }
+interface PresetModelOption { id: string; note: string; recommended?: boolean }
+interface Preset {
+  id: string;
+  name: string;
+  address?: string;
+  key: "required" | "optional";
+  description: string;
+  speechModels?: PresetModelOption[];
+  ttsModels?: PresetModelOption[];
+}
 interface Ref { connection: string; model: string }
 interface Model { connection: string; connectionName: string; model: string; name: string; capabilities: string[]; enabled: boolean }
 interface Connected { connection: { id: string; name: string; preset: string; models?: number }; greeting: string; proposal: { main: Ref; fast?: Ref; vision?: Ref; speech?: Ref } }
 interface SpeechConnected {
+  kind?: "transcription" | "speech";
   connection: { id: string; name: string; preset: string; models: number };
   model: Ref;
   probe: { ok: boolean; latencyMs: number; transcript?: string };
@@ -43,9 +54,14 @@ export type ReasoningEffortLevel = "off" | "low" | "medium" | "high";
 export const REASONING_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = ["off", "low", "medium", "high"];
 
 const SPEECH_PRESET_IDS = new Set(["openai", "openrouter", "qwen", "openai-compatible", "self-hosted"]);
+const TTS_PRESET_IDS = new Set(["openai", "google", "openrouter", "openai-compatible", "self-hosted"]);
+const CUSTOM_MODEL_SENTINEL = "__custom__";
+const CONNECT_TTS_SENTINEL = "__connect__";
 const AUTONOMY_KEY = ["copilot", "agentAutonomy"].join(".");
 const PROACTIVE_KEY = ["copilot", "agentProactive"].join(".");
 const BOUNDARY_KEYS = [AUTONOMY_KEY, PROACTIVE_KEY, PERSONAL_SKILLS_SETTING] as const;
+
+const defaultPresetModel = (options?: readonly PresetModelOption[]) => options?.find((entry) => entry.recommended)?.id ?? "";
 
 const key = (ref?: Ref) => ref ? `${ref.connection}/${ref.model}` : "";
 const refOf = (value: string): Ref | undefined => {
@@ -171,7 +187,7 @@ export function Connection({ done, later, alive }: SetupStepProps) {
           {models.map((entry) => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
         </select>
       </label>
-      <p className="setup-note">{t("models.setup.mediumTierHint")}</p>
+      <p className="setup-note">{t("models.setup.mainHint")}</p>
       {showEffort && <>
         <label className="setup-field"><span>{t("models.setup.reasoningEffort")}</span>
           <select value={reasoningEffort} onChange={(event) => setReasoningEffort(event.target.value as ReasoningEffortLevel)}>
@@ -180,21 +196,14 @@ export function Connection({ done, later, alive }: SetupStepProps) {
         </label>
         <p className="setup-note">{t("models.setup.reasoningEffortHint")}</p>
       </>}
-      <details className="setup-fold">
-        <summary>{t("models.setup.more")}</summary>
-        <ul className="md-tier-list">
-          <li><strong>{t("models.setup.tierHighLabel")}</strong><span>{t("models.setup.tierHighDesc")}</span></li>
-          <li><strong>{t("models.setup.tierMediumLabel")}</strong><span>{t("models.setup.tierMediumDesc")}</span></li>
-          <li><strong>{t("models.setup.tierLowLabel")}</strong><span>{t("models.setup.tierLowDesc")}</span></li>
-        </ul>
-        <label className="setup-field"><span>{t("models.setup.fast")}</span>
-          <select value={fast} onChange={(event) => setFast(event.target.value)}>
-            <option value="">{t("models.setup.none")}</option>
-            {models.map((entry) => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
-          </select>
-        </label>
-        <p className="setup-note">{t("models.setup.moreLead")}</p>
-      </details>
+      <label className="setup-field"><span>{t("models.setup.fast")}</span>
+        <select value={fast} onChange={(event) => setFast(event.target.value)}>
+          <option value="">{t("models.setup.none")}</option>
+          {models.map((entry) => <option key={key(entry)} value={key(entry)}>{entry.name}</option>)}
+        </select>
+      </label>
+      <p className="setup-note">{t("models.setup.fastHint")}</p>
+      <p className="setup-note">{t("models.setup.moreLead")}</p>
       <div className="setup-actions">
         <button type="button" className="primary" disabled={busy || !refOf(main)} onClick={() => void confirm()}>{t("models.setup.confirmMain")}</button>
       </div>
@@ -202,48 +211,118 @@ export function Connection({ done, later, alive }: SetupStepProps) {
   </section>;
 }
 
-/** Speech-to-text model (models.speech): select from existing connections or connect a dedicated speech provider in place. */
+/** Voice models (models.speech): speech-to-text (listening) plus optional text-to-speech (reading aloud). */
 export function Speech({ done, later }: SetupStepProps) {
   const t = useT();
   const [models, setModels] = useState<Model[]>();
+  const [ttsModels, setTtsModels] = useState<Model[]>([]);
   const [speechPresets, setSpeechPresets] = useState<Preset[]>([]);
+  const [ttsPresets, setTtsPresets] = useState<Preset[]>([]);
   const [chosen, setChosen] = useState("");
   const [dedicated, setDedicated] = useState(false);
   const [preset, setPreset] = useState("");
   const [address, setAddress] = useState("");
   const [secret, setSecret] = useState("");
-  const [modelId, setModelId] = useState("");
+  const [modelChoice, setModelChoice] = useState("");
+  const [customModelId, setCustomModelId] = useState("");
   const [verified, setVerified] = useState<SpeechConnected>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Optional reading-aloud (text-to-speech) selection & in-place provider verification state.
+  const [ttsChoice, setTtsChoice] = useState("");
+  const [ttsPreset, setTtsPreset] = useState("");
+  const [ttsAddress, setTtsAddress] = useState("");
+  const [ttsSecret, setTtsSecret] = useState("");
+  const [ttsModelChoice, setTtsModelChoice] = useState("");
+  const [ttsCustomModelId, setTtsCustomModelId] = useState("");
+  const [ttsVerified, setTtsVerified] = useState<SpeechConnected>();
+  const [ttsSaved, setTtsSaved] = useState<string>();
+  const [ttsError, setTtsError] = useState("");
+  const [ttsBusy, setTtsBusy] = useState(false);
+
+  const syncModels = useCallback((list: Model[]) => {
+    const hearing = list.filter((entry) => entry.enabled && entry.capabilities.includes("transcription"));
+    const speaking = list.filter((entry) => entry.enabled && entry.capabilities.includes("speech"));
+    setModels(hearing);
+    setTtsModels(speaking);
+    setChosen((current) => current || (hearing[0] ? key(hearing[0]) : ""));
+  }, []);
 
   useEffect(() => {
     void Promise.all([
       callCapability<Model[]>("models.model.list"),
       callCapability<Preset[]>("models.preset.list"),
     ]).then(([list, allPresets]) => {
-      const hearing = list.filter((entry) => entry.enabled && entry.capabilities.includes("transcription"));
-      const compatible = allPresets.filter((entry) => SPEECH_PRESET_IDS.has(entry.id));
-      setModels(hearing);
-      setChosen(hearing[0] ? key(hearing[0]) : "");
-      setSpeechPresets(compatible);
-      setPreset((current) => current || compatible[0]?.id || "");
+      syncModels(list);
+      const compatibleStt = allPresets.filter((entry) => Boolean(entry.speechModels?.length) || SPEECH_PRESET_IDS.has(entry.id));
+      const compatibleTts = allPresets.filter((entry) => Boolean(entry.ttsModels?.length) || TTS_PRESET_IDS.has(entry.id));
+      setSpeechPresets(compatibleStt);
+      setTtsPresets(compatibleTts);
+      setPreset((current) => {
+        if (current) return current;
+        const first = compatibleStt[0];
+        if (first) setModelChoice(defaultPresetModel(first.speechModels));
+        return first?.id || "";
+      });
+      setTtsPreset((current) => {
+        if (current) return current;
+        const first = compatibleTts[0];
+        if (first) setTtsModelChoice(defaultPresetModel(first.ttsModels));
+        return first?.id || "";
+      });
     }, (failure) => setError(reason(failure)));
-  }, []);
+  }, [syncModels]);
 
   const hasExisting = Boolean(models && models.length > 0);
   const showDedicatedForm = Boolean(models !== undefined && (!hasExisting || dedicated));
   const selectedPreset = speechPresets.find((entry) => entry.id === preset);
+  const selectedTtsPreset = ttsPresets.find((entry) => entry.id === ttsPreset);
+  const selectedExistingTtsRef = ttsChoice && ttsChoice !== CONNECT_TTS_SENTINEL ? refOf(ttsChoice) : undefined;
+  const effectiveSttModel = modelChoice === CUSTOM_MODEL_SENTINEL ? customModelId.trim() : modelChoice.trim();
+  const effectiveTtsModel = ttsModelChoice === CUSTOM_MODEL_SENTINEL ? ttsCustomModelId.trim() : ttsModelChoice.trim();
 
   async function confirmExisting() {
     setBusy(true);
     setError("");
     try {
-      await callCapability(setupCapabilities.speech.id, { model: refOf(chosen) });
+      await callCapability(setupCapabilities.speech.id, {
+        model: refOf(chosen),
+        ...(!ttsVerified && selectedExistingTtsRef ? { speech: selectedExistingTtsRef } : {}),
+      });
       done();
     } catch (failure) {
       setError(reason(failure));
       setBusy(false);
+    }
+  }
+
+  async function continueAfterVerified() {
+    setBusy(true);
+    setTtsError("");
+    try {
+      if (!ttsVerified && selectedExistingTtsRef) {
+        await callCapability(setupCapabilities.speech.id, { speech: selectedExistingTtsRef });
+      }
+      done();
+    } catch (failure) {
+      setTtsError(reason(failure));
+      setBusy(false);
+    }
+  }
+
+  async function saveExistingTts() {
+    if (!selectedExistingTtsRef) return;
+    setTtsBusy(true);
+    setTtsError("");
+    try {
+      await callCapability(setupCapabilities.speech.id, { speech: selectedExistingTtsRef });
+      setTtsSaved(selectedExistingTtsRef.model);
+      void refreshSession();
+    } catch (failure) {
+      setTtsError(reason(failure));
+    } finally {
+      setTtsBusy(false);
     }
   }
 
@@ -253,20 +332,154 @@ export function Speech({ done, later }: SetupStepProps) {
     try {
       const result = await callCapability<SpeechConnected>(setupCapabilities.connectSpeech.id, {
         preset,
+        kind: "transcription",
         language: getLocale(),
         ...(address.trim() ? { address: address.trim() } : {}),
         ...(secret.trim() ? { key: secret.trim() } : {}),
-        ...(modelId.trim() ? { model: modelId.trim() } : {}),
+        ...(effectiveSttModel ? { model: effectiveSttModel } : {}),
       });
       setSecret("");
       setVerified(result);
       void refreshSession();
+      void callCapability<Model[]>("models.model.list").then(syncModels, () => undefined);
     } catch (failure) {
       setError(reason(failure));
     } finally {
       setBusy(false);
     }
   }
+
+  async function connectDedicatedTts() {
+    setTtsBusy(true);
+    setTtsError("");
+    try {
+      const result = await callCapability<SpeechConnected>(setupCapabilities.connectSpeech.id, {
+        preset: ttsPreset,
+        kind: "speech",
+        ...(ttsAddress.trim() ? { address: ttsAddress.trim() } : {}),
+        ...(ttsSecret.trim() ? { key: ttsSecret.trim() } : {}),
+        ...(effectiveTtsModel ? { model: effectiveTtsModel } : {}),
+      });
+      setTtsSecret("");
+      setTtsVerified(result);
+      setTtsSaved(undefined);
+      void refreshSession();
+      void callCapability<Model[]>("models.model.list").then(syncModels, () => undefined);
+    } catch (failure) {
+      setTtsError(reason(failure));
+    } finally {
+      setTtsBusy(false);
+    }
+  }
+
+  const ttsSection = models !== undefined ? (
+    <section className="md-voice-section" aria-label={t("models.setup.tts.title")}>
+      <h2>{t("models.setup.tts.title")}</h2>
+      <p className="setup-note">{t("models.setup.tts.description")}</p>
+      {ttsError && <p className="setup-error" role="alert">{ttsError}</p>}
+      {ttsVerified ? (
+        <div className="md-speech-verified" role="status">
+          <strong>{t("models.setup.tts.verifiedTitle")}</strong>
+          <p>{t("models.setup.tts.verifiedDetail", {
+            model: ttsVerified.model.model,
+            connection: ttsVerified.connection.name,
+            ms: ttsVerified.probe.latencyMs,
+          })}</p>
+        </div>
+      ) : (
+        <>
+          <label className="setup-field"><span>{t("models.setup.tts.model")}</span>
+            <select value={ttsChoice} onChange={(event) => {
+              setTtsChoice(event.target.value);
+              setTtsSaved(undefined);
+              setTtsError("");
+            }}>
+              <option value="">{t("models.setup.tts.noneOption")}</option>
+              {ttsModels.map((entry) => <option key={key(entry)} value={key(entry)}>{`${entry.name} · ${entry.connectionName}`}</option>)}
+              <option value={CONNECT_TTS_SENTINEL}>{t("models.setup.tts.connectOption")}</option>
+            </select>
+          </label>
+          {ttsSaved && <p className="setup-note" role="status">{t("models.setup.tts.savedDetail", { model: ttsSaved })}</p>}
+          {!ttsModels.length && ttsChoice !== CONNECT_TTS_SENTINEL && (
+            <p className="setup-note">{t("models.setup.tts.noneHint")}</p>
+          )}
+          {showDedicatedForm && !verified && selectedExistingTtsRef && !ttsSaved && (
+            <div className="setup-actions">
+              <button type="button" disabled={ttsBusy} onClick={() => void saveExistingTts()}>
+                {ttsBusy ? t("models.setup.tts.saving") : t("models.setup.tts.saveExisting")}
+              </button>
+            </div>
+          )}
+          {ttsChoice === CONNECT_TTS_SENTINEL && (
+            <form className="setup-step-form md-tts-form" noValidate onSubmit={(event) => { event.preventDefault(); void connectDedicatedTts(); }}>
+              <label className="setup-field"><span>{t("models.setup.tts.provider")}</span>
+                <select value={ttsPreset} onChange={(event) => {
+                  const nextId = event.target.value;
+                  const nextPreset = ttsPresets.find((entry) => entry.id === nextId);
+                  setTtsPreset(nextId);
+                  setTtsAddress("");
+                  setTtsSecret("");
+                  setTtsModelChoice(defaultPresetModel(nextPreset?.ttsModels));
+                  setTtsCustomModelId("");
+                  setTtsError("");
+                }}>
+                  {ttsPresets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+                </select>
+              </label>
+              {selectedTtsPreset && <p className="setup-note">{selectedTtsPreset.description}</p>}
+              {selectedTtsPreset && !selectedTtsPreset.address && <label className="sign-in-field"><span>{t("models.setup.tts.address")}</span>
+                <input type="url" value={ttsAddress} spellCheck={false} placeholder={t("models.setup.addressExample")} onChange={(event) => setTtsAddress(event.target.value)}/>
+              </label>}
+              {selectedTtsPreset && <label className="sign-in-field"><span>{selectedTtsPreset.key === "required" ? t("models.setup.tts.key") : t("models.setup.tts.keyOptional")}</span>
+                <input type="password" value={ttsSecret} autoComplete="off" spellCheck={false} onChange={(event) => setTtsSecret(event.target.value)}/>
+                <small>{t("models.setup.keyHint")}</small>
+              </label>}
+              {selectedTtsPreset && <>
+                <label className="setup-field"><span>{t("models.setup.tts.modelChoice")}</span>
+                  <select value={ttsModelChoice} onChange={(event) => {
+                    const next = event.target.value;
+                    setTtsModelChoice(next);
+                    if (next !== CUSTOM_MODEL_SENTINEL) setTtsCustomModelId("");
+                  }}>
+                    <option value="">{t("models.setup.speech.modelAuto")}</option>
+                    {(selectedTtsPreset.ttsModels ?? []).map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.recommended
+                          ? t("models.setup.speech.modelRecommended", { id: entry.id, note: entry.note })
+                          : `${entry.id} — ${entry.note}`}
+                      </option>
+                    ))}
+                    <option value={CUSTOM_MODEL_SENTINEL}>{t("models.setup.speech.modelCustomOption")}</option>
+                  </select>
+                </label>
+                <p className="setup-note">{t("models.setup.tts.modelChoiceHint")}</p>
+                {ttsModelChoice === CUSTOM_MODEL_SENTINEL && <label className="sign-in-field"><span>{t("models.setup.tts.customModelId")}</span>
+                  <input type="text" value={ttsCustomModelId} spellCheck={false} placeholder={t("models.setup.tts.modelIdPlaceholder")} onChange={(event) => setTtsCustomModelId(event.target.value)}/>
+                  <small>{t("models.setup.tts.customModelIdHint")}</small>
+                </label>}
+              </>}
+              {ttsBusy && <p className="setup-note" role="status">{t("models.setup.tts.probing")}</p>}
+              <div className="setup-actions">
+                <button
+                  type="submit"
+                  className="primary"
+                  disabled={
+                    ttsBusy
+                    || !selectedTtsPreset
+                    || (!selectedTtsPreset.address && !ttsAddress.trim())
+                    || (selectedTtsPreset.key === "required" && !ttsSecret.trim())
+                    || (ttsModelChoice === CUSTOM_MODEL_SENTINEL && !ttsCustomModelId.trim())
+                  }
+                >
+                  {ttsBusy ? t("models.setup.tts.testing") : t("models.setup.tts.testAndConnect")}
+                </button>
+              </div>
+            </form>
+          )}
+        </>
+      )}
+    </section>
+  ) : null;
 
   return <section className="setup-step">
     <p className="md-scope-badge">{t("models.setup.scope.deployment")}</p>
@@ -282,47 +495,82 @@ export function Speech({ done, later }: SetupStepProps) {
           ms: verified.probe.latencyMs,
         })}</p>
       </div>
+      {ttsSection}
       <div className="setup-actions">
-        <button type="button" className="primary" onClick={done}>{t("models.setup.speech.continue")}</button>
+        <button type="button" className="primary" disabled={busy || ttsBusy} onClick={() => void continueAfterVerified()}>{t("models.setup.speech.continue")}</button>
       </div>
-    </> : showDedicatedForm ? <form className="setup-step-form" noValidate onSubmit={(event) => { event.preventDefault(); void connectDedicatedSpeech(); }}>
-      {!hasExisting && <p className="setup-note">{t("models.setup.speech.none")}</p>}
-      {hasExisting && <button type="button" className="setup-text" onClick={() => { setDedicated(false); setError(""); }}>{t("models.setup.speech.useExisting")}</button>}
-      <label className="setup-field"><span>{t("models.setup.speech.provider")}</span>
-        <select value={preset} onChange={(event) => {
-          setPreset(event.target.value);
-          setAddress("");
-          setSecret("");
-          setModelId("");
-          setError("");
-        }}>
-          {speechPresets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-        </select>
-      </label>
-      {selectedPreset && <p className="setup-note">{selectedPreset.description}</p>}
-      {selectedPreset && !selectedPreset.address && <label className="sign-in-field"><span>{t("models.setup.address")}</span>
-        <input type="url" value={address} spellCheck={false} placeholder={t("models.setup.addressExample")} onChange={(event) => setAddress(event.target.value)}/>
-      </label>}
-      {selectedPreset && <label className="sign-in-field"><span>{selectedPreset.key === "required" ? t("models.setup.key") : t("models.setup.keyOptional")}</span>
-        <input type="password" value={secret} autoComplete="off" spellCheck={false} onChange={(event) => setSecret(event.target.value)}/>
-        <small>{t("models.setup.keyHint")}</small>
-      </label>}
-      {selectedPreset && <label className="sign-in-field"><span>{t("models.setup.speech.modelId")}</span>
-        <input type="text" value={modelId} spellCheck={false} placeholder={t("models.setup.speech.modelIdPlaceholder")} onChange={(event) => setModelId(event.target.value)}/>
-        <small>{t("models.setup.speech.modelIdHint")}</small>
-      </label>}
-      {busy && <p className="setup-note" role="status">{t("models.setup.speech.probing")}</p>}
+    </> : showDedicatedForm ? <>
+      <form className="setup-step-form" noValidate onSubmit={(event) => { event.preventDefault(); void connectDedicatedSpeech(); }}>
+        {!hasExisting && <p className="setup-note">{t("models.setup.speech.none")}</p>}
+        {hasExisting && <button type="button" className="setup-text" onClick={() => { setDedicated(false); setError(""); }}>{t("models.setup.speech.useExisting")}</button>}
+        <label className="setup-field"><span>{t("models.setup.speech.provider")}</span>
+          <select value={preset} onChange={(event) => {
+            const nextId = event.target.value;
+            const nextPreset = speechPresets.find((entry) => entry.id === nextId);
+            setPreset(nextId);
+            setAddress("");
+            setSecret("");
+            setModelChoice(defaultPresetModel(nextPreset?.speechModels));
+            setCustomModelId("");
+            setError("");
+          }}>
+            {speechPresets.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
+          </select>
+        </label>
+        {selectedPreset && <p className="setup-note">{selectedPreset.description}</p>}
+        {selectedPreset && !selectedPreset.address && <label className="sign-in-field"><span>{t("models.setup.address")}</span>
+          <input type="url" value={address} spellCheck={false} placeholder={t("models.setup.addressExample")} onChange={(event) => setAddress(event.target.value)}/>
+        </label>}
+        {selectedPreset && <label className="sign-in-field"><span>{selectedPreset.key === "required" ? t("models.setup.key") : t("models.setup.keyOptional")}</span>
+          <input type="password" value={secret} autoComplete="off" spellCheck={false} onChange={(event) => setSecret(event.target.value)}/>
+          <small>{t("models.setup.keyHint")}</small>
+        </label>}
+        {selectedPreset && <>
+          <label className="setup-field"><span>{t("models.setup.speech.modelChoice")}</span>
+            <select value={modelChoice} onChange={(event) => {
+              const next = event.target.value;
+              setModelChoice(next);
+              if (next !== CUSTOM_MODEL_SENTINEL) setCustomModelId("");
+            }}>
+              <option value="">{t("models.setup.speech.modelAuto")}</option>
+              {(selectedPreset.speechModels ?? []).map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.recommended
+                    ? t("models.setup.speech.modelRecommended", { id: entry.id, note: entry.note })
+                    : `${entry.id} — ${entry.note}`}
+                </option>
+              ))}
+              <option value={CUSTOM_MODEL_SENTINEL}>{t("models.setup.speech.modelCustomOption")}</option>
+            </select>
+          </label>
+          <p className="setup-note">{t("models.setup.speech.modelChoiceHint")}</p>
+          {modelChoice === CUSTOM_MODEL_SENTINEL && <label className="sign-in-field"><span>{t("models.setup.speech.customModelId")}</span>
+            <input type="text" value={customModelId} spellCheck={false} placeholder={t("models.setup.speech.modelIdPlaceholder")} onChange={(event) => setCustomModelId(event.target.value)}/>
+            <small>{t("models.setup.speech.customModelIdHint")}</small>
+          </label>}
+        </>}
+        {busy && <p className="setup-note" role="status">{t("models.setup.speech.probing")}</p>}
+        <div className="setup-actions">
+          <button
+            type="submit"
+            className="primary"
+            disabled={
+              busy
+              || !selectedPreset
+              || (!selectedPreset.address && !address.trim())
+              || (selectedPreset.key === "required" && !secret.trim())
+              || (modelChoice === CUSTOM_MODEL_SENTINEL && !customModelId.trim())
+            }
+          >
+            {busy ? t("models.setup.speech.testing") : t("models.setup.speech.testAndConnect")}
+          </button>
+        </div>
+      </form>
+      {ttsSection}
       <div className="setup-actions">
         <Later later={later}/>
-        <button
-          type="submit"
-          className="primary"
-          disabled={busy || !selectedPreset || (!selectedPreset.address && !address.trim()) || (selectedPreset.key === "required" && !secret.trim())}
-        >
-          {busy ? t("models.setup.speech.testing") : t("models.setup.speech.testAndConnect")}
-        </button>
       </div>
-    </form> : <>
+    </> : <>
       {hasExisting && models && <>
         <label className="setup-field"><span>{t("models.setup.speech.model")}</span>
           <select value={chosen} onChange={(event) => setChosen(event.target.value)}>
@@ -331,9 +579,10 @@ export function Speech({ done, later }: SetupStepProps) {
         </label>
         <button type="button" className="setup-text" onClick={() => { setDedicated(true); setError(""); }}>{t("models.setup.speech.connectDedicated")}</button>
       </>}
+      {ttsSection}
       <div className="setup-actions">
         <Later later={later}/>
-        <button type="button" className="primary" disabled={busy || !refOf(chosen)} onClick={() => void confirmExisting()}>{t("models.setup.speech.confirm")}</button>
+        <button type="button" className="primary" disabled={busy || ttsBusy || !refOf(chosen)} onClick={() => void confirmExisting()}>{t("models.setup.speech.confirm")}</button>
       </div>
     </>}
   </section>;

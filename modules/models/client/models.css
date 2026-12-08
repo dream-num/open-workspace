@@ -204,30 +204,23 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
   font-size: var(--ow-font-size-13);
   line-height: var(--ow-font-line-20);
 }
-.md-tier-list {
+.md-voice-section {
   display: grid;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 0;
-  list-style: none;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--ow-color-outline-variant);
 }
-.md-tier-list li {
-  display: grid;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: var(--ow-radius-12);
-  background: var(--ow-color-surface-container-low);
-  font-size: var(--ow-font-size-13);
-  line-height: var(--ow-font-line-18);
-}
-.md-tier-list strong {
+.md-voice-section h2 {
+  margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display);
   color: var(--ow-color-on-surface);
-  font-weight: var(--ow-font-weight-medium);
 }
-.md-tier-list span {
-  color: var(--ow-color-on-surface-variant);
-  font-size: var(--ow-font-size-12);
-  line-height: var(--ow-font-line-16);
+.md-tts-form {
+  padding: 14px 16px;
+  border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
 }
 .md-speech-verified {
   display: grid;

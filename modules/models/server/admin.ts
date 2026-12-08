@@ -252,9 +252,49 @@ export function modelCapabilitiesOf(options: AdminOptions): Capability[] {
   return [
     capability({
       ...look, id: "models.preset.list", acts: [{ act: "read", resource: "models.model" }],
-      description: "Lists the kinds of connection to a model provider an administrator can add: each with its id, its name, its address when the preset has one, and whether it needs a key.",
+      description: "Lists the kinds of connection to a model provider an administrator can add: each with its id, its name, its address when the preset has one, whether it needs a key, and curated built-in speech-to-text and text-to-speech models where supported.",
       input: { type: "object", additionalProperties: false, properties: {} },
-      output: { type: "array", items: { type: "object", required: ["id", "name", "key", "description"], properties: { id: { type: "string" }, name: { type: "string" }, address: { type: "string" }, private: { type: "boolean" }, key: { enum: ["required", "optional"] }, description: { type: "string" } } } },
+      output: {
+        type: "array",
+        items: {
+          type: "object",
+          required: ["id", "name", "key", "description"],
+          properties: {
+            id: { type: "string" },
+            name: { type: "string" },
+            address: { type: "string" },
+            private: { type: "boolean" },
+            key: { enum: ["required", "optional"] },
+            description: { type: "string" },
+            speechModels: {
+              type: "array",
+              description: "Curated built-in speech-to-text (transcription) model IDs for presets supporting /audio/transcriptions.",
+              items: {
+                type: "object",
+                required: ["id", "note"],
+                properties: {
+                  id: { type: "string" },
+                  note: { type: "string" },
+                  recommended: { type: "boolean" },
+                },
+              },
+            },
+            ttsModels: {
+              type: "array",
+              description: "Curated built-in text-to-speech (reading aloud) model IDs for presets supporting speech synthesis.",
+              items: {
+                type: "object",
+                required: ["id", "note"],
+                properties: {
+                  id: { type: "string" },
+                  note: { type: "string" },
+                  recommended: { type: "boolean" },
+                },
+              },
+            },
+          },
+        },
+      },
     }, (_input, context) => {
       administering(context);
       return presets.map(({ family: _family, ...preset }) => preset);

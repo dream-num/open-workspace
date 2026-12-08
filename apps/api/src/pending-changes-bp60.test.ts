@@ -221,6 +221,15 @@ dualDb("PND-BP-AT-01: own secretary writes directly with 'by your secretary' ver
   assert.doesNotMatch(valuesRestored, /Chair/, "1-step undo must restore pre-edit sheet content");
   assert.match(valuesRestored, /Desk/);
 
+  // Wait for the 1.2s collaboration mirror debounce from undo to flush to Drive before starting the next Copilot run,
+  // preventing the delayed mirror write from bumping `savedAt` mid-run and triggering a stale-revision conflict.
+  const mirrorDeadline = Date.now() + 5_000;
+  while (Date.now() < mirrorDeadline) {
+    const latest = await ok<{ versions: unknown[] }>("drive.file.versions", { id: quote }, ada);
+    if (latest.versions.length > history.versions.length) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+
   // Strict document setting ON forces a worktree even for the person's own secretary conversation (AGP-050).
   await ok("office.review.update", { id: quote, expectedVersion: 0, enabled: true }, ada);
   await script([

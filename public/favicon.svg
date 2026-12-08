@@ -1,17 +1,9 @@
 <svg width="32" height="32" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg">
-  <style>
-    .bg { fill: #0f172a; }
-    .fg { fill: #ffffff; }
-    @media (prefers-color-scheme: dark) {
-      .bg { fill: #f1f5f9; }
-      .fg { fill: #0f172a; }
-    }
-  </style>
   <defs>
     <clipPath id="ows-clip"><rect width="1024" height="1024" rx="224"/></clipPath>
   </defs>
   <g clip-path="url(#ows-clip)">
-    <rect class="bg" width="1024" height="1024"/>
-    <path class="fg" d="M342 0H489V554C489 596 468 614 436 626L0 793V631L325 514C336 510 342 505 342 494ZM0 205L292 324C302 328 306 335 306 346V466C306 481 293 488 278 483L0 369ZM1024 206V382L680 497C668 501 668 507 680 511L1024 631V793L573 623C542 611 525 590 525 556V442C525 408 542 387 573 375ZM461 652C478 648 489 658 489 676V1024H342V712C342 700 349 694 361 690Z"/>
+    <rect width="1024" height="1024" fill="#0f172a"/>
+    <path fill="#ffffff" d="M342 0H489V554C489 596 468 614 436 626L0 793V631L325 514C336 510 342 505 342 494ZM0 205L292 324C302 328 306 335 306 346V466C306 481 293 488 278 483L0 369ZM1024 206V382L680 497C668 501 668 507 680 511L1024 631V793L573 623C542 611 525 590 525 556V442C525 408 542 387 573 375ZM461 652C478 648 489 658 489 676V1024H342V712C342 700 349 694 361 690Z"/>
   </g>
 </svg>

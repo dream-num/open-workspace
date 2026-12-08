@@ -148,6 +148,23 @@ async function startMockProvider(models: readonly string[]): Promise<MockProvide
         });
       }
 
+      if (request.method === "POST" && url.pathname === "/v1/audio/speech") {
+        if (!authorized) return sendJson(response, 401, { error: { message: "Incorrect API key provided." } });
+        const raw = await readBody(request);
+        const body = raw.length ? JSON.parse(raw.toString("utf8")) as { model?: string; input?: string } : {};
+        requests.push({ method: "POST", path: url.pathname, model: body.model });
+        if (speechMode === "fail-500") {
+          return sendJson(response, 500, { error: { message: "TTS backend unavailable." } });
+        }
+        if (speechMode === "fail-404") {
+          return sendJson(response, 404, { error: { message: "TTS model not found." } });
+        }
+        const fakeMp3 = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]);
+        response.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": String(fakeMp3.byteLength) });
+        response.end(fakeMp3);
+        return;
+      }
+
       return sendJson(response, 404, { error: { message: "Not found." } });
     } catch (error) {
       return sendJson(response, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
@@ -172,7 +189,7 @@ let speechMock: MockProvider;
 before(async () => {
   sharedPostgres = await startTestPostgres();
   deepseekMock = await startMockProvider(["deepseek-chat", "deepseek-reasoner"]);
-  speechMock = await startMockProvider(["whisper-1"]);
+  speechMock = await startMockProvider(["whisper-1", "gpt-4o-mini-tts"]);
 });
 
 after(async () => {
@@ -425,6 +442,20 @@ for (const engine of ENGINES) {
     const admin = await ws.bootstrapAdmin();
     await ws.openAdministration(admin);
 
+    // Verify models.preset.list exposes curated speechModels and ttsModels over both HTTP and MCP.
+    interface PresetView {
+      id: string;
+      speechModels?: Array<{ id: string; note: string; recommended?: boolean }>;
+      ttsModels?: Array<{ id: string; note: string; recommended?: boolean }>;
+    }
+    const httpPresets = await ws.ok<PresetView[]>("models.preset.list", {}, admin);
+    const mcpPresets = await ws.tool<PresetView[]>("models_preset_list", {}, admin);
+    assert.equal(mcpPresets.error, false, String(mcpPresets.body));
+    assert.deepEqual(mcpPresets.body, httpPresets);
+    assert.equal(httpPresets.find((p) => p.id === "openai")?.speechModels?.find((m) => m.recommended)?.id, "gpt-4o-mini-transcribe");
+    assert.equal(httpPresets.find((p) => p.id === "google")?.ttsModels?.find((m) => m.recommended)?.id, "gemini-3.8-flash-tts");
+    assert.equal(httpPresets.find((p) => p.id === "openrouter")?.ttsModels?.find((m) => m.recommended)?.id, "google/gemini-3.8-flash-tts");
+
     // Speech-incompatible preset (deepseek) is rejected before probing or persisting.
     const incompatible = await ws.capability("models.setup.connectspeech", { preset: "deepseek", address: speechMock.url, key: KEY }, admin);
     assert.equal(incompatible.status, 400);
@@ -495,6 +526,44 @@ for (const engine of ENGINES) {
 
     const setupAfter = await ws.ok<SetupView>("admin.setup.get", {}, admin);
     assert.equal(setupAfter.steps.find((step) => step.id === platformSteps.speech)!.state, "done");
+
+    // Text-to-speech (kind="speech") live probe also keeps nothing on failure and persists speech role on success over HTTP & MCP.
+    speechMock.reset();
+    speechMock.setSpeechMode("fail-500");
+    const failedTts = await ws.capability("models.setup.connectspeech", {
+      preset: "openai-compatible",
+      kind: "speech",
+      name: "TTS Stub",
+      address: speechMock.url,
+      key: KEY,
+      model: "gpt-4o-mini-tts",
+    }, admin);
+    assert.equal(failedTts.status, 412, JSON.stringify(failedTts.body));
+    assert.match(String(failedTts.body.message), /Nothing was kept/i);
+    assert.equal((await ws.ok<unknown[]>("models.connection.list", {}, admin)).length, 1);
+
+    speechMock.reset();
+    speechMock.setSpeechMode("ok");
+    const passedTts = await ws.tool<{
+      kind: string;
+      connection: { id: string };
+      model: { connection: string; model: string };
+      probe: { ok: boolean; latencyMs: number };
+    }>("models_setup_connectspeech", {
+      preset: "openai-compatible",
+      kind: "speech",
+      name: "TTS Stub",
+      address: speechMock.url,
+      key: KEY,
+      model: "gpt-4o-mini-tts",
+    }, admin);
+    assert.equal(passedTts.error, false, JSON.stringify(passedTts.body));
+    assert.equal(passedTts.body.kind, "speech");
+    assert.equal(passedTts.body.model.model, "gpt-4o-mini-tts");
+    assert.equal(passedTts.body.probe.ok, true);
+    assert.ok(speechMock.requests.some((req) => req.path === "/v1/audio/speech" && req.model === "gpt-4o-mini-tts"));
+    const speechRole = await ws.ok<{ role: string; model?: { connection: string; model: string } }>("models.role.get", { role: "speech" }, admin);
+    assert.deepEqual(speechRole.model, { connection: passedTts.body.connection.id, model: "gpt-4o-mini-tts" });
   });
 
   test(`${engine}: 4. enterprise starter packs (list, preview, apply, remove) work with zero AI models (BP70) over HTTP and MCP`, { timeout: 120_000 }, async (context) => {

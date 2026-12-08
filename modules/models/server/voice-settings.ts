@@ -115,7 +115,7 @@ export const voiceSettings: ServerConfigDefinition[] = [{
   // Reading aloud (V5, VOI-022). Which engines may read is not set here: it is the choice made above for listening,
   // the deployment's list and the organization's two switches, so that one decision covers the device both ways.
   key: voiceKeys.speechVoice, version: 1, type: "string", label: "Reading aloud: the speech model's voice",
-  description: "The provider's voice for reading aloud. When unset, OpenRouter Gemini uses Zephyr and other speech models use alloy. The device chooses its own voice.",
+  description: "The provider's voice for reading aloud. When unset, Gemini speech models use Zephyr and other speech models use alloy. The device chooses its own voice.",
   scopes: ["organization"], effect: "live",
   normalize(value: ConfigValue) {
     if (!/^[\p{L}\p{N}][\p{L}\p{N} ._:-]{0,63}$/u.test(value as string)) throw new WorkspaceError("invalid_input", `${voiceKeys.speechVoice} is the name of a voice, at most 64 letters, digits, spaces, dots, dashes, colons or underscores.`);

@@ -153,6 +153,7 @@ function AgentIdentityEditor({
         </div>
 
         <FaceControls
+          compact
           face={face}
           first={agent.firstFace}
           showShuffle={false}

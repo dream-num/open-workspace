@@ -468,6 +468,7 @@ export default {
   "copilot.agent.eyesDark": "深色眼睛",
   "copilot.agent.eyesLight": "浅色眼睛",
   "copilot.agent.otherEyes": "其他眼睛颜色",
+  "copilot.agent.random": "随机生成",
   "copilot.agent.shuffle": "换造型",
   "copilot.agent.moreAppearance": "更多外观设置",
   "copilot.agent.moreColors": "更多颜色",

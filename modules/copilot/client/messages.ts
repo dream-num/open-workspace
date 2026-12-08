@@ -466,6 +466,7 @@ export default {
   "copilot.agent.eyesDark": "Dark eyes",
   "copilot.agent.eyesLight": "Light eyes",
   "copilot.agent.otherEyes": "Other eyes' color",
+  "copilot.agent.random": "Draw at random",
   "copilot.agent.shuffle": "Shuffle",
   "copilot.agent.moreAppearance": "More appearance",
   "copilot.agent.moreColors": "More colors",

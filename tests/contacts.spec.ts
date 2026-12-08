@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("a person creates, finds, reviews and merges their own contacts in the address book", async ({ page }, info) => {
   test.setTimeout(150_000);
@@ -7,6 +7,7 @@ test("a person creates, finds, reviews and merges their own contacts in the addr
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await page.goto(server.origin + "/#/contacts");

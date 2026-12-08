@@ -20,12 +20,10 @@ import "./setup.css";
 
 const ADMINISTRATOR = platformSteps.administrator;
 
-/** The link from the address, which then no longer holds it (SET-051). */
-function takeLink(route: string): string | undefined {
+/** Reads the set-up token from `#/setup/<link>` purely during render; cleared after commit (SET-051). */
+function readLink(route: string): string | undefined {
   const match = /^\/setup\/([\w-]{20,100})$/.exec(route);
-  if (!match) return undefined;
-  history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
-  return match[1];
+  return match ? match[1] : undefined;
 }
 const asked = (route: string) => new URLSearchParams(route.split("?")[1] ?? "").get("step") ?? undefined;
 const titleOf = (step: Pick<SetupStepView, "id" | "title">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.title`, step.title);
@@ -48,7 +46,13 @@ const isPersonalStep = (step: SetupStepView) =>
 
 export default function Setup({ route, who }: { route: string; who: Session | null }) {
   const t = useT();
-  const [token] = useState(() => takeLink(route));
+  const [token] = useState(() => readLink(route));
+  useEffect(() => {
+    if (!token) return;
+    if (/^#\/setup\/([\w-]{20,100})$/.test(window.location.hash)) {
+      history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
+    }
+  }, [token]);
   const [state, setState] = useState<SetupState | null>();
   const [view, setView] = useState<SetupView | null>();
   const [current, setCurrent] = useState<string | undefined>(() => asked(route));

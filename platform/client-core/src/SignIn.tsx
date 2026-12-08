@@ -10,7 +10,7 @@ import {
 } from "@open-workspace/core/accounts";
 import type { SignInMethod } from "@open-workspace/core/api";
 import { ssoRoutes, type PublicSsoProvider } from "@open-workspace/core/sso";
-import { signInAddress, takeSignInError } from "./account";
+import { clearSignInError, readSignInError, signInAddress } from "./account";
 import { useT } from "./i18n";
 import { AccountFailure, accountStep, createPasskey, failureText, getPasskey, passkeysHere } from "./own-account";
 import { Checkbox } from "./ui/Checkbox";
@@ -58,7 +58,7 @@ const ssoStartHref = (provider: PublicSsoProvider) =>
 
 export default function SignIn({ methods }: { methods: SignInMethod[] }) {
   const t = useT();
-  const [error, setError] = useState<string>(() => takeSignInError() ?? "");
+  const [error, setError] = useState<string>(() => readSignInError() ?? "");
   const own = methods.some((method) => method.id === OWN_ACCOUNTS);
   const ways = methods.filter((method) => method.start);
   const [initialActivationToken] = useState<string | undefined>(() => (own ? readActivationHashToken() : undefined));
@@ -95,6 +95,10 @@ export default function SignIn({ methods }: { methods: SignInMethod[] }) {
       setBusy(false);
     }
   }
+
+  useEffect(() => {
+    clearSignInError();
+  }, []);
 
   useEffect(() => {
     if (!own || !initialActivationToken) return;

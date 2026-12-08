@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test } from "@playwright/test";
 import { captureSmtp, mailText } from "../apps/api/src/testing-smtp";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("BP2: a verified recipient opens their confirmation in Calendar and cancels, while an unverified address keeps its guest link", async ({ browser, page }, info) => {
   test.setTimeout(120_000);
@@ -12,6 +12,7 @@ test("BP2: a verified recipient opens their confirmation in Calendar and cancels
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     const call = async <T>(id: string, input: object): Promise<T> => {
       const response = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, { data: input });

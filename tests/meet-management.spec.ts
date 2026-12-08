@@ -6,7 +6,7 @@ import { configureMinutes } from "../apps/api/src/minutes.testing.ts";
 import { openWorkspaceDatabase } from "../platform/database/src/open.ts";
 import { finishedRecording } from "../apps/api/src/transcription.testing.ts";
 import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts.ts";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run.ts";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run.ts";
 import { watchCapture, type Recorded } from "./support/meet-capture.ts";
 import { startModelStub } from "./support/model-stub.mjs";
 
@@ -157,6 +157,7 @@ test("external guest invitation flow honors organization trusted domains and gue
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await page.getByRole("button", { name: "Open the workspace" }).click();
 
     // Enable trusted-domains-only policy and trust partner.example.
@@ -204,6 +205,7 @@ test("microphone noise suppression, studio sound, video lighting and appearance 
     await watchCapture(page, server.origin);
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await page.getByRole("button", { name: "Open the workspace" }).click();
 
     const created = await page.request.post(`${server.origin}/workspace-api/capabilities/meet.meeting.create`, {

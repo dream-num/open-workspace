@@ -19,17 +19,45 @@ export function FaceShuffleButton({ onShuffle, disabled }: { onShuffle(): void; 
   </button>;
 }
 
-export function FaceControls({ face, first, onChange, disabled, showShuffle = true }: {
+export function FaceControls({ face, first, onChange, disabled, showShuffle = true, compact = false }: {
   face: AgentFace;
   first: AgentFace;
   onChange(face: AgentFace): void;
   disabled?: boolean;
   showShuffle?: boolean;
+  compact?: boolean;
 }) {
   const t = useT();
   const shapeId = useId();
   const bodyColorValue = AGENT_COLOR.test(face.color) ? face.color : agentPalette[0];
   const eyesColorValue = AGENT_COLOR.test(face.eyes) ? face.eyes : agentEyes[0];
+
+  if (!compact) {
+    return <fieldset className="cp-field cp-face-controls" disabled={disabled}>
+      <legend>{t("copilot.agent.face")}</legend>
+      <label htmlFor={shapeId}>{t("copilot.agent.shape")}</label>
+      <select id={shapeId} value={face.shape} onChange={(event) => onChange({ ...face, shape: event.target.value as AgentFace["shape"] })}>
+        {agentShapes.map((shape) => <option key={shape} value={shape}>{t(`copilot.shape.${shape}`)}</option>)}
+      </select>
+      <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.color")}>
+        {agentColors.map(({ value: color, name }) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={face.color.toLowerCase() === color.toLowerCase()}
+          aria-label={t(`copilot.color.${name}`)} title={t(`copilot.color.${name}`)} onClick={() => onChange({ ...face, color })}/>)}
+        <label className="cp-other-color">{t("copilot.agent.otherColor")}
+          <input type="color" value={bodyColorValue} onChange={(event) => onChange({ ...face, color: event.target.value })}/></label>
+      </div>
+      <div className="cp-swatches" role="radiogroup" aria-label={t("copilot.agent.eyes")}>
+        {agentEyes.map((color) => <button key={color} type="button" role="radio" className="cp-swatch" style={{ background: color }} aria-checked={face.eyes.toLowerCase() === color.toLowerCase()}
+          aria-label={t(color === agentEyes[0] ? "copilot.agent.eyesDark" : "copilot.agent.eyesLight")} onClick={() => onChange({ ...face, eyes: color })}/>)}
+        <label className="cp-other-color">{t("copilot.agent.otherEyes")}
+          <input type="color" value={eyesColorValue} onChange={(event) => onChange({ ...face, eyes: event.target.value })}/></label>
+      </div>
+      <div className="cp-face-actions">
+        <button type="button" className="secondary" onClick={() => onChange(randomFace())}>{t("copilot.agent.random")}</button>
+        <button type="button" className="secondary" onClick={() => onChange(first)}>{t("copilot.agent.reset")}</button>
+      </div>
+      <p className="cp-in-effect">{t("copilot.agent.noUpload")}</p>
+    </fieldset>;
+  }
 
   return <div className="cp-face-controls" role="group" aria-label={t("copilot.agent.face")} aria-disabled={disabled || undefined}>
     <div className="cp-face-primary">

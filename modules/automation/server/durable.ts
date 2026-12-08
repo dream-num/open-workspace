@@ -85,7 +85,7 @@ export function startDurable(options: DurableOptions) {
         const note = (body as { note?: string } | undefined)?.note;
         await options.decisionSources?.()?.syncResolution(context, {
           sourceKind: "flow_step",
-          sourceRef: { workspace: wait.workspace, type: "automation.run", id: wait.run },
+          sourceRef: { workspace: wait.workspace, type: "automation.wait", id: wait.id },
           state: state === "expired" ? "withdrawn" : "decided",
           chosenOptionId: approved ? "Approve" : "Decline",
           decidedBy: by?.id ?? context.actor.id,
@@ -214,11 +214,11 @@ export function startDurable(options: DurableOptions) {
         }
       });
       wait = (await repository.waitOf(run.id, key))!;
-      // Z.2 / BP73: Flow decision step opens a structured decision linked to the flow run.
+      // Z.2 / BP73: Flow decision step opens a structured decision keyed per wait/step (supports multi-step flows).
       await options.decisionSources?.()?.propose(context, {
         sourceKind: "flow_step",
         sourceModule: "automation",
-        sourceRef: { workspace: run.workspace, type: "automation.run", id: run.id },
+        sourceRef: { workspace: run.workspace, type: "automation.wait", id: made.id },
         sourcePath: "structured",
         question: message,
         ownerId: run.actor.id,

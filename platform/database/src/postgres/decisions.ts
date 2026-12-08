@@ -77,6 +77,12 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
       if (filter.departmentId) { params.push(filter.departmentId); where.push(`department_id = $${params.length}`); }
       if (filter.sourcePath) { params.push(filter.sourcePath); where.push(`source_path = $${params.length}`); }
       if (filter.deadlineBefore) { params.push(filter.deadlineBefore); where.push(`deadline_at IS NOT NULL AND deadline_at <= $${params.length}`); }
+      if (filter.beforeUpdatedAt !== undefined && filter.beforeId !== undefined) {
+        params.push(filter.beforeUpdatedAt, filter.beforeId);
+        const tsIdx = params.length - 1;
+        const idIdx = params.length;
+        where.push(`(updated_at < $${tsIdx} OR (updated_at = $${tsIdx} AND id COLLATE "C" > $${idIdx}))`);
+      }
       params.push(filter.limit ?? 200);
       return (await on.query<DecisionRow>(
         `SELECT * FROM decisions WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id COLLATE "C" ASC LIMIT $${params.length}`,
@@ -213,6 +219,13 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
           decision_id = excluded.decision_id, decided_by = excluded.decided_by,
           decided_at = excluded.decided_at, updated_at = excluded.updated_at`, decisionProposalValues(proposal));
     },
+    claimProposal: async (on, workspaceId, id, nextStatus, decidedBy, decidedAt, rationale) => {
+      const res = await on.query(
+        "UPDATE decision_proposals SET status = $1, decided_by = $2, decided_at = $3, rationale = COALESCE($4, rationale), updated_at = $5 WHERE workspace_id = $6 AND id = $7 AND status = 'pending'",
+        [nextStatus, decidedBy, decidedAt, rationale ?? null, decidedAt, workspaceId, id],
+      );
+      return (res.rowCount ?? 0) > 0;
+    },
     getProposal: async (on, workspaceId, id) => {
       const row = (await on.query<DecisionProposalRow>("SELECT * FROM decision_proposals WHERE workspace_id = $1 AND id = $2", [workspaceId, id])).rows[0];
       return row ? decisionProposalFromRow(row) : undefined;
@@ -229,6 +242,12 @@ export function postgresDecisions(database: PostgresDatabase): DecisionsReposito
       const params: unknown[] = [workspaceId];
       if (filter.status) { params.push(filter.status); where.push(`status = $${params.length}`); }
       if (filter.sourceKind) { params.push(filter.sourceKind); where.push(`source_kind = $${params.length}`); }
+      if (filter.beforeCreatedAt !== undefined && filter.beforeId !== undefined) {
+        params.push(filter.beforeCreatedAt, filter.beforeId);
+        const tsIdx = params.length - 1;
+        const idIdx = params.length;
+        where.push(`(created_at < $${tsIdx} OR (created_at = $${tsIdx} AND id COLLATE "C" > $${idIdx}))`);
+      }
       params.push(filter.limit ?? 200);
       return (await on.query<DecisionProposalRow>(
         `SELECT * FROM decision_proposals WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id COLLATE "C" ASC LIMIT $${params.length}`,

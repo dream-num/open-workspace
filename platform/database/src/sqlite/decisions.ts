@@ -134,6 +134,9 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       decision_id = excluded.decision_id, decided_by = excluded.decided_by,
       decided_at = excluded.decided_at, updated_at = excluded.updated_at`);
   const getProposal = sql("SELECT * FROM decision_proposals WHERE workspace_id = ? AND id = ?");
+  const claimProposal = sql(
+    "UPDATE decision_proposals SET status = ?, decided_by = ?, decided_at = ?, rationale = COALESCE(?, rationale), updated_at = ? WHERE workspace_id = ? AND id = ? AND status = 'pending'",
+  );
   const findProposalByExternalKey = sql("SELECT * FROM decision_proposals WHERE workspace_id = ? AND external_source_key = ? LIMIT 1");
 
   return repositoryOf<DecisionsRepository>(database, {
@@ -154,6 +157,10 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       if (filter.departmentId) { where.push("department_id = ?"); params.push(filter.departmentId); }
       if (filter.sourcePath) { where.push("source_path = ?"); params.push(filter.sourcePath); }
       if (filter.deadlineBefore) { where.push("deadline_at IS NOT NULL AND deadline_at <= ?"); params.push(filter.deadlineBefore); }
+      if (filter.beforeUpdatedAt !== undefined && filter.beforeId !== undefined) {
+        where.push("(updated_at < ? OR (updated_at = ? AND id > ?))");
+        params.push(filter.beforeUpdatedAt, filter.beforeUpdatedAt, filter.beforeId);
+      }
       params.push(filter.limit ?? 200);
       return (sql(`SELECT * FROM decisions WHERE ${where.join(" AND ")} ORDER BY updated_at DESC, id ASC LIMIT ?`).all(...params) as DecisionRow[]).map(decisionFromRow);
     },
@@ -195,6 +202,8 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       (listSourceLinksForDecision.all(workspaceId, decisionId) as DecisionSourceLinkRow[]).map(decisionSourceLinkFromRow),
 
     putProposal: (proposal) => { putProposal.run(...decisionProposalValues(proposal)); },
+    claimProposal: (workspaceId, id, nextStatus, decidedBy, decidedAt, rationale) =>
+      Number(claimProposal.run(nextStatus, decidedBy, decidedAt, rationale ?? null, decidedAt, workspaceId, id).changes) > 0,
     getProposal: (workspaceId, id) => {
       const row = getProposal.get(workspaceId, id) as DecisionProposalRow | undefined;
       return row ? decisionProposalFromRow(row) : undefined;
@@ -208,6 +217,10 @@ export function sqliteDecisions(database: SqliteDatabase): DecisionsRepository {
       const params: unknown[] = [workspaceId];
       if (filter.status) { where.push("status = ?"); params.push(filter.status); }
       if (filter.sourceKind) { where.push("source_kind = ?"); params.push(filter.sourceKind); }
+      if (filter.beforeCreatedAt !== undefined && filter.beforeId !== undefined) {
+        where.push("(created_at < ? OR (created_at = ? AND id > ?))");
+        params.push(filter.beforeCreatedAt, filter.beforeCreatedAt, filter.beforeId);
+      }
       params.push(filter.limit ?? 200);
       return (sql(`SELECT * FROM decision_proposals WHERE ${where.join(" AND ")} ORDER BY created_at DESC, id ASC LIMIT ?`).all(...params) as DecisionProposalRow[]).map(decisionProposalFromRow);
     },

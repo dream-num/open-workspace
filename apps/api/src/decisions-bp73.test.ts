@@ -16,7 +16,8 @@ import {
 } from "@open-workspace/core/decisions";
 import { pendingChangeCapabilities as pcIds, type PendingChangeView } from "@open-workspace/core/pending-changes";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { DECISION_SOURCE_PORT, type DecisionSourcePort } from "@open-workspace/server-core/decisions";
+import { AUTHORIZATION, type Authorization } from "@open-workspace/server-core/authorization";
+import { DECISION_SOURCE_PORT, DECISIONS_PORT, type DecisionSourcePort, type DecisionsPort } from "@open-workspace/server-core/decisions";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
@@ -91,6 +92,8 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
   if (pg) context.after(() => pg.stop());
 
   let decisionSources: DecisionSourcePort | undefined;
+  let decisionsPort: DecisionsPort | undefined;
+  let authorizationSvc: Authorization | undefined;
   const probe: ServerModule = {
     manifest: {
       id: "bp73probe",
@@ -98,12 +101,18 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       platform: PLATFORM_API,
       testing: true,
       requires: [],
-      optional: [{ ...DECISION_SOURCE_PORT, lookup: "on-use" }],
+      optional: [
+        { ...DECISION_SOURCE_PORT, lookup: "on-use" },
+        { ...DECISIONS_PORT, lookup: "on-use" },
+        { ...AUTHORIZATION, lookup: "on-use" },
+      ],
       provides: [],
     },
     start(_host, services) {
       queueMicrotask(() => {
         decisionSources = services.find(DECISION_SOURCE_PORT);
+        decisionsPort = services.find(DECISIONS_PORT);
+        authorizationSvc = services.find(AUTHORIZATION);
       });
       return {};
     },
@@ -162,6 +171,14 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       assert.ok(decisionSources, "DECISION_SOURCE_PORT must be registered");
       return decisionSources;
     },
+    getDecisionsPort: () => {
+      assert.ok(decisionsPort, "DECISIONS_PORT must be registered");
+      return decisionsPort;
+    },
+    getAuthorization: () => {
+      assert.ok(authorizationSvc, "AUTHORIZATION must be registered");
+      return authorizationSvc;
+    },
     callHttp,
     okHttp,
     callMcp,
@@ -191,6 +208,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       organization,
       app,
       getDecisionSources,
+      getDecisionsPort,
+      getAuthorization,
       callHttp,
       okHttp,
       callMcp,
@@ -315,9 +334,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // host confirms -> decided + pinned minutes + Knowledge Graph Decision + decidedIn!
     // -------------------------------------------------------------------------
     const sourcesPort = getDecisionSources();
-    const { id: recordingId } = await finishedRecording(database, data, adaId, "default");
+    const realMeeting = await okHttp<{ meeting: { id: string } }>("meet.meeting.create", {
+      title: "Weekly Architecture Sync",
+    }, ada);
+    const meetingId = realMeeting.meeting.id;
+    const { id: recordingId } = await finishedRecording(database, data, adaId, "default", {
+      audio: Buffer.alloc(64),
+      durationMs: 120,
+      occurrence: { meeting: meetingId, call: meetingId },
+    });
     const recRow = (await database.recordings.get("default", recordingId))!;
-    const meetingId = recRow.call;
     const transcriptId = `tr-${randomUUID()}`;
     const minutesId = `minutes-${randomUUID()}`;
     const evidence = [{ transcriptRevision: 1, segmentId: "mic-1:0", startMs: 120_000, endMs: 135_000 }];
@@ -916,5 +942,407 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(confirmedModel.decision.source.path, "model");
     assert.equal(confirmedModel.decision.state, "open");
     assert.equal(confirmedModel.decision.options.length, 2);
+
+    // -------------------------------------------------------------------------
+    // ROUND 1 ADVERSARIAL SECURITY & CORRECTNESS REGRESSIONS (Findings 1–8)
+    // -------------------------------------------------------------------------
+    const dave = await person("dave", "member", "default");
+    const daveSession = (await call("GET", "/workspace-api/session", undefined, dave)).body as Session;
+    const daveId = daveSession.principal!.user.id;
+
+    // Finding 1: Privilege escalation (consulted -> decider/owner, withdraw/reopen) & lifecycle state machine
+    const govDec = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Adopt Rust parser for ingestion pipeline",
+      deciderIds: [adaId],
+      consultedIds: [bobId],
+      informedIds: [daveId],
+      options: [
+        { title: "Rust parser", summary: "Fast native parsing" },
+        { title: "TypeScript parser", summary: "Simpler maintenance" },
+      ],
+    }, ada);
+
+    // Consulted user (Bob) CANNOT mutate ownerId or deciderIds, nor withdraw/reopen!
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, deciderIds: [adaId, bobId] }, bob)).status, 403);
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, ownerId: bobId }, bob)).status, 403);
+    assert.equal((await callHttp("decisions.decision.withdraw", { id: govDec.id }, bob)).status, 403);
+    // Informed user (Dave) CANNOT edit at all!
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, expectedOutcome: "tamper" }, dave)).status, 403);
+    // Outside agent CANNOT withdraw or reopen!
+    assert.equal((await callHttp("decisions.decision.withdraw", { id: govDec.id }, outsideAgent.headers)).status, 403);
+    // Pre-decision cannot jump straight to carrying_out/done/reviewed without decisions.decide!
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, state: "carrying_out" }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, state: "done" }, ada)).status, 409);
+
+    // Decide cleanly -> post-decision freezes core fields, options, and forbids re-deciding or reverting!
+    const govDecided = await okHttp<DecisionRecord>("decisions.decide", {
+      decisionId: govDec.id,
+      optionId: govDec.options[0].id,
+      optionVersion: 1,
+      rationale: "Benchmarks passed",
+    }, ada);
+    assert.equal(govDecided.state, "decided");
+    // Cannot re-decide without reopening!
+    assert.equal((await callHttp("decisions.decide", { decisionId: govDec.id, optionId: govDec.options[1].id }, ada)).status, 409);
+    // Cannot revert decided -> open via update!
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, state: "open" }, ada)).status, 409);
+    // Core fields frozen after deciding!
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, question: "Rewritten history" }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, scope: "standing" }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, deciderIds: [bobId] }, ada)).status, 409);
+    // Options & recommendations frozen after deciding; consulted user cannot advance post-decision execution state!
+    assert.equal((await callHttp("decisions.option.add", { decisionId: govDec.id, title: "Late opt", summary: "Sneak" }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.option.update", { decisionId: govDec.id, optionId: govDec.options[0].id, summary: "Tamper" }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.recommend", { decisionId: govDec.id, optionId: govDec.options[1].id }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, state: "carrying_out" }, bob)).status, 403);
+    // Forward execution transition allowed: decided -> carrying_out -> done; backward forbidden; chosen option removal forbidden!
+    const carrying = await okHttp<DecisionRecord>("decisions.decision.update", { id: govDec.id, state: "carrying_out" }, ada);
+    assert.equal(carrying.state, "carrying_out");
+    assert.equal((await callHttp("decisions.option.remove", { decisionId: govDec.id, optionId: govDec.options[0].id }, ada)).status, 409);
+    assert.equal((await callHttp("decisions.decide", { decisionId: govDec.id, optionId: govDec.options[1].id }, ada)).status, 409);
+    const doneDec = await okHttp<DecisionRecord>("decisions.decision.update", { id: govDec.id, state: "done" }, ada);
+    assert.equal(doneDec.state, "done");
+    assert.equal((await callHttp("decisions.decision.update", { id: govDec.id, state: "carrying_out" }, ada)).status, 409);
+    // Consulted user and outside agent CANNOT reopen a finalized decision!
+    assert.equal((await callHttp("decisions.decision.reopen", { id: govDec.id }, bob)).status, 403);
+    assert.equal((await callHttp("decisions.decision.reopen", { id: govDec.id }, outsideAgent.headers)).status, 403);
+
+    // Finding 2: Material shadowing bypass, fail-closed unrecognized types, stale restricted title leak, proposal masking
+    const secretDoc = await okHttp<{ id: string }>("office.document.create", {
+      kind: "doc",
+      name: "Top Secret M&A Bid",
+    }, ada);
+    const matTestDec = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Evaluate acquisition readiness",
+      deciderIds: [adaId, bobId],
+    }, ada);
+    // Bob tries parameter shadowing: pinned.resource = Ada's private doc, sourceResourceType = fake unmanaged type -> 400!
+    const shadowRes = await callHttp("decisions.material.attach", {
+      decisionId: matTestDec.id,
+      kind: "document",
+      title: "Shadow Attempt",
+      sourceResourceType: "unmanaged.fake",
+      sourceResourceId: "fake-1",
+      pinned: { resource: { workspace: "default", type: "drive.file", id: secretDoc.id }, anchor: { kind: "file" } },
+    }, bob);
+    assert.equal(shadowRes.status, 400, "Mismatched sourceResourceType vs pinned.resource must be rejected (400)");
+    // Bob tries unrecognized resource type -> FAIL CLOSED (403)!
+    const unmanagedRes = await callHttp("decisions.material.attach", {
+      decisionId: matTestDec.id,
+      kind: "mail",
+      title: "Private Mail",
+      sourceResourceType: "mail.message",
+      sourceResourceId: "msg-private-99",
+    }, bob);
+    assert.equal(unmanagedRes.status, 403, "Unverified/unmanaged workspace resource types must fail closed (403)");
+    // Ada attaches her private doc marked stale -> Bob must NOT see "Top Secret M&A Bid" in materials OR contextCompleteness.knownGaps!
+    await okHttp("decisions.material.attach", {
+      decisionId: matTestDec.id,
+      kind: "document",
+      title: "Top Secret M&A Bid",
+      sourceResourceType: "drive.file",
+      sourceResourceId: secretDoc.id,
+      pinned: { resource: { workspace: "default", type: "drive.file", id: secretDoc.id }, anchor: { kind: "file" } },
+      stale: true,
+      driftSummary: "Bid increased by $10M",
+    }, ada);
+    const bobMatView = await okHttp<DecisionRecord>("decisions.decision.get", { id: matTestDec.id }, bob);
+    const bobSerialized = JSON.stringify(bobMatView);
+    assert.ok(!bobSerialized.includes("Top Secret M&A Bid"), `Restricted material title leaked to Bob: ${bobSerialized}`);
+    assert.ok(!bobSerialized.includes("Bid increased"), `Restricted driftSummary leaked to Bob: ${bobSerialized}`);
+    assert.ok(bobMatView.contextCompleteness.knownGaps.some((g) => g.kind === "unreadable_material"));
+
+    // Proposal material & anchor masking for viewers lacking access to attached private doc
+    const maskedPropPreview = await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+      sourceKind: "chat_thread",
+      sourceModule: "chat",
+      sourceRef: { workspace: "default", type: "chat.conversation", id: "conv-masked-prop" },
+      sourcePath: "manual",
+      question: "Review confidential attachment proposal",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      informedIds: [daveId],
+      anchor: { resource: { workspace: "default", type: "drive.file", id: secretDoc.id }, anchor: { kind: "file" } },
+      materials: [
+        {
+          kind: "document",
+          title: "Top Secret M&A Bid",
+          pinned: { resource: { workspace: "default", type: "drive.file", id: secretDoc.id }, anchor: { kind: "file" } },
+          knownAt: new Date().toISOString(),
+          sourcePath: "manual",
+        },
+      ],
+      requiresConfirmation: true,
+    });
+    const maskedPropId = maskedPropPreview.fields?.proposalId as string;
+    const daveProps = await okHttp<{ proposals: Array<{ id: string; anchor?: unknown; materials: Array<{ title: string }> }> }>(
+      "decisions.proposal.list",
+      { status: "pending" },
+      dave,
+    );
+    const daveSeenProp = daveProps.proposals.find((p) => p.id === maskedPropId);
+    assert.ok(daveSeenProp, "Informed observer Dave can list the proposal");
+    assert.equal(daveSeenProp.anchor, undefined, "Unreadable proposal anchor must be stripped");
+    assert.equal(daveSeenProp.materials[0]?.title, "Restricted material", "Unreadable proposal material must be masked");
+
+    // Finding 3: MCP channel blocked on human-only operations BOTH for outside-agent tokens AND human cookie sessions!
+    const mcpCookieDecideBlocked = await callMcp("decisions_decide", {
+      decisionId: matTestDec.id,
+      optionId: "none",
+      rationale: "Cookie MCP bypass attempt",
+    }, ada);
+    assert.equal(mcpCookieDecideBlocked.isError, true, "Human cookie over MCP channel must be blocked on decisions_decide");
+    const mcpCookieWithdrawBlocked = await callMcp("decisions_decision_withdraw", { id: matTestDec.id }, ada);
+    assert.equal(mcpCookieWithdrawBlocked.isError, true, "Human cookie over MCP channel must be blocked on decisions_decision_withdraw");
+    const mcpCookieReopenBlocked = await callMcp("decisions_decision_reopen", { id: govDec.id }, ada);
+    assert.equal(mcpCookieReopenBlocked.isError, true, "Human cookie over MCP channel must be blocked on decisions_decision_reopen");
+    const mcpCookieConfirmBlocked = await callMcp("decisions_proposal_confirm", { id: maskedPropId }, ada);
+    assert.equal(mcpCookieConfirmBlocked.isError, true, "Human cookie over MCP channel must be blocked on decisions_proposal_confirm");
+    const mcpCookieDeclineBlocked = await callMcp("decisions_proposal_decline", { id: maskedPropId }, ada);
+    assert.equal(mcpCookieDeclineBlocked.isError, true, "Human cookie over MCP channel must be blocked on decisions_proposal_decline");
+
+    const mcpWithdrawBlocked = await callMcp("decisions_decision_withdraw", { id: matTestDec.id }, outsideAgent.headers);
+    assert.equal(mcpWithdrawBlocked.isError, true, "MCP client must be blocked on decisions_decision_withdraw");
+    const mcpConfirmBlocked = await callMcp("decisions_proposal_confirm", { id: maskedPropId }, outsideAgent.headers);
+    assert.equal(mcpConfirmBlocked.isError, true, "MCP client must be blocked on decisions_proposal_confirm");
+    const mcpDeclineBlocked = await callMcp("decisions_proposal_decline", { id: maskedPropId }, outsideAgent.headers);
+    assert.equal(mcpDeclineBlocked.isError, true, "MCP client must be blocked on decisions_proposal_decline");
+
+    // Finding 4: No blanket admin bypass (Ada as workspace owner/admin CANNOT see Bob's private decision OR private Copilot proposal!)
+    const bobPrivate = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Bob's private career transition plan",
+      deciderIds: [bobId],
+    }, bob);
+    assert.equal((await callHttp("decisions.decision.get", { id: bobPrivate.id }, ada)).status, 404, "Admin Ada must NOT read Bob's private decision");
+    const adaListPrivate = await okHttp<{ decisions: DecisionRecord[] }>("decisions.decision.list", { search: "career transition" }, ada);
+    assert.equal(adaListPrivate.decisions.length, 0, "Admin Ada must NOT see Bob's private decision in list");
+    const portCheck = await getDecisionsPort().getDecision(makeCtx("default", adaId, "Ada"), bobPrivate.id);
+    assert.equal(portCheck, undefined, "DECISIONS_PORT.getDecision must NOT bypass participant access for admins");
+
+    const bobCopilotProp = await sourcesPort.propose(makeCtx("default", bobId, "Bob"), {
+      sourceKind: "chat_thread",
+      sourceModule: "copilot",
+      sourceRef: { workspace: "default", type: "copilot.run", id: "run-bob-private-1" },
+      sourcePath: "model",
+      question: "Bob's private Copilot compensation reflection",
+      ownerId: bobId,
+      deciderIds: [bobId],
+      requiresConfirmation: true,
+    });
+    const bobCopilotPropId = bobCopilotProp.fields?.proposalId as string;
+    const adaPropsAll = await okHttp<{ proposals: Array<{ id: string }> }>("decisions.proposal.list", { status: "pending" }, ada);
+    assert.ok(!adaPropsAll.proposals.some((p) => p.id === bobCopilotPropId), "Admin Ada must NOT see Bob's private Copilot proposal");
+    assert.equal((await callHttp("decisions.proposal.confirm", { id: bobCopilotPropId }, ada)).status, 404, "Admin Ada must NOT confirm Bob's private Copilot proposal");
+
+    // Finding 4: Multi-step approval hides linked decision from future waiting-step approver (Dave) until step 2 activates!
+    const multiStepTmpl = await okHttp<{ id: string }>("approvals.template.create", {
+      slug: "multi-step-bp73",
+      name: "Two-Step Expense",
+      description: "Step 1 Bob, Step 2 Dave",
+      formSchema: { fields: [{ id: "amount", label: "Amount", type: "number", required: true }] },
+      chainSpec: {
+        nodes: [
+          { id: "s1", kind: "step", label: "Manager", mode: "any_one", target: { kind: "users", userIds: [bobId] } },
+          { id: "s2", kind: "step", label: "Finance", mode: "any_one", target: { kind: "users", userIds: [daveId] } },
+        ],
+      },
+    }, ada);
+    await okHttp("approvals.template.publish", { id: multiStepTmpl.id }, ada);
+    const multiReq = await okHttp<{ id: string }>("approvals.request.create", {
+      templateId: multiStepTmpl.id,
+      title: "Two-step server purchase",
+      formValues: { amount: 9500 },
+    }, ada);
+    const multiDecList = await okHttp<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
+      sourcePath: "structured",
+      typeId: "multi-step-bp73",
+    }, bob);
+    const multiDec = multiDecList.decisions.find((d) => d.source.sourceRef?.id === multiReq.id);
+    assert.ok(multiDec, "Active step-1 approver Bob must see linked decision");
+    assert.ok(!multiDec.deciderIds.includes(daveId), "Waiting step-2 approver Dave must NOT be in deciderIds yet");
+    assert.equal((await callHttp("decisions.decision.get", { id: multiDec.id }, dave)).status, 404, "Future waiting-step approver Dave must NOT read decision before step 2 activates");
+    // Bob approves step 1 -> step 2 activates -> Dave IS now added to deciderIds and can read!
+    await okHttp("approvals.request.decide", { id: multiReq.id, decision: "approved", comment: "Manager OK" }, bob);
+    const daveMultiDec = await okHttp<DecisionRecord>("decisions.decision.get", { id: multiDec.id }, dave);
+    assert.ok(daveMultiDec.deciderIds.includes(daveId), "Once step 2 activates, Dave must be added to deciderIds");
+
+    // Finding 5: Informed-only observer cannot confirm/decline; consulted participant cannot markDecided or self-promote; atomic concurrent double-confirm; unique multi-step flow & multi-decision minutes links
+    assert.equal((await callHttp("decisions.proposal.confirm", { id: maskedPropId }, dave)).status, 403, "Informed-only Dave must NOT confirm proposal");
+    assert.equal((await callHttp("decisions.proposal.decline", { id: maskedPropId }, dave)).status, 403, "Informed-only Dave must NOT decline proposal");
+
+    const chatPartPreview = await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+      sourceKind: "chat_thread",
+      sourceModule: "chat",
+      sourceRef: { workspace: "default", type: "chat.conversation", id: "conv-part-guard" },
+      sourcePath: "manual",
+      question: "Move standup to 10:00 AM",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      consultedIds: [bobId],
+      requiresConfirmation: true,
+    });
+    const chatPartId = chatPartPreview.fields?.proposalId as string;
+    // Consulted participant Bob CANNOT markDecided: true!
+    assert.equal((await callHttp("decisions.proposal.confirm", { id: chatPartId, markDecided: true }, bob)).status, 403, "Consulted participant must NOT finalize proposal as decided");
+    // Concurrent double-confirm by Bob (open draft): EXACTLY ONE succeeds, ONE fails 409, and Bob is NOT promoted into deciderIds!
+    const [raceA, raceB] = await Promise.all([
+      callHttp("decisions.proposal.confirm", { id: chatPartId }, bob),
+      callHttp("decisions.proposal.confirm", { id: chatPartId }, bob),
+    ]);
+    const raceStatuses = [raceA.status, raceB.status].sort();
+    assert.deepEqual(raceStatuses, [200, 409], `Concurrent double-confirm must allow exactly one winner (got ${raceStatuses.join(",")})`);
+    const winner = (raceA.status === 200 ? raceA.body : raceB.body) as { decision: DecisionRecord };
+    assert.deepEqual(winner.decision.deciderIds, [adaId], "Confirming a proposal must NOT elevate non-decider Bob into deciderIds");
+    const raceDecisions = await okHttp<{ decisions: DecisionRecord[] }>("decisions.decision.list", { search: "Move standup to 10:00 AM" }, ada);
+    assert.equal(raceDecisions.decisions.length, 1, "Concurrent double-confirm must produce exactly ONE decision");
+
+    // Two decision items from the SAME meeting minutes summary confirm cleanly without decision_source_links collision!
+    const multiMinPreview1 = await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+      sourceKind: "minutes",
+      sourceModule: "minutes",
+      sourceRef: { workspace: "default", type: "minutes.item", id: "sum-multi-01:0" },
+      sourcePath: "model",
+      question: "Minutes item 1: Freeze public API on Friday",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      requiresConfirmation: true,
+      externalSourceKey: "minutes:sum-multi-01:0",
+      options: [{ title: "Freeze Friday", summary: "Freeze API on Friday" }],
+    });
+    const multiMinPreview2 = await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+      sourceKind: "minutes",
+      sourceModule: "minutes",
+      sourceRef: { workspace: "default", type: "minutes.item", id: "sum-multi-01:1" },
+      sourcePath: "model",
+      question: "Minutes item 2: Enable EU telemetry shard",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      requiresConfirmation: true,
+      externalSourceKey: "minutes:sum-multi-01:1",
+      options: [{ title: "Enable EU shard", summary: "Enable EU telemetry shard" }],
+    });
+    const confirmedMin1 = await okHttp<{ decision: DecisionRecord }>("decisions.proposal.confirm", {
+      id: multiMinPreview1.fields?.proposalId as string,
+    }, ada);
+    const confirmedMin2 = await okHttp<{ decision: DecisionRecord }>("decisions.proposal.confirm", {
+      id: multiMinPreview2.fields?.proposalId as string,
+    }, ada);
+    assert.notEqual(confirmedMin1.decision.id, confirmedMin2.decision.id, "Two minutes items from one meeting must create two distinct decisions");
+    assert.equal(confirmedMin1.decision.state, "decided");
+    assert.equal(confirmedMin2.decision.state, "decided");
+
+    // Multi-step flow (2 sequential decision steps in ONE flow run) creates 2 distinct decisions without source-link collision!
+    const twoStepFlow = await okHttp<{ id: string; draftRevision: number }>("automation.flow.create", {
+      definition: {
+        document: { dsl: flowDslVersion, namespace: "default", name: "two-gate-flow", version: "1.0.0", title: "Two Gate Flow" },
+        do: [
+          { gate1: { call: "automation.decision.ask:1@default", with: { message: "Two-gate step 1: security sign-off?", approvers: [adaId] } } },
+          { gate2: { call: "automation.decision.ask:1@default", with: { message: "Two-gate step 2: production deploy?", approvers: [adaId] } } },
+        ],
+      },
+    }, ada);
+    await okHttp("automation.flow.turnon", { id: twoStepFlow.id, revision: twoStepFlow.draftRevision }, ada);
+    const twoGateRun = (await okHttp<{ run: string }>("automation.flow.run", { id: twoStepFlow.id, mode: "live" }, ada)).run;
+    let wait1: { id: string; run: string } | undefined;
+    for (let i = 0; i < 60; i++) {
+      wait1 = (await okHttp<Array<{ id: string; run: string }>>("automation.decision.list", {}, ada)).find((w) => w.run === twoGateRun);
+      if (wait1) break;
+      await new Promise((r) => setTimeout(r, 75));
+    }
+    assert.ok(wait1, "First flow gate must pause");
+    await okHttp("automation.decision.answer", { id: wait1.id, approved: true, note: "Gate 1 OK" }, ada);
+    let wait2: { id: string; run: string } | undefined;
+    for (let i = 0; i < 60; i++) {
+      wait2 = (await okHttp<Array<{ id: string; run: string }>>("automation.decision.list", {}, ada)).find((w) => w.run === twoGateRun && w.id !== wait1!.id);
+      if (wait2) break;
+      await new Promise((r) => setTimeout(r, 75));
+    }
+    assert.ok(wait2, "Second flow gate must pause");
+    await okHttp("automation.decision.answer", { id: wait2.id, approved: true, note: "Gate 2 OK" }, ada);
+    const twoGateDecisions = await okHttp<{ decisions: DecisionRecord[] }>("decisions.decision.list", { search: "Two-gate step" }, ada);
+    assert.equal(twoGateDecisions.decisions.length, 2, "Two sequential decision steps in one flow run must create 2 distinct decisions");
+    assert.ok(twoGateDecisions.decisions.every((d) => d.state === "decided"), "Both flow-step decisions must settle to decided");
+
+    // Finding 6: Non-system callers CANNOT spoof provenance (source.path, agentId, onBehalfOf, or material sourcePath)
+    const spoofHuman = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Human spoof provenance check",
+      source: { path: "structured", agentId: "fake-bot", onBehalfOf: adaId },
+      materials: [{ kind: "other", title: "Note", sourcePath: "structured" }],
+    }, bob);
+    assert.equal(spoofHuman.source.path, "manual", "Human caller must always record source.path manual");
+    assert.equal(spoofHuman.source.agentId, undefined, "Human caller cannot spoof agentId");
+    assert.equal(spoofHuman.source.onBehalfOf, undefined, "Human caller cannot spoof onBehalfOf");
+    assert.equal(spoofHuman.materials[0]?.sourcePath, "manual", "Human caller cannot spoof material sourcePath");
+
+    const spoofAgent = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Agent spoof provenance check",
+      source: { path: "structured", agentId: "forged-agent", onBehalfOf: bobId },
+    }, outsideAgent.headers);
+    assert.equal(spoofAgent.source.path, "outside_agent", "Outside agent must always record source.path outside_agent");
+    assert.notEqual(spoofAgent.source.agentId, "forged-agent", "Outside agent cannot spoof agentId");
+    assert.equal(spoofAgent.source.onBehalfOf, adaId, "Outside agent cannot spoof onBehalfOf");
+
+    // Finding 7: listProposals with omitted status returns all history (confirmed + declined), and listDecisions paginates past other users' decisions
+    const allHistoryProps = await okHttp<{ proposals: Array<{ status: string }> }>("decisions.proposal.list", {}, ada);
+    assert.ok(allHistoryProps.proposals.some((p) => p.status === "confirmed"), "Omitted status must include confirmed proposals");
+    assert.ok(allHistoryProps.proposals.some((p) => p.status === "declined"), "Omitted status must include declined proposals");
+
+    const bobOldDecision = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Bob's older decision buried under Ada's newer decisions",
+      deciderIds: [bobId],
+    }, bob);
+    for (let i = 0; i < 15; i++) {
+      await okHttp("decisions.decision.create", {
+        question: `Ada private filler #${i}`,
+        deciderIds: [adaId],
+      }, ada);
+    }
+    const bobPaged = await okHttp<{ decisions: DecisionRecord[] }>("decisions.decision.list", { limit: 3 }, bob);
+    assert.ok(
+      bobPaged.decisions.some((d) => d.id === bobOldDecision.id),
+      "Keyset pagination must find Bob's readable decision even when >batchSize newer decisions belong to Ada",
+    );
+
+    for (let i = 0; i < 12; i++) {
+      await sourcesPort.propose(makeCtx("default", adaId, "Ada"), {
+        sourceKind: "chat_thread",
+        sourceModule: "copilot",
+        sourceRef: { workspace: "default", type: "copilot.run", id: `run-ada-filler-${i}` },
+        sourcePath: "model",
+        question: `Ada private proposal filler #${i}`,
+        ownerId: adaId,
+        deciderIds: [adaId],
+        requiresConfirmation: true,
+      });
+    }
+    const bobPagedProps = await okHttp<{ proposals: Array<{ id: string }> }>("decisions.proposal.list", {
+      status: "pending",
+      limit: 3,
+    }, bob);
+    assert.ok(
+      bobPagedProps.proposals.some((p) => p.id === bobCopilotPropId),
+      "Keyset pagination must find Bob's readable proposal even when >batchSize newer proposals belong to Ada",
+    );
+
+    // Finding 8: Cross-workspace resource refused on decisions.action.link, and AUTHORIZATION resolvers enforce hidden & role boundaries
+    const crossWsLink = await callHttp("decisions.action.link", {
+      decisionId: bobOldDecision.id,
+      kind: "task",
+      title: "Cross-workspace probe",
+      resource: { workspace: "org-b", type: "drive.file", id: "foreign-file" },
+    }, bob);
+    assert.equal(crossWsLink.status, 403, "Cross-workspace resource on decisions.action.link must be refused (403)");
+
+    const authz = getAuthorization();
+    await assert.rejects(
+      authz.check(makeCtx("default", adaId, "Ada"), { workspace: "default", type: "decisions.decision", id: bobPrivate.id }, "read"),
+      (err: unknown) => Boolean(err && typeof err === "object" && (err as { code?: string }).code === "not_found"),
+      "AUTHORIZATION resolver must hide non-participant decisions even from admins",
+    );
+    await assert.rejects(
+      authz.check(makeCtx("default", daveId, "Dave"), { workspace: "default", type: "decisions.proposal", id: maskedPropId }, "edit"),
+      (err: unknown) => Boolean(err && typeof err === "object" && (err as { code?: string }).code === "forbidden"),
+      "AUTHORIZATION resolver must refuse edit on proposals for informed-only observers",
+    );
   });
 }

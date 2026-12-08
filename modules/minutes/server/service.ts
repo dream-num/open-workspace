@@ -311,7 +311,7 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
         await sources.propose(context, {
           sourceKind: "minutes",
           sourceModule: "minutes",
-          sourceRef: row.call ? { workspace: context.workspace, type: "meet.meeting", id: row.call } : ref(context.workspace, id),
+          sourceRef: { workspace: context.workspace, type: "minutes.item", id: `${id}:${index}` },
           sourcePath: "model",
           question: point.text.trim(),
           ownerId: row.owner,

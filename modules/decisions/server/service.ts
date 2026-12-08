@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import {
   classifyRecommendationAdoption,
+  DECISION_CAPABILITIES,
   DECISION_EVENTS,
   type ContextCompleteness,
   type ContextGap,
@@ -27,10 +28,8 @@ import {
 } from "@open-workspace/core/decisions";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
-import { agentCall } from "@open-workspace/server-core/agents";
-import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type {
   DecisionListQuery,
@@ -44,6 +43,7 @@ import type {
 } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
+import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import {
@@ -115,13 +115,18 @@ export interface DecisionProposalView {
   updatedAt: string;
 }
 
+const PRE_DECISION_STATES = new Set<DecisionState>(["open", "preparing", "ready"]);
+const POST_DECISION_STATES = new Set<DecisionState>(["decided", "carrying_out", "done", "reviewed"]);
+const POST_DECISION_ORDER: Record<string, number> = {
+  decided: 0,
+  carrying_out: 1,
+  done: 2,
+  reviewed: 3,
+};
+
 function uniqueStrings(values: readonly string[] | undefined): string[] {
   if (!values?.length) return [];
   return [...new Set(values.map((v) => v.trim()).filter(Boolean))];
-}
-
-function isDelegatedOrAgentCall(context: ExecutionContext): boolean {
-  return Boolean(context.delegation || context.actor.agent || context.actor.kind === "agent");
 }
 
 function isOutsideAgentCall(context: ExecutionContext): boolean {
@@ -136,39 +141,81 @@ function fingerprintOf(capability: string, input: Record<string, unknown>): stri
   return createHash("sha256").update(JSON.stringify({ capability, input })).digest("hex").slice(0, 32);
 }
 
+function normalizeMaterialType(type: string | undefined): string | undefined {
+  if (!type) return undefined;
+  return type === "file" ? "drive.file" : type;
+}
+
+function resolveMaterialResourceRef(
+  workspace: string,
+  input: {
+    sourceResourceType?: string;
+    sourceResourceId?: string;
+    pinned?: PinnedAnchor;
+  },
+): { refType?: string; refId?: string; refWs?: string } {
+  const hasExplicitType = Boolean(input.sourceResourceType?.trim());
+  const hasExplicitId = Boolean(input.sourceResourceId?.trim());
+  if (hasExplicitType !== hasExplicitId) {
+    throw new WorkspaceError("invalid_input", "sourceResourceType and sourceResourceId must be provided together.");
+  }
+  const explicitType = normalizeMaterialType(input.sourceResourceType?.trim());
+  const explicitId = input.sourceResourceId?.trim();
+  const pinnedRef = input.pinned?.resource;
+  if (pinnedRef && pinnedRef.workspace !== workspace) {
+    throw new WorkspaceError("forbidden", "Cannot attach material from another workspace.");
+  }
+  const pinnedType = normalizeMaterialType(pinnedRef?.type);
+  const pinnedId = pinnedRef?.id;
+  if (explicitType && explicitId && pinnedType && pinnedId) {
+    if (explicitType !== pinnedType || explicitId !== pinnedId) {
+      throw new WorkspaceError(
+        "invalid_input",
+        "Material sourceResourceType and sourceResourceId must match pinned.resource.",
+      );
+    }
+  }
+  const refType = pinnedType ?? explicitType;
+  const refId = pinnedId ?? explicitId;
+  const refWs = pinnedRef?.workspace ?? (refType && refId ? workspace : undefined);
+  return { refType, refId, refWs };
+}
+
 function defaultSourceFor(context: ExecutionContext, explicit?: Partial<DecisionSource>): DecisionSource {
+  if (explicit?.sourceRef && explicit.sourceRef.workspace !== context.workspace) {
+    throw new WorkspaceError("forbidden", "Decision source reference must belong to the active workspace.");
+  }
+  if (explicit?.anchor?.resource && explicit.anchor.resource.workspace !== context.workspace) {
+    throw new WorkspaceError("forbidden", "Decision source anchor must belong to the active workspace.");
+  }
+
+  // Only trusted internal system calls (via DECISION_SOURCE_PORT) may specify structured/model provenance or explicit agent attribution.
+  if (context.actor.kind === "system") {
+    return {
+      path: explicit?.path ?? "structured",
+      module: explicit?.module ?? "decisions",
+      ...(explicit?.sourceRef ? { sourceRef: explicit.sourceRef } : {}),
+      ...(explicit?.anchor ? { anchor: explicit.anchor } : {}),
+      ...(explicit?.agentId ? { agentId: explicit.agentId } : {}),
+      ...(explicit?.onBehalfOf ? { onBehalfOf: explicit.onBehalfOf } : {}),
+    };
+  }
+
+  // Non-system callers NEVER spoof provenance: path, agentId, and onBehalfOf are derived strictly from ExecutionContext.
+  const outside = isOutsideAgentCall(context);
+  const path: DecisionSourcePath = outside ? "outside_agent" : "manual";
   const delegatedAgentId =
     context.actor.agent?.id ??
     context.delegation?.client ??
     (context.actor.kind === "agent" ? context.actor.id : undefined);
-
-  let path: DecisionSourcePath = explicit?.path ?? "manual";
-  if (context.delegation || context.actor.agent || context.actor.kind === "agent") {
-    // Path 3: outside agents and delegated tokens record `outside_agent` unless an explicit structured source passed in.
-    if (explicit?.path !== "structured" && explicit?.path !== "model") {
-      path = "outside_agent";
-    }
-  } else if (explicit?.path === undefined && context.channel === "mcp") {
-    path = "outside_agent";
-  }
 
   return {
     path,
     module: explicit?.module ?? "decisions",
     ...(explicit?.sourceRef ? { sourceRef: explicit.sourceRef } : {}),
     ...(explicit?.anchor ? { anchor: explicit.anchor } : {}),
-    ...(explicit?.agentId
-      ? { agentId: explicit.agentId }
-      : delegatedAgentId
-        ? { agentId: delegatedAgentId }
-        : path === "outside_agent"
-          ? { agentId: `mcp:${context.actor.id}` }
-          : {}),
-    ...(explicit?.onBehalfOf
-      ? { onBehalfOf: explicit.onBehalfOf }
-      : (path === "outside_agent" || delegatedAgentId)
-        ? { onBehalfOf: context.actor.id }
-        : {}),
+    ...(outside ? { agentId: delegatedAgentId ?? `mcp:${context.actor.id}` } : {}),
+    ...(outside ? { onBehalfOf: context.actor.id } : {}),
   };
 }
 
@@ -314,14 +361,74 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   const now = options.now ?? Date.now;
   const providers = new Map<DecisionSourceKind, DecisionSourceProvider>();
 
-  // Register decision ownership resolver in the single authorization service.
+  // Register boundary-aware resolvers in the single authorization service for both decisions and proposals.
   authorization?.register({
     type: DECISION_RESOURCE,
-    async resolve(workspace, ids) {
-      const placements = new Map<string, { owner: string; parents: string[] }>();
+    async resolve(workspace, ids, context) {
+      const placements = new Map<string, Placement>();
       for (const id of ids) {
         const d = await repository.getDecision(workspace, id);
-        if (d) placements.set(id, { owner: d.ownerId, parents: [] });
+        if (!d) continue;
+        if (context.actor.kind === "system") {
+          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, role: "manager" } });
+          continue;
+        }
+        if (context.role === "guest" || context.actor.kind === "service" || !canReadDecision(context, d)) {
+          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
+          continue;
+        }
+        if (canManageGovernance(context, d)) {
+          placements.set(id, {
+            owner: d.ownerId,
+            parents: [],
+            boundary: { id, role: "manager", actions: { read: true, comment: true, edit: true } },
+          });
+        } else if (d.consultedIds.includes(context.actor.id)) {
+          placements.set(id, {
+            owner: d.ownerId,
+            parents: [],
+            boundary: { id, role: "commenter", actions: { read: true, comment: true, edit: true } },
+          });
+        } else {
+          placements.set(id, {
+            owner: d.ownerId,
+            parents: [],
+            boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+          });
+        }
+      }
+      return placements;
+    },
+  });
+
+  authorization?.register({
+    type: PROPOSAL_RESOURCE,
+    async resolve(workspace, ids, context) {
+      const placements = new Map<string, Placement>();
+      for (const id of ids) {
+        const p = await repository.getProposal(workspace, id);
+        if (!p) continue;
+        if (context.actor.kind === "system") {
+          placements.set(id, { owner: p.ownerId, parents: [], boundary: { id, role: "manager" } });
+          continue;
+        }
+        if (context.role === "guest" || context.actor.kind === "service" || !canAccessProposal(context, p)) {
+          placements.set(id, { owner: p.ownerId, parents: [], boundary: { id, hidden: true } });
+          continue;
+        }
+        if (canConfirmOrDeclineProposal(context, p)) {
+          placements.set(id, {
+            owner: p.ownerId,
+            parents: [],
+            boundary: { id, role: "editor", actions: { read: true, comment: true, edit: true } },
+          });
+        } else {
+          placements.set(id, {
+            owner: p.ownerId,
+            parents: [],
+            boundary: { id, role: "viewer", actions: { read: true, comment: false, edit: false } },
+          });
+        }
       }
       return placements;
     },
@@ -339,10 +446,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   function assertHumanDecider(context: ExecutionContext, action: string) {
     if (context.actor.kind === "system") return;
     assertMemberAccess(context);
-    if (isDelegatedOrAgentCall(context) || context.channel === "automation") {
+    if (isOutsideAgentCall(context) || context.channel === "automation") {
       throw new WorkspaceError(
         "forbidden",
-        `Only a signed-in human decider may ${action}. Agents may prepare materials and recommend options, but require human confirmation before finalizing a decision (Z.3a).`,
+        `Only a signed-in human decider may ${action}. Agents and MCP clients may prepare materials and recommend options, but require human confirmation before finalizing, withdrawing, or reopening a decision (Z.3a).`,
       );
     }
   }
@@ -350,7 +457,6 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   function isParticipant(userId: string, d: StoredDecision): boolean {
     return (
       d.ownerId === userId ||
-      d.createdBy === userId ||
       d.deciderIds.includes(userId) ||
       d.consultedIds.includes(userId) ||
       d.informedIds.includes(userId)
@@ -360,37 +466,37 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   function canReadDecision(context: ExecutionContext, d: StoredDecision): boolean {
     if (d.workspaceId !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
-    if (administers(context.role) && !agentCall(context)) return true;
+    // Z.1 & KNO-003: No blanket admin bypass; workspace admins only see decisions they participate in.
     return isParticipant(context.actor.id, d);
+  }
+
+  function canManageGovernance(context: ExecutionContext, d: StoredDecision): boolean {
+    if (d.workspaceId !== context.workspace) return false;
+    if (context.actor.kind === "system") return true;
+    const uid = context.actor.id;
+    return d.ownerId === uid || d.deciderIds.includes(uid);
   }
 
   function canEditDecision(context: ExecutionContext, d: StoredDecision): boolean {
     if (d.workspaceId !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
-    if (administers(context.role) && !agentCall(context)) return true;
-    return (
-      d.ownerId === context.actor.id ||
-      d.createdBy === context.actor.id ||
-      d.deciderIds.includes(context.actor.id) ||
-      d.consultedIds.includes(context.actor.id)
-    );
+    const uid = context.actor.id;
+    return d.ownerId === uid || d.deciderIds.includes(uid) || d.consultedIds.includes(uid);
   }
 
   function canDecideDecision(context: ExecutionContext, d: StoredDecision): boolean {
     if (d.workspaceId !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
     if (d.deciderIds.length > 0) return d.deciderIds.includes(context.actor.id);
-    return d.ownerId === context.actor.id || d.createdBy === context.actor.id;
+    return d.ownerId === context.actor.id;
   }
 
   function canAccessProposal(context: ExecutionContext, p: StoredDecisionProposal): boolean {
     if (p.workspaceId !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
-    if (administers(context.role) && !agentCall(context)) return true;
     const uid = context.actor.id;
     return (
       p.ownerId === uid ||
-      p.createdBy === uid ||
       p.deciderIds.includes(uid) ||
       p.consultedIds.includes(uid) ||
       p.informedIds.includes(uid) ||
@@ -398,10 +504,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     );
   }
 
+  function canFinalizeProposalAsDecided(context: ExecutionContext, p: StoredDecisionProposal): boolean {
+    if (p.workspaceId !== context.workspace) return false;
+    if (context.actor.kind === "system") return true;
+    const uid = context.actor.id;
+    return p.ownerId === uid || p.deciderIds.includes(uid);
+  }
+
+  function canConfirmOrDeclineProposal(context: ExecutionContext, p: StoredDecisionProposal): boolean {
+    if (p.workspaceId !== context.workspace) return false;
+    if (context.actor.kind === "system") return true;
+    const uid = context.actor.id;
+    if (p.ownerId === uid || p.deciderIds.includes(uid)) return true;
+    // Informed-only observers may view proposals, never confirm or decline them.
+    if (p.sourceKind === "chat_thread" || p.sourceKind === "office_comment") {
+      if (p.consultedIds.includes(uid)) return true;
+      return p.participantIds.includes(uid) && !p.informedIds.includes(uid);
+    }
+    return false;
+  }
+
   /**
-   * Verifies live caller read access to a cited workspace resource.
-   * Returns `true` when readable (or when the material is an external/unmanaged note);
-   * returns `false` when the resource belongs to another workspace or the caller lacks read permission.
+   * Verifies live caller read access to a cited workspace resource (FAIL CLOSED).
+   * Returns `true` ONLY when no workspace resource is referenced, or when the caller's live
+   * read access on the referenced workspace resource is positively verified.
    */
   async function canReadMaterialResource(
     context: ExecutionContext,
@@ -409,15 +535,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     resourceId: string | undefined,
     resourceWorkspace?: string,
   ): Promise<boolean> {
-    if (!resourceType || !resourceId) return true;
+    if (!resourceType && !resourceId) return true;
+    if (!resourceType || !resourceId) return false;
     if (resourceWorkspace && resourceWorkspace !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
 
-    const normalizedType = resourceType === "file" ? "drive.file" : resourceType;
+    const normalizedType = normalizeMaterialType(resourceType)!;
     const ref: ResourceRef = { workspace: context.workspace, type: normalizedType, id: resourceId };
 
     if (normalizedType === "drive.file" || normalizedType === "drive.folder" || normalizedType === "drive.drive") {
-      if (!authorization) return true;
+      if (!authorization) return false;
       try {
         await authorization.check(context, ref, "read");
         return true;
@@ -435,34 +562,105 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     }
 
     const registry = options.capabilities?.();
-    if (registry) {
-      if (normalizedType === "approvals.request") {
-        try {
-          await registry.execute("approvals.request.get", { id: resourceId }, context);
-          return true;
-        } catch {
-          return false;
-        }
+    if (!registry) return false;
+
+    const verifyViaCapability = async (capId: string, args: Record<string, unknown>): Promise<boolean> => {
+      try {
+        await registry.execute(capId, args, context);
+        return true;
+      } catch {
+        return false;
       }
-      if (normalizedType === "minutes.summary") {
-        try {
-          await registry.execute("minutes.summary.get", { summary: resourceId }, context);
-          return true;
-        } catch {
-          return false;
-        }
+    };
+
+    switch (normalizedType) {
+      case "approvals.request":
+        return verifyViaCapability("approvals.request.get", { id: resourceId });
+      case "minutes.summary":
+        return verifyViaCapability("minutes.summary.get", { summary: resourceId });
+      case "chat.conversation":
+        return verifyViaCapability("chat.conversation.get", { conversation: resourceId });
+      case "meet.meeting": {
+        if (await verifyViaCapability("meet.meeting.get", { meeting: resourceId })) return true;
+        return verifyViaCapability("rtc.call.get", { call: resourceId });
       }
-      if (normalizedType === "chat.conversation") {
-        try {
-          await registry.execute("chat.conversation.get", { conversation: resourceId }, context);
-          return true;
-        } catch {
-          return false;
-        }
+      case "rtc.call":
+        return verifyViaCapability("rtc.call.get", { call: resourceId });
+      case "forms.form":
+        return verifyViaCapability("forms.form.get", { id: resourceId });
+      case "sites.site":
+      case "sites.project":
+        return verifyViaCapability("sites.project.get", { site: resourceId });
+      case "calendar.event":
+        return verifyViaCapability("calendar.event.get", { event: resourceId });
+      case "todos.todo":
+      case "todos.item":
+        return verifyViaCapability("todos.item.get", { item: resourceId });
+      default:
+        // Fail closed for any unrecognized or unmanaged workspace resource reference.
+        return false;
+    }
+  }
+
+  async function canReadStoredMaterial(
+    context: ExecutionContext,
+    m: { sourceResourceType?: string; sourceResourceId?: string; pinned?: PinnedAnchor },
+  ): Promise<boolean> {
+    if (m.pinned?.resource) {
+      const okPinned = await canReadMaterialResource(
+        context,
+        m.pinned.resource.type,
+        m.pinned.resource.id,
+        m.pinned.resource.workspace,
+      );
+      if (!okPinned) return false;
+    }
+    if (m.sourceResourceType || m.sourceResourceId) {
+      const okSource = await canReadMaterialResource(
+        context,
+        m.sourceResourceType,
+        m.sourceResourceId,
+        m.pinned?.resource.workspace ?? context.workspace,
+      );
+      if (!okSource) return false;
+    }
+    return true;
+  }
+
+  async function hydrateProposalView(context: ExecutionContext, p: StoredDecisionProposal): Promise<DecisionProposalView> {
+    const maskedMaterials: Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt">[] = [];
+    for (const rawMat of p.materials) {
+      const mExt = rawMat as Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt"> & {
+        sourceResourceType?: string;
+        sourceResourceId?: string;
+      };
+      const readable = await canReadStoredMaterial(context, mExt);
+      if (readable) {
+        maskedMaterials.push(rawMat);
+      } else {
+        maskedMaterials.push({
+          kind: rawMat.kind,
+          title: "Restricted material",
+          ...(rawMat.knownAt ? { knownAt: rawMat.knownAt } : {}),
+          ...(rawMat.sourcePath ? { sourcePath: rawMat.sourcePath } : {}),
+        });
       }
     }
-
-    return true;
+    let visibleAnchor = p.anchor;
+    if (visibleAnchor) {
+      const anchorReadable = await canReadMaterialResource(
+        context,
+        visibleAnchor.resource.type,
+        visibleAnchor.resource.id,
+        visibleAnchor.resource.workspace,
+      );
+      if (!anchorReadable) visibleAnchor = undefined;
+    }
+    return proposalViewOf({
+      ...p,
+      materials: maskedMaterials,
+      ...(visibleAnchor ? { anchor: visibleAnchor } : { anchor: undefined }),
+    });
   }
 
   async function hydrateDecision(context: ExecutionContext, stored: StoredDecision): Promise<DecisionRecord> {
@@ -475,17 +673,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
     const optionsList: DecisionOption[] = materializeOptions(rawOptions, rawVersions);
     const materials: DecisionMaterial[] = [];
+    const sanitizedForCompleteness: StoredDecisionMaterial[] = [];
     const viewerGaps: ContextGap[] = [];
 
     for (const m of rawMaterials) {
-      const refType = m.sourceResourceType ?? m.pinned?.resource.type;
-      const refId = m.sourceResourceId ?? m.pinned?.resource.id;
-      const refWs = m.pinned?.resource.workspace;
-      const readable = await canReadMaterialResource(context, refType, refId, refWs);
+      const readable = await canReadStoredMaterial(context, m);
       if (readable) {
         materials.push(materializeMaterial(m));
+        sanitizedForCompleteness.push(m);
       } else {
-        // Never leak title, anchor, or quote of an unreadable workspace resource to this viewer.
+        // Never leak title, anchor, quote, or drift summary of an unreadable workspace resource to this viewer.
         materials.push({
           id: m.id,
           decisionId: m.decisionId,
@@ -495,6 +692,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           ...(m.sourcePath ? { sourcePath: m.sourcePath } : {}),
           addedBy: m.addedBy,
           addedAt: new Date(m.addedAt).toISOString(),
+        });
+        sanitizedForCompleteness.push({
+          ...m,
+          title: "Restricted material",
+          pinned: undefined,
+          sourceResourceType: undefined,
+          sourceResourceId: undefined,
+          stale: false,
+          driftSummary: undefined,
         });
         viewerGaps.push({
           kind: "unreadable_material",
@@ -520,7 +726,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
       : undefined;
 
-    const completeness = computeContextCompleteness(stored, rawMaterials, viewerGaps);
+    const completeness = computeContextCompleteness(stored, sanitizedForCompleteness, viewerGaps);
 
     return {
       id: stored.id,
@@ -622,6 +828,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (!stored || !canReadDecision(context, stored)) {
       throw new WorkspaceError("not_found", "Decision not found.");
     }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: DECISION_RESOURCE, id: stored.id }, "read");
+    }
     return stored;
   }
 
@@ -629,6 +838,20 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const stored = await requireReadableDecision(context, decisionId);
     if (!canEditDecision(context, stored)) {
       throw new WorkspaceError("forbidden", "You do not have permission to edit this decision.");
+    }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: DECISION_RESOURCE, id: stored.id }, "edit");
+    }
+    return stored;
+  }
+
+  async function requireGovernanceDecision(context: ExecutionContext, decisionId: string, action: string): Promise<StoredDecision> {
+    const stored = await requireReadableDecision(context, decisionId);
+    if (!canManageGovernance(context, stored)) {
+      throw new WorkspaceError("forbidden", `Only the decision owner or a named decider may ${action}.`);
+    }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: DECISION_RESOURCE, id: stored.id }, "edit");
     }
     return stored;
   }
@@ -666,15 +889,19 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const question = input.question.trim();
     if (!question) throw new WorkspaceError("invalid_input", "A decision question is required.");
 
-    // Verify caller read access on any workspace resource materials before writing.
+    // Verify caller read access and dual-field consistency on all workspace resource materials before writing.
+    const checkedMaterialRefs: Array<{ refType?: string; refId?: string; refWs?: string }> = [];
     for (const m of input.materials ?? []) {
       const mExt = m as typeof m & { sourceResourceType?: string; sourceResourceId?: string };
-      const refType = mExt.sourceResourceType ?? m.pinned?.resource.type;
-      const refId = mExt.sourceResourceId ?? m.pinned?.resource.id;
-      const refWs = m.pinned?.resource.workspace;
-      if (refType && refId && !(await canReadMaterialResource(context, refType, refId, refWs))) {
+      const resolved = resolveMaterialResourceRef(context.workspace, {
+        sourceResourceType: mExt.sourceResourceType,
+        sourceResourceId: mExt.sourceResourceId,
+        pinned: m.pinned,
+      });
+      if (resolved.refType && resolved.refId && !(await canReadMaterialResource(context, resolved.refType, resolved.refId, resolved.refWs))) {
         throw new WorkspaceError("forbidden", `You do not have read access to attach material "${m.title}".`);
       }
+      checkedMaterialRefs.push(resolved);
     }
 
     const at = now();
@@ -692,9 +919,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     };
 
     const storedMaterials: StoredDecisionMaterial[] = (input.materials ?? []).map((m, idx) => {
-      const mExt = m as typeof m & { sourceResourceType?: string; sourceResourceId?: string };
-      const refType = mExt.sourceResourceType ?? m.pinned?.resource.type;
-      const refId = mExt.sourceResourceId ?? m.pinned?.resource.id;
+      const resolved = checkedMaterialRefs[idx] ?? {};
+      const matSourcePath: DecisionSourcePath =
+        context.actor.kind === "system" ? (m.sourcePath ?? source.path) : source.path;
       return {
         id: randomUUID(),
         workspaceId: context.workspace,
@@ -703,10 +930,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         title: m.title.trim() || "Material",
         ...(m.pinned ? { pinned: m.pinned } : {}),
         knownAt: m.knownAt ?? new Date(at).toISOString(),
-        ...(refType ? { sourceResourceType: refType } : {}),
-        ...(refId ? { sourceResourceId: refId } : {}),
+        ...(resolved.refType ? { sourceResourceType: resolved.refType } : {}),
+        ...(resolved.refId ? { sourceResourceId: resolved.refId } : {}),
         ...(m.externalRecord ? { externalRecord: m.externalRecord } : {}),
-        sourcePath: m.sourcePath ?? source.path,
+        sourcePath: matSourcePath,
         stale: Boolean(m.stale),
         ...(m.driftSummary ? { driftSummary: m.driftSummary } : {}),
         addedBy: context.actor.id,
@@ -845,34 +1072,51 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const states = query.state
       ? (Array.isArray(query.state) ? query.state : [query.state])
       : undefined;
-    const raw = await repository.listDecisions(context.workspace, {
-      states,
-      typeId: query.typeId,
-      projectId: query.projectId,
-      departmentId: query.departmentId,
-      sourcePath: query.sourcePath,
-      deadlineBefore: query.deadlineBefore,
-      limit: Math.min(Math.max(query.limit ?? 100, 1), 200) * 2,
-    });
+    const limit = Math.min(Math.max(query.limit ?? 100, 1), 200);
+    const batchSize = Math.min(Math.max(limit * 2, 10), 200);
     const needle = query.search?.trim().toLowerCase();
     const uid = context.actor.id;
-    const filtered = raw.filter((d) => {
-      if (!canReadDecision(context, d)) return false;
-      if (query.participantUserId && !isParticipant(query.participantUserId, d)) return false;
-      if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) return false;
-      if (query.role === "decider" && !d.deciderIds.includes(uid)) return false;
-      if (query.role === "owner" && d.ownerId !== uid) return false;
-      if (query.role === "consulted" && !d.consultedIds.includes(uid)) return false;
-      if (query.role === "informed" && !d.informedIds.includes(uid)) return false;
-      if (needle) {
-        const hay = `${d.question} ${d.rationale ?? ""} ${d.typeId ?? ""}`.toLowerCase();
-        if (!hay.includes(needle)) return false;
+
+    // Keyset pagination loop prevents newer decisions belonging to other members from truncating the caller's list.
+    const matched: StoredDecision[] = [];
+    let beforeUpdatedAt: number | undefined;
+    let beforeId: string | undefined;
+    for (let rounds = 0; rounds < 100 && matched.length < limit; rounds++) {
+      const roundBatch = rounds === 0 ? batchSize : Math.min(batchSize * 2 ** Math.min(rounds, 4), 200);
+      const batch = await repository.listDecisions(context.workspace, {
+        states,
+        typeId: query.typeId,
+        projectId: query.projectId,
+        departmentId: query.departmentId,
+        sourcePath: query.sourcePath,
+        deadlineBefore: query.deadlineBefore,
+        beforeUpdatedAt,
+        beforeId,
+        limit: roundBatch,
+      });
+      if (batch.length === 0) break;
+      for (const d of batch) {
+        if (!canReadDecision(context, d)) continue;
+        if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
+        if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
+        if (query.role === "decider" && !d.deciderIds.includes(uid)) continue;
+        if (query.role === "owner" && d.ownerId !== uid) continue;
+        if (query.role === "consulted" && !d.consultedIds.includes(uid)) continue;
+        if (query.role === "informed" && !d.informedIds.includes(uid)) continue;
+        if (needle) {
+          const hay = `${d.question} ${d.rationale ?? ""} ${d.typeId ?? ""}`.toLowerCase();
+          if (!hay.includes(needle)) continue;
+        }
+        matched.push(d);
+        if (matched.length >= limit) break;
       }
-      return true;
-    });
-    const limit = Math.min(Math.max(query.limit ?? 100, 1), 200);
-    const page = filtered.slice(0, limit);
-    const decisions = await Promise.all(page.map((d) => hydrateDecision(context, d)));
+      if (batch.length < roundBatch) break;
+      const tail = batch[batch.length - 1];
+      beforeUpdatedAt = tail.updatedAt;
+      beforeId = tail.id;
+    }
+
+    const decisions = await Promise.all(matched.map((d) => hydrateDecision(context, d)));
     return { decisions };
   }
 
@@ -904,6 +1148,55 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (stored.state === "withdrawn") {
       throw new WorkspaceError("conflict", "Reopen a withdrawn decision before editing it.");
     }
+
+    // Governance protection: ONLY owner or named deciders may mutate ownerId or deciderIds (never consulted/informed).
+    if ((input.ownerId !== undefined || input.deciderIds !== undefined) && !canManageGovernance(context, stored)) {
+      throw new WorkspaceError("forbidden", "Only the decision owner or a named decider may change owner or deciders.");
+    }
+
+    // Strict lifecycle state machine & post-decision core-field freeze.
+    if (PRE_DECISION_STATES.has(stored.state)) {
+      if (input.state !== undefined && !PRE_DECISION_STATES.has(input.state)) {
+        throw new WorkspaceError(
+          "conflict",
+          `Cannot transition a ${stored.state} decision directly to ${input.state}; finalize it via decisions.decide first.`,
+        );
+      }
+    } else if (POST_DECISION_STATES.has(stored.state)) {
+      if (
+        input.question !== undefined ||
+        input.scope !== undefined ||
+        input.ownerId !== undefined ||
+        input.deciderIds !== undefined ||
+        input.reversibility !== undefined
+      ) {
+        throw new WorkspaceError(
+          "conflict",
+          "Core decision fields (question, scope, reversibility, owner, deciders) are frozen after deciding; reopen the decision first.",
+        );
+      }
+      if (input.state !== undefined) {
+        if (!canManageGovernance(context, stored)) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Only the decision owner or a named decider may advance post-decision execution state.",
+          );
+        }
+        if (!POST_DECISION_STATES.has(input.state)) {
+          throw new WorkspaceError(
+            "conflict",
+            `Cannot revert a ${stored.state} decision back to ${input.state}; use decisions.decision.reopen instead.`,
+          );
+        }
+        if ((POST_DECISION_ORDER[input.state] ?? -1) < (POST_DECISION_ORDER[stored.state] ?? 0)) {
+          throw new WorkspaceError(
+            "conflict",
+            `Cannot move a ${stored.state} decision backward to ${input.state}.`,
+          );
+        }
+      }
+    }
+
     const at = now();
     const changedFields: string[] = [];
     const next: StoredDecision = { ...stored, updatedAt: at, version: stored.version + 1 };
@@ -965,8 +1258,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   }
 
   async function withdrawDecision(context: ExecutionContext, input: { id: string; reason?: string }): Promise<DecisionRecord> {
-    if (context.actor.kind !== "system") assertMemberAccess(context);
-    const stored = await requireEditableDecision(context, input.id);
+    assertHumanDecider(context, "withdraw a decision");
+    const stored = await requireGovernanceDecision(context, input.id, "withdraw this decision");
     if (stored.state === "withdrawn") return hydrateDecision(context, stored);
     const at = now();
     const next: StoredDecision = {
@@ -992,9 +1285,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     context: ExecutionContext,
     input: { id: string; reason?: string; state?: "open" | "preparing" | "ready" },
   ): Promise<DecisionRecord> {
-    if (context.actor.kind !== "system") assertMemberAccess(context);
-    const stored = await requireEditableDecision(context, input.id);
-    if (stored.state === "open" || stored.state === "preparing" || stored.state === "ready") {
+    assertHumanDecider(context, "reopen a decision");
+    const stored = await requireGovernanceDecision(context, input.id, "reopen this decision");
+    if (PRE_DECISION_STATES.has(stored.state)) {
       throw new WorkspaceError("conflict", "Only a decided, completed, reviewed, or withdrawn decision can be reopened.");
     }
     const at = now();
@@ -1065,6 +1358,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<{ decision: DecisionRecord; option: DecisionOption }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, input.decisionId);
+    if (!PRE_DECISION_STATES.has(stored.state)) {
+      throw new WorkspaceError("conflict", "Options are frozen after a decision is decided or withdrawn; reopen the decision first.");
+    }
     const title = input.title.trim();
     const summary = input.summary.trim();
     if (!title || !summary) throw new WorkspaceError("invalid_input", "Option title and summary are required.");
@@ -1126,6 +1422,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<{ decision: DecisionRecord; option: DecisionOption }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, input.decisionId);
+    if (!PRE_DECISION_STATES.has(stored.state)) {
+      throw new WorkspaceError("conflict", "Options are frozen after a decision is decided or withdrawn; reopen the decision first.");
+    }
     const existingOpt = await repository.getOption(context.workspace, input.optionId);
     if (!existingOpt || existingOpt.decisionId !== stored.id) {
       throw new WorkspaceError("not_found", "Decision option not found.");
@@ -1193,8 +1492,11 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<{ removed: boolean; decision: DecisionRecord }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, input.decisionId);
-    if (stored.chosenOptionId === input.optionId && stored.state === "decided") {
-      throw new WorkspaceError("conflict", "Cannot remove the chosen option of a decided decision.");
+    if (stored.chosenOptionId === input.optionId) {
+      throw new WorkspaceError("conflict", "Cannot remove the chosen option of a decision.");
+    }
+    if (!PRE_DECISION_STATES.has(stored.state)) {
+      throw new WorkspaceError("conflict", "Options are frozen after a decision is decided or withdrawn; reopen the decision first.");
     }
     const at = now();
     const updatedDecision: StoredDecision = { ...stored, version: stored.version + 1, updatedAt: at };
@@ -1227,9 +1529,14 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<DecisionMaterial> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, decisionId);
-    const refType = input.sourceResourceType ?? input.pinned?.resource.type;
-    const refId = input.sourceResourceId ?? input.pinned?.resource.id;
-    const refWs = input.pinned?.resource.workspace;
+    if (stored.state === "withdrawn") {
+      throw new WorkspaceError("conflict", "Reopen a withdrawn decision before attaching materials.");
+    }
+    const { refType, refId, refWs } = resolveMaterialResourceRef(context.workspace, {
+      sourceResourceType: input.sourceResourceType,
+      sourceResourceId: input.sourceResourceId,
+      pinned: input.pinned,
+    });
     if (refType && refId) {
       const allowed = await canReadMaterialResource(context, refType, refId, refWs);
       if (!allowed) {
@@ -1237,8 +1544,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     }
     const at = now();
+    const derivedPath: DecisionSourcePath = isOutsideAgentCall(context) ? "outside_agent" : "manual";
     const matPath: DecisionSourcePath =
-      input.sourcePath ?? (isOutsideAgentCall(context) ? "outside_agent" : "manual");
+      context.actor.kind === "system" ? (input.sourcePath ?? "structured") : derivedPath;
     const mat: StoredDecisionMaterial = {
       id: randomUUID(),
       workspaceId: context.workspace,
@@ -1282,6 +1590,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<{ detached: boolean; decision: DecisionRecord }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, input.decisionId);
+    if (stored.state === "withdrawn") {
+      throw new WorkspaceError("conflict", "Reopen a withdrawn decision before detaching materials.");
+    }
     const at = now();
     let detached = false;
     let updatedDecision: StoredDecision = stored;
@@ -1325,6 +1636,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   ): Promise<{ decision: DecisionRecord; recommendation: DecisionRecommendation }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const stored = await requireEditableDecision(context, input.decisionId);
+    if (!PRE_DECISION_STATES.has(stored.state)) {
+      throw new WorkspaceError("conflict", "Recommendations can only be added while a decision is open, preparing, or ready.");
+    }
     const opt = await repository.getOption(context.workspace, input.optionId);
     if (!opt || opt.decisionId !== stored.id) {
       throw new WorkspaceError("not_found", "Recommended option does not exist on this decision.");
@@ -1416,8 +1730,11 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (!canDecideDecision(context, stored)) {
       throw new WorkspaceError("forbidden", "You are not named as a decider for this decision.");
     }
-    if (stored.state === "withdrawn") {
-      throw new WorkspaceError("conflict", "Reopen a withdrawn decision before deciding it.");
+    if (!PRE_DECISION_STATES.has(stored.state)) {
+      throw new WorkspaceError(
+        "conflict",
+        `Cannot decide a decision that is already ${stored.state}; reopen the decision first.`,
+      );
     }
 
     let chosenOptionVersion: number | null = null;
@@ -1498,7 +1815,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     input: Omit<DecisionAction, "id" | "decisionId" | "linkedBy" | "linkedAt">,
   ): Promise<DecisionAction> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
+    if (input.resource && input.resource.workspace !== context.workspace) {
+      throw new WorkspaceError("forbidden", "Cannot link an action resource from another workspace.");
+    }
     const stored = await requireEditableDecision(context, decisionId);
+    if (stored.state === "withdrawn") {
+      throw new WorkspaceError("conflict", "Reopen a withdrawn decision before linking actions.");
+    }
     const at = now();
     const action: StoredDecisionAction = {
       id: randomUUID(),
@@ -1616,12 +1939,34 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     filter: { status?: DecisionProposalStatus; sourceKind?: DecisionSourceKind; limit?: number } = {},
   ): Promise<DecisionProposalView[]> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
-    const rows = await repository.listProposals(context.workspace, {
-      status: filter.status ?? "pending",
-      sourceKind: filter.sourceKind,
-      limit: Math.min(Math.max(filter.limit ?? 100, 1), 200),
-    });
-    return rows.filter((p) => canAccessProposal(context, p)).map(proposalViewOf);
+    const limit = Math.min(Math.max(filter.limit ?? 100, 1), 200);
+    const batchSize = Math.min(Math.max(limit * 2, 10), 200);
+    const matched: StoredDecisionProposal[] = [];
+    let beforeCreatedAt: number | undefined;
+    let beforeId: string | undefined;
+
+    for (let rounds = 0; rounds < 100 && matched.length < limit; rounds++) {
+      const roundBatch = rounds === 0 ? batchSize : Math.min(batchSize * 2 ** Math.min(rounds, 4), 200);
+      const batch = await repository.listProposals(context.workspace, {
+        ...(filter.status ? { status: filter.status } : {}),
+        sourceKind: filter.sourceKind,
+        beforeCreatedAt,
+        beforeId,
+        limit: roundBatch,
+      });
+      if (batch.length === 0) break;
+      for (const p of batch) {
+        if (!canAccessProposal(context, p)) continue;
+        matched.push(p);
+        if (matched.length >= limit) break;
+      }
+      if (batch.length < roundBatch) break;
+      const tail = batch[batch.length - 1];
+      beforeCreatedAt = tail.createdAt;
+      beforeId = tail.id;
+    }
+
+    return Promise.all(matched.map((p) => hydrateProposalView(context, p)));
   }
 
   async function confirmProposal(
@@ -1640,12 +1985,32 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (!proposal || !canAccessProposal(context, proposal)) {
       throw new WorkspaceError("not_found", "Proposed decision not found.");
     }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: PROPOSAL_RESOURCE, id: proposal.id }, "read");
+    }
+    if (!canConfirmOrDeclineProposal(context, proposal)) {
+      throw new WorkspaceError("forbidden", "You do not have permission to confirm this proposed decision.");
+    }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: PROPOSAL_RESOURCE, id: proposal.id }, "edit");
+    }
+    const shouldDecide = input.markDecided ?? proposal.confirmAsDecided;
+    if (shouldDecide && !canFinalizeProposalAsDecided(context, proposal)) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Only the decision owner, meeting host, or a named decider may confirm a proposal directly as decided.",
+      );
+    }
     if (proposal.status !== "pending") {
       throw new WorkspaceError("conflict", `This proposed decision was already ${proposal.status}.`);
     }
 
     const question = input.question?.trim() || proposal.question;
-    const materials: Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt">[] = [...proposal.materials];
+    type ProposalMat = Omit<DecisionMaterial, "id" | "decisionId" | "addedBy" | "addedAt"> & {
+      sourceResourceType?: string;
+      sourceResourceId?: string;
+    };
+    const materials: ProposalMat[] = [...(proposal.materials as ProposalMat[])];
     // Ensure the originating anchor (e.g., meeting minutes or chat thread) is pinned as material.
     if (proposal.anchor && !materials.some((m) => m.pinned?.resource.id === proposal.anchor!.resource.id)) {
       const matKind: DecisionMaterialKind =
@@ -1670,6 +2035,20 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       });
     }
 
+    // Validate caller read access on every material BEFORE claiming the proposal atomically.
+    const checkedMatRefs: Array<{ refType?: string; refId?: string; refWs?: string }> = [];
+    for (const m of materials) {
+      const resolved = resolveMaterialResourceRef(context.workspace, {
+        sourceResourceType: m.sourceResourceType,
+        sourceResourceId: m.sourceResourceId,
+        pinned: m.pinned,
+      });
+      if (resolved.refType && resolved.refId && !(await canReadMaterialResource(context, resolved.refType, resolved.refId, resolved.refWs))) {
+        throw new WorkspaceError("forbidden", `You do not have read access to attach material "${m.title}".`);
+      }
+      checkedMatRefs.push(resolved);
+    }
+
     const decisionFields: Record<string, unknown> = {
       confirmedFromProposalId: proposal.id,
       sourceKind: proposal.sourceKind,
@@ -1677,21 +2056,94 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     };
     if (proposal.sourceRef.type === "meet.meeting" || proposal.sourceRef.type === "rtc.call") {
       decisionFields.meetingId = proposal.sourceRef.id;
-    } else if (proposal.sourceKind === "minutes" && proposal.anchor?.resource.type === "meet.meeting") {
-      decisionFields.meetingId = proposal.anchor.resource.id;
+    } else if (proposal.sourceKind === "minutes") {
+      const meetingMat = checkedMatRefs.find((r) => (r.refType === "meet.meeting" || r.refType === "rtc.call") && r.refId);
+      if (meetingMat?.refId) {
+        decisionFields.meetingId = meetingMat.refId;
+      } else if (proposal.anchor?.resource.type === "meet.meeting") {
+        decisionFields.meetingId = proposal.anchor.resource.id;
+      }
     }
     if (proposal.sourceRef.type === "chat.conversation") {
       decisionFields.conversationId = proposal.sourceRef.id;
     }
 
-    const created = await createDecision(context, {
+    const at = now();
+    const decisionId = randomUUID();
+    const scope: DecisionScope = input.scope ?? "this_case_only";
+    const ownerId = proposal.ownerId;
+    // Preserve declared deciderIds without silently elevating non-decider confirmers.
+    const deciderIds = proposal.deciderIds.length ? uniqueStrings(proposal.deciderIds) : [ownerId];
+    const consultedIds = uniqueStrings([
+      ...proposal.consultedIds,
+      ...(!deciderIds.includes(context.actor.id) && ownerId !== context.actor.id ? [context.actor.id] : []),
+    ]);
+    const informedIds = uniqueStrings(proposal.informedIds);
+
+    const storedMaterials: StoredDecisionMaterial[] = materials.map((m, idx) => {
+      const resolved = checkedMatRefs[idx] ?? {};
+      return {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId,
+        kind: m.kind,
+        title: m.title.trim() || "Material",
+        ...(m.pinned ? { pinned: m.pinned } : {}),
+        knownAt: m.knownAt ?? new Date(at).toISOString(),
+        ...(resolved.refType ? { sourceResourceType: resolved.refType } : {}),
+        ...(resolved.refId ? { sourceResourceId: resolved.refId } : {}),
+        ...(m.externalRecord ? { externalRecord: m.externalRecord } : {}),
+        sourcePath: proposal.sourcePath,
+        stale: Boolean(m.stale),
+        ...(m.driftSummary ? { driftSummary: m.driftSummary } : {}),
+        addedBy: context.actor.id,
+        addedAt: at + idx,
+      };
+    });
+
+    const optionRows: StoredDecisionOption[] = [];
+    const versionRows: StoredDecisionOptionVersion[] = [];
+    for (let i = 0; i < proposal.options.length; i++) {
+      const optInput = proposal.options[i];
+      const optId = randomUUID();
+      optionRows.push({
+        id: optId,
+        workspaceId: context.workspace,
+        decisionId,
+        title: optInput.title.trim(),
+        currentVersion: 1,
+        createdAt: at + i,
+        updatedAt: at + i,
+      });
+      versionRows.push({
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId,
+        optionId: optId,
+        version: 1,
+        summary: optInput.summary.trim(),
+        ...(optInput.risks?.length ? { risks: optInput.risks } : {}),
+        ...(optInput.cost !== undefined ? { cost: optInput.cost } : {}),
+        ...(optInput.needs?.length ? { needs: optInput.needs } : {}),
+        ...(optInput.closesAt ? { closesAt: optInput.closesAt } : {}),
+        createdAt: at + i,
+      });
+    }
+
+    const optionIdx = input.chosenOptionIndex ?? 0;
+    const chosenOpt = shouldDecide ? optionRows[optionIdx] : undefined;
+    const decidedAtIso = new Date(at).toISOString();
+    const rationale = shouldDecide
+      ? (input.rationale?.trim() || proposal.rationale || `Confirmed from ${proposal.sourceKind.replaceAll("_", " ")}.`)
+      : null;
+
+    const storedDecision: StoredDecision = {
+      id: decisionId,
+      workspaceId: context.workspace,
       question,
-      typeId: proposal.typeId,
-      ownerId: proposal.ownerId,
-      deciderIds: uniqueStrings([...proposal.deciderIds, context.actor.id]),
-      consultedIds: proposal.consultedIds,
-      informedIds: proposal.informedIds,
-      scope: input.scope ?? "this_case_only",
+      typeId: proposal.typeId ?? null,
+      state: shouldDecide ? "decided" : "open",
+      sourcePath: proposal.sourcePath,
       source: {
         path: proposal.sourcePath,
         module: proposal.sourceModule,
@@ -1700,16 +2152,54 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         ...(proposal.agentId ? { agentId: proposal.agentId } : {}),
         ...(proposal.onBehalfOf ? { onBehalfOf: proposal.onBehalfOf } : {}),
       },
-      options: proposal.options,
-      materials,
+      ownerId,
+      deciderIds,
+      consultedIds,
+      informedIds,
+      deadlineAt: null,
+      chosenOptionId: shouldDecide ? (chosenOpt?.id ?? "none") : null,
+      chosenOptionVersion: shouldDecide && chosenOpt ? chosenOpt.currentVersion : null,
+      decidedBy: shouldDecide ? context.actor.id : null,
+      decidedByKind: shouldDecide ? "person" : null,
+      decidedAt: shouldDecide ? decidedAtIso : null,
+      rationale,
+      rationaleDraftedByAi: false,
+      conditions: [],
+      scope,
+      reversibility: "reversible",
+      departmentId: null,
+      projectId: null,
+      sensitivityLabelId: null,
+      expectedOutcome: null,
+      time: {},
+      contextCompleteness: {
+        score: 1,
+        workspaceItemsCount: 0,
+        outsideReferencesCount: 0,
+        bySourcePath: { [proposal.sourcePath]: 1 },
+        knownGaps: [],
+        partialOutsideWorkspace: false,
+      },
+      reopenCount: 0,
+      recommendations: [],
+      agentDecision: null,
+      policiesApplied: [],
+      exceptions: [],
+      assumptions: [],
+      dependsOnIds: [],
+      outcomeSteps: [],
       fields: decisionFields,
-    });
+      version: 1,
+      createdBy: context.actor.id,
+      createdAt: at,
+      updatedAt: at,
+    };
+    storedDecision.contextCompleteness = computeContextCompleteness(storedDecision, storedMaterials);
 
-    const at = now();
-    await repository.putSourceLink({
+    const linkRow: StoredDecisionSourceLink = {
       id: randomUUID(),
       workspaceId: context.workspace,
-      decisionId: created.id,
+      decisionId,
       sourceKind: proposal.sourceKind,
       sourceModule: proposal.sourceModule,
       sourceType: proposal.sourceRef.type,
@@ -1718,32 +2208,75 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       metadata: decisionFields,
       createdAt: at,
       updatedAt: at,
-    });
+    };
 
-    let finalDecision = created;
-    const shouldDecide = input.markDecided ?? proposal.confirmAsDecided;
-    if (shouldDecide) {
-      const optionIdx = input.chosenOptionIndex ?? 0;
-      const chosenOpt = created.options[optionIdx];
-      finalDecision = await decide(context, {
-        decisionId: created.id,
-        optionId: chosenOpt?.id ?? "none",
-        ...(chosenOpt ? { optionVersion: chosenOpt.currentVersion } : {}),
-        rationale: input.rationale?.trim() || proposal.rationale || `Confirmed from ${proposal.sourceKind.replaceAll("_", " ")}.`,
-        scope: input.scope ?? "this_case_only",
-      });
-    }
-
+    const decidedIn = extractDecidedInFields(storedDecision, storedMaterials, [linkRow]);
     const updatedProposal: StoredDecisionProposal = {
       ...proposal,
       status: "confirmed",
-      decisionId: finalDecision.id,
+      decisionId,
       decidedBy: context.actor.id,
       decidedAt: at,
       updatedAt: at,
     };
-    await repository.putProposal(updatedProposal);
-    return { proposal: proposalViewOf(updatedProposal), decision: finalDecision };
+
+    // Atomic compare-and-swap claim + decision creation eliminates concurrent double-confirm duplicate decisions.
+    await repository.atomically(async (store) => {
+      const claimed = await store.claimProposal(context.workspace, proposal.id, "confirmed", context.actor.id, at);
+      if (!claimed) {
+        throw new WorkspaceError("conflict", "This proposed decision was already confirmed or declined.");
+      }
+      await store.putDecision(storedDecision);
+      for (const opt of optionRows) await store.putOption(opt);
+      for (const ver of versionRows) await store.putOptionVersion(ver);
+      for (const mat of storedMaterials) await store.putMaterial(mat);
+      await store.putSourceLink(linkRow);
+      await store.putProposal(updatedProposal);
+
+      await events.publish(
+        context,
+        DECISION_EVENTS.decisionOpened,
+        {
+          id: decisionId,
+          question,
+          state: storedDecision.state,
+          sourcePath: storedDecision.sourcePath,
+          ...(storedDecision.typeId ? { typeId: storedDecision.typeId } : {}),
+          ownerId,
+          deciderIds,
+        },
+        { subject: decisionId },
+      );
+
+      if (shouldDecide) {
+        await events.publish(
+          context,
+          DECISION_EVENTS.decisionDecided,
+          {
+            id: decisionId,
+            optionId: storedDecision.chosenOptionId ?? "none",
+            ...(storedDecision.chosenOptionVersion !== null ? { optionVersion: storedDecision.chosenOptionVersion } : {}),
+            decidedBy: context.actor.id,
+            decidedAt: decidedAtIso,
+            validFrom: storedDecision.time.effectiveFrom ?? decidedAtIso,
+            ...(storedDecision.time.effectiveUntil ? { validTo: storedDecision.time.effectiveUntil } : {}),
+            sourcePath: storedDecision.sourcePath,
+            ...(storedDecision.projectId ? { projectId: storedDecision.projectId } : {}),
+            ...decidedIn,
+          },
+          { subject: decisionId },
+        );
+      }
+    });
+
+    const finalDecision = await hydrateDecision(context, storedDecision);
+    if (!shouldDecide) {
+      await notifyWaitingDeciders(context, storedDecision, finalDecision.options);
+    }
+    return {
+      proposal: await hydrateProposalView(context, updatedProposal),
+      decision: finalDecision,
+    };
   }
 
   async function declineProposal(
@@ -1755,20 +2288,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (!proposal || !canAccessProposal(context, proposal)) {
       throw new WorkspaceError("not_found", "Proposed decision not found.");
     }
-    if (proposal.status !== "pending") {
-      throw new WorkspaceError("conflict", `This proposed decision was already ${proposal.status}.`);
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: PROPOSAL_RESOURCE, id: proposal.id }, "read");
+    }
+    if (!canConfirmOrDeclineProposal(context, proposal)) {
+      throw new WorkspaceError("forbidden", "You do not have permission to decline this proposed decision.");
+    }
+    if (authorization && context.actor.kind !== "system") {
+      await authorization.check(context, { workspace: context.workspace, type: PROPOSAL_RESOURCE, id: proposal.id }, "edit");
     }
     const at = now();
+    const reason = input.reason?.trim() || undefined;
+    const claimed = await repository.claimProposal(context.workspace, proposal.id, "declined", context.actor.id, at, reason);
+    if (!claimed) {
+      throw new WorkspaceError("conflict", "This proposed decision was already confirmed or declined.");
+    }
     const updated: StoredDecisionProposal = {
       ...proposal,
       status: "declined",
-      ...(input.reason?.trim() ? { rationale: input.reason.trim() } : {}),
+      ...(reason ? { rationale: reason } : {}),
       decidedBy: context.actor.id,
       decidedAt: at,
       updatedAt: at,
     };
-    await repository.putProposal(updated);
-    return proposalViewOf(updated);
+    return hydrateProposalView(context, updated);
   }
 
   // ---------------------------------------------------------------------------
@@ -1894,7 +2437,27 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       if (existingLink) {
         const existingDecision = await repository.getDecision(context.workspace, existingLink.decisionId);
         if (existingDecision) {
-          return hydrateDecision({ ...context, actor: { kind: "system", id: "system:decisions", name: "Decisions" } }, existingDecision);
+          const sysCtx: ExecutionContext = { ...context, actor: { kind: "system", id: "system:decisions", name: "Decisions" }, delegation: undefined };
+          // When a multi-step approval activates a later step, widen deciderIds strictly to newly reached approvers.
+          if (input.deciderIds?.length && PRE_DECISION_STATES.has(existingDecision.state)) {
+            const mergedDeciders = uniqueStrings([...existingDecision.deciderIds, ...input.deciderIds]);
+            const mergedInformed = uniqueStrings([...existingDecision.informedIds, ...(input.informedIds ?? [])]);
+            const changed =
+              mergedDeciders.length !== existingDecision.deciderIds.length ||
+              mergedInformed.length !== existingDecision.informedIds.length;
+            if (changed) {
+              const updated: StoredDecision = {
+                ...existingDecision,
+                deciderIds: mergedDeciders,
+                informedIds: mergedInformed,
+                version: existingDecision.version + 1,
+                updatedAt: at,
+              };
+              await repository.putDecision(updated);
+              return hydrateDecision(sysCtx, updated);
+            }
+          }
+          return hydrateDecision(sysCtx, existingDecision);
         }
       }
 
@@ -1976,14 +2539,19 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
               ? "flow_run"
               : undefined;
       if (actionKind) {
+        const actionResource: ResourceRef =
+          input.sourceKind === "flow_step" && typeof input.fields?.runId === "string"
+            ? { workspace: context.workspace, type: "automation.run", id: input.fields.runId }
+            : input.sourceRef;
         await linkAction(systemCtx, created.id, {
           kind: actionKind,
           title: input.question,
-          resource: input.sourceRef,
+          resource: actionResource,
           driver: "workspace",
           driverName: input.sourceModule,
           status: "waiting",
           gradedOutcome: "unknown",
+          correlationId: input.sourceRef.id,
         });
       }
 
@@ -2049,7 +2617,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       // Update any linked action corresponding to this source record.
       const existingActions = await repository.listActions(context.workspace, stored.id);
       const matchingActions = existingActions.filter(
-        (a) => a.resource?.type === input.sourceRef.type && a.resource?.id === input.sourceRef.id,
+        (a) =>
+          (a.resource?.type === input.sourceRef.type && a.resource?.id === input.sourceRef.id) ||
+          a.correlationId === input.sourceRef.id,
       );
 
       const materials = await repository.listMaterials(context.workspace, stored.id);
@@ -2106,6 +2676,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     },
 
     async findBySource(context: ExecutionContext, sourceRef: ResourceRef): Promise<DecisionRecord | undefined> {
+      if (context.actor.kind !== "system") assertMemberAccess(context);
       const link = await repository.getSourceLinkByRef(context.workspace, sourceRef.type, sourceRef.id);
       if (!link) return undefined;
       const stored = await repository.getDecision(context.workspace, link.decisionId);
@@ -2120,6 +2691,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   const decisionsPort: DecisionsPort = {
     async getDecision(context, decisionId) {
+      if (context.actor.kind !== "system") assertMemberAccess(context);
       const stored = await repository.getDecision(context.workspace, decisionId);
       if (!stored || !canReadDecision(context, stored)) return undefined;
       return hydrateDecision(context, stored);
@@ -2246,16 +2818,34 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         revision: String(stored.version),
       };
     },
-    async readableRevisions(context, resources) {
+    async readableRevisions(context, resources, mode) {
+      if (context.role === "guest" || context.actor.kind === "service") {
+        return resources.map(() => undefined);
+      }
       const out: (string | undefined)[] = [];
       const enabled = options.isOn ? await options.isOn(context.workspace) : true;
+      const needsGrant = needsProductGrant(context);
+      const registry = needsGrant ? options.capabilities?.() : undefined;
       for (const ref of resources) {
         if (!enabled || ref.type !== DECISION_RESOURCE || ref.workspace !== context.workspace || ref.source) {
           out.push(undefined);
           continue;
         }
         const stored = await repository.getDecision(context.workspace, ref.id);
-        out.push(stored && canReadDecision(context, stored) ? String(stored.version) : undefined);
+        if (!stored || !canReadDecision(context, stored)) {
+          out.push(undefined);
+          continue;
+        }
+        if (needsGrant) {
+          const admitted = registry
+            ? await registry.admitRead(DECISION_CAPABILITIES.decisionGet, { id: ref.id }, context, mode)
+            : false;
+          if (!admitted) {
+            out.push(undefined);
+            continue;
+          }
+        }
+        out.push(String(stored.version));
       }
       return out;
     },

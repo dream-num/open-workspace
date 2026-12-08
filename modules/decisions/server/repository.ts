@@ -192,12 +192,16 @@ export interface StoredDecisionFilter {
   departmentId?: string;
   sourcePath?: DecisionSourcePath;
   deadlineBefore?: string;
+  beforeUpdatedAt?: number;
+  beforeId?: string;
   limit?: number;
 }
 
 export interface StoredProposalFilter {
   status?: DecisionProposalStatus;
   sourceKind?: DecisionSourceKind;
+  beforeCreatedAt?: number;
+  beforeId?: string;
   limit?: number;
 }
 
@@ -229,6 +233,14 @@ export interface DecisionsRepository {
   listSourceLinksForDecision(workspaceId: string, decisionId: string): Promise<StoredDecisionSourceLink[]>;
 
   putProposal(proposal: StoredDecisionProposal): Promise<void>;
+  claimProposal(
+    workspaceId: string,
+    id: string,
+    nextStatus: "confirmed" | "declined",
+    decidedBy: string,
+    decidedAt: number,
+    rationale?: string,
+  ): Promise<boolean>;
   getProposal(workspaceId: string, id: string): Promise<StoredDecisionProposal | undefined>;
   findProposalByExternalKey(workspaceId: string, externalSourceKey: string): Promise<StoredDecisionProposal | undefined>;
   listProposals(workspaceId: string, filter?: StoredProposalFilter): Promise<StoredDecisionProposal[]>;
@@ -338,6 +350,11 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       if (filter.departmentId) rows = rows.filter((d) => d.departmentId === filter.departmentId);
       if (filter.sourcePath) rows = rows.filter((d) => d.sourcePath === filter.sourcePath);
       if (filter.deadlineBefore) rows = rows.filter((d) => d.deadlineAt !== null && d.deadlineAt <= filter.deadlineBefore!);
+      if (filter.beforeUpdatedAt !== undefined && filter.beforeId !== undefined) {
+        rows = rows.filter(
+          (d) => d.updatedAt < filter.beforeUpdatedAt! || (d.updatedAt === filter.beforeUpdatedAt! && d.id > filter.beforeId!),
+        );
+      }
       rows.sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
       return rows.slice(0, filter.limit ?? 200).map((r) => structuredClone(r));
     },
@@ -431,6 +448,19 @@ export function memoryDecisionsRepository(): DecisionsRepository {
     async putProposal(proposal) {
       proposals.set(key(proposal.workspaceId, proposal.id), structuredClone(proposal));
     },
+    async claimProposal(workspaceId, id, nextStatus, decidedBy, decidedAt, rationale) {
+      const existing = proposals.get(key(workspaceId, id));
+      if (!existing || existing.status !== "pending") return false;
+      proposals.set(key(workspaceId, id), {
+        ...existing,
+        status: nextStatus,
+        decidedBy,
+        decidedAt,
+        ...(rationale !== undefined ? { rationale } : {}),
+        updatedAt: decidedAt,
+      });
+      return true;
+    },
     async getProposal(workspaceId, id) {
       const row = proposals.get(key(workspaceId, id));
       return row ? structuredClone(row) : undefined;
@@ -447,6 +477,11 @@ export function memoryDecisionsRepository(): DecisionsRepository {
       let rows = [...proposals.values()].filter((p) => p.workspaceId === workspaceId);
       if (filter.status) rows = rows.filter((p) => p.status === filter.status);
       if (filter.sourceKind) rows = rows.filter((p) => p.sourceKind === filter.sourceKind);
+      if (filter.beforeCreatedAt !== undefined && filter.beforeId !== undefined) {
+        rows = rows.filter(
+          (p) => p.createdAt < filter.beforeCreatedAt! || (p.createdAt === filter.beforeCreatedAt! && p.id > filter.beforeId!),
+        );
+      }
       rows.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
       return rows.slice(0, filter.limit ?? 200).map((r) => structuredClone(r));
     },

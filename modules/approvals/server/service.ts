@@ -1627,7 +1627,8 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
     });
 
     // Z.2 / BP73: Register this approval request as a structured decision without copying the approval record.
-    const chainApproverIds = [...new Set(steps.flatMap((s) => s.assignedUserIds).filter(Boolean))];
+    // Strictly expose ONLY active/reached step approvers as deciders (never future waiting-step approvers, B.4).
+    const reachedApproverIds = [...new Set(steps.filter((s) => s.status !== "waiting").flatMap((s) => s.assignedUserIds).filter(Boolean))];
     await options.decisionSources?.()?.propose(context, {
       sourceKind: "approval",
       sourceModule: "approvals",
@@ -1637,7 +1638,7 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       typeId: template.slug,
       typeSlug: template.slug,
       ownerId: request.requesterId,
-      deciderIds: chainApproverIds,
+      deciderIds: reachedApproverIds,
       informedIds: copyToUserIds,
       ...(primaryDeptId ? { departmentId: primaryDeptId } : {}),
       fields: {
@@ -1989,6 +1990,17 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     if (nextActiveStep) {
       await notifyStepAssigned(context, updatedRequest, nextActiveStep, versionSnap?.name ?? template?.name);
+      // Z.2 / BP73: Now that the next step is active, add its newly reached approvers to the linked decision's deciderIds.
+      await options.decisionSources?.()?.propose(context, {
+        sourceKind: "approval",
+        sourceModule: "approvals",
+        sourceRef: { workspace: context.workspace, type: APPROVAL_REQUEST_RESOURCE, id: updatedRequest.id },
+        sourcePath: "structured",
+        question: updatedRequest.title,
+        typeId: template?.slug,
+        ownerId: updatedRequest.requesterId,
+        deciderIds: nextActiveStep.assignedUserIds.filter(Boolean),
+      }).catch(() => undefined);
     }
     if ((updatedRequest.status === "approved" || updatedRequest.status === "declined") && notifications) {
       const tellUsers = [...new Set([updatedRequest.requesterId, ...updatedRequest.copyToUserIds])];
@@ -2532,6 +2544,16 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
 
     if (stepToNotify) {
       await notifyStepAssigned(context, request, stepToNotify, template?.name, notifyOnlyUsers);
+      await options.decisionSources?.()?.propose(context, {
+        sourceKind: "approval",
+        sourceModule: "approvals",
+        sourceRef: { workspace: context.workspace, type: APPROVAL_REQUEST_RESOURCE, id: request.id },
+        sourcePath: "structured",
+        question: request.title,
+        typeId: template?.slug,
+        ownerId: request.requesterId,
+        deciderIds: stepToNotify.assignedUserIds.filter(Boolean),
+      }).catch(() => undefined);
     }
 
     const freshSteps = await repository.listSteps(context.workspace, request.id);

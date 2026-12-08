@@ -1480,9 +1480,11 @@ function DecisionDetailView({
                     .map((line) => line.trim())
                     .filter(Boolean);
                   void runAction(async () => {
+                    const selectedOpt = decision.options.find((o) => o.id === chosenOptionId);
                     const updated = await decisionsApi.decide({
                       decisionId: decision.id,
                       optionId: chosenOptionId,
+                      ...(selectedOpt ? { optionVersion: selectedOpt.currentVersion } : {}),
                       ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
                       ...(conditions.length ? { conditions } : {}),
                       scope: decideScope,

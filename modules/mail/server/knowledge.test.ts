@@ -261,4 +261,49 @@ test("resolveMailPartAnchor enforces rights-first ACLs and handles exact, moved,
   const changed = await resolveMailPartAnchor(context, reader(true, { ...msg, text: "Completely rewritten body." }), pinned);
   assert.equal(changed.status, "unavailable");
   assert.equal(changed.reason, "version_not_retained");
+
+  // 6. Strict mailboxId verification fails closed to unreadable on mismatched resource, thread mailbox, or message accountId.
+  const mismatchedResource: PinnedAnchor = {
+    ...pinned,
+    resource: { workspace: "default", type: "mail.message", id: JSON.stringify(["other@openworkspace.test", msg.id]) },
+  };
+  const resMismatch = await resolveMailPartAnchor(context, reader(true, msg), mismatchedResource);
+  assert.equal(resMismatch.status, "unavailable");
+  assert.equal(resMismatch.reason, "unreadable");
+
+  const wrongThreadBoxReader: MailAnchorReader = {
+    async use() { return { mailbox: { address: mailbox } }; },
+    async thread() { return { mailbox: "other@openworkspace.test", messages: [msg] }; },
+  };
+  const threadBoxMismatch = await resolveMailPartAnchor(context, wrongThreadBoxReader, pinned);
+  assert.equal(threadBoxMismatch.status, "unavailable");
+  assert.equal(threadBoxMismatch.reason, "unreadable");
+
+  const wrongAccountIdMsg = Object.assign({}, msg, { accountId: "other@openworkspace.test" });
+  const accountMismatch = await resolveMailPartAnchor(context, reader(true, wrongAccountIdMsg), pinned);
+  assert.equal(accountMismatch.status, "unavailable");
+  assert.equal(accountMismatch.reason, "unreadable");
+
+  // 7. Cross-MIME-part fallback accurately reports matched.mimePart (never stale anchor.mimePart).
+  const htmlOnlyQuote = "Approved exclusively inside the HTML MIME part.";
+  const multiPartMsg = sampleMessage({
+    text: "Plain fallback summary without the clause.",
+    html: `<p>Intro.</p><p>${htmlOnlyQuote}</p>`,
+  });
+  const plainToHtmlPinned: PinnedAnchor = {
+    resource: pinned.resource,
+    anchor: {
+      kind: "mailPart",
+      mailboxId: mailbox,
+      messageId: msg.id,
+      mimePart: MAIL_PLAIN_MIME_PART,
+      startOffset: 0,
+      quote: { exact: htmlOnlyQuote },
+    },
+  };
+  const movedToHtml = await resolveMailPartAnchor(context, reader(true, multiPartMsg), plainToHtmlPinned);
+  assert.equal(movedToHtml.status, "moved");
+  assert.equal(movedToHtml.resolvedAnchor?.kind, "mailPart");
+  assert.equal(movedToHtml.resolvedAnchor.mimePart, MAIL_HTML_MIME_PART);
+  assert.equal(movedToHtml.matchedText, htmlOnlyQuote);
 });

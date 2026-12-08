@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { textOfHtml } from "@open-workspace/core/html-text";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { useSession } from "@open-workspace/client-core/account";
 import { describe } from "@open-workspace/client-core/apps";
@@ -12,6 +11,7 @@ import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import { CalendarDays, Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
 import {
+  extractSafeHtmlText,
   isPlainMimePart,
   MAIL_HTML_MIME_PART,
   MAIL_PLAIN_MIME_PART,
@@ -43,7 +43,21 @@ export interface MailAnchorHighlight {
 
 /** The frame's own rules: pictures from data addresses only, inline styles, nothing else; links open in a new tab. */
 const FRAME_HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">`
-  + `<base target="_blank"><style>html,body{margin:0;padding:0}body{font:14px/20px Arial,Helvetica,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}img{max-width:100%;height:auto}[data-anchor-highlight="true"]{background:#fef7e0;color:#6e3b00;border-radius:4px;padding:1px 4px;box-shadow:inset 3px 0 0 #0b57d0}</style>`;
+  + `<base target="_blank"><style>html,body{margin:0;padding:0}body{font:14px/20px Arial,Helvetica,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}img{max-width:100%;height:auto}[data-anchor-highlight="true"]{background:var(--ow-color-warning-container);color:var(--ow-color-on-warning-container);border-radius:var(--ow-radius-xs,4px);padding:1px 4px;box-shadow:inset 3px 0 0 var(--ow-color-primary)}</style>`;
+const FRAME_ANCHOR_TOKENS = [
+  "--ow-color-warning-container",
+  "--ow-color-on-warning-container",
+  "--ow-color-primary",
+  "--ow-radius-xs",
+] as const;
+
+function syncFrameHighlightTokens(frameEl: HTMLIFrameElement, doc: Document) {
+  const computed = window.getComputedStyle(frameEl);
+  for (const token of FRAME_ANCHOR_TOKENS) {
+    const value = computed.getPropertyValue(token).trim();
+    if (value) doc.documentElement.style.setProperty(token, value);
+  }
+}
 const unescape = (value: string) => value.replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const dataUrl = (type: string, content: string) => `data:${type};base64,${content}`;
 const quote = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
@@ -56,7 +70,7 @@ export function filled(html: string, inline: Record<string, string>, remote: Rec
 }
 
 function clearHtmlHighlight(doc: Document) {
-  for (const mark of [...doc.querySelectorAll('mark[data-anchor-generated="true"]')]) {
+  for (const mark of [...doc.querySelectorAll('mark[data-anchor-highlight="true"], mark[data-anchor-generated="true"]')]) {
     const parent = mark.parentNode;
     if (!parent) continue;
     while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
@@ -71,15 +85,130 @@ function clearHtmlHighlight(doc: Document) {
   }
 }
 
+function chooseBestOccurrence(haystack: string, needle: string, quote?: PassageAnchorQuote): number {
+  const candidates: number[] = [];
+  let cursor = 0;
+  while (cursor <= haystack.length) {
+    const idx = haystack.indexOf(needle, cursor);
+    if (idx === -1) break;
+    candidates.push(idx);
+    cursor = idx + 1;
+  }
+  if (candidates.length === 0) return -1;
+  if (candidates.length === 1 || (!quote?.prefix && !quote?.suffix)) return candidates[0];
+
+  const normPrefix = quote.prefix ? quote.prefix.replace(/\s+/g, " ") : "";
+  const normSuffix = quote.suffix ? quote.suffix.replace(/\s+/g, " ") : "";
+  let best = candidates[0];
+  let bestScore = -1;
+  for (const idx of candidates) {
+    let score = 0;
+    if (normPrefix) {
+      const before = haystack.slice(Math.max(0, idx - normPrefix.length), idx);
+      if (before === normPrefix) score += 2;
+      else if (before.endsWith(normPrefix.slice(-Math.min(8, normPrefix.length)))) score += 1;
+    }
+    if (normSuffix) {
+      const afterStart = idx + needle.length;
+      const after = haystack.slice(afterStart, afterStart + normSuffix.length);
+      if (after === normSuffix) score += 2;
+      else if (after.startsWith(normSuffix.slice(0, Math.min(8, normSuffix.length)))) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = idx;
+    }
+  }
+  return best;
+}
+
+function wrapMatchedTextNodes(doc: Document, root: HTMLElement, target: string, highlight: MailAnchorHighlight): HTMLElement | undefined {
+  const segments: { node: Text; start: number; end: number }[] = [];
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let total = 0;
+  for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+    const value = node.nodeValue ?? "";
+    if (!value.length) continue;
+    segments.push({ node, start: total, end: total + value.length });
+    total += value.length;
+  }
+  if (!segments.length) return undefined;
+
+  const concat = segments.map((seg) => seg.node.nodeValue ?? "").join("");
+  let matchStart = chooseBestOccurrence(concat, target, highlight.quote);
+  let matchEnd = matchStart >= 0 ? matchStart + target.length : -1;
+
+  if (matchStart < 0) {
+    // Collapse whitespace runs across concatenated text nodes while mapping back to raw UTF-16 indices.
+    const normChars: string[] = [];
+    const normStart: number[] = [];
+    const normEnd: number[] = [];
+    let i = 0;
+    while (i < concat.length) {
+      if (/\s/.test(concat[i])) {
+        const wsStart = i;
+        while (i < concat.length && /\s/.test(concat[i])) i++;
+        if (normChars.length > 0 && i < concat.length) {
+          normChars.push(" ");
+          normStart.push(wsStart);
+          normEnd.push(i);
+        }
+      } else {
+        normChars.push(concat[i]);
+        normStart.push(i);
+        normEnd.push(i + 1);
+        i++;
+      }
+    }
+    const normText = normChars.join("");
+    const normTarget = target.replace(/\s+/g, " ").trim();
+    const normIdx = normTarget ? chooseBestOccurrence(normText, normTarget, highlight.quote) : -1;
+    if (normIdx >= 0) {
+      matchStart = normStart[normIdx];
+      matchEnd = normEnd[normIdx + normTarget.length - 1];
+    }
+  }
+
+  if (matchStart < 0 || matchEnd <= matchStart) return undefined;
+
+  let firstMark: HTMLElement | undefined;
+  for (const seg of segments) {
+    if (seg.end <= matchStart || seg.start >= matchEnd) continue;
+    const parent = seg.node.parentNode;
+    if (!parent) continue;
+    const sliceStart = Math.max(0, matchStart - seg.start);
+    const sliceEnd = Math.min(seg.node.length, matchEnd - seg.start);
+    if (sliceEnd <= sliceStart) continue;
+    const raw = seg.node.nodeValue ?? "";
+    const before = raw.slice(0, sliceStart);
+    const matched = raw.slice(sliceStart, sliceEnd);
+    const after = raw.slice(sliceEnd);
+    const mark = doc.createElement("mark");
+    mark.setAttribute("data-anchor-generated", "true");
+    mark.setAttribute("data-anchor-highlight", "true");
+    mark.setAttribute("data-anchor-part", highlight.mimePart);
+    mark.setAttribute("data-anchor-offset", String(highlight.startOffset));
+    mark.setAttribute("data-anchor-status", highlight.status);
+    mark.textContent = matched;
+    if (before) parent.insertBefore(doc.createTextNode(before), seg.node);
+    parent.insertBefore(mark, seg.node);
+    if (after) parent.insertBefore(doc.createTextNode(after), seg.node);
+    parent.removeChild(seg.node);
+    firstMark ??= mark;
+  }
+  return firstMark;
+}
+
 function applyHtmlHighlight(frameEl: HTMLIFrameElement, htmlSource: string, highlight?: MailAnchorHighlight) {
   const doc = frameEl.contentDocument;
   if (!doc?.body) return;
+  syncFrameHighlightTokens(frameEl, doc);
   clearHtmlHighlight(doc);
   if (!highlight) return;
 
   let target = highlight.quote?.exact?.trim() ?? "";
   if (!target) {
-    const paragraphs = splitMailParagraphs(textOfHtml(htmlSource), MAIL_HTML_MIME_PART, "lines");
+    const paragraphs = splitMailParagraphs(extractSafeHtmlText(htmlSource), MAIL_HTML_MIME_PART, "lines");
     const enclosing = paragraphs.find((entry) => highlight.startOffset >= entry.startOffset && highlight.startOffset < entry.endOffset)
       ?? paragraphs.find((entry) => entry.startOffset >= highlight.startOffset);
     target = enclosing?.text ?? "";
@@ -89,45 +218,18 @@ function applyHtmlHighlight(frameEl: HTMLIFrameElement, htmlSource: string, high
   const normalizeWs = (value: string) => value.replace(/\s+/g, " ").trim();
   const normalizedTarget = normalizeWs(target);
   const blocks = [...doc.body.querySelectorAll<HTMLElement>("p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th, div")];
-  const exactMatches = blocks.filter((el) => normalizeWs(el.textContent ?? "") === normalizedTarget);
-  const innermostExact = exactMatches.filter((el) => !exactMatches.some((other) => other !== el && el.contains(other)));
-  let highlighted: HTMLElement | undefined = innermostExact[0];
+  const exactBlocks = blocks.filter((el) => normalizeWs(el.textContent ?? "") === normalizedTarget);
+  const innermostExact = exactBlocks.filter((el) => !exactBlocks.some((other) => other !== el && el.contains(other)));
+  const containingBlocks = blocks.filter((el) => normalizeWs(el.textContent ?? "").includes(normalizedTarget));
+  const innermostContaining = containingBlocks.filter((el) => !containingBlocks.some((other) => other !== el && el.contains(other)));
 
-  if (!highlighted) {
-    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
-      const text = node.nodeValue ?? "";
-      const index = text.indexOf(target);
-      if (index < 0) continue;
-      const before = text.slice(0, index);
-      const match = text.slice(index, index + target.length);
-      const after = text.slice(index + target.length);
-      const mark = doc.createElement("mark");
-      mark.setAttribute("data-anchor-generated", "true");
-      mark.textContent = match;
-      const parent = node.parentNode;
-      if (parent) {
-        if (before) parent.insertBefore(doc.createTextNode(before), node);
-        parent.insertBefore(mark, node);
-        if (after) parent.insertBefore(doc.createTextNode(after), node);
-        parent.removeChild(node);
-        highlighted = mark;
-        break;
-      }
-    }
+  const candidates: HTMLElement[] = [...innermostExact, ...innermostContaining.filter((el) => !innermostExact.includes(el)), doc.body];
+  let highlighted: HTMLElement | undefined;
+  for (const candidate of candidates) {
+    highlighted = wrapMatchedTextNodes(doc, candidate, target, highlight);
+    if (highlighted) break;
   }
-
-  if (!highlighted) {
-    const containing = blocks.filter((el) => normalizeWs(el.textContent ?? "").includes(normalizedTarget));
-    const innermost = containing.filter((el) => !containing.some((other) => other !== el && el.contains(other)));
-    highlighted = innermost[0];
-  }
-
   if (!highlighted) return;
-  highlighted.setAttribute("data-anchor-highlight", "true");
-  highlighted.setAttribute("data-anchor-part", highlight.mimePart);
-  highlighted.setAttribute("data-anchor-offset", String(highlight.startOffset));
-  highlighted.setAttribute("data-anchor-status", highlight.status);
 
   const inner = doc.documentElement;
   if (inner) frameEl.style.height = `${Math.max(40, inner.scrollHeight)}px`;
@@ -156,8 +258,12 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote, anchorHig
   const [problem, setProblem] = useState("");
   const document = useMemo(() => `<!doctype html><html><head>${FRAME_HEAD}</head><body>${filled(html, inline, pictures ?? {})}</body></html>`, [html, inline, pictures]);
   const fit = () => {
-    const inner = frame.current?.contentDocument?.documentElement;
-    if (frame.current && inner) frame.current.style.height = `${Math.max(40, inner.scrollHeight)}px`;
+    const doc = frame.current?.contentDocument;
+    const inner = doc?.documentElement;
+    if (frame.current && doc && inner) {
+      syncFrameHighlightTokens(frame.current, doc);
+      frame.current.style.height = `${Math.max(40, inner.scrollHeight)}px`;
+    }
     if (frame.current && anchorHighlight) applyHtmlHighlight(frame.current, html, anchorHighlight);
   };
   useEffect(() => {
@@ -165,6 +271,13 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote, anchorHig
       applyHtmlHighlight(frame.current, html, anchorHighlight);
     }
   }, [html, anchorHighlight]);
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      if (frame.current?.contentDocument) syncFrameHighlightTokens(frame.current, frame.current.contentDocument);
+    });
+    observer.observe(window.document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-brand-color", "data-shape"] });
+    return () => observer.disconnect();
+  }, []);
   async function show() {
     setLoading(true);
     setProblem("");
@@ -268,7 +381,7 @@ export function MessageBody({ mailbox, message, anchorHighlight }: { mailbox: st
   }, [mailbox, message.id, message.html]);
   if (!message.html) return <PlainBody text={message.text} anchorHighlight={activeHighlight}/>;
   if (activeHighlight && isPlainMimePart(activeHighlight.mimePart) && activeHighlight.quote?.exact) {
-    const htmlPlain = normalizeMailBodyText(textOfHtml(message.html));
+    const htmlPlain = normalizeMailBodyText(extractSafeHtmlText(message.html));
     if (!htmlPlain.includes(activeHighlight.quote.exact)) {
       return <PlainBody text={message.text} anchorHighlight={activeHighlight}/>;
     }

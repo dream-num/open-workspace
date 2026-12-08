@@ -78,11 +78,24 @@ const LAST_MAILBOX = "ow-mail.lastMailbox";
 const ALL_INBOXES = "__all__";
 type ListedMessage = MailSummary & { mailbox?: string };
 
+function splitRouteQuery(route: string): [string, string] {
+  const q = route.indexOf("?");
+  return q < 0 ? [route, ""] : [route.slice(0, q), route.slice(q + 1)];
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function placeOf(route: string): Place {
-  const [rawPath, rawQuery = ""] = route.split("?", 2);
+  const [rawPath, rawQuery] = splitRouteQuery(route);
   const [, , mailbox, view, ...rest] = rawPath.split("/");
   if (mailbox === "message" && view) {
-    const messageId = decodeURIComponent(view);
+    const messageId = safeDecode(view);
     const parsed = parseMailPartAnchorQuery(rawQuery, { messageId });
     const explicitMailbox = parsed.anchor?.mailboxId || new URLSearchParams(rawQuery).get("mailbox")?.trim() || undefined;
     return {
@@ -96,7 +109,7 @@ export function placeOf(route: string): Place {
     };
   }
   const known = views.includes(view as View) ? view as View : "inbox";
-  const decodedMailbox = mailbox && decodeURIComponent(mailbox);
+  const decodedMailbox = mailbox ? safeDecode(mailbox) : undefined;
   const attachAnchor = (base: Place): Place => {
     if (!base.message || !rawQuery) return base;
     const parsed = parseMailPartAnchorQuery(rawQuery, { mailboxId: base.mailbox, messageId: base.message });
@@ -107,9 +120,9 @@ export function placeOf(route: string): Place {
       ...(parsed.passageId ? { anchorPassageId: parsed.passageId } : {}),
     };
   };
-  if (known === "search") return attachAnchor({ mailbox: decodedMailbox, view: known, query: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) });
-  if (known === "label") return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", label: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) });
-  return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", ...(rest[0] ? { message: decodeURIComponent(rest[0]) } : {}) });
+  if (known === "search") return attachAnchor({ mailbox: decodedMailbox, view: known, query: safeDecode(rest[0] ?? ""), ...(rest[1] ? { message: safeDecode(rest[1]) } : {}) });
+  if (known === "label") return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", label: safeDecode(rest[0] ?? ""), ...(rest[1] ? { message: safeDecode(rest[1]) } : {}) });
+  return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", ...(rest[0] ? { message: safeDecode(rest[0]) } : {}) });
 }
 export function routeOf(place: Place): string {
   const base = `#/mail/${encodeURIComponent(place.mailbox ?? "")}/${place.view}`;
@@ -452,6 +465,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [syncing, setSyncing] = useState(false);
   const [position, setPosition] = useState(0);
   const [thread, setThread] = useState<ThreadAnswer>();
+  const [anchorResolution, setAnchorResolution] = useState<{ key: string; result?: AnchorResolutionResult }>();
   const [typed, setTyped] = useState(place.view === "search" ? place.query : "");
   const [options, setOptions] = useState(false);
   // On a phone the navigation opens over the list, so it starts closed there.
@@ -468,8 +482,8 @@ export default function WebMail({ app, route }: AppPageProps) {
   const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
-  const composeTo = useMemo(() => new URLSearchParams(route.split("?")[1] ?? "").get("composeTo")?.trim() || undefined, [route]);
-  const connectSaid = new URLSearchParams(route.split("?")[1] ?? "").get("connect");
+  const composeTo = useMemo(() => new URLSearchParams(splitRouteQuery(route)[1]).get("composeTo")?.trim() || undefined, [route]);
+  const connectSaid = new URLSearchParams(splitRouteQuery(route)[1]).get("connect");
   const answers = useRef(mailboxAnswers()).current;
   const drafts = useMemo(() => draftsOf(sessionStorage, me), [me]);
   // E2: the folders' and labels' counts, and the label dialog (made new, or one renamed).
@@ -488,7 +502,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const unified = place.mailbox === ALL_INBOXES;
   const address = place.mailbox || (mailboxes?.some((mailbox) => mailbox.address === remembered) ? remembered : mailboxes?.[0]?.address);
   const current = unified ? undefined : mailboxes?.find((mailbox) => mailbox.address === address);
-  const returnedImport = ["ready", "denied", "failed"].includes(new URLSearchParams(route.split("?")[1] ?? "").get("import") ?? "");
+  const returnedImport = ["ready", "denied", "failed"].includes(new URLSearchParams(splitRouteQuery(route)[1]).get("import") ?? "");
   useEffect(() => {
     if (returnedImport && current?.address) setSettingsDialog({ type: "import", mailbox: current.address });
   }, [returnedImport, current?.address]);
@@ -503,7 +517,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
     if (!place.mailbox && address && mailboxes) {
-      const rawQuery = route.split("?", 2)[1];
+      const rawQuery = splitRouteQuery(route)[1];
       const suffix = rawQuery ? `?${rawQuery}` : "";
       location.replace(`${routeOf({ ...place, mailbox: address })}${suffix}`);
     }
@@ -514,6 +528,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (current) localStorage.setItem(`${LAST_MAILBOX}.${me}`, address);
     setList(undefined);
     setThread(undefined);
+    setAnchorResolution(undefined);
     setPosition(0);
     setTyped(place.view === "search" ? place.query : "");
   }, [address]);
@@ -577,21 +592,30 @@ export default function WebMail({ app, route }: AppPageProps) {
     void answers.ask("thread", address, () => mailApi.thread(address, place.message!)).then((answer) => {
       if (!answer) return;
       setThread(answer.value);
-      const unread = answer.value.messages.filter((message) => message.unread).map((message) => message.id);
-      if (unread.length && !(current?.kind === "delegated" && current.provider === "stalwart")) void mailApi.mark(address, unread, true).then(() => setList((shown) => shown && { ...shown, messages: shown.messages.map((message) => unread.includes(message.id) ? { ...message, unread: false } : message) }), () => undefined);
     }, (failure) => setListProblem(errorText(failure)));
   }, [address, place.message, mailboxes, threadVersion]);
 
   // Only the conversation the provider returned for this route may describe what is open.
   // Its body and attachments stay in Mail until a reader invokes the authorized thread query.
   const organization = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  const [anchorResolution, setAnchorResolution] = useState<{ key: string; result: AnchorResolutionResult }>();
   const anchorRequestKey = useMemo(() => {
     if (!place.anchor && !place.anchorPassageId) return "";
     return JSON.stringify([address ?? "", place.message ?? "", place.anchor ?? null, place.anchorRevision ?? "", place.anchorPassageId ?? ""]);
   }, [address, place.message, place.anchor, place.anchorRevision, place.anchorPassageId]);
   useEffect(() => {
-    if (!anchorRequestKey || !mailboxes) { setAnchorResolution(undefined); return; }
+    if (!anchorRequestKey || !place.message || !mailboxes) {
+      setAnchorResolution(undefined);
+      return;
+    }
+    setAnchorResolution((prev) => (
+      prev?.result
+      && (prev.result.status === "exact" || prev.result.status === "moved")
+      && prev.result.resolvedAnchor?.kind === "mailPart"
+      && prev.result.resolvedAnchor.mailboxId === address
+      && prev.result.resolvedAnchor.messageId === place.message
+        ? prev
+        : undefined
+    ));
     let active = true;
     void resolveMailPartTarget({
       anchor: place.anchor,
@@ -600,12 +624,14 @@ export default function WebMail({ app, route }: AppPageProps) {
       fallbackMailbox: address,
       workspace: organization,
     }).then((result) => {
-      if (active && result) setAnchorResolution({ key: anchorRequestKey, result });
-    }, () => undefined);
+      if (active) setAnchorResolution({ key: anchorRequestKey, result });
+    }, () => {
+      if (active) setAnchorResolution({ key: anchorRequestKey, result: undefined });
+    });
     return () => { active = false; };
-  }, [anchorRequestKey, mailboxes, place.anchor, place.anchorRevision, place.anchorPassageId, address, organization]);
+  }, [anchorRequestKey, place.message, mailboxes, place.anchor, place.anchorRevision, place.anchorPassageId, address, organization]);
 
-  const activeAnchorResolution = anchorRequestKey && anchorResolution?.key === anchorRequestKey ? anchorResolution.result : undefined;
+  const activeAnchorResolution = place.message && anchorRequestKey && anchorResolution?.key === anchorRequestKey ? anchorResolution.result : undefined;
   const anchorBanner: AnchorBanner | undefined = useMemo(() => {
     if (!activeAnchorResolution) return undefined;
     if (activeAnchorResolution.status === "moved") {
@@ -637,10 +663,34 @@ export default function WebMail({ app, route }: AppPageProps) {
       status: activeAnchorResolution.status,
     };
   }, [activeAnchorResolution, place.anchor?.quote]);
-  const anchorBlocksMessage = activeAnchorResolution?.status === "unavailable"
-    && (activeAnchorResolution.reason === "deleted" || activeAnchorResolution.reason === "unreadable");
+  const sameVerifiedAnchorMessage = Boolean(
+    anchorResolution?.result
+    && (anchorResolution.result.status === "exact" || anchorResolution.result.status === "moved")
+    && anchorResolution.result.resolvedAnchor?.kind === "mailPart"
+    && anchorResolution.result.resolvedAnchor.mailboxId === address
+    && anchorResolution.result.resolvedAnchor.messageId === place.message,
+  );
+  const anchorPending = Boolean(anchorRequestKey) && anchorResolution?.key !== anchorRequestKey;
+  const anchorBlocksMessage = (anchorPending && !sameVerifiedAnchorMessage) || (
+    activeAnchorResolution?.status === "unavailable"
+    && (activeAnchorResolution.reason === "deleted" || activeAnchorResolution.reason === "unreadable")
+  );
   const visibleThread = !listProblem && !anchorBlocksMessage && current?.rights.read && thread?.mailbox === address &&
     thread?.messages.some(message => message.id === place.message) ? thread : undefined;
+  const markedThreads = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!visibleThread || !address || (current?.kind === "delegated" && current.provider === "stalwart")) return;
+    const unread = visibleThread.messages
+      .filter((message) => message.unread && !markedThreads.current.has(`${address}:${message.id}`))
+      .map((message) => message.id);
+    if (!unread.length) return;
+    for (const id of unread) markedThreads.current.add(`${address}:${id}`);
+    void mailApi.mark(address, unread, true).then(() => {
+      setList((shown) => shown && { ...shown, messages: shown.messages.map((message) => unread.includes(message.id) ? { ...message, unread: false } : message) });
+    }, () => {
+      for (const id of unread) markedThreads.current.delete(`${address}:${id}`);
+    });
+  }, [visibleThread, address, current?.kind, current?.provider]);
   const selectedMessage = visibleThread && !draft ? place.message : undefined;
   const canDraftReply = current?.rights.sendAs === true && current.abilities?.some(ability => ability.ability === "drafts" && ability.available) === true;
   const readableMailbox = current?.rights.read && !listProblem && !draft;
@@ -721,7 +771,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (!composeTo || !current || !current.rights.sendAs) return;
     void composeRef.current({ to: composeTo });
     if (typeof window !== "undefined") {
-      const [hashPath, hashSearch] = window.location.hash.split("?");
+      const [hashPath, hashSearch] = splitRouteQuery(window.location.hash);
       if (hashSearch) {
         const params = new URLSearchParams(hashSearch);
         if (params.has("composeTo")) {
@@ -955,7 +1005,7 @@ export default function WebMail({ app, route }: AppPageProps) {
         </div>}
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
         {anchorBanner && !visibleThread && <p className={`ml-anchor-banner ${anchorBanner.kind}`} role="alert" data-anchor-status={anchorBanner.kind} data-anchor-reason={anchorBanner.reason}>{anchorBanner.text}</p>}
-        {listProblem && !(anchorBanner && !visibleThread) && <p className="ml-problem" role="alert">{listProblem}</p>}
+        {listProblem && !(anchorBanner && !visibleThread) && !anchorPending && <p className="ml-problem" role="alert">{listProblem}</p>}
         {!listProblem && !(anchorBanner && !visibleThread) && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
         {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} assistant={status?.assistant} timeZone={readerZone}
           aiPanelOpen={aiPanel} onToggleAiPanel={() => setAiPanel((open) => !open)} changeStar={changeStar} back={back}

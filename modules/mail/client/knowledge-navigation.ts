@@ -34,9 +34,22 @@ export interface MailPassageNavigationHandler {
 type MailNavigationListener = (anchor: MailPartAnchor, href: string) => void;
 const listeners = new Set<MailNavigationListener>();
 
+function splitRouteQuery(route: string): [string, string] {
+  const q = route.indexOf("?");
+  return q < 0 ? [route, ""] : [route.slice(0, q), route.slice(q + 1)];
+}
+
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 /** Parses a Web Mail route (`#/mail/message/<id>?...` or `#/mail/<mailbox>/<view>/<id>?...`) for `mailPart` anchor params. */
 export function parseMailPartRoute(route: string): ParsedMailPartRoute {
-  const [rawPath, rawQuery = ""] = route.split("?", 2);
+  const [rawPath, rawQuery] = splitRouteQuery(route);
   const segments = rawPath.replace(/^#/, "").split("/");
   // segments: ["", "mail", ...]
   if (segments[1] !== "mail") return {};
@@ -46,14 +59,14 @@ export function parseMailPartRoute(route: string): ParsedMailPartRoute {
   let mailbox: string | undefined;
   let message: string | undefined;
   if (third === "message" && fourth) {
-    message = decodeURIComponent(fourth);
+    message = safeDecode(fourth);
     mailbox = new URLSearchParams(rawQuery).get("mailbox")?.trim() || undefined;
   } else if (third) {
-    mailbox = decodeURIComponent(third);
+    mailbox = safeDecode(third);
     if ((fourth === "search" || fourth === "label") && rest[1]) {
-      message = decodeURIComponent(rest[1]);
+      message = safeDecode(rest[1]);
     } else if (fourth && rest[0]) {
-      message = decodeURIComponent(rest[0]);
+      message = safeDecode(rest[0]);
     }
   }
   const parsed = parseMailPartAnchorQuery(rawQuery, { mailboxId: mailbox, messageId: message });
@@ -131,16 +144,24 @@ export async function resolveMailPartTarget(target: {
   if (target.passageId) {
     try {
       const passage = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id: target.passageId });
-      if (passage.anchor.kind !== "mailPart") {
-        if (!anchor) return undefined;
-      } else {
+      if (passage.anchor.kind === "mailPart") {
         anchor = passage.anchor;
         revision = revision ?? passage.revision;
+      } else if (!anchor) {
+        return undefined;
       }
     } catch (failure) {
-      if (!anchor) return undefined;
-      const reason = failure instanceof CapabilityRefusal && failure.code === "forbidden" ? "unreadable" : "not_found";
-      return unavailableTarget(anchor, reason, revision, target.workspace);
+      // When a direct `target.anchor` is available, fall through to Mail's anchor resolver so live rights/deletion
+      // checks report the exact `unreadable` or `deleted` reason instead of masking it behind a 404 from knowledge.
+      if (!anchor) {
+        const reason = failure instanceof CapabilityRefusal && failure.code === "forbidden" ? "unreadable" : "not_found";
+        return unavailableTarget(
+          { kind: "mailPart", mailboxId: target.fallbackMailbox || "", messageId: target.passageId, mimePart: "text/plain", startOffset: 0 },
+          reason,
+          revision,
+          target.workspace,
+        );
+      }
     }
   }
 

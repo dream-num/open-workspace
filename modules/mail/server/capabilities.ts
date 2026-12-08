@@ -7,6 +7,7 @@ import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-
 import { anchorResolutionResultSchema } from "@open-workspace/core/anchors";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
+import { resourceRefSchema, type ResourceRef } from "@open-workspace/core/resource";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
 import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
@@ -518,28 +519,41 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         input: {
           type: "object", additionalProperties: false, required: ["mailbox", "message", "mimePart", "startOffset"],
           properties: {
-            mailbox: mailboxField,
-            message: messageField,
+            mailbox: { ...mailboxField, pattern: "\\S" },
+            message: { ...messageField, pattern: "\\S" },
             mimePart: { type: "string", minLength: 1, maxLength: 128, pattern: "\\S", description: "MIME part identifier within the message, such as text/plain or text/html." },
             startOffset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "UTF-16 start offset of the cited paragraph inside the MIME part's normalized text." },
             quote: passageAnchorQuoteSchema,
             revision: { type: "string", minLength: 1, maxLength: 200, description: "Optional pinned message revision recorded when the citation was created." },
+            resource: resourceRefSchema,
           },
         },
         output: anchorResolutionResultSchema,
       },
-      run: (input: Input, context: ExecutionContext) => resolveMailPartAnchor(context, mail, {
-        resource: { workspace: context.workspace, type: "mail.message", id: JSON.stringify([String(input.mailbox), String(input.message)]) },
-        anchor: {
-          kind: "mailPart",
-          mailboxId: String(input.mailbox),
-          messageId: String(input.message),
-          mimePart: String(input.mimePart),
-          startOffset: Number(input.startOffset),
-          ...(input.quote ? { quote: input.quote as PassageAnchorQuote } : {}),
-        },
-        ...(typeof input.revision === "string" && input.revision ? { revision: input.revision } : {}),
-      }),
+      run: (input: Input, context: ExecutionContext) => {
+        const mailbox = String(input.mailbox ?? "").trim();
+        const message = String(input.message ?? "").trim();
+        const mimePart = String(input.mimePart ?? "").trim();
+        if (!mailbox || !message || !mimePart) {
+          throw new WorkspaceError("invalid_input", "mailbox, message, and mimePart must be non-empty.");
+        }
+        return resolveMailPartAnchor(context, mail, {
+          resource: (input.resource as ResourceRef | undefined) ?? {
+            workspace: context.workspace,
+            type: "mail.message",
+            id: JSON.stringify([mailbox, message]),
+          },
+          anchor: {
+            kind: "mailPart",
+            mailboxId: mailbox,
+            messageId: message,
+            mimePart,
+            startOffset: Number(input.startOffset),
+            ...(input.quote ? { quote: input.quote as PassageAnchorQuote } : {}),
+          },
+          ...(typeof input.revision === "string" && input.revision.trim() ? { revision: input.revision.trim() } : {}),
+        });
+      },
     },
     {
       definition: {

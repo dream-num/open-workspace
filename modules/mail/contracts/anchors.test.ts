@@ -5,9 +5,13 @@ import {
   buildMailPartAnchor,
   canonicalMailPartText,
   extractMailMessageParagraphs,
+  extractSafeHtmlText,
   MAIL_HTML_MIME_PART,
   MAIL_PLAIN_MIME_PART,
   mailPartAnchorHref,
+  MAX_MAIL_PART_CHARS,
+  MAX_PARAGRAPHS_PER_PART,
+  MAX_URL_QUOTE_EXACT_CHARS,
   parseMailPartAnchorQuery,
   splitMailParagraphs,
 } from "./anchors.ts";
@@ -97,4 +101,98 @@ test("mailPartAnchorHref and parseMailPartAnchorQuery round-trip anchor paramete
   const parsed = parseMailPartAnchorQuery(query, { messageId: anchor.messageId });
   assert.deepEqual(parsed.anchor, anchor);
   assert.equal(parsed.revision, "rev-abc");
+});
+
+test("extractSafeHtmlText and splitMailParagraphs stay linear and bounded on pathological inputs", () => {
+  // Pathological unclosed <style>, unclosed <!--, and 500k '<' must finish in milliseconds.
+  const start = performance.now();
+  const unclosedStyle = "<p>Before style.</p>" + "<style>".repeat(50_000);
+  const styleOut = extractSafeHtmlText(unclosedStyle);
+  assert.equal(styleOut, "Before style.");
+
+  const unclosedComment = "<p>Before comment.</p>" + "<!--".repeat(50_000);
+  assert.equal(extractSafeHtmlText(unclosedComment), "Before comment.");
+
+  const manyLt = "<".repeat(500_000);
+  const ltOut = extractSafeHtmlText(manyLt);
+  assert.ok(ltOut.length <= MAX_MAIL_PART_CHARS);
+
+  const elapsedMs = performance.now() - start;
+  assert.ok(elapsedMs < 1000, `Pathological HTML extraction took ${elapsedMs.toFixed(1)} ms`);
+
+  // Huge paragraph counts are strictly capped at MAX_PARAGRAPHS_PER_PART (200).
+  const hugePlain = Array.from({ length: 1000 }, (_, i) => `Paragraph number ${i + 1} content.`).join("\n\n");
+  const plainParagraphs = splitMailParagraphs(hugePlain, MAIL_PLAIN_MIME_PART);
+  assert.equal(plainParagraphs.length, MAX_PARAGRAPHS_PER_PART);
+
+  const hugeHtml = Array.from({ length: 1000 }, (_, i) => `<p>HTML para ${i + 1}.</p>`).join("");
+  const htmlResult = extractMailMessageParagraphs({ html: hugeHtml });
+  assert.equal(htmlResult.paragraphs.length, MAX_PARAGRAPHS_PER_PART);
+});
+
+test("mailPartAnchorHref caps URL quote length to 240 code points while preserving prefix/suffix", () => {
+  const longExact = "Segment ".repeat(80).trim(); // 639 chars (> 240)
+  const anchor = {
+    kind: "mailPart" as const,
+    mailboxId: "alice@openworkspace.test",
+    messageId: "m-long",
+    mimePart: MAIL_PLAIN_MIME_PART,
+    startOffset: 10,
+    quote: {
+      exact: longExact,
+      prefix: "Leading context before quote.\n\n",
+      suffix: "\n\nTrailing context after quote.",
+    },
+  };
+  const href = mailPartAnchorHref(anchor, "rev-long");
+  const params = new URLSearchParams(href.split("?")[1]);
+  const urlQuote = params.get("quote") ?? "";
+  const urlPrefix = params.get("prefix") ?? "";
+  const urlSuffix = params.get("suffix") ?? "";
+  assert.equal([...urlQuote].length, MAX_URL_QUOTE_EXACT_CHARS);
+  assert.equal(longExact.startsWith(urlQuote), true);
+  assert.ok([...urlPrefix].length <= QUOTE_CONTEXT_MAX_CHARS);
+  assert.ok([...urlSuffix].length <= QUOTE_CONTEXT_MAX_CHARS);
+  assert.equal(longExact.slice(urlQuote.length, urlQuote.length + urlSuffix.length), urlSuffix);
+});
+
+function hasLoneSurrogate(value: string): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i++;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+test("4,000-paragraph >230 KB emails parse in linear O(B) time with bounded quotes and surrogate-pair safety", () => {
+  const unit = "Commercial approval notes for Q4 renewal review and compliance.\n\n";
+  const massiveBody = unit.repeat(4_000); // > 250 KB, 4,000 paragraphs
+  assert.ok(massiveBody.length > 230_000);
+
+  const t0 = performance.now();
+  const paragraphs = splitMailParagraphs(massiveBody, MAIL_PLAIN_MIME_PART);
+  const extracted = extractMailMessageParagraphs({ text: massiveBody });
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(paragraphs.length, MAX_PARAGRAPHS_PER_PART);
+  assert.equal(extracted.paragraphs.length, MAX_PARAGRAPHS_PER_PART);
+  assert.ok((extracted.parts.get(MAIL_PLAIN_MIME_PART)?.length ?? 0) <= MAX_MAIL_PART_CHARS);
+  assert.ok(elapsedMs < 500, `4,000-paragraph email took ${elapsedMs.toFixed(1)} ms (expected < 500 ms)`);
+
+  // Surrogate-pair boundary safety around the 66-UTF-16-unit context window: no orphaned surrogates in prefix/suffix.
+  const emojiHeavy = `${"🚀".repeat(50)}\n\nMiddle target clause.\n\n${"🔥".repeat(50)}`;
+  const emojiParagraphs = splitMailParagraphs(emojiHeavy, MAIL_PLAIN_MIME_PART);
+  assert.equal(emojiParagraphs.length, 3);
+  assert.ok(emojiParagraphs[1].quote.prefix);
+  assert.ok(emojiParagraphs[1].quote.suffix);
+  assert.equal(hasLoneSurrogate(emojiParagraphs[1].quote.prefix!), false);
+  assert.equal(hasLoneSurrogate(emojiParagraphs[1].quote.suffix!), false);
+  assert.ok([...emojiParagraphs[1].quote.prefix!].length <= QUOTE_CONTEXT_MAX_CHARS);
+  assert.ok([...emojiParagraphs[1].quote.suffix!].length <= QUOTE_CONTEXT_MAX_CHARS);
 });

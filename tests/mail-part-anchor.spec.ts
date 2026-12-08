@@ -165,33 +165,67 @@ test("DEC-AT-105 (BP87): clicking a cited mailPart anchor opens Mail, scrolls pa
     await expect(ada.locator('[data-anchor-highlight="true"]')).toContainText(paragraph2);
     await expect(ada.locator('[data-anchor-highlight="true"]')).toBeInViewport();
 
-    // HTML multi-paragraph email: clicking its `mailPart` anchor highlights paragraph #2 inside the sandboxed HTML iframe.
-    const htmlPara2 = "QuartzHtmlCitation: approved legal addendum attached for countersignature.";
+    // Selecting a different message from the list clears any active anchor status banner immediately.
+    const otherSubject = `Other Mail ${Date.now()}`;
+    await call(ada, "mail.message.send", { mailbox: ALICE, to: [ALICE], subject: otherSubject, text: "Unanchored follow-up note." });
+    await ada.getByRole("link", { name: "Back to the list", exact: true }).click();
+    await ada.getByRole("list", { name: "Messages" }).getByRole("link", { name: new RegExp(otherSubject) }).first().click();
+    await expect(ada.getByRole("heading", { name: otherSubject, level: 2 })).toBeVisible();
+    await expect(ada.locator(".ml-anchor-banner")).toHaveCount(0);
+
+    // HTML multi-paragraph email with inline formatting (<strong>, <a>, <span>):
+    // clicking paragraph #2 highlights across inline tags, and switching to paragraph #3 unwraps previous marks cleanly.
+    const htmlPara2 = "QuartzHtmlCitation: approved legal addendum in Contract #7 for countersignature.";
+    const htmlPara3 = "TopazHtmlClosing: final signoff by Friday.";
     const htmlSubject = `HTML Evidence ${Date.now()}`;
     await seedHtml(ALICE, {
       from: "legal@partner.test",
       subject: htmlSubject,
-      text: `Intro HTML note.\n\n${htmlPara2}\n\nRegards.`,
-      html: `<p>Intro HTML note.</p><p>${htmlPara2}</p><p>Regards.</p>`,
+      text: `Intro HTML note.\n\n${htmlPara2}\n\n${htmlPara3}`,
+      html: `<p>Intro HTML note.</p><p>QuartzHtmlCitation: approved <strong>legal addendum</strong> in <a href="https://example.test/contract-7">Contract #7</a> for <span>countersignature</span>.</p><p>TopazHtmlClosing: <strong>final signoff</strong> by Friday.</p>`,
     });
-    const htmlSearch = await call<KnowledgeSearchPage>(ada, "knowledge.search", {
+    const htmlSearch2 = await call<KnowledgeSearchPage>(ada, "knowledge.search", {
       query: "QuartzHtmlCitation",
       module: "mail",
       ranking: "keyword",
     });
-    expect(htmlSearch.passages).toHaveLength(1);
-    const htmlPassage = htmlSearch.passages[0];
-    expect(htmlPassage.anchor.kind).toBe("mailPart");
-    if (htmlPassage.anchor.kind !== "mailPart") throw new Error("Expected HTML mailPart anchor");
-    expect(htmlPassage.anchor.mimePart).toBe(MAIL_HTML_MIME_PART);
+    expect(htmlSearch2.passages).toHaveLength(1);
+    const htmlPassage2 = htmlSearch2.passages[0];
+    expect(htmlPassage2.anchor.kind).toBe("mailPart");
+    if (htmlPassage2.anchor.kind !== "mailPart") throw new Error("Expected HTML mailPart anchor for paragraph #2");
+    expect(htmlPassage2.anchor.mimePart).toBe(MAIL_HTML_MIME_PART);
+
+    const htmlSearch3 = await call<KnowledgeSearchPage>(ada, "knowledge.search", {
+      query: "TopazHtmlClosing",
+      module: "mail",
+      ranking: "keyword",
+    });
+    expect(htmlSearch3.passages).toHaveLength(1);
+    const htmlPassage3 = htmlSearch3.passages[0];
+    expect(htmlPassage3.anchor.kind).toBe("mailPart");
+    if (htmlPassage3.anchor.kind !== "mailPart") throw new Error("Expected HTML mailPart anchor for paragraph #3");
 
     await visit(ada, "#/files");
-    await clickEvidenceLink(ada, mailPartAnchorHref(htmlPassage.anchor, htmlPassage.revision), "Open HTML mail paragraph #2");
+    await clickEvidenceLink(ada, mailPartAnchorHref(htmlPassage2.anchor, htmlPassage2.revision), "Open HTML mail paragraph #2");
     await expect(ada.getByRole("heading", { name: htmlSubject, level: 2 })).toBeVisible();
     const htmlFrame = ada.frameLocator('iframe[title="Body of the message from legal@partner.test"]');
-    const htmlHighlight = htmlFrame.locator('[data-anchor-highlight="true"]');
-    await expect(htmlHighlight).toBeVisible();
-    await expect(htmlHighlight).toContainText(htmlPara2);
+    const htmlMarks2 = htmlFrame.locator('mark[data-anchor-highlight="true"]');
+    await expect(htmlMarks2.first()).toBeVisible();
+    const combinedHighlight2 = (await htmlMarks2.allTextContents()).join("");
+    expect(combinedHighlight2).toBe(htmlPara2);
+
+    // HTML iframe highlight derives its palette from host GM3 CSS tokens in both light & dark mode (zero hardcoded hex).
+    const htmlLightBg = await htmlMarks2.first().evaluate((el) => getComputedStyle(el).backgroundColor);
+    expect(htmlLightBg).not.toBe("rgba(0, 0, 0, 0)");
+    await ada.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
+    await expect.poll(async () => htmlMarks2.first().evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(htmlLightBg);
+    await ada.evaluate(() => { delete document.documentElement.dataset.theme; });
+
+    // Switch directly to paragraph #3 in the SAME HTML message: old marks on paragraph #2 must be unwrapped cleanly in place.
+    await clickEvidenceLink(ada, mailPartAnchorHref(htmlPassage3.anchor, htmlPassage3.revision), "Open HTML mail paragraph #3");
+    await expect(htmlMarks2.first()).toBeVisible();
+    await expect.poll(async () => (await htmlMarks2.allTextContents()).join("")).toBe(htmlPara3);
+    expect((await htmlMarks2.allTextContents()).join("")).not.toContain("QuartzHtmlCitation");
 
     // Unauthorized user (Grace) opening Alice's `mailPart` anchor sees unavailable/unreadable banner and zero email content.
     await visit(grace, "#/files");
@@ -201,12 +235,21 @@ test("DEC-AT-105 (BP87): clicking a cited mailPart anchor opens Mail, scrolls pa
     await expect(grace.getByText(paragraph2)).toHaveCount(0);
     await expect(grace.getByRole("heading", { name: subject })).toHaveCount(0);
 
-    // Moving the cited message to Trash causes the anchor to show the unavailable/deleted banner cleanly.
+    // Moving an UNREAD cited message to Trash causes the anchor to show the unavailable/deleted banner cleanly
+    // without flashing content or marking the trashed message as read.
+    await call(ada, "mail.message.mark", { mailbox: ALICE, messages: [passage.anchor.messageId], seen: false });
     await call(ada, "mail.message.move", { mailbox: ALICE, messages: [passage.anchor.messageId], to: "trash" });
     await visit(ada, "#/files");
     await clickEvidenceLink(ada, exactHref, "Open deleted mail paragraph");
     const deletedBanner = ada.locator('[data-anchor-status="unavailable"][data-anchor-reason="deleted"]');
     await expect(deletedBanner).toContainText("The source location is unavailable: this message was deleted.");
+    await expect(ada.getByRole("heading", { name: subject, level: 2 })).toHaveCount(0);
+    const trashCheck = await call<{ messages: { id: string; unread: boolean }[] }>(ada, "mail.message.search", {
+      mailbox: ALICE,
+      folder: "trash",
+    });
+    const trashedMsg = trashCheck.messages.find((item) => item.id === passage.anchor.messageId);
+    expect(trashedMsg?.unread).toBe(true);
   } finally {
     for (const binding of (await call<{ bindings?: { user: string; address: string }[] }>(hedy, "mail.admin.overview.get").catch(() => ({ bindings: [] }))).bindings ?? []) {
       await call(hedy, "mail.admin.binding.set", { ...binding, bound: false }).catch(() => undefined);

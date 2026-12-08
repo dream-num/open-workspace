@@ -297,6 +297,60 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(bobOracle.status, "unavailable");
     assert.equal(bobOracle.reason, "unreadable");
 
+    // Strict mailboxId verification: mismatched pinned resource mailbox fails closed to `unreadable` even for authorized callers.
+    const mailboxMismatch = await ok<AnchorResolutionResult>("mail.anchor.resolve", {
+      mailbox: bobBox,
+      message: hit.anchor.messageId,
+      mimePart: hit.anchor.mimePart,
+      startOffset: hit.anchor.startOffset,
+      quote: hit.anchor.quote,
+      resource: { workspace: "default", type: "mail.message", id: JSON.stringify([aliceBox, hit.anchor.messageId]) },
+    }, bob);
+    assert.equal(mailboxMismatch.status, "unavailable");
+    assert.equal(mailboxMismatch.reason, "unreadable");
+    assert.equal(mailboxMismatch.unavailableReason, "unreadable");
+
+    // Cross-MIME-part fallback accurately reports `text/html` when quote matches only in the HTML MIME part.
+    const htmlOnlyFallbackClause = "VermilionHtmlOnlyClause: signed addendum lives only in the HTML body.";
+    await seedHtmlEmail(endpoint, aliceBox, {
+      from: "counsel@vendor.test",
+      subject: "Vermilion MIME fallback",
+      text: "Plain text notice without the addendum.",
+      html: `<p>Header note.</p><p>${htmlOnlyFallbackClause}</p>`,
+    });
+    const fallbackListed = await ok<{ messages: { id: string }[] }>("mail.message.search", {
+      mailbox: aliceBox,
+      subject: "Vermilion MIME fallback",
+    }, ada);
+    assert.equal(fallbackListed.messages.length, 1);
+    const fallbackMessageId = fallbackListed.messages[0].id;
+    const crossPartMoved = await ok<AnchorResolutionResult>("mail.anchor.resolve", {
+      mailbox: aliceBox,
+      message: fallbackMessageId,
+      mimePart: MAIL_PLAIN_MIME_PART,
+      startOffset: 0,
+      quote: { exact: htmlOnlyFallbackClause },
+    }, ada);
+    assert.equal(crossPartMoved.status, "moved");
+    assert.equal(crossPartMoved.resolvedAnchor?.kind, "mailPart");
+    assert.equal(crossPartMoved.resolvedAnchor.mimePart, MAIL_HTML_MIME_PART);
+
+    // Whitespace-only mailbox or message identifiers are rejected at input validation.
+    const blankMailbox = await api.capability("mail.anchor.resolve", {
+      mailbox: "   ",
+      message: fallbackMessageId,
+      mimePart: MAIL_PLAIN_MIME_PART,
+      startOffset: 0,
+    }, ada);
+    assert.equal(blankMailbox.status, 400);
+    const blankMessage = await api.capability("mail.anchor.resolve", {
+      mailbox: aliceBox,
+      message: "   ",
+      mimePart: MAIL_PLAIN_MIME_PART,
+      startOffset: 0,
+    }, ada);
+    assert.equal(blankMessage.status, 400);
+
     // 6. Revoking Ada's binding blocks both knowledge.passage.get and mail.anchor.resolve immediately.
     await ok("mail.admin.binding.set", { user: "ada", address: aliceBox, bound: false }, admin);
     assert.equal((await api.capability("knowledge.passage.get", { id: hit.id }, ada)).status, 404);

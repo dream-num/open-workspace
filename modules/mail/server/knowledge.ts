@@ -42,14 +42,23 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
       fields.push([
         `part:${paragraph.mimePart}:${paragraph.index}`,
         paragraph.text,
-        ({ start, text }) => buildMailPartAnchor({
-          mailboxId: mailbox,
-          messageId: message,
-          mimePart: paragraph.mimePart,
-          partText,
-          startOffset: paragraph.startOffset + start,
-          text,
-        }),
+        ({ start, text }) => (start === 0 && text === paragraph.text
+          ? {
+              kind: "mailPart",
+              mailboxId: mailbox,
+              messageId: message,
+              mimePart: paragraph.mimePart,
+              startOffset: paragraph.startOffset,
+              quote: paragraph.quote,
+            }
+          : buildMailPartAnchor({
+              mailboxId: mailbox,
+              messageId: message,
+              mimePart: paragraph.mimePart,
+              partText,
+              startOffset: paragraph.startOffset + start,
+              text,
+            })),
       ]);
     }
     return productPassages({ context, type, id: JSON.stringify([mailbox, message]), revision, at: row.receivedAt,

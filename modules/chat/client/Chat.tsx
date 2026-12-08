@@ -168,7 +168,6 @@ export default function Chat({ app, route, files }: AppPageProps) {
             <section className="ch-panel ch-blank ch-setup" aria-label={t("chat.notSetUp")}>
               <ProductIcon kind={app.id} size={96}/><h1>{t("chat.notSetUp")}</h1>
               <p>{"missing" in status ? status.missing : t("chat.notSetUpHint")}</p>
-              {agentLink}
             </section>
           )}
         </div>

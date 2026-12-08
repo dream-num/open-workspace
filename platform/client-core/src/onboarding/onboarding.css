@@ -321,11 +321,24 @@
 /* Keep welcome arrival super compact on phones so the workspace entry button stays immediately in viewport. */
 @media (max-width: 720px) {
   .ob-welcome-shell {
-    padding-block: 10px;
+    padding-block: 0;
+    padding-inline: 0;
+  }
+  .ob-welcome-shell .setup-rail-bar {
+    min-height: 0;
+    padding-block: 6px;
     padding-inline: 12px;
   }
+  .ob-welcome-shell .setup-stage {
+    padding-block: 8px 12px;
+    padding-inline: 12px;
+  }
+  .ob-welcome-shell .setup-actions {
+    margin-block-start: 0;
+    padding-block-start: 10px;
+  }
   .ob-welcome-shell .setup-frame {
-    gap: 8px;
+    gap: 4px;
   }
   .ob-welcome-shell .setup-rail {
     gap: 6px;

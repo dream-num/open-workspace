@@ -5,10 +5,9 @@ import type { GrantDuration, TrustDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { signOut } from "./account";
 import { Avatar } from "./AccountMenu";
-import { homeApp } from "./apps";
 import { ConsentEverything, ConsentEverythingAction, ConsentItems, ConsentPrimaryAction, ConsentTrust } from "./ConsentItems";
 import { translateParts, useT } from "./i18n";
-import { ProductIcon } from "./shell";
+import { WorkspaceMark } from "./shell";
 import { UserText } from "./text";
 import { CircleAlert, Info, ShieldCheck } from "./ui/icons";
 
@@ -153,9 +152,9 @@ export default function Consent({ route, user }: { route: string; user: User }) 
 
   return <main className="sign-in">
     <div className={selecting ? "sign-in-card consent consent-grants" : "sign-in-card consent"}>
-      {selecting && <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>}
+      {selecting && <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>}
       <div>
-        {!selecting && <ProductIcon kind={homeApp().id} size={48}/>}
+        {!selecting && <WorkspaceMark size={48}/>}
         <h1>{heading}</h1>
         {asked && !finished && <p>{t("workspace.consentIn", { name: asked.workspace.name })}</p>}
         {finished && <p>{t(device ? "workspace.consentBackToDevice" : "workspace.consentClose")}</p>}

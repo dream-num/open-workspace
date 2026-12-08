@@ -965,8 +965,17 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
   const [access, setAccess] = useState<"open" | "trusted" | "restricted">(meeting?.access ?? "trusted");
   const [guestsAllowed, setGuestsAllowed] = useState(meeting?.guests ?? true);
   const [autoCapture, setAutoCapture] = useState(meeting?.autoCapture ?? {});
+  const autoCaptureRef = useRef(autoCapture);
+  autoCaptureRef.current = autoCapture;
+  const pendingMeetingUpdates = useRef(0);
   useEffect(() => { setAllowAttending(meeting?.allowAttendingAgents !== false); }, [meeting?.allowAttendingAgents]);
-  useEffect(() => { if (meeting) { setAccess(meeting.access); setGuestsAllowed(meeting.guests); setAutoCapture(meeting.autoCapture ?? {}); } }, [meeting]);
+  useEffect(() => {
+    if (meeting && pendingMeetingUpdates.current === 0) {
+      setAccess(meeting.access);
+      setGuestsAllowed(meeting.guests);
+      setAutoCapture(meeting.autoCapture ?? {});
+    }
+  }, [meeting]);
   const policy = snapshot.call.policy;
   const update = async (change: Record<string, unknown>) => {
     setProblem(undefined);
@@ -975,12 +984,21 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
   const updateMeeting = async (change: Record<string, unknown>) => {
     if (!meeting) return;
     setProblem(undefined);
+    pendingMeetingUpdates.current += 1;
     try {
       await callCapability("meet.meeting.update", { meeting: meeting.id, ...change });
-      onMeetingChanged?.();
     } catch (error) {
       setProblem(errorText(error));
+    } finally {
+      pendingMeetingUpdates.current -= 1;
+      if (pendingMeetingUpdates.current === 0) onMeetingChanged?.();
     }
+  };
+  const changeAutoCapture = (patch: Partial<NonNullable<MeetingView["autoCapture"]>>) => {
+    const next = { ...autoCaptureRef.current, ...patch };
+    autoCaptureRef.current = next;
+    setAutoCapture(next);
+    void updateMeeting({ autoCapture: next });
   };
   const updateAttending = async (allowed: boolean) => {
     if (!meeting) return;
@@ -1032,15 +1050,15 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
         <h3>{t("meet.host.autoCapture.title")}</h3>
         <label className="mhc-row"><span>{t("meet.host.autoCapture.recording")}</span>
           <input type="checkbox" role="switch" data-testid="autocapture-recording" checked={Boolean(autoCapture.recording)}
-            onChange={(event) => { const next = { ...autoCapture, recording: event.target.checked }; setAutoCapture(next); void updateMeeting({ autoCapture: next }); }}
+            onChange={(event) => changeAutoCapture({ recording: event.target.checked })}
             aria-label={t("meet.host.autoCapture.recording")}/></label>
         <label className="mhc-row"><span>{t("meet.host.autoCapture.transcript")}</span>
           <input type="checkbox" role="switch" data-testid="autocapture-transcript" checked={Boolean(autoCapture.transcript)}
-            onChange={(event) => { const next = { ...autoCapture, transcript: event.target.checked }; setAutoCapture(next); void updateMeeting({ autoCapture: next }); }}
+            onChange={(event) => changeAutoCapture({ transcript: event.target.checked })}
             aria-label={t("meet.host.autoCapture.transcript")}/></label>
         <label className="mhc-row"><span>{t("meet.host.autoCapture.notes")}</span>
           <input type="checkbox" role="switch" data-testid="autocapture-notes" checked={Boolean(autoCapture.notes)}
-            onChange={(event) => { const next = { ...autoCapture, notes: event.target.checked }; setAutoCapture(next); void updateMeeting({ autoCapture: next }); }}
+            onChange={(event) => changeAutoCapture({ notes: event.target.checked })}
             aria-label={t("meet.host.autoCapture.notes")}/></label>
         <label className="mhc-select">
           <span>{t("meet.recording.qualityLabel")}</span>
@@ -1048,7 +1066,7 @@ function Host({ snapshot, meeting, reactionsEnabled, onReactionsToggle, onMeetin
             data-testid="autocapture-quality"
             aria-label={t("meet.recording.qualityLabel")}
             value={autoCapture.quality ?? "standard"}
-            onChange={(event) => { const next = { ...autoCapture, quality: event.target.value as RecordingQuality }; setAutoCapture(next); void updateMeeting({ autoCapture: next }); }}
+            onChange={(event) => changeAutoCapture({ quality: event.target.value as RecordingQuality })}
           >
             {recordingQualities.map((option) => <option key={option} value={option}>{t(`meet.recording.quality.${option}`)}</option>)}
           </select>

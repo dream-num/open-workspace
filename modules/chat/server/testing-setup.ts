@@ -41,7 +41,7 @@ import { managedWake, type ManagedTask } from "./managed.ts";
 import type { SharedFileAnswers } from "@open-workspace/server-core/knowledge";
 import type { Audiences } from "@open-workspace/server-core/audiences";
 import { AUDIENCE_DEFAULTS, type AudienceVerdict } from "@open-workspace/core/audience";
-import { MESSAGE } from "@open-workspace/chat-contracts";
+import { MESSAGE, type BridgeRecallWarning, type ChatApprovalCard } from "@open-workspace/chat-contracts";
 import { callerOf } from "@open-workspace/server-core/documents";
 import { chatAudience } from "./audience.ts";
 import { carryAppointment } from "@open-workspace/server-core/agent-delegations";
@@ -176,6 +176,10 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   /** Group memberships by user id, and group display names by group id (CA3). */
   groups?: Record<string, string[]>;
   groupNames?: Record<string, string>;
+  /** Optional interactive approval card lookup for tests. */
+  approvalCards?: (context: ExecutionContext, conversationId: string, messages: readonly string[]) => Promise<Map<string, ChatApprovalCard>>;
+  /** Optional configuration service for testing chat.policy.update. */
+  configuration?: import("@open-workspace/server-core/config/service").ConfigurationService;
 } = {}) {
   const repository = memoryChat();
   const settingsValues: Record<string, unknown> = { "chat.matrix.url": url, ...values };
@@ -208,8 +212,11 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   const agentNotices: NotificationRequest[] = [];
   // The agents of spaces are built on the service that shows them, as in the module's own start.
   let agents: ReturnType<typeof spaceAgents> | undefined;
+  let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<BridgeRecallWarning[]>) | undefined;
   const chat = createChat({
     registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
+    ...(options.approvalCards ? { approvalCards: options.approvalCards } : {}),
+    onRecallBridged: async (workspace, conversation, message) => await onRecallBridged?.(workspace, conversation, message) ?? [],
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
     ...(options.agents ? { spaceAgents: {
       shown: async (context, conversations) => agents!.shown(context, conversations), availability: async (context) => agents!.availability(context),
@@ -253,8 +260,9 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
       return new Map(users.flatMap(user => roles.has(user) ? [[user, roles.get(user)!] as const] : []));
     },
   });
+  onRecallBridged = deliveries.revisedNow;
   const rules = chatForwardRules(chat, forward, events, options.now);
-  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls, ...(agents ? { agents } : {}) }));
+  registry.register(chatCapabilities(chat, { search, recipients, forward, rules, settings, provider, repository, calls: options.calls, ...(agents ? { agents } : {}), ...(options.configuration ? { configuration: options.configuration, events, memberships } : {}) }));
   if (agents) registry.register(agents.capabilities);
   const answerNotices: NotificationRequest[] = [];
   // As the notifications port: each key tells its recipients once.

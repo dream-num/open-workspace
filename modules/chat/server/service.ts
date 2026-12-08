@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX,
-  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type Notice, type NotifyLevel, type Permission, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX, MESSAGE,
+  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -13,6 +13,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
+import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -91,11 +92,25 @@ export interface ChatDeps {
   surveyCards?(context: ExecutionContext, messages: readonly string[]): Promise<Map<string, ChatSurveyView>>;
   /** Live interactive approval cards attached to approval messages (BP55, B.2). */
   approvalCards?(context: ExecutionContext, conversationId: string, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
+  /** Attempts immediate outbound recall on active paired bridge rules and returns any platform refusal warnings (CHAT-115). */
+  onRecallBridged?(workspace: string, conversation: string, message: string): Promise<BridgeRecallWarning[]>;
   now?: () => number;
 }
 
 const notFound = () => new WorkspaceError("not_found", "There is no such conversation, or you are not in it.");
 const messageNotFound = () => new WorkspaceError("not_found", "There is no such message, or it is not one you may read.");
+
+function formatRecallWindowError(minutes: number): string {
+  if (minutes >= 2880 && minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return `Messages can be recalled within ${days} days of sending.`;
+  }
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `Messages can be recalled within ${hours} ${hours === 1 ? "hour" : "hours"} of sending.`;
+  }
+  return `Messages can be recalled within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
+}
 const PAGE = 50;
 const MAX_PEOPLE = 50;
 /** The most a transcript keeps: what one event of the provider holds beside its own fields (Matrix: 65 536 bytes). */
@@ -334,13 +349,14 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
-    const [unread, guests, history, voice, calls, policies] = await Promise.all([
+    const [unread, guests, history, voice, calls, policies, takeBack] = await Promise.all([
       repository.unread(workspace, context.actor.id),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
       callsFor(context),
       settings.policies(workspace),
+      settings.takeBack(workspace),
     ]);
     // A space shows its agent in its header and its list (AGH-203); other conversations have none.
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
@@ -394,6 +410,7 @@ export function createChat(deps: ChatDeps) {
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
+        takeBack,
       });
     }
     return views;
@@ -534,7 +551,12 @@ export function createChat(deps: ChatDeps) {
       const agentAnswer = answers.includes(message.id) ? answerState(said, context.actor.id) : undefined;
       const grouped = new Map<string, string[]>();
       for (const reaction of reactions.filter((entry) => entry.message === message.id)) grouped.set(reaction.emoji, [...grouped.get(reaction.emoji) ?? [], reaction.user]);
-      const removed = message.removedAt ? { at: message.removedAt, by: message.removedBy ?? "author" } : undefined;
+      const removed = message.removedAt ? {
+        at: message.removedAt,
+        by: message.removedBy ?? "author",
+        ...(message.removedKind ? { kind: message.removedKind } : {}),
+        ...(message.removedMode ? { mode: message.removedMode } : {}),
+      } : undefined;
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
         sender: authorOf(people, message, organizations), sentAt: message.sentAt,
@@ -738,11 +760,11 @@ export function createChat(deps: ChatDeps) {
   // ---------------------------------------------------------------------------------------------------------------
   // Sending, and what the provider gives back.
 
-  async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal) {
+  async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal, kind?: RemovalKind, mode?: MessageTakeBackMode) {
     const { workspace } = conversation;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
-      return project(store, { events, roles, now }, fresh, event, context, removal);
+      return project(store, { events, roles, now }, fresh, event, context, removal, kind, mode);
     });
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
@@ -1737,22 +1759,27 @@ export function createChat(deps: ChatDeps) {
         throw error;
       }
       const { member } = await within(context, input.conversation);
-      const state = async (id?: string) => {
-        if (!id) return "none" as const;
+      const inspect = async (id?: string) => {
+        if (!id) return { state: "none" as const };
         const found = await repository.message(context.workspace, id);
-        if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return "missing" as const;
-        return found.removedAt ? "removed" as const : "ok" as const;
+        if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return { state: "missing" as const };
+        return { state: found.removedAt ? "removed" as const : "ok" as const, found };
       };
-      let thread = await state(input.thread);
+      const threadInfo = await inspect(input.thread);
+      let thread = threadInfo.state;
       // A removed root leaves a readable thread as long as a reply survives within this member's history.
       if (thread === "removed" && input.thread) {
         const replies = await repository.threads(context.workspace, input.conversation, [input.thread], member.firstPosition);
         if (replies.length) thread = "ok";
       }
-      const message = await state(input.message);
+      const messageInfo = await inspect(input.message);
+      const message = messageInfo.state;
       const reason = thread === "missing" ? "That thread is no longer in the conversation."
-        : thread === "removed" && message !== "ok" ? "The message that started the thread was removed."
-        : message === "removed" ? "That message was removed." : message === "missing" ? "That message is no longer in the conversation." : undefined;
+        : thread === "removed" && message !== "ok"
+          ? (threadInfo.found?.removedKind === "recall" ? "the source location is unavailable: recalled by its author" : "The message that started the thread was removed.")
+        : message === "removed"
+          ? (messageInfo.found?.removedKind === "recall" ? "the source location is unavailable: recalled by its author" : "That message was removed.")
+        : message === "missing" ? "That message is no longer in the conversation." : undefined;
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
@@ -1952,12 +1979,17 @@ export function createChat(deps: ChatDeps) {
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
-    async removeMessage(context: ExecutionContext, input: { conversation?: string; message: string }, asAdministrator = false) {
+    async removeMessage(context: ExecutionContext, input: { conversation?: string; message: string }, asAdministrator = false): Promise<RemoveMessageResult> {
       let conversation: StoredConversation;
-      let by: Removal;
+      let by: Removal | undefined;
       let stored: StoredMessage;
+      let own = false;
+      let isSpaceManager = false;
       const conversationId = input.conversation ?? (await repository.message(context.workspace, input.message))?.conversation;
       if (!conversationId) throw messageNotFound();
+      const policy = await settings.takeBack(context.workspace);
+      const isUndo = Boolean(context.correlationId?.startsWith("identity.undo:"));
+      const isAgentCaller = Boolean(context.actor.agent || context.delegation);
       if (asAdministrator) {
         const found = await repository.conversation(context.workspace, conversationId);
         const message = found && await repository.message(context.workspace, input.message);
@@ -1966,10 +1998,10 @@ export function createChat(deps: ChatDeps) {
         stored = message;
         by = "administrator";
       } else {
-        const isAdminPerson = context.actor.kind === "person" && !context.actor.agent && !context.delegation && (context.role === "owner" || context.role === "admin");
+        const isAdminPerson = context.actor.kind === "person" && !isAgentCaller && (context.role === "owner" || context.role === "admin");
         const direct = await repository.message(context.workspace, input.message);
         const directConv = direct && direct.conversation === conversationId ? await repository.conversation(context.workspace, conversationId) : undefined;
-        if (isAdminPerson && direct && directConv && !directConv.deletedAt && (direct.app?.personalFace || direct.app?.organizationAgent)) {
+        if (!isUndo && !isAgentCaller && isAdminPerson && direct && directConv && !directConv.deletedAt && (direct.app?.personalFace || direct.app?.organizationAgent)) {
           conversation = directConv;
           stored = direct;
           by = "administrator";
@@ -1977,24 +2009,111 @@ export function createChat(deps: ChatDeps) {
           const found = await within(context, conversationId);
           conversation = found.conversation;
           stored = await oneMessage(context, conversation, found.member, input.message);
-          const own = !stored.app && stored.sender === context.actor.id;
-          // The author removes their own; a space's managers remove anyone's (CHAT-003, CHAT-012).
-          if (!own && !(conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest")) {
+          const ownPerson = !stored.app && stored.sender === context.actor.id;
+          const ownAgentPost = Boolean(
+            stored.app
+            && (stored.app.personalFace || stored.app.organizationAgent)
+            && (context.actor.agent?.id === stored.sender || (isUndo && stored.app.requester === context.actor.id)),
+          );
+          own = ownPerson || ownAgentPost;
+          isSpaceManager = !isUndo && !isAgentCaller && conversation.kind === "space" && found.member.role === "manager" && context.role !== "guest";
+          // The author takes back their own; a space's managers remove anyone's (CHAT-003, CHAT-012, CHAT-113).
+          if (!own && !isSpaceManager) {
             throw new WorkspaceError("forbidden", "Only its author, or a manager of the space, removes a message.");
           }
-          by = own ? "author" : "manager";
         }
       }
       if (stored.notice) throw new WorkspaceError("invalid_input", "A notice of the conversation is not a message.");
-      if (stored.removedAt) return { conversation: conversation.id, message: stored.id, removed: true };
+      const approvalCards = deps.approvalCards
+        ? await deps.approvalCards(context, conversation.id, [stored.id]).catch(() => new Map())
+        : undefined;
+      if (approvalCards?.has(stored.id)) {
+        throw new WorkspaceError("invalid_input", "An approval card cannot be removed or recalled.");
+      }
+      const meetingPolls = await repository.spaceMeetingsByMessages(context.workspace, [stored.id]);
+      if (meetingPolls.some((entry) => entry.pollMessageId === stored.id)) {
+        throw new WorkspaceError("invalid_input", "A meeting poll cannot be removed or recalled.");
+      }
+      if (stored.removedAt) {
+        return {
+          conversation: conversation.id,
+          message: stored.id,
+          removed: true,
+          mode: stored.removedKind === "recall" ? "recall" : "remove",
+        };
+      }
+      if (!by) {
+        if (own) {
+          if (policy.mode === "recall") {
+            const ageMs = now() - stored.sentAt;
+            const windowMs = policy.windowMinutes * 60_000;
+            if (ageMs > windowMs) {
+              if (isSpaceManager && !isUndo && !isAgentCaller) {
+                by = "manager";
+              } else {
+                throw new WorkspaceError("precondition_failed", formatRecallWindowError(policy.windowMinutes), {
+                  detail: { reason: "recall_window_passed", windowMinutes: policy.windowMinutes },
+                  retryable: false,
+                });
+              }
+            } else {
+              by = "author";
+            }
+          } else {
+            by = "author";
+          }
+        } else {
+          by = "manager";
+        }
+      }
+      const kind: RemovalKind = policy.mode === "recall" && by === "author" ? "recall" : "remove";
+      const mode: MessageTakeBackMode = policy.mode;
+      let recalledText: RecalledText | undefined;
+      if (kind === "recall" && by === "author" && policy.reedit && !stored.voice && !stored.app) {
+        const eventId = stored.editEvent ?? stored.eventId;
+        const fetched = await provider.read(context.workspace, room(conversation), [eventId]).catch(() => new Map<string, ProviderEvent>());
+        const record = contentOf(fetched.get(eventId));
+        if (record) {
+          const visible = visibleMentions(stored, record);
+          const [people, names] = await Promise.all([
+            peopleOf(context.workspace, stored.mentions),
+            referenceNames(context, visible, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation),
+          ]);
+          const shown = displayMentions(record.text, visible, people, names);
+          if (shown.text.length > 0) {
+            // Strip the recalled message's anchor so re-editing and sending as a new message preserves structured mentions (CHAT-114).
+            const mentions = shown.mentions.map(({ ref: { anchor: _anchor, ...ref }, ...rest }) => ({ ...rest, ref }));
+            recalledText = { text: shown.text, mentions, everyone: stored.everyone };
+          }
+        }
+      }
       await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
-      // A voice message's transcript is an event of its own: what was said goes with the message.
-      if (stored.voice && stored.editEvent) await provider.redact(context.workspace, room(conversation), stored.editEvent, "The voice message was removed.");
-      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by);
+      // Any replacement event (edited text or a voice message's transcript) goes with the message.
+      if (stored.editEvent) {
+        await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
+      }
+      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
       if (stored.voice && stored.voice.size > 0) {
         await deps.storageQuota?.addUsageDelta(context.workspace, "chat", "user", stored.sender, -stored.voice.size, -1).catch(() => undefined);
       }
-      return { conversation: conversation.id, message: stored.id, removed: true };
+      noteAudit(context, {
+        service: "chat",
+        parent: { workspace: context.workspace, type: CONVERSATION, id: conversation.id },
+        resource: { workspace: context.workspace, type: MESSAGE, id: stored.id },
+      });
+      let bridgeWarnings: BridgeRecallWarning[] | undefined;
+      if (kind === "recall" && deps.onRecallBridged) {
+        const warnings = await deps.onRecallBridged(context.workspace, conversation.id, stored.id).catch(() => [] as BridgeRecallWarning[]);
+        if (warnings.length) bridgeWarnings = warnings;
+      }
+      return {
+        conversation: conversation.id,
+        message: stored.id,
+        removed: true,
+        mode: kind,
+        ...(recalledText ? { recalledText } : {}),
+        ...(bridgeWarnings ? { bridgeWarnings } : {}),
+      };
     },
 
     async react(context: ExecutionContext, input: { conversation: string; message: string; emoji: string; on: boolean }) {
@@ -2328,7 +2447,7 @@ export function createChat(deps: ChatDeps) {
             const deletedCount = await repository.atomically(workspace, async (store) => {
               const deleted = await store.deleteMessages(workspace, [message.id]);
               for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
-                await events?.publish(ctx, "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention" }, { subject: entry.conversation });
+                await events?.publish(ctx, "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention", kind: "remove" }, { subject: entry.conversation });
               }
               return deleted.length;
             });

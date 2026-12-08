@@ -8,10 +8,13 @@ import type { ChatProvider } from "./provider.ts";
 import type { chatForwarding } from "./forward.ts";
 import type { StoredForwardRule } from "./repository.ts";
 import type { Chat } from "./service.ts";
+import type { ChatSettings } from "./settings.ts";
+
+const RECALL_PLATFORMS = new Set(["feishu", "lark", "dingtalk", "wecom"]);
 
 /** A platform user writes as a labelled app post. They are never added to Chat or resolved to a workspace account. */
 export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatForwarding>, provider: ChatProvider,
-  isOn: (workspace: string) => Promise<boolean>): ChatPrivateInbox & { consentSince(row: StoredForwardRule): Promise<number | undefined> } {
+  isOn: (workspace: string) => Promise<boolean>, settings?: Pick<ChatSettings, "takeBack">): ChatPrivateInbox & { consentSince(row: StoredForwardRule): Promise<number | undefined> } {
   async function active(workspace: string, address: PrivateChannelAddress, at: number) {
     const row = await chat.repository.incomingRule(workspace, address);
     if (!row || row.removed || row.flow || row.rule.state !== "active" || row.activeSince >= at || !row.routingVersion) return;
@@ -132,8 +135,10 @@ export function privateChannelInbox(chat: Chat, forward: ReturnType<typeof chatF
               throw new WorkspaceError("forbidden", "The incoming channel is no longer authorized.");
           };
           await provider.redact(workspace, room.room!, original.eventId, undefined, recheck);
+          const takeBack = settings ? await settings.takeBack(workspace) : { mode: "remove" as const };
+          const kind = takeBack.mode === "recall" && RECALL_PLATFORMS.has(platform) ? "recall" : "remove";
           await chat.projectSent(context, room, { room: room.room!, eventId: "redaction:" + original.eventId,
-            at: message.sentAt, type: "redaction", target: original.eventId, sender: connector }, "author");
+            at: message.sentAt, type: "redaction", target: original.eventId, sender: connector }, "author", kind, takeBack.mode);
           return;
         }
         if (message.change === "edit" && original?.stateSequence !== undefined && message.sequence <= original.stateSequence) return;

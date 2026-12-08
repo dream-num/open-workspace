@@ -490,6 +490,10 @@ export function memoryChat(): ChatRepository {
         const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
         if (clash) throw new Error("UNIQUE constraint failed: chat_messages.event_id");
         t().messages.set(key(entry.workspace, entry.id), copy(entry));
+        if (entry.removedAt !== undefined) {
+          for (const [name, reaction] of t().reactions) if (reaction.workspace === entry.workspace && reaction.message === entry.id) t().reactions.delete(name);
+          for (const [name, notification] of t().notifications) if (notification.workspace === entry.workspace && notification.message === entry.id) t().notifications.delete(name);
+        }
       },
       async deleteMessages(workspace, ids) {
         const deleted = messagesOf(workspace).filter((message) => ids.includes(message.id));

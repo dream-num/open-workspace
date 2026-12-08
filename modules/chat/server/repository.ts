@@ -110,6 +110,8 @@ export interface StoredMessage {
   editEvent?: string;
   removedAt?: number;
   removedBy?: "author" | "manager" | "administrator" | "retention";
+  removedKind?: "remove" | "recall";
+  removedMode?: "remove" | "recall";
   /** Personal notifications index. The provider keeps the full references and ranges with the text. */
   mentions: string[];
   everyone: boolean;

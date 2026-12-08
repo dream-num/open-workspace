@@ -19,7 +19,7 @@ import type { NotificationsService } from "./service.ts";
  */
 
 /** The event types listened to that are not found by a pattern. */
-const KNOWN = ["chat.notification.created", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
+const KNOWN = ["chat.notification.created", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
 const MENTION = /^[a-z][a-z0-9]*\.mention\.created$/;
 
 /** The app a module's notifications belong to, where it is not the module itself. */
@@ -96,6 +96,13 @@ export function requestOf(event: EventEnvelope): NotificationRequest | undefined
 /** Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. */
 export async function handleEvent(event: EventEnvelope, service: NotificationsService): Promise<void> {
   const context = contextOf(event);
+  if (event.type === "chat.message.removed") {
+    const { conversation, message } = event.data as ChatNotice;
+    if (conversation && message) {
+      await service.withdraw(context, placeKey("chat.conversation", conversation, { kind: "message", id: message }), "all");
+    }
+    return;
+  }
   if (event.type === "rtc.invitation.answered" || event.type === "rtc.invitation.closed") {
     const { call, invitee } = event.data as Invitation;
     if (!call || !invitee) return;

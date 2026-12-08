@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
-import { CONVERSATION } from "@open-workspace/chat-contracts";
+import { CONVERSATION, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
@@ -48,7 +48,7 @@ export type Removal = NonNullable<StoredMessage["removedBy"]>;
  * nothing for an event already handled or of a room the workspace does not know.
  */
 export async function project(store: ChatRepository, deps: ProjectionDeps, conversation: StoredConversation, event: ProviderEvent,
-  context: ExecutionContext, removal?: Removal): Promise<StoredMessage | undefined> {
+  context: ExecutionContext, removal?: Removal, kind?: RemovalKind, mode?: MessageTakeBackMode): Promise<StoredMessage | undefined> {
   const { workspace } = conversation;
   const publish = async (type: string, data: Record<string, unknown>, subject: string) => { await deps.events?.publish(context, type, data, { subject }); };
   if (event.type === "message") {
@@ -215,8 +215,20 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const target = await store.messageByEvent(workspace, event.target);
   if (!target || target.removedAt || (await store.editState(workspace, target.id))?.retaining) return undefined;
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
-  const removed: StoredMessage = { ...target, removedAt: event.at, removedBy: by };
+  const removedKind: RemovalKind = kind ?? "remove";
+  const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
+  const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = target;
+  const removed: StoredMessage = {
+    ...rest,
+    removedAt: event.at,
+    removedBy: by,
+    removedKind,
+    removedMode,
+    mentions: [],
+    everyone: false,
+    files: [],
+  };
   await store.putMessage(removed);
-  await publish("chat.message.removed", { conversation: conversation.id, message: target.id, thread: target.thread || null, by }, conversation.id);
+  await publish("chat.message.removed", { conversation: conversation.id, message: target.id, thread: target.thread || null, by, kind: removedKind }, conversation.id);
   return removed;
 }

@@ -733,11 +733,14 @@ export function chatTargets(chat: ChatTargetServices) {
     async revisePrivate(context, id, route, address, revision, authorizeSource) {
       const channel = address.conversation;
       const installation = await repository.installation(context.workspace, address.installation);
-      const api = installation && platforms.get(installation.platform)?.conversations?.pairedText;
+      const conversations = installation && platforms.get(installation.platform)?.conversations;
+      const api = conversations?.pairedText;
       if (!installation || !api || !installation.privateChannelMessages || !installation.privateChannelSince ||
           revision.at <= installation.privateChannelSince || installation.state !== "active") return;
       const remote = await repository.pairByNative(installation.id, channel, revision.rule, revision.native);
       if (!remote) return;
+      const platform = installation.platform;
+      const name = conversations?.name ?? platform;
       const confirm = async () => {
         const live = await port.privateChannel!(context, id, route, authorizeSource, { installationRevision: installation.updatedAt });
         if (live?.installation !== address.installation || live.conversation !== channel ||
@@ -751,7 +754,7 @@ export function chatTargets(chat: ChatTargetServices) {
         bound = await writes.access(row, confirm);
         const own = await sender.ask(installation, api.binding.get(channel, remote),
           response => ({ state: api.binding!.owned(response, channel, remote, bound!.bot) }), bound.live, "privateChannel");
-        if ("state" in own && own.state === "deleted" && revision.text === undefined) return;
+        if ("state" in own && own.state === "deleted" && revision.text === undefined) return { sent: true, platform, platformName: name };
         if (!("state" in own) || own.state !== "own") throw new WorkspaceError("forbidden", "The channel could not confirm this bot authored the original.");
       }
       const result = await sender.ask(installation, api.revise(channel, remote, revision.text, bound?.proof.route),
@@ -761,13 +764,14 @@ export function chatTargets(chat: ChatTargetServices) {
         if (["not_in_conversation", "missing_permission", "revoked"].includes(result.failed)) throw new WorkspaceError("forbidden", "The platform no longer permits this revision.");
         throw new WorkspaceError("unavailable", "The platform did not confirm the paired message revision.");
       }
-      if (!result.sent) return;
+      if (!result.sent) return { sent: false, platform, platformName: name, ...(result.reason ? { reason: result.reason } : {}) };
       const receipt = "paired-revision:" + digest(JSON.stringify([installation.id, channel, revision.rule, revision.native, revision.event]));
       await chat.audit?.add({ id: receipt, workspace: context.workspace, at: now(), channel: "automation", requestId: context.requestId,
         actor: { kind: "system", id: ruleActorId(revision.rule), name: "Automatic forwarding" }, outcome: "done",
         capability: revision.text === undefined ? "chat.message.remove" : "chat.message.edit", operationId: receipt,
         operation: { resource: { workspace: context.workspace, type: "chat.message", id: revision.native },
           onBehalfOf: context.actor.id, recipients: [`outside:${id}`], ending: "sent" } }, { ifAbsent: true });
+      return { sent: true, platform, platformName: name };
     },
     async privateChannel(context, id, route, authorizeSource, post) {
       const selection = () => privateSelection(context, id, route, post?.installationRevision);

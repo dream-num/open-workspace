@@ -101,9 +101,20 @@ function splitPackageName(fullName) {
   return { name: fullName };
 }
 
-/** Checks whether a string is a valid compound SPDX license expression using known SPDX identifiers. */
-function isValidSpdxExpression(expression) {
-  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+/** Checks whether a value is a strict single SPDX license identifier (never spaces, '*', 'SEE LICENSE', or 'UNLICENSED'). */
+export function isValidSpdxId(value) {
+  return typeof value === "string"
+    && value !== "UNLICENSED"
+    && /^[A-Za-z0-9.-]+$/.test(value)
+    && KNOWN_SPDX_IDS.has(value);
+}
+
+/** Checks whether a string is a valid compound SPDX license expression using OR/AND/WITH over valid SPDX tokens. */
+export function isValidSpdxExpression(expression) {
+  if (typeof expression !== "string") return false;
+  const trimmed = expression.trim();
+  if (!trimmed || /[*]|SEE LICENSE|\bUNLICENSED\b/i.test(trimmed)) return false;
+  const tokens = trimmed.match(/\(|\)|[^\s()]+/g) ?? [];
   if (tokens.length < 3) return false;
   let at = 0;
   let hasOperator = false;
@@ -117,7 +128,7 @@ function isValidSpdxExpression(expression) {
       return true;
     }
     const id = tokens[at++];
-    if (!id || !KNOWN_SPDX_IDS.has(id.replace(/\+$/, ""))) return false;
+    if (!id || !isValidSpdxId(id.replace(/\+$/, ""))) return false;
     if (peek() === "WITH") {
       hasOperator = true;
       at += 1;
@@ -151,12 +162,25 @@ function isValidSpdxExpression(expression) {
 export function toCycloneDxLicenses(rawLicense, packageName = "") {
   if (Array.isArray(rawLicense)) {
     const items = [];
+    const seen = new Set();
     for (const entry of rawLicense) {
       const value = typeof entry === "string" ? entry : entry?.type ?? entry?.name;
       const mapped = toCycloneDxLicenses(value, packageName);
-      if (mapped) items.push(...mapped);
+      if (!mapped) continue;
+      for (const item of mapped) {
+        const key = JSON.stringify(item);
+        if (!seen.has(key)) {
+          seen.add(key);
+          items.push(item);
+        }
+      }
     }
-    return items.length ? items : undefined;
+    if (!items.length) return undefined;
+    // CycloneDX 1.5 forbids mixing `expression` with `license` or emitting multiple `expression` entries.
+    if (items.length > 1 && items.some((item) => "expression" in item)) {
+      return items.map((item) => ("expression" in item ? { license: { name: item.expression } } : item));
+    }
+    return items;
   }
   if (rawLicense && typeof rawLicense === "object") {
     return toCycloneDxLicenses(rawLicense.type ?? rawLicense.name, packageName);
@@ -164,7 +188,7 @@ export function toCycloneDxLicenses(rawLicense, packageName = "") {
   if (typeof rawLicense === "string") {
     const trimmed = rawLicense.trim();
     if (trimmed) {
-      if (KNOWN_SPDX_IDS.has(trimmed)) return [{ license: { id: trimmed } }];
+      if (isValidSpdxId(trimmed)) return [{ license: { id: trimmed } }];
       if (isValidSpdxExpression(trimmed)) return [{ expression: trimmed }];
       return [{ license: { name: trimmed } }];
     }
@@ -515,13 +539,15 @@ export function generateSbom({ root, version, timestamp, prod = false } = {}) {
 
   const components = [...componentsByPurl.values()].sort((a, b) => compareStrings(a.purl, b.purl));
 
-  // 3. Deterministic CycloneDX dependency graph.
+  // 3. Deterministic CycloneDX dependency graph with strict referential integrity.
+  const validRefs = new Set([rootPurl, ...components.map((component) => component["bom-ref"])]);
   const depsByRef = new Map();
   const addEdges = (ref, targets) => {
+    if (!validRefs.has(ref)) return;
     if (!depsByRef.has(ref)) depsByRef.set(ref, new Set());
     const set = depsByRef.get(ref);
     for (const target of targets) {
-      if (target && target !== ref) set.add(target);
+      if (target && target !== ref && validRefs.has(target)) set.add(target);
     }
   };
 
@@ -639,7 +665,14 @@ function parseCliArgs(argv) {
     const arg = argv[i];
     if (arg === "--out") { options.out = nextValue(arg, i); i += 1; }
     else if (arg === "--root") { options.root = nextValue(arg, i); i += 1; }
-    else if (arg === "--version") { options.version = nextValue(arg, i); i += 1; }
+    else if (arg === "--version") {
+      const value = nextValue(arg, i);
+      if (!/^[0-9A-Za-z._-]+$/.test(value) || value.startsWith("-") || value.startsWith(".") || value.includes("..")) {
+        throw new Error(`Invalid version: ${value}`);
+      }
+      options.version = value;
+      i += 1;
+    }
     else if (arg === "--timestamp") {
       const value = nextValue(arg, i);
       if (Number.isNaN(Date.parse(value))) throw new Error(`Invalid ISO-8601 timestamp: ${value}`);

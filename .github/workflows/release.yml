@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Build, generate SBOM, and verify checksums without signing, uploading release assets, or publishing"
+        description: "Build, generate SBOM, and verify checksums without signing, attesting, uploading, or publishing"
         type: boolean
         default: true
       publish_container:
@@ -33,7 +33,7 @@ jobs:
       attestations: write
     env:
       NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true && 'true' || 'false' }}
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
@@ -46,20 +46,36 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      - uses: sigstore/cosign-installer@v3
+      - if: env.DRY_RUN != 'true'
+        uses: sigstore/cosign-installer@v3
 
-      - name: Determine release metadata
+      - name: Resolve release version
         id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG_NAME: ${{ github.event.release.tag_name }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
-          elif [ "${{ github.event_name }}" = "push" ]; then
-            TAG="${{ github.ref_name }}"
+          if [ "$EVENT_NAME" = "release" ]; then
+            TAG="$RELEASE_TAG_NAME"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            TAG="$REF_NAME"
           else
             PKG_VERSION="$(node -p 'JSON.parse(require("node:fs").readFileSync("package.json", "utf8")).version')"
             TAG="v${PKG_VERSION}-dry-run.$(git rev-parse --short=12 HEAD)"
           fi
           VERSION="${TAG#v}"
+
+          validate_ident() {
+            local label="$1" value="$2"
+            if [ -z "$value" ] || [[ ! "$value" =~ ^[0-9A-Za-z._-]+$ ]] || [[ "$value" == -* ]] || [[ "$value" == .* ]] || [[ "$value" == *".."* ]]; then
+              echo "::error::Invalid ${label}: '${value}' (must match ^[0-9A-Za-z._-]+$, not start with '-' or '.', and not contain '..')"
+              exit 1
+            fi
+          }
+          validate_ident "release tag" "$TAG"
+          validate_ident "release version" "$VERSION"
+
           EPOCH="$(git log -1 --format=%ct)"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
@@ -103,13 +119,26 @@ jobs:
             sha256sum --check SHA256SUMS
           )
 
+      - name: Verify release bundle and CycloneDX SBOM offline
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          tar -tzf "dist/release/open-workspace-${RELEASE_TAG}.tar.gz" >/dev/null
+          node -e '
+            const fs = require("node:fs");
+            const bom = JSON.parse(fs.readFileSync("dist/release/open-workspace.sbom.cdx.json", "utf8"));
+            if (bom.bomFormat !== "CycloneDX" || bom.specVersion !== "1.5" || !Array.isArray(bom.components) || bom.components.length === 0) {
+              throw new Error("Invalid CycloneDX 1.5 SBOM");
+            }
+          '
+
       - name: Sign release bundle, SBOM, and checksums with Sigstore keyless OIDC
         if: env.DRY_RUN != 'true'
         env:
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          WORKFLOW_IDENTITY_RE: "^https://github\\.com/${{ github.repository }}/\\.github/workflows/release\\.yml@"
         run: |
           shopt -s nullglob
+          WORKFLOW_IDENTITY_RE="^https://github\\.com/${GITHUB_REPOSITORY}/\\.github/workflows/release\\.yml@"
           for file in \
             "dist/release/open-workspace-${RELEASE_TAG}.tar.gz" \
             dist/release/open-workspace.sbom.cdx.json \
@@ -157,13 +186,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
-          if [ "$EVENT_NAME" = "release" ] || gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/release/* --clobber
-          else
-            echo "No GitHub Release exists yet for tag ${TAG}; signed artifacts and attestations are retained in workflow outputs."
-          fi
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes --draft
+          gh release upload "$TAG" dist/release/* --clobber
 
       - name: Publish the typed client to the public registry
         if: env.DRY_RUN != 'true' && github.event_name == 'release' && env.NPM_TOKEN != ''

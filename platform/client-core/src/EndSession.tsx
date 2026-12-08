@@ -2,9 +2,8 @@ import { useState } from "react";
 import type { User } from "@open-workspace/core/api";
 import { signInServiceRoutes } from "@open-workspace/core/sign-in-service";
 import { Avatar } from "./AccountMenu";
-import { homeApp } from "./apps";
 import { useT } from "./i18n";
-import { ProductIcon } from "./shell";
+import { WorkspaceMark } from "./shell";
 import { CircleAlert } from "./ui/icons";
 
 /*
@@ -42,7 +41,7 @@ export default function EndSession({ route, user }: { route: string; user: User 
   return <main className="sign-in">
     <div className="sign-in-card consent">
       <div>
-        <ProductIcon kind={homeApp().id} size={48}/>
+        <WorkspaceMark size={48}/>
         <h1>{t("workspace.endSessionTitle")}</h1>
         <p>{t("workspace.endSessionLead")}</p>
         <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: user.email ?? user.name })}><Avatar user={user} size={24}/>{user.email ?? user.name}</p>

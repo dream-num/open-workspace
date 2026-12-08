@@ -21,6 +21,26 @@ export const filePath = (file: WorkspaceFile) =>
 export const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /**
+ * The Open Workspace (OWS) brand mark: four rounded geometric planes converging toward the center.
+ * Used on platform-level entry surfaces (setup, personal onboarding, sign-in, consent, session states);
+ * individual workspace apps keep their own ProductIcon marks.
+ */
+export function WorkspaceMark({ size = 28 }: { size?: number }) {
+  const clip = useId();
+  return <span className="product-icon" style={{ width: size, height: size }} aria-hidden>
+    <svg width={size} height={size} viewBox="0 0 1024 1024" fill="none">
+      <defs>
+        <clipPath id={clip}><rect width="1024" height="1024" rx="224"/></clipPath>
+      </defs>
+      <g clipPath={`url(#${clip})`}>
+        <rect width="1024" height="1024" fill="var(--ow-color-on-surface)"/>
+        <path fill="var(--ow-color-surface)" d="M342 0H489V554C489 596 468 614 436 626L0 793V631L325 514C336 510 342 505 342 494ZM0 205L292 324C302 328 306 335 306 346V466C306 481 293 488 278 483L0 369ZM1024 206V382L680 497C668 501 668 507 680 511L1024 631V793L573 623C542 611 525 590 525 556V442C525 408 542 387 573 375ZM461 652C478 648 489 658 489 676V1024H342V712C342 700 349 694 361 690Z"/>
+      </g>
+    </svg>
+  </span>;
+}
+
+/**
  * The "new" plus of this workspace: one rounded plus, running from the teal of the Univer mark through its
  * blue to its indigo. One shape and one blend, so it stays a plus at 16 pixels.
  */

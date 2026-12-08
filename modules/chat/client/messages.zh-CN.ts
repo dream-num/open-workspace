@@ -888,4 +888,5 @@ export default {
   "chat.aiDisclosure.containsAi": "包含 AI 生成内容",
   "chat.aiDisclosure.fileMeans": "该文件带有 C2PA 或 GB 45438 AI 生成合成内容标识元数据。",
   "chat.personAction.message": "发消息",
+  "chat.makeDecision": "转为决策",
 } satisfies Record<string, string>;

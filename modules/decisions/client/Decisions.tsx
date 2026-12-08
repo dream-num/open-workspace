@@ -1,0 +1,1599 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { displayDate } from "@open-workspace/client-core/model";
+import { errorText } from "@open-workspace/client-core/shell";
+import {
+  ArrowLeft,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleCheckBig,
+  FileText,
+  Info,
+  Link as LinkIcon,
+  ListChecks,
+  Lock,
+  Pencil,
+  Plus,
+  RotateCw,
+  Trash2,
+  X,
+} from "@open-workspace/client-core/ui/icons";
+import {
+  DECISION_ACTION_KINDS,
+  DECISION_MATERIAL_KINDS,
+  DECISION_REVERSIBILITIES,
+  DECISION_SCOPES,
+  DECISION_SOURCE_PATHS,
+  DECISION_STATES,
+  type DecisionActionKind,
+  type DecisionMaterialKind,
+  type DecisionOption,
+  type DecisionRecord,
+  type DecisionReversibility,
+  type DecisionScope,
+  type DecisionSourcePath,
+  type DecisionState,
+} from "@open-workspace/core/decisions";
+import { decisionsApi, type DecisionProposalView } from "./api";
+import "./decisions.css";
+
+type NavSection = "all" | "waiting" | "decided" | "proposals";
+
+interface ChatDraftPrefill {
+  sourceKind: string;
+  conversationId: string;
+  messageId?: string;
+  threadId?: string;
+  title: string;
+  question: string;
+  participants: string[];
+}
+
+function parseRoute(route: string): {
+  decisionId?: string;
+  section?: NavSection;
+  openNew: boolean;
+  prefill?: ChatDraftPrefill;
+} {
+  const [rawPath, rawQuery] = route.split("?");
+  const parts = rawPath.split("/").filter(Boolean);
+  const params = new URLSearchParams(rawQuery ?? "");
+  const openNew = params.get("new") === "1";
+
+  let prefill: ChatDraftPrefill | undefined;
+  const sourceKind = params.get("sourceKind") ?? "";
+  const conversationId = params.get("conversationId") ?? "";
+  if (openNew && sourceKind === "chat_thread" && conversationId) {
+    prefill = {
+      sourceKind,
+      conversationId,
+      messageId: params.get("messageId") || undefined,
+      threadId: params.get("threadId") || undefined,
+      title: params.get("title") || conversationId,
+      question: params.get("question") || "",
+      participants: (params.get("participants") || "").split(",").map((s) => s.trim()).filter(Boolean),
+    };
+  }
+
+  if (parts[1] === "proposals") {
+    return { section: "proposals", openNew, prefill };
+  }
+  if (parts[1] && parts[1] !== "new") {
+    return { decisionId: decodeURIComponent(parts[1]), openNew: false };
+  }
+  return { openNew, prefill };
+}
+
+function formatIso(iso: string | undefined, locale: string): string {
+  if (!iso) return "";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return displayDate(ms, locale, { dateStyle: "medium", timeStyle: "short" });
+}
+
+export default function Decisions({ app, route }: AppPageProps) {
+  const t = useT();
+  const locale = useLocale();
+  const session = useSession();
+  const modelsConfigured = useModelsConfigured();
+  const workspaceId = session?.principal?.workspace?.id ?? "default";
+
+  const parsed = useMemo(() => parseRoute(route), [route]);
+  const [section, setSection] = useState<NavSection>(parsed.section ?? "all");
+  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
+  const [proposals, setProposals] = useState<DecisionProposalView[]>([]);
+  const [proposalFilter, setProposalFilter] = useState<"pending" | "all">("pending");
+  const [pendingProposalCount, setPendingProposalCount] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [statusMessage, setStatusMessage] = useState("");
+
+  // Filters
+  const [stateFilter, setStateFilter] = useState<"" | DecisionState>("");
+  const [sourceFilter, setSourceFilter] = useState<"" | DecisionSourcePath>("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [deadlineFilter, setDeadlineFilter] = useState("");
+  const [searchFilter, setSearchFilter] = useState("");
+
+  // Quick New Decision dialog
+  const [newOpen, setNewOpen] = useState(false);
+  const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
+
+  useEffect(() => {
+    if (parsed.section) setSection(parsed.section);
+  }, [parsed.section]);
+
+  useEffect(() => {
+    if (parsed.openNew) {
+      setDraftPrefill(parsed.prefill);
+      setNewOpen(true);
+    }
+  }, [parsed.openNew, parsed.prefill]);
+
+  const loadList = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const pendingRes = await decisionsApi.listProposals({ status: "pending", limit: 100 });
+      setPendingProposalCount(pendingRes.proposals.length);
+      if (section === "proposals") {
+        if (proposalFilter === "pending") {
+          setProposals(pendingRes.proposals);
+        } else {
+          const allProps = await decisionsApi.listProposals({ limit: 100 });
+          setProposals(allProps.proposals);
+        }
+      } else {
+        const listRes = await decisionsApi.list({
+          ...(section === "waiting" ? { role: "decider", states: ["open", "preparing", "ready"] } : {}),
+          ...(section === "decided" ? { state: "decided" } : {}),
+          ...(section === "all" && stateFilter ? { state: stateFilter } : {}),
+          ...(sourceFilter ? { sourcePath: sourceFilter } : {}),
+          ...(typeFilter.trim() ? { typeId: typeFilter.trim() } : {}),
+          ...(deadlineFilter ? { deadlineBefore: `${deadlineFilter}T23:59:59.999Z` } : {}),
+          ...(searchFilter.trim() ? { search: searchFilter.trim() } : {}),
+          limit: 100,
+        });
+        setDecisions(listRes.decisions);
+      }
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setLoading(false);
+    }
+  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter]);
+
+  useEffect(() => {
+    if (!parsed.decisionId) {
+      void loadList();
+    }
+  }, [parsed.decisionId, loadList]);
+
+  async function handleConfirmProposal(proposal: DecisionProposalView) {
+    setError("");
+    setStatusMessage("");
+    try {
+      const result = await decisionsApi.confirmProposal({ id: proposal.id });
+      setStatusMessage(t("decisions.proposals.confirmedNotice"));
+      location.hash = `#/decisions/${encodeURIComponent(result.decision.id)}`;
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+
+  async function handleDeclineProposal(proposal: DecisionProposalView) {
+    setError("");
+    setStatusMessage("");
+    try {
+      await decisionsApi.declineProposal({ id: proposal.id });
+      setStatusMessage(t("decisions.proposals.declinedNotice"));
+      await loadList();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+
+  function closeNewDialog() {
+    setNewOpen(false);
+    setDraftPrefill(undefined);
+    if (route.includes("?")) {
+      location.hash = "#/decisions";
+    }
+  }
+
+  return (
+    <div className="ph dc-page">
+      <ProductBar app={app} />
+      <div className="dc-layout">
+        <nav className="dc-nav" aria-label={t("decisions.nav.label")}>
+          <button
+            type="button"
+            className="dc-create dc-btn-inline"
+            data-testid="decisions-new-btn"
+            onClick={() => {
+              setDraftPrefill(undefined);
+              setNewOpen(true);
+            }}
+          >
+            <Plus size={18} aria-hidden />
+            <span>{t("decisions.nav.new")}</span>
+          </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "all" ? "dc-active" : undefined}
+            onClick={() => {
+              setSection("all");
+              if (parsed.decisionId) location.hash = "#/decisions";
+            }}
+          >
+            <ListChecks size={18} aria-hidden />
+            <span>{t("decisions.nav.all")}</span>
+          </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "waiting" ? "dc-active" : undefined}
+            onClick={() => {
+              setSection("waiting");
+              if (parsed.decisionId) location.hash = "#/decisions";
+            }}
+          >
+            <CircleCheckBig size={18} aria-hidden />
+            <span>{t("decisions.nav.waiting")}</span>
+          </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "decided" ? "dc-active" : undefined}
+            onClick={() => {
+              setSection("decided");
+              if (parsed.decisionId) location.hash = "#/decisions";
+            }}
+          >
+            <Check size={18} aria-hidden />
+            <span>{t("decisions.nav.decided")}</span>
+          </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "proposals" ? "dc-active" : undefined}
+            data-testid="decisions-proposals-tab"
+            onClick={() => {
+              setSection("proposals");
+              if (parsed.decisionId) location.hash = "#/decisions/proposals";
+            }}
+          >
+            <FileText size={18} aria-hidden />
+            <span>{t("decisions.nav.proposals")}</span>
+            {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
+          </button>
+        </nav>
+
+        <main className="dc-panel">
+          {!modelsConfigured && (
+            <div className="dc-no-model-notice" role="status" data-testid="decisions-no-model-notice">
+              <Info size={18} aria-hidden />
+              <p>{t("decisions.noModel.notice")}</p>
+              <span className="dc-no-model-links">
+                <a href="#/admin/p/models.ai">{t("decisions.noModel.configureModels")}</a>
+                <a href="#/connect">{t("decisions.noModel.connectMcp")}</a>
+              </span>
+            </div>
+          )}
+
+          {parsed.decisionId ? (
+            <DecisionDetailView
+              decisionId={parsed.decisionId}
+              locale={locale}
+              onBack={() => {
+                location.hash = "#/decisions";
+              }}
+            />
+          ) : section === "proposals" ? (
+            <section aria-labelledby="dc-proposals-heading">
+              <div className="dc-panel-head">
+                <h1 id="dc-proposals-heading">{t("decisions.heading.proposals")}</h1>
+                <div className="dc-row">
+                  <button
+                    type="button"
+                    className={proposalFilter === "pending" ? "dc-primary" : "dc-secondary"}
+                    onClick={() => setProposalFilter("pending")}
+                  >
+                    {t("decisions.proposals.pendingOnly")}
+                  </button>
+                  <button
+                    type="button"
+                    className={proposalFilter === "all" ? "dc-primary" : "dc-secondary"}
+                    onClick={() => setProposalFilter("all")}
+                  >
+                    {t("decisions.proposals.showAll")}
+                  </button>
+                </div>
+              </div>
+              {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
+              {error && <p className="dc-error" role="alert">{error}</p>}
+              {loading ? (
+                <p className="dc-muted" role="status">{t("decisions.list.loading")}</p>
+              ) : proposals.length === 0 ? (
+                <p className="dc-empty">{t("decisions.proposals.empty")}</p>
+              ) : (
+                <div className="dc-list">
+                  {proposals.map((proposal) => (
+                    <article key={proposal.id} className="dc-card" data-testid={`proposal-card-${proposal.id}`}>
+                      <div className="dc-card-top">
+                        <strong className="dc-card-title">{proposal.question}</strong>
+                        <div className="dc-chip-row">
+                          <span className="dc-pill">{t(`decisions.proposals.sourceKind.${proposal.sourceKind}`)}</span>
+                          <span className={`dc-pill dc-source-${proposal.sourcePath}`}>
+                            {t(`decisions.source.${proposal.sourcePath}`)}
+                          </span>
+                          <span className="dc-pill">{t(`decisions.proposals.status.${proposal.status}`)}</span>
+                        </div>
+                      </div>
+                      {proposal.options.length > 0 && (
+                        <div className="dc-chip-row">
+                          {proposal.options.map((opt, idx) => (
+                            <span key={idx} className="dc-pill">{opt.title}</span>
+                          ))}
+                        </div>
+                      )}
+                      {proposal.rationale && <p className="dc-muted">{proposal.rationale}</p>}
+                      {proposal.status === "pending" && (
+                        <div className="dc-card-actions">
+                          <button
+                            type="button"
+                            className="dc-primary dc-btn-inline"
+                            data-testid="proposal-confirm-btn"
+                            onClick={() => void handleConfirmProposal(proposal)}
+                          >
+                            <Check size={16} aria-hidden />
+                            <span>
+                              {proposal.confirmAsDecided
+                                ? t("decisions.proposals.confirmDecided")
+                                : t("decisions.proposals.confirm")}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="dc-secondary dc-btn-inline"
+                            data-testid="proposal-decline-btn"
+                            onClick={() => void handleDeclineProposal(proposal)}
+                          >
+                            <X size={16} aria-hidden />
+                            <span>{t("decisions.proposals.decline")}</span>
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          ) : (
+            <section aria-labelledby="dc-list-heading">
+              <div className="dc-panel-head">
+                <h1 id="dc-list-heading">
+                  {section === "waiting"
+                    ? t("decisions.heading.waiting")
+                    : section === "decided"
+                      ? t("decisions.heading.decided")
+                      : t("decisions.heading.all")}
+                </h1>
+              </div>
+              {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
+              {error && <p className="dc-error" role="alert">{error}</p>}
+
+              <div className="dc-filters">
+                {section === "all" && (
+                  <label>
+                    {t("decisions.filter.state")}
+                    <select
+                      aria-label={t("decisions.filter.state")}
+                      value={stateFilter}
+                      onChange={(e) => setStateFilter(e.target.value as "" | DecisionState)}
+                    >
+                      <option value="">{t("decisions.filter.allStates")}</option>
+                      {DECISION_STATES.map((st) => (
+                        <option key={st} value={st}>{t(`decisions.state.${st}`)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  {t("decisions.filter.source")}
+                  <select
+                    aria-label={t("decisions.filter.source")}
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value as "" | DecisionSourcePath)}
+                  >
+                    <option value="">{t("decisions.filter.allSources")}</option>
+                    {DECISION_SOURCE_PATHS.map((sp) => (
+                      <option key={sp} value={sp}>{t(`decisions.source.${sp}`)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {t("decisions.filter.type")}
+                  <input
+                    type="text"
+                    value={typeFilter}
+                    placeholder={t("decisions.filter.typePlaceholder")}
+                    onChange={(e) => setTypeFilter(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t("decisions.filter.deadline")}
+                  <input
+                    type="date"
+                    value={deadlineFilter}
+                    onChange={(e) => setDeadlineFilter(e.target.value)}
+                  />
+                </label>
+                <label>
+                  {t("decisions.filter.search")}
+                  <input
+                    type="search"
+                    value={searchFilter}
+                    placeholder={t("decisions.filter.searchPlaceholder")}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                  />
+                </label>
+              </div>
+
+              {loading ? (
+                <p className="dc-muted" role="status">{t("decisions.list.loading")}</p>
+              ) : decisions.length === 0 ? (
+                <p className="dc-empty">{t("decisions.list.empty")}</p>
+              ) : (
+                <div className="dc-list">
+                  {decisions.map((item) => (
+                    <article key={item.id} className="dc-card" data-testid={`decision-card-${item.id}`}>
+                      <div className="dc-card-top">
+                        <a className="dc-card-title" href={`#/decisions/${encodeURIComponent(item.id)}`}>
+                          {item.question}
+                        </a>
+                        <div className="dc-chip-row">
+                          <span className={`dc-pill dc-state-${item.state}`}>{t(`decisions.state.${item.state}`)}</span>
+                          <span className={`dc-pill dc-source-${item.source.path}`}>
+                            {t(`decisions.source.${item.source.path}`)}
+                          </span>
+                          {item.typeId && <span className="dc-pill">{item.typeId}</span>}
+                        </div>
+                      </div>
+                      <div className="dc-card-meta">
+                        <span>{t("decisions.list.optionsCount", { count: item.options.length })}</span>
+                        <span>{t("decisions.list.materialsCount", { count: item.materials.length })}</span>
+                        {item.time.deadlineAt && (
+                          <span>{t("decisions.list.deadline", { when: formatIso(item.time.deadlineAt, locale) })}</span>
+                        )}
+                        {item.reopenCount > 0 && (
+                          <span>{t("decisions.list.reopenedCount", { count: item.reopenCount })}</span>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
+        </main>
+      </div>
+
+      {newOpen && (
+        <NewDecisionDialog
+          workspaceId={workspaceId}
+          prefill={draftPrefill}
+          onClose={closeNewDialog}
+          onCreated={(created) => {
+            setNewOpen(false);
+            setDraftPrefill(undefined);
+            location.hash = `#/decisions/${encodeURIComponent(created.id)}`;
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function NewDecisionDialog({
+  workspaceId,
+  prefill,
+  onClose,
+  onCreated,
+}: {
+  workspaceId: string;
+  prefill?: ChatDraftPrefill;
+  onClose(): void;
+  onCreated(decision: DecisionRecord): void;
+}) {
+  const t = useT();
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [question, setQuestion] = useState(prefill?.question ?? "");
+  const [typeId, setTypeId] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [scope, setScope] = useState<DecisionScope>("this_case_only");
+  const [reversibility, setReversibility] = useState<DecisionReversibility>("reversible");
+  const [firstOptionTitle, setFirstOptionTitle] = useState("");
+  const [firstOptionSummary, setFirstOptionSummary] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const el = dialogRef.current;
+    if (el && !el.open) el.showModal();
+  }, []);
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    const cleanQuestion = question.trim();
+    if (!cleanQuestion || saving) return;
+    setSaving(true);
+    setError("");
+    try {
+      const chatAnchor = prefill
+        ? {
+            resource: { workspace: workspaceId, type: "chat.conversation", id: prefill.conversationId },
+            anchor: {
+              kind: "message" as const,
+              conversation: prefill.conversationId,
+              ...(prefill.threadId ? { thread: prefill.threadId } : {}),
+              ...(prefill.title ? { quote: { exact: prefill.title.slice(0, 200) } } : {}),
+            },
+            ...(prefill.messageId ? { revision: prefill.messageId } : {}),
+          }
+        : undefined;
+
+      const created = await decisionsApi.create({
+        question: cleanQuestion,
+        ...(typeId.trim() ? { typeId: typeId.trim() } : {}),
+        ...(deadline ? { deadlineAt: `${deadline}T17:00:00.000Z` } : {}),
+        scope,
+        reversibility,
+        ...(prefill?.participants.length ? { consultedIds: prefill.participants } : {}),
+        ...(firstOptionTitle.trim() && firstOptionSummary.trim()
+          ? { options: [{ title: firstOptionTitle.trim(), summary: firstOptionSummary.trim() }] }
+          : {}),
+        ...(prefill && chatAnchor
+          ? {
+              source: {
+                path: "manual",
+                module: "chat",
+                sourceRef: { workspace: workspaceId, type: "chat.conversation", id: prefill.conversationId },
+                anchor: chatAnchor,
+              },
+              materials: [
+                {
+                  kind: "message",
+                  title: prefill.title,
+                  sourceResourceType: "chat.conversation",
+                  sourceResourceId: prefill.conversationId,
+                  pinned: chatAnchor,
+                  sourcePath: "manual",
+                },
+              ],
+            }
+          : {}),
+      });
+      onCreated(created);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className="dc-modal"
+      data-testid="decisions-new-dialog"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      <div className="dc-panel-head">
+        <h2>{t("decisions.new.title")}</h2>
+        <button type="button" className="dc-icon-btn" aria-label={t("decisions.new.close")} onClick={onClose}>
+          <X size={20} aria-hidden />
+        </button>
+      </div>
+      <p className="dc-muted">{t("decisions.new.subtitle")}</p>
+      {prefill && (
+        <div className="dc-pinned-preview" data-testid="decisions-chat-prefill">
+          <LinkIcon size={16} aria-hidden />
+          <div>
+            <div>{t("decisions.new.pinnedFromChat", { title: prefill.title })}</div>
+            {prefill.participants.length > 0 && (
+              <small className="dc-muted">
+                {t("decisions.new.participantsCount", { count: prefill.participants.length })}
+              </small>
+            )}
+          </div>
+        </div>
+      )}
+      {error && <p className="dc-error" role="alert">{error}</p>}
+      <form className="dc-form" onSubmit={(e) => void handleSubmit(e)}>
+        <label className="dc-field">
+          {t("decisions.new.question")}
+          <input
+            type="text"
+            required
+            autoFocus
+            data-testid="decisions-new-question"
+            value={question}
+            placeholder={t("decisions.new.questionPlaceholder")}
+            onChange={(e) => setQuestion(e.target.value)}
+          />
+        </label>
+
+        <details>
+          <summary className="dc-details-summary">{t("decisions.new.moreDetails")}</summary>
+          <div className="dc-form" style={{ marginTop: 10 }}>
+            <label className="dc-field">
+              {t("decisions.new.type")}
+              <input
+                type="text"
+                value={typeId}
+                placeholder={t("decisions.new.typePlaceholder")}
+                onChange={(e) => setTypeId(e.target.value)}
+              />
+            </label>
+            <div className="dc-row">
+              <label className="dc-field" style={{ flex: "1 1 160px" }}>
+                {t("decisions.new.deadline")}
+                <input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+              </label>
+              <label className="dc-field" style={{ flex: "1 1 160px" }}>
+                {t("decisions.new.scope")}
+                <select value={scope} onChange={(e) => setScope(e.target.value as DecisionScope)}>
+                  {DECISION_SCOPES.map((sc) => (
+                    <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="dc-field" style={{ flex: "1 1 160px" }}>
+                {t("decisions.new.reversibility")}
+                <select
+                  value={reversibility}
+                  onChange={(e) => setReversibility(e.target.value as DecisionReversibility)}
+                >
+                  {DECISION_REVERSIBILITIES.map((rv) => (
+                    <option key={rv} value={rv}>{t(`decisions.reversibility.${rv}`)}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="dc-field">
+              {t("decisions.new.firstOptionTitle")}
+              <input
+                type="text"
+                value={firstOptionTitle}
+                placeholder={t("decisions.new.firstOptionTitlePlaceholder")}
+                onChange={(e) => setFirstOptionTitle(e.target.value)}
+              />
+            </label>
+            <label className="dc-field">
+              {t("decisions.new.firstOptionSummary")}
+              <textarea
+                value={firstOptionSummary}
+                placeholder={t("decisions.new.firstOptionSummaryPlaceholder")}
+                onChange={(e) => setFirstOptionSummary(e.target.value)}
+              />
+            </label>
+          </div>
+        </details>
+
+        <div className="dc-modal-footer">
+          <button type="button" className="dc-secondary" onClick={onClose}>
+            {t("decisions.new.cancel")}
+          </button>
+          <button
+            type="submit"
+            className="dc-primary"
+            data-testid="decisions-new-submit"
+            disabled={saving || !question.trim()}
+          >
+            {t("decisions.new.create")}
+          </button>
+        </div>
+      </form>
+    </dialog>
+  );
+}
+
+function DecisionDetailView({
+  decisionId,
+  locale,
+  onBack,
+}: {
+  decisionId: string;
+  locale: string;
+  onBack(): void;
+}) {
+  const t = useT();
+  const [decision, setDecision] = useState<DecisionRecord>();
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  // Add option
+  const [showAddOption, setShowAddOption] = useState(false);
+  const [optTitle, setOptTitle] = useState("");
+  const [optSummary, setOptSummary] = useState("");
+  const [optCost, setOptCost] = useState("");
+  const [optRisks, setOptRisks] = useState("");
+
+  // Edit option (creates new OptionVersion)
+  const [editingOptionId, setEditingOptionId] = useState<string>();
+  const [editOptTitle, setEditOptTitle] = useState("");
+  const [editOptSummary, setEditOptSummary] = useState("");
+  const [editOptCost, setEditOptCost] = useState("");
+  const [expandedHistory, setExpandedHistory] = useState<Record<string, boolean>>({});
+
+  // Attach material
+  const [showAddMaterial, setShowAddMaterial] = useState(false);
+  const [matKind, setMatKind] = useState<DecisionMaterialKind>("document");
+  const [matTitle, setMatTitle] = useState("");
+
+  // Recommend
+  const [showRecommend, setShowRecommend] = useState(false);
+  const [recOptionId, setRecOptionId] = useState("");
+  const [recConfidence, setRecConfidence] = useState("80");
+  const [recWhatChanges, setRecWhatChanges] = useState("");
+
+  // Link action
+  const [showLinkAction, setShowLinkAction] = useState(false);
+  const [actKind, setActKind] = useState<DecisionActionKind>("task");
+  const [actTitle, setActTitle] = useState("");
+
+  // Decide
+  const [chosenOptionId, setChosenOptionId] = useState("none");
+  const [rationale, setRationale] = useState("");
+  const [conditionsText, setConditionsText] = useState("");
+  const [decideScope, setDecideScope] = useState<DecisionScope>("this_case_only");
+
+  const reload = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const record = await decisionsApi.get(decisionId);
+      setDecision(record);
+      setDecideScope(record.scope);
+      if (record.options.length > 0) {
+        setChosenOptionId((prev) =>
+          prev === "none" || !record.options.some((o) => o.id === prev) ? record.options[0].id : prev,
+        );
+        setRecOptionId((prev) => (prev && record.options.some((o) => o.id === prev) ? prev : record.options[0].id));
+      } else {
+        setChosenOptionId("none");
+        setRecOptionId("");
+      }
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setLoading(false);
+    }
+  }, [decisionId]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  async function runAction(fn: () => Promise<void>, successMessage?: string) {
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await fn();
+      if (successMessage) setNotice(successMessage);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (loading && !decision) {
+    return <p className="dc-muted" role="status">{t("decisions.detail.loading")}</p>;
+  }
+  if (!decision) {
+    return (
+      <div>
+        <button type="button" className="dc-secondary dc-btn-inline" onClick={onBack}>
+          <ArrowLeft size={16} aria-hidden />
+          <span>{t("decisions.detail.back")}</span>
+        </button>
+        {error && <p className="dc-error" role="alert">{error}</p>}
+      </div>
+    );
+  }
+
+  const isClosed = decision.state === "decided" || decision.state === "withdrawn" || decision.state === "done" || decision.state === "reviewed";
+  const optionTitleById = new Map(decision.options.map((o) => [o.id, o.title]));
+  const completenessPercent = Math.round((decision.contextCompleteness?.score ?? 0) * 100);
+  const agentBrief = (decision.fields?.agentBrief ?? undefined) as { summary?: string; aiGenerated?: boolean } | undefined;
+  const proposedRationale = (decision.fields?.proposedRationale ?? undefined) as { text?: string; aiGenerated?: boolean } | undefined;
+
+  function startEditOption(opt: DecisionOption) {
+    const latest = opt.versions[opt.versions.length - 1];
+    setEditingOptionId(opt.id);
+    setEditOptTitle(opt.title);
+    setEditOptSummary(latest?.summary ?? "");
+    setEditOptCost(latest?.cost ?? "");
+  }
+
+  return (
+    <div className="dc-stack" data-testid="decision-detail">
+      <div className="dc-row" style={{ justifyContent: "space-between" }}>
+        <button type="button" className="dc-secondary dc-btn-inline" onClick={onBack}>
+          <ArrowLeft size={16} aria-hidden />
+          <span>{t("decisions.detail.back")}</span>
+        </button>
+        <div className="dc-row">
+          {(decision.state === "open" || decision.state === "preparing") && (
+            <button
+              type="button"
+              className="dc-secondary"
+              disabled={busy}
+              data-testid="decision-mark-ready-btn"
+              onClick={() =>
+                void runAction(async () => {
+                  setDecision(await decisionsApi.update({ id: decision.id, state: "ready" }));
+                }, t("decisions.detail.statusUpdated"))
+              }
+            >
+              {t("decisions.detail.markReady")}
+            </button>
+          )}
+          {!isClosed && (
+            <button
+              type="button"
+              className="dc-secondary"
+              disabled={busy}
+              data-testid="decision-withdraw-btn"
+              onClick={() =>
+                void runAction(async () => {
+                  setDecision(await decisionsApi.withdraw({ id: decision.id }));
+                }, t("decisions.detail.statusWithdrawn"))
+              }
+            >
+              {t("decisions.detail.withdraw")}
+            </button>
+          )}
+          {isClosed && (
+            <button
+              type="button"
+              className="dc-secondary dc-btn-inline"
+              disabled={busy}
+              data-testid="decision-reopen-btn"
+              onClick={() =>
+                void runAction(async () => {
+                  setDecision(await decisionsApi.reopen({ id: decision.id }));
+                }, t("decisions.detail.statusReopened"))
+              }
+            >
+              <RotateCw size={16} aria-hidden />
+              <span>{t("decisions.detail.reopen")}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      <header>
+        <h1 style={{ margin: "0 0 10px", fontSize: 24 }}>{decision.question}</h1>
+        <div className="dc-chip-row">
+          <span className={`dc-pill dc-state-${decision.state}`} data-testid="decision-state-badge">
+            {t(`decisions.state.${decision.state}`)}
+          </span>
+          <span className={`dc-pill dc-source-${decision.source.path}`} data-testid="decision-source-badge">
+            {t(`decisions.source.${decision.source.path}`)}
+          </span>
+          {decision.typeId && <span className="dc-pill">{decision.typeId}</span>}
+          <span className="dc-pill">{t(`decisions.scope.${decision.scope}`)}</span>
+          <span className="dc-pill">{t(`decisions.reversibility.${decision.reversibility}`)}</span>
+          {decision.reopenCount > 0 && (
+            <span className="dc-pill">{t("decisions.list.reopenedCount", { count: decision.reopenCount })}</span>
+          )}
+        </div>
+      </header>
+
+      {notice && <p className="dc-status" role="status">{notice}</p>}
+      {error && <p className="dc-error" role="alert">{error}</p>}
+
+      <div className="dc-detail-grid">
+        <div className="dc-stack">
+          {/* Recorded choice / outcome */}
+          {decision.choice && (
+            <section className="dc-section-box dc-section-tonal" data-testid="decision-outcome-box">
+              <h2>{t("decisions.detail.outcomeHeading")}</h2>
+              <dl className="dc-dl">
+                <div>
+                  <dt>{t("decisions.detail.chosenOption")}</dt>
+                  <dd>
+                    {decision.choice.optionId === "none"
+                      ? t("decisions.detail.optionNone")
+                      : (optionTitleById.get(decision.choice.optionId) ?? decision.choice.optionId)}
+                    {decision.choice.optionVersion
+                      ? ` (${t("decisions.detail.chosenVersion", { version: decision.choice.optionVersion })})`
+                      : ""}
+                  </dd>
+                </div>
+                <div>
+                  <dt>{t("decisions.detail.decidedBy")}</dt>
+                  <dd>{decision.choice.decidedBy}</dd>
+                </div>
+                <div>
+                  <dt>{t("decisions.detail.decidedAt")}</dt>
+                  <dd>{formatIso(decision.choice.decidedAt, locale)}</dd>
+                </div>
+              </dl>
+              {decision.choice.rationale && (
+                <div>
+                  <strong>{t("decisions.detail.rationale")}</strong>{" "}
+                  {decision.choice.rationaleDraftedByAi && (
+                    <span className="dc-pill dc-ai-mark">{t("decisions.detail.aiBadge")}</span>
+                  )}
+                  <p style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{decision.choice.rationale}</p>
+                </div>
+              )}
+              {decision.choice.conditions && decision.choice.conditions.length > 0 && (
+                <div>
+                  <strong>{t("decisions.detail.conditions")}</strong>
+                  <ul style={{ margin: "4px 0 0", paddingInlineStart: 18 }}>
+                    {decision.choice.conditions.map((cond, idx) => (
+                      <li key={idx}>{cond}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Options & immutable versions */}
+          <section className="dc-section-box">
+            <div className="dc-row" style={{ justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0 }}>{t("decisions.detail.optionsHeading")}</h2>
+              {!isClosed && (
+                <button
+                  type="button"
+                  className="dc-secondary dc-btn-inline"
+                  data-testid="decision-add-option-toggle"
+                  onClick={() => setShowAddOption(!showAddOption)}
+                >
+                  <Plus size={16} aria-hidden />
+                  <span>{t("decisions.detail.addOptionToggle")}</span>
+                </button>
+              )}
+            </div>
+
+            {showAddOption && !isClosed && (
+              <form
+                className="dc-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!optTitle.trim() || !optSummary.trim()) return;
+                  const risks = optRisks.split(",").map((s) => s.trim()).filter(Boolean);
+                  void runAction(async () => {
+                    const res = await decisionsApi.addOption({
+                      decisionId: decision.id,
+                      title: optTitle.trim(),
+                      summary: optSummary.trim(),
+                      ...(optCost.trim() ? { cost: optCost.trim() } : {}),
+                      ...(risks.length ? { risks } : {}),
+                    });
+                    setDecision(res.decision);
+                    setChosenOptionId(res.option.id);
+                    setRecOptionId(res.option.id);
+                    setOptTitle("");
+                    setOptSummary("");
+                    setOptCost("");
+                    setOptRisks("");
+                    setShowAddOption(false);
+                  }, t("decisions.detail.statusUpdated"));
+                }}
+              >
+                <label className="dc-field">
+                  {t("decisions.detail.optionTitle")}
+                  <input
+                    type="text"
+                    required
+                    data-testid="decision-option-title"
+                    value={optTitle}
+                    onChange={(e) => setOptTitle(e.target.value)}
+                  />
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.optionSummary")}
+                  <textarea
+                    required
+                    data-testid="decision-option-summary"
+                    value={optSummary}
+                    onChange={(e) => setOptSummary(e.target.value)}
+                  />
+                </label>
+                <div className="dc-row">
+                  <label className="dc-field" style={{ flex: "1 1 160px" }}>
+                    {t("decisions.detail.optionCost")}
+                    <input type="text" value={optCost} onChange={(e) => setOptCost(e.target.value)} />
+                  </label>
+                  <label className="dc-field" style={{ flex: "1 1 200px" }}>
+                    {t("decisions.detail.optionRisks")}
+                    <input type="text" value={optRisks} onChange={(e) => setOptRisks(e.target.value)} />
+                  </label>
+                </div>
+                <div className="dc-row">
+                  <button type="submit" className="dc-primary" data-testid="decision-option-save" disabled={busy}>
+                    {t("decisions.detail.optionSave")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {decision.options.length === 0 ? (
+              <p className="dc-muted">{t("decisions.detail.optionsEmpty")}</p>
+            ) : (
+              decision.options.map((opt) => {
+                const latest = opt.versions[opt.versions.length - 1];
+                const isChosen = decision.choice?.optionId === opt.id;
+                const isHistoryOpen = Boolean(expandedHistory[opt.id]);
+                return (
+                  <div
+                    key={opt.id}
+                    className={`dc-subcard ${isChosen ? "chosen" : ""}`}
+                    data-testid={`decision-option-${opt.id}`}
+                  >
+                    <div className="dc-card-top">
+                      <div className="dc-chip-row">
+                        <strong>{opt.title}</strong>
+                        <span className="dc-pill" data-testid={`option-version-${opt.id}`}>
+                          {t("decisions.detail.chosenVersion", { version: opt.currentVersion })}
+                        </span>
+                      </div>
+                      {!isClosed && (
+                        <div className="dc-row">
+                          <button
+                            type="button"
+                            className="dc-btn-inline"
+                            data-testid={`option-edit-${opt.id}`}
+                            onClick={() => startEditOption(opt)}
+                          >
+                            <Pencil size={14} aria-hidden />
+                            <span>{t("decisions.detail.optionEdit")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="dc-btn-inline"
+                            onClick={() =>
+                              void runAction(async () => {
+                                const res = await decisionsApi.removeOption({
+                                  decisionId: decision.id,
+                                  optionId: opt.id,
+                                });
+                                setDecision(res.decision);
+                              }, t("decisions.detail.statusUpdated"))
+                            }
+                          >
+                            <Trash2 size={14} aria-hidden />
+                            <span>{t("decisions.detail.optionRemove")}</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {editingOptionId === opt.id ? (
+                      <form
+                        className="dc-inline-form"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void runAction(async () => {
+                            const res = await decisionsApi.updateOption({
+                              decisionId: decision.id,
+                              optionId: opt.id,
+                              title: editOptTitle.trim() || undefined,
+                              summary: editOptSummary.trim() || undefined,
+                              cost: editOptCost.trim() || undefined,
+                            });
+                            setDecision(res.decision);
+                            setEditingOptionId(undefined);
+                          }, t("decisions.detail.statusUpdated"));
+                        }}
+                      >
+                        <label className="dc-field">
+                          {t("decisions.detail.optionTitle")}
+                          <input
+                            type="text"
+                            value={editOptTitle}
+                            onChange={(e) => setEditOptTitle(e.target.value)}
+                          />
+                        </label>
+                        <label className="dc-field">
+                          {t("decisions.detail.optionSummary")}
+                          <textarea
+                            data-testid="decision-option-edit-summary"
+                            value={editOptSummary}
+                            onChange={(e) => setEditOptSummary(e.target.value)}
+                          />
+                        </label>
+                        <label className="dc-field">
+                          {t("decisions.detail.optionCost")}
+                          <input
+                            type="text"
+                            value={editOptCost}
+                            onChange={(e) => setEditOptCost(e.target.value)}
+                          />
+                        </label>
+                        <div className="dc-row">
+                          <button
+                            type="submit"
+                            className="dc-primary"
+                            data-testid="decision-option-edit-save"
+                            disabled={busy}
+                          >
+                            {t("decisions.detail.optionSaveVersion")}
+                          </button>
+                          <button type="button" className="dc-secondary" onClick={() => setEditingOptionId(undefined)}>
+                            {t("decisions.new.cancel")}
+                          </button>
+                        </div>
+                      </form>
+                    ) : (
+                      <>
+                        {latest && <p style={{ margin: 0 }}>{latest.summary}</p>}
+                        {latest?.cost && <small className="dc-muted">{latest.cost}</small>}
+                        {latest?.risks && latest.risks.length > 0 && (
+                          <div className="dc-chip-row">
+                            {latest.risks.map((risk, idx) => (
+                              <span key={idx} className="dc-pill">{risk}</span>
+                            ))}
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {opt.versions.length > 1 && (
+                      <div>
+                        <button
+                          type="button"
+                          className="dc-btn-inline"
+                          onClick={() =>
+                            setExpandedHistory((prev) => ({ ...prev, [opt.id]: !prev[opt.id] }))
+                          }
+                        >
+                          {isHistoryOpen ? <ChevronDown size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
+                          <span>{t("decisions.detail.optionVersions", { count: opt.versions.length })}</span>
+                        </button>
+                        {isHistoryOpen && (
+                          <div className="dc-version-list">
+                            {opt.versions.map((ver) => (
+                              <div key={ver.id} className="dc-version-row">
+                                <strong>{t("decisions.detail.optionVersionRow", { version: ver.version, summary: ver.summary })}</strong>
+                                {ver.cost ? ` · ${ver.cost}` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </section>
+
+          {/* Recommendations & Agent brief */}
+          <section className="dc-section-box">
+            <div className="dc-row" style={{ justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0 }}>{t("decisions.detail.recommendationsHeading")}</h2>
+              {!isClosed && decision.options.length > 0 && (
+                <button
+                  type="button"
+                  className="dc-secondary dc-btn-inline"
+                  onClick={() => setShowRecommend(!showRecommend)}
+                >
+                  <Plus size={16} aria-hidden />
+                  <span>{t("decisions.detail.addRecommendToggle")}</span>
+                </button>
+              )}
+            </div>
+
+            {(agentBrief?.summary || proposedRationale?.text) && (
+              <div className="dc-subcard">
+                <div className="dc-chip-row">
+                  <strong>{t("decisions.detail.agentBriefHeading")}</strong>
+                  {(agentBrief?.aiGenerated || proposedRationale?.aiGenerated) && (
+                    <span className="dc-pill dc-ai-mark">{t("decisions.detail.aiBadge")}</span>
+                  )}
+                </div>
+                {agentBrief?.summary && <p style={{ margin: 0 }}>{agentBrief.summary}</p>}
+                {proposedRationale?.text && (
+                  <p className="dc-muted" style={{ margin: 0 }}>
+                    <strong>{t("decisions.detail.proposedRationale")}:</strong> {proposedRationale.text}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {showRecommend && !isClosed && decision.options.length > 0 && (
+              <form
+                className="dc-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!recOptionId) return;
+                  const pct = Number(recConfidence);
+                  const confidence = Number.isFinite(pct) ? Math.max(0, Math.min(1, pct / 100)) : undefined;
+                  void runAction(async () => {
+                    const res = await decisionsApi.recommend({
+                      decisionId: decision.id,
+                      optionId: recOptionId,
+                      ...(confidence !== undefined ? { confidence } : {}),
+                      ...(recWhatChanges.trim() ? { whatWouldChangeIt: recWhatChanges.trim() } : {}),
+                    });
+                    setDecision(res.decision);
+                    setRecWhatChanges("");
+                    setShowRecommend(false);
+                  }, t("decisions.detail.statusUpdated"));
+                }}
+              >
+                <label className="dc-field">
+                  {t("decisions.detail.recommendOption")}
+                  <select value={recOptionId} onChange={(e) => setRecOptionId(e.target.value)}>
+                    {decision.options.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.title} ({t("decisions.detail.chosenVersion", { version: opt.currentVersion })})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.recommendConfidence")}
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={recConfidence}
+                    onChange={(e) => setRecConfidence(e.target.value)}
+                  />
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.recommendWhatChanges")}
+                  <input
+                    type="text"
+                    value={recWhatChanges}
+                    onChange={(e) => setRecWhatChanges(e.target.value)}
+                  />
+                </label>
+                <div className="dc-row">
+                  <button type="submit" className="dc-primary" disabled={busy}>
+                    {t("decisions.detail.recommendSubmit")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {decision.recommendations.length === 0 ? (
+              <p className="dc-muted">{t("decisions.detail.recommendationsEmpty")}</p>
+            ) : (
+              decision.recommendations.map((rec, idx) => (
+                <div key={`${rec.optionId}-${rec.createdAt}-${idx}`} className="dc-subcard">
+                  <div className="dc-chip-row">
+                    <strong>{optionTitleById.get(rec.optionId) ?? rec.optionId}</strong>
+                    <span className="dc-pill">{t("decisions.detail.chosenVersion", { version: rec.optionVersion })}</span>
+                    {rec.byKind === "agent" && <span className="dc-pill dc-ai-mark">{t("decisions.detail.aiBadge")}</span>}
+                    {rec.onBehalfOf && (
+                      <span className="dc-pill">{t("decisions.detail.onBehalfOf", { user: rec.onBehalfOf })}</span>
+                    )}
+                    {rec.adoptionLabel && (
+                      <span className="dc-pill">{t(`decisions.adoption.${rec.adoptionLabel}`)}</span>
+                    )}
+                  </div>
+                  <div className="dc-card-meta">
+                    <span>{rec.by}</span>
+                    {rec.confidence !== undefined && (
+                      <span>{t("decisions.detail.confidenceValue", { percent: Math.round(rec.confidence * 100) })}</span>
+                    )}
+                  </div>
+                  {rec.whatWouldChangeIt && (
+                    <p className="dc-muted" style={{ margin: 0 }}>
+                      {t("decisions.detail.whatWouldChangeLabel", { text: rec.whatWouldChangeIt })}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+          </section>
+
+          {/* Pinned materials */}
+          <section className="dc-section-box">
+            <div className="dc-row" style={{ justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0 }}>{t("decisions.detail.materialsHeading")}</h2>
+              {!isClosed && (
+                <button
+                  type="button"
+                  className="dc-secondary dc-btn-inline"
+                  onClick={() => setShowAddMaterial(!showAddMaterial)}
+                >
+                  <Plus size={16} aria-hidden />
+                  <span>{t("decisions.detail.attachMaterialToggle")}</span>
+                </button>
+              )}
+            </div>
+
+            {showAddMaterial && !isClosed && (
+              <form
+                className="dc-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!matTitle.trim()) return;
+                  void runAction(async () => {
+                    await decisionsApi.attachMaterial({
+                      decisionId: decision.id,
+                      kind: matKind,
+                      title: matTitle.trim(),
+                    });
+                    setMatTitle("");
+                    setShowAddMaterial(false);
+                    await reload();
+                  }, t("decisions.detail.statusUpdated"));
+                }}
+              >
+                <label className="dc-field">
+                  {t("decisions.detail.materialKind")}
+                  <select value={matKind} onChange={(e) => setMatKind(e.target.value as DecisionMaterialKind)}>
+                    {DECISION_MATERIAL_KINDS.map((k) => (
+                      <option key={k} value={k}>{t(`decisions.detail.materialKind.${k}`)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.materialTitle")}
+                  <input type="text" required value={matTitle} onChange={(e) => setMatTitle(e.target.value)} />
+                </label>
+                <div className="dc-row">
+                  <button type="submit" className="dc-primary" disabled={busy}>
+                    {t("decisions.detail.materialAttach")}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {decision.materials.length === 0 ? (
+              <p className="dc-muted">{t("decisions.detail.materialsEmpty")}</p>
+            ) : (
+              decision.materials.map((mat) => {
+                const restricted = mat.title === "Restricted material" && !mat.pinned;
+                return (
+                  <div
+                    key={mat.id}
+                    className={`dc-subcard ${restricted ? "restricted" : ""}`}
+                    data-testid={`decision-material-${mat.id}`}
+                  >
+                    <div className="dc-card-top">
+                      <div className="dc-chip-row">
+                        {restricted ? <Lock size={15} aria-hidden /> : <LinkIcon size={15} aria-hidden />}
+                        <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.title}</strong>
+                        <span className="dc-pill">{t(`decisions.detail.materialKind.${mat.kind}`)}</span>
+                        {mat.stale && <span className="dc-pill dc-state-carrying_out">{t("decisions.detail.materialStale")}</span>}
+                      </div>
+                      {!isClosed && !restricted && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void runAction(async () => {
+                              const res = await decisionsApi.detachMaterial({
+                                decisionId: decision.id,
+                                materialId: mat.id,
+                              });
+                              setDecision(res.decision);
+                            }, t("decisions.detail.statusUpdated"))
+                          }
+                        >
+                          {t("decisions.detail.materialDetach")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </section>
+
+          {/* Linked actions */}
+          <section className="dc-section-box">
+            <div className="dc-row" style={{ justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0 }}>{t("decisions.detail.actionsHeading")}</h2>
+              <button
+                type="button"
+                className="dc-secondary dc-btn-inline"
+                onClick={() => setShowLinkAction(!showLinkAction)}
+              >
+                <Plus size={16} aria-hidden />
+                <span>{t("decisions.detail.linkActionToggle")}</span>
+              </button>
+            </div>
+            {showLinkAction && (
+              <form
+                className="dc-inline-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!actTitle.trim()) return;
+                  void runAction(async () => {
+                    await decisionsApi.linkAction({
+                      decisionId: decision.id,
+                      kind: actKind,
+                      title: actTitle.trim(),
+                    });
+                    setActTitle("");
+                    setShowLinkAction(false);
+                    await reload();
+                  }, t("decisions.detail.statusUpdated"));
+                }}
+              >
+                <label className="dc-field">
+                  {t("decisions.detail.actionKind")}
+                  <select value={actKind} onChange={(e) => setActKind(e.target.value as DecisionActionKind)}>
+                    {DECISION_ACTION_KINDS.map((k) => (
+                      <option key={k} value={k}>{t(`decisions.detail.actionKind.${k}`)}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.actionTitle")}
+                  <input type="text" required value={actTitle} onChange={(e) => setActTitle(e.target.value)} />
+                </label>
+                <div className="dc-row">
+                  <button type="submit" className="dc-primary" disabled={busy}>
+                    {t("decisions.detail.actionLinkSubmit")}
+                  </button>
+                </div>
+              </form>
+            )}
+            {decision.actions.length === 0 ? (
+              <p className="dc-muted">{t("decisions.detail.actionsEmpty")}</p>
+            ) : (
+              decision.actions.map((act) => (
+                <div key={act.id} className="dc-subcard">
+                  <div className="dc-chip-row">
+                    <strong>{act.title}</strong>
+                    <span className="dc-pill">{t(`decisions.detail.actionKind.${act.kind}`)}</span>
+                    <span className="dc-pill">{act.status}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </section>
+        </div>
+
+        {/* Right rail: Decide box, Context Completeness, Metadata */}
+        <aside className="dc-stack">
+          {!isClosed && (
+            <section className="dc-section-box dc-section-tonal" data-testid="decision-decide-box">
+              <h2>{t("decisions.detail.decideHeading")}</h2>
+              <form
+                className="dc-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const conditions = conditionsText
+                    .split("\n")
+                    .map((line) => line.trim())
+                    .filter(Boolean);
+                  void runAction(async () => {
+                    const updated = await decisionsApi.decide({
+                      decisionId: decision.id,
+                      optionId: chosenOptionId,
+                      ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
+                      ...(conditions.length ? { conditions } : {}),
+                      scope: decideScope,
+                    });
+                    setDecision(updated);
+                    setRationale("");
+                    setConditionsText("");
+                  }, t("decisions.detail.statusDecided"));
+                }}
+              >
+                <label className="dc-field">
+                  {t("decisions.detail.chooseOption")}
+                  <select
+                    data-testid="decision-decide-option"
+                    value={chosenOptionId}
+                    onChange={(e) => setChosenOptionId(e.target.value)}
+                  >
+                    {decision.options.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.title} ({t("decisions.detail.chosenVersion", { version: opt.currentVersion })})
+                      </option>
+                    ))}
+                    <option value="none">{t("decisions.detail.optionNone")}</option>
+                  </select>
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.rationaleLabel")}
+                  <textarea
+                    data-testid="decision-decide-rationale"
+                    value={rationale}
+                    placeholder={t("decisions.detail.rationalePlaceholder")}
+                    onChange={(e) => setRationale(e.target.value)}
+                  />
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.conditionsLabel")}
+                  <textarea value={conditionsText} onChange={(e) => setConditionsText(e.target.value)} />
+                </label>
+                <label className="dc-field">
+                  {t("decisions.detail.scope")}
+                  <select value={decideScope} onChange={(e) => setDecideScope(e.target.value as DecisionScope)}>
+                    {DECISION_SCOPES.map((sc) => (
+                      <option key={sc} value={sc}>{t(`decisions.scope.${sc}`)}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  type="submit"
+                  className="dc-primary"
+                  data-testid="decision-decide-submit"
+                  disabled={busy}
+                >
+                  {t("decisions.detail.decideSubmit")}
+                </button>
+              </form>
+            </section>
+          )}
+
+          <section className="dc-section-box">
+            <h3>{t("decisions.detail.completeness")}</h3>
+            <div className="dc-meter" aria-hidden>
+              <span style={{ width: `${completenessPercent}%` }} />
+            </div>
+            <div className="dc-card-meta">
+              <strong>{t("decisions.detail.completenessScore", { percent: completenessPercent })}</strong>
+              <span>
+                {(decision.contextCompleteness?.score ?? 0) >= 0.75
+                  ? t("decisions.detail.readyToDecide")
+                  : t("decisions.detail.needsMoreContext")}
+              </span>
+            </div>
+            {decision.contextCompleteness && decision.contextCompleteness.knownGaps.length > 0 && (
+              <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
+                {decision.contextCompleteness.knownGaps.map((gap, idx) => (
+                  <li key={idx}>{t(`decisions.detail.gap.${gap.kind}`)}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="dc-section-box">
+            <h3>{t("decisions.detail.meta")}</h3>
+            <dl className="dc-dl">
+              <div>
+                <dt>{t("decisions.detail.type")}</dt>
+                <dd>{decision.typeId ?? t("decisions.detail.none")}</dd>
+              </div>
+              <div>
+                <dt>{t("decisions.detail.owner")}</dt>
+                <dd>{decision.ownerId}</dd>
+              </div>
+              <div>
+                <dt>{t("decisions.detail.deciders")}</dt>
+                <dd>{decision.deciderIds.length ? decision.deciderIds.join(", ") : t("decisions.detail.none")}</dd>
+              </div>
+              <div>
+                <dt>{t("decisions.detail.deadline")}</dt>
+                <dd>{decision.time.deadlineAt ? formatIso(decision.time.deadlineAt, locale) : t("decisions.detail.none")}</dd>
+              </div>
+              <div>
+                <dt>{t("decisions.detail.scope")}</dt>
+                <dd>{t(`decisions.scope.${decision.scope}`)}</dd>
+              </div>
+              <div>
+                <dt>{t("decisions.detail.reversibility")}</dt>
+                <dd>{t(`decisions.reversibility.${decision.reversibility}`)}</dd>
+              </div>
+            </dl>
+          </section>
+        </aside>
+      </div>
+    </div>
+  );
+}

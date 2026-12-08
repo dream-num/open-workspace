@@ -2,6 +2,7 @@
 export default {
   "notifications.app.notifications.name": "通知",
   "notifications.title": "通知",
+  "notifications.decisions": "决策",
   "notifications.settings": "通知设置",
   "notifications.bellUnread": "{count, plural, other {通知：# 条未读}}",
   "notifications.loading": "正在加载通知…",

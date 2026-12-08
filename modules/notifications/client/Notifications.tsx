@@ -43,6 +43,7 @@ export default function Notifications({ app, route }: AppPageProps) {
     <main className="nt-main">
       <nav className="nt-tabs" aria-label={t("notifications.title")}>
         <a href="#/notifications" aria-current={settings ? undefined : "page"}>{t("notifications.title")}</a>
+        <a href="#/decisions">{t("notifications.decisions")}</a>
         <a href="#/notifications/settings" aria-current={settings ? "page" : undefined}>{t("notifications.settings")}</a>
       </nav>
       {settings ? <SettingsView/> : <ListView/>}

@@ -579,6 +579,23 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     },
     forward: setForwarding,
     pin: (entry) => void chatApi.pin(id, entry.id).then(() => setSide("pins"), (failure) => setError(errorText(failure))),
+    makeDecision: (entry) => {
+      const params = new URLSearchParams();
+      params.set("new", "1");
+      params.set("sourceKind", "chat_thread");
+      params.set("conversationId", id);
+      params.set("messageId", entry.id);
+      if (entry.thread) params.set("threadId", entry.thread);
+      const snippet = (entry.text ?? "").trim().replace(/\s+/g, " ");
+      params.set("title", snippet ? snippet.slice(0, 140) : name);
+      if (snippet) params.set("question", snippet.slice(0, 240));
+      const participantIds = [...new Set([
+        ...(view?.people.map((person) => person.id) ?? []),
+        ...(entry.sender.kind === "person" ? [entry.sender.id] : []),
+      ])].filter(Boolean);
+      if (participantIds.length) params.set("participants", participantIds.join(","));
+      location.hash = `#/decisions?${params.toString()}`;
+    },
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
   async function edit(entry: ChatMessage, draft: Draft) {

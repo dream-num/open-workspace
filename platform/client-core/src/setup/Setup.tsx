@@ -220,75 +220,99 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const totalSteps = steps.length;
   const doneSteps = steps.filter((step) => step.state === "done" || step.state === "dismissed").length;
   const progress = totalSteps > 0 ? doneSteps / totalSteps : 0;
+  const openIndex = Math.max(0, steps.findIndex((step) => step.id === open));
+  const stepCode = `${String(openIndex + 1).padStart(2, "0")} / ${String(Math.max(1, totalSteps)).padStart(2, "0")}`;
+  const activeTrackLabel = shown && isPersonalStep(shown) ? "workspace.setup.track.personal" : "workspace.setup.track.workspace";
 
   return <main className={`setup${alive ? " setup-alive" : ""}`}>
     <AuroraStage alive={alive} intensity={alive ? "vivid" : "subtle"}/>
     <div className="setup-frame">
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
-        <div className="setup-rail-head">
-          <ProductIcon kind={homeApp().id} size={28}/>
-          <p className="setup-product">{t("workspace.setup.title")}</p>
-        </div>
-        {totalSteps > 0 && <div className="setup-progress">
-          <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
-          <div className="setup-progress-track" aria-hidden="true">
-            <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+        <div className="setup-rail-bar">
+          <div className="setup-rail-top">
+            <div className="setup-rail-head">
+              <ProductIcon kind={homeApp().id} size={28}/>
+              <p className="setup-product">{t("workspace.setup.title")}</p>
+            </div>
+            {totalSteps > 0 && <div className="setup-progress">
+              <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
+              <div className="setup-progress-track" aria-hidden="true">
+                <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+              </div>
+            </div>}
           </div>
-        </div>}
-        {tracks.map((track) => (
-          <div className="setup-track" key={track.id}>
-            {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
-            <ol>
-              {track.steps.map((step) => {
-                const index = steps.findIndex((entry) => entry.id === step.id) + 1;
-                return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
-                  <span className="setup-step-dot" aria-hidden="true">
-                    {step.state === "done"
-                      ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      : index}
-                  </span>
-                  <div className="setup-step-meta">
-                    {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-                      ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
-                      : <span>{named(step)}</span>}
-                    <small>{label(step)}</small>
-                  </div>
-                </li>;
-              })}
-            </ol>
+          <div className="setup-tracks">
+            {tracks.map((track) => (
+              <div className="setup-track" key={track.id}>
+                {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
+                <ol>
+                  {track.steps.map((step) => {
+                    const index = steps.findIndex((entry) => entry.id === step.id) + 1;
+                    return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
+                      <span className="setup-step-dot" aria-hidden="true">
+                        {step.state === "done"
+                          ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                          : index}
+                      </span>
+                      <div className="setup-step-meta">
+                        {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
+                          ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
+                          : <span>{named(step)}</span>}
+                        <small>{label(step)}</small>
+                      </div>
+                    </li>;
+                  })}
+                </ol>
+              </div>
+            ))}
           </div>
-        ))}
-        <div className="setup-rail-stage" aria-hidden="true">
-          <LazyHairlineStage variant={stageVariant(open)} alive={alive} compact/>
         </div>
       </nav>
-      <div className="setup-content">
-        {!window.isSecureContext && <p className="setup-note" role="note">
-          {t("workspace.setup.insecureMedia")}{" "}
-          <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
-        </p>}
-        {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
-          {(["steps", "help"] as const).map(tab => {
-            const selected = (tab === "help") === showingHelp;
-            return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}
-              tabIndex={selected ? 0 : -1} aria-selected={selected} onClick={() => setHelpOpen(tab === "help")}
-              onKeyDown={event => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                event.preventDefault();
-                const help = event.key === "End" || (event.key !== "Home" && tab === "steps");
-                setHelpOpen(help);
-                document.getElementById(`setup-tab-${help ? "help" : "steps"}`)?.focus();
-              }}>{t(tab === "steps" ? "workspace.setup.tabSteps" : "workspace.setup.tabHelp")}</button>;
-          })}
-        </div>}
-        <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
-          <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
-            <SpotlightSurface flush className="setup-spotlight">{body}</SpotlightSurface>
+      <div className="setup-stage">
+        <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel")}>
+          <p className="setup-hero-kicker">
+            <span>{stepCode}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t(activeTrackLabel)}</span>
+          </p>
+          <p className="setup-hero-lead">{t("workspace.brand.positioning")}</p>
+          <div className="setup-rail-stage" aria-hidden="true">
+            <LazyHairlineStage variant={stageVariant(open)} alive={alive}/>
           </div>
+          <ul className="setup-hero-pillars">
+            <li>{t("workspace.brand.pillar.record")}</li>
+            <li>{t("workspace.brand.pillar.context")}</li>
+            <li>{t("workspace.brand.pillar.sovereign")}</li>
+          </ul>
+        </aside>
+        <div className="setup-content">
+          {!window.isSecureContext && <p className="setup-note" role="note">
+            {t("workspace.setup.insecureMedia")}{" "}
+            <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
+          </p>}
+          {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
+            {(["steps", "help"] as const).map(tab => {
+              const selected = (tab === "help") === showingHelp;
+              return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}
+                tabIndex={selected ? 0 : -1} aria-selected={selected} onClick={() => setHelpOpen(tab === "help")}
+                onKeyDown={event => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const help = event.key === "End" || (event.key !== "Home" && tab === "steps");
+                  setHelpOpen(help);
+                  document.getElementById(`setup-tab-${help ? "help" : "steps"}`)?.focus();
+                }}>{t(tab === "steps" ? "workspace.setup.tabSteps" : "workspace.setup.tabHelp")}</button>;
+            })}
+          </div>}
+          <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
+            <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
+              <SpotlightSurface className="setup-spotlight">{body}</SpotlightSurface>
+            </div>
+          </div>
+          {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
+            {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
+          </div>}
         </div>
-        {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
-          {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
-        </div>}
       </div>
     </div>
   </main>;

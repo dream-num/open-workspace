@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   Bell, Check, ChevronLeft, MessageSquare, RotateCcw, Send, Sparkles, UserPlus, X,
@@ -18,6 +19,12 @@ interface RequestDetailProps {
 
 function formatTime(ts: number, locale: string) {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(new Date(ts));
+}
+
+function OnBehalfOf({ userId, name, template }: { userId?: string; name: string; template: string }) {
+  const [before, after = ""] = template.split("\u0000");
+  if (!userId) return <>{before}{name}{after}</>;
+  return <>{before}<PersonChip id={userId} name={name} size={18} />{after}</>;
 }
 
 export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
@@ -284,6 +291,9 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
     );
   }
 
+  const [requesterBefore, requesterAfter = ""] = t("approvals.detail.requester", { name: "\u0000" }).split("\u0000");
+  const onBehalfTemplate = t("approvals.onBehalfOf", { name: "\u0000" });
+
   return (
     <div className="ap-form" style={{ gap: 16 }}>
       <div className="ap-panel-head" style={{ marginBottom: 4 }}>
@@ -306,7 +316,11 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
       </div>
 
       <div className="ap-card-meta">
-        <span>{t("approvals.detail.requester", { name: detail.requesterName })}</span>
+        <span className="ap-btn-inline">
+          {requesterBefore}
+          <PersonChip id={detail.requesterId} name={detail.requesterName} size={22} />
+          {requesterAfter}
+        </span>
         {detail.templateName && <span>{t("approvals.detail.template", { name: detail.templateName })}</span>}
         <span>{formatTime(detail.createdAt, locale)}</span>
       </div>
@@ -416,7 +430,11 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                       kinds={["person"]}
                       onPick={(entry) => setAddApproverPick({ id: entry.id, name: entry.name })}
                     />
-                    {addApproverPick && <span className="ap-pill">{addApproverPick.name}</span>}
+                    {addApproverPick && (
+                      <span className="ap-pill" style={{ paddingBlock: 2, paddingInline: "3px 10px" }}>
+                        <PersonChip id={addApproverPick.id} name={addApproverPick.name} size={20} />
+                      </span>
+                    )}
                   </div>
                   <div className="ap-row">
                     <label className="ap-field" style={{ flex: 1 }}>
@@ -562,8 +580,8 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                 <small className="ap-muted">{t("approvals.preview.copyToList")}</small>
                 <div className="ap-chip-row" style={{ marginTop: 4 }}>
                   {detail.copyTo.map((person) => (
-                    <span key={person.userId} className="ap-pill">
-                      {person.name}
+                    <span key={person.userId} className="ap-pill" style={{ paddingBlock: 2, paddingInline: "3px 10px" }}>
+                      <PersonChip id={person.userId} name={person.name} size={20} />
                     </span>
                   ))}
                 </div>
@@ -581,9 +599,9 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
               {detail.comments.length === 0 && <p className="ap-muted">{t("approvals.detail.noComments")}</p>}
               {detail.comments.map((c) => (
                 <div key={c.id} className="ap-comment">
-                  <div className="ap-comment-head">
-                    <strong>
-                      {c.authorName}
+                  <div className="ap-comment-head" style={{ alignItems: "center" }}>
+                    <strong className="ap-btn-inline">
+                      {c.kind !== "system" && c.authorId ? <PersonChip id={c.authorId} name={c.authorName} size={20} /> : c.authorName}
                       {hasExplicitAiDisclosureText(c.body) && (
                         <> <span className="ap-pill" data-testid="approvals-comment-ai-badge">{t("approvals.aiDisclosure.badge")}</span></>
                       )}
@@ -633,10 +651,10 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                     {step.mode === "all" ? t("approvals.mode.all") : t("approvals.mode.any_one")}
                   </span>
                   {step.assignedUsers.map((u) => (
-                    <span key={u.userId} className={`ap-pill ${u.onBehalfOfName ? "ap-pill-delegate" : ""}`}>
-                      {u.name}
+                    <span key={u.userId} className={`ap-pill ${u.onBehalfOfName ? "ap-pill-delegate" : ""}`} style={{ paddingBlock: 2, paddingInline: "3px 10px" }}>
+                      <PersonChip id={u.userId} name={u.name} size={20} />
                       {u.roleName ? ` (${u.roleName})` : ""}
-                      {u.onBehalfOfName ? ` · ${t("approvals.onBehalfOf", { name: u.onBehalfOfName })}` : ""}
+                      {u.onBehalfOfName ? <>{" · "}<OnBehalfOf userId={u.onBehalfOfUserId} name={u.onBehalfOfName} template={onBehalfTemplate} /></> : null}
                     </span>
                   ))}
                 </div>
@@ -645,10 +663,10 @@ export function RequestDetail({ id, onBack, onChanged }: RequestDetailProps) {
                 )}
                 {step.decisions.map((d, idx) => (
                   <div key={idx} className="ap-comment">
-                    <div className="ap-comment-head">
-                      <strong>
-                        {d.userName ?? d.userId}
-                        {d.onBehalfOfName ? ` (${t("approvals.onBehalfOf", { name: d.onBehalfOfName })})` : ""}
+                    <div className="ap-comment-head" style={{ alignItems: "center" }}>
+                      <strong className="ap-btn-inline">
+                        <PersonChip id={d.userId} name={d.userName ?? d.userId} size={20} />
+                        {d.onBehalfOfName ? <>{" ("}<OnBehalfOf userId={d.onBehalfOfUserId} name={d.onBehalfOfName} template={onBehalfTemplate} />{")"}</> : null}
                       </strong>
                       <span>{formatTime(d.decidedAt, locale)}</span>
                     </div>

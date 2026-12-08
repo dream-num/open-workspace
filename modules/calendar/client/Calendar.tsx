@@ -12,7 +12,7 @@ import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/clie
 import { Building, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Compass, EllipsisVertical, House, ListChecks, Mail, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
-import { calendarApi, members, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
+import { calendarApi, members, shareGroups, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
 import { AppointmentSchedules } from "./AppointmentSchedules";
 import { EventDetails, NewCalendarDialog, SharingDialog } from "./Dialogs";
 import { DiscoverCalendarsDialog } from "./DiscoverCalendarsDialog";
@@ -89,17 +89,19 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const today = time.today(zone);
   const place = placeOf(route, today);
   const tasks = tasksPlace(route);
+  const invite = useMemo(() => new URLSearchParams(route.split("?")[1] ?? "").get("invite")?.trim() || undefined, [route]);
   // The switch is remembered: Open Calendar opened without a page opens where the person was last.
   useEffect(() => {
     if (!me) return;
     if (tasks) localStorage.setItem(modeKey(me), "tasks");
-    else if (route.split("?")[0].split("/").length > 2) localStorage.setItem(modeKey(me), "calendar");
+    else if (route.split("?")[0].split("/").length > 2 || invite) localStorage.setItem(modeKey(me), "calendar");
     else if (localStorage.getItem(modeKey(me)) === "tasks") location.replace("#/calendar/tasks");
-  }, [route, me, tasks !== undefined]);
+  }, [route, me, tasks !== undefined, invite]);
   const days = useMemo(() => daysOf(place, firstDay), [place.view, place.date, firstDay]);
   const from = time.dayBounds(days[0], zone).start, to = time.dayBounds(days[days.length - 1], zone).end;
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
   const [calendars, setCalendars] = useState<CalendarView[]>([]);
+  const [calendarsReady, setCalendarsReady] = useState(false);
   const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(hidden(me)) ?? "[]") as string[]));
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [others, setOthers] = useState<Other[]>([]);
@@ -115,6 +117,37 @@ function CalendarGrid({ app, route }: AppPageProps) {
     const occurrence = occurrences.find(item => item.event === event && item.start === start && !item.hidden);
     if (occurrence) { openedEvent.current = route; setDialog({ kind: "details", occurrence }); }
   }, [route, occurrences]);
+  const placeDateRef = useRef(place.date);
+  placeDateRef.current = place.date;
+  useEffect(() => {
+    if (!invite || !calendarsReady) return;
+    let active = true;
+    void Promise.all([members(), shareGroups()]).then(([people, allGroups]) => {
+      if (!active) return;
+      const lowered = invite.toLowerCase();
+      const person = people.find((member) => member.email?.toLowerCase() === lowered || member.userId.toLowerCase() === lowered);
+      const group = !person ? allGroups.find((entry) => entry.email?.toLowerCase() === lowered || entry.id.toLowerCase() === lowered) : undefined;
+      const attendee = person
+        ? { id: person.userId, name: person.name }
+        : group
+          ? { id: group.id, name: group.name }
+          : { id: invite, name: invite };
+      setDialog({ kind: "new", draft: { date: placeDateRef.current, attendees: [attendee] } });
+      if (typeof window !== "undefined") {
+        const [hashPath, hashSearch] = window.location.hash.split("?");
+        if (hashSearch) {
+          const params = new URLSearchParams(hashSearch);
+          if (params.has("invite")) {
+            params.delete("invite");
+            const remaining = params.toString();
+            window.history.replaceState(null, "", remaining ? `${hashPath}?${remaining}` : hashPath);
+            window.dispatchEvent(new Event("hashchange"));
+          }
+        }
+      }
+    });
+    return () => { active = false; };
+  }, [invite, calendarsReady]);
   const [snack, setSnack] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [mini, setMini] = useState(place.date);
@@ -128,7 +161,10 @@ function CalendarGrid({ app, route }: AppPageProps) {
   useEffect(() => setMini(place.date), [place.date]);
 
   const go = (next: Partial<Place>) => { location.hash = routeOf({ ...place, ...next }); };
-  const loadCalendars = useCallback(() => void calendarApi.calendars().then(setCalendars, (failure: Error) => setProblem(failure.message)), []);
+  const loadCalendars = useCallback(() => void calendarApi.calendars().then(
+    (found) => { setCalendars(found); setCalendarsReady(true); },
+    (failure: Error) => { setProblem(failure.message); setCalendarsReady(true); },
+  ), []);
   const firstVisibleDay = days[0], lastVisibleDay = days[days.length - 1];
   const loadLocations = useCallback(() => {
     void calendarApi.workLocations({ from: firstVisibleDay, to: lastVisibleDay }).then((res) => {
@@ -346,7 +382,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
       </main>
     </div>
     {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
-    {dialog?.kind === "new" && <EventDialog me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+    {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.minutes, dialog.draft.allDay, dialog.draft.attendees])} me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "edit" && <EventDialog me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
       onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}

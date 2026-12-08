@@ -6,6 +6,7 @@ import type { OrganizationRole, OrganizationRoleConflict, OrganizationRoleHolder
 import type {
   Group, GroupMember, GroupMembersVisibility, Invitation, InvitationDestination, JoinPolicy, Member, MembershipState, Organization, OrganizationDomain, WorkspaceRole,
 } from "@open-workspace/core/organization";
+import type { AppliedStarterPack, StarterPackId } from "@open-workspace/core/starter-packs";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import type { AdminRoleRepository } from "@open-workspace/server-core/admin-roles";
 import { token } from "@open-workspace/server-core/module";
@@ -228,6 +229,13 @@ export interface OrganizationRepository extends AdminRoleRepository {
   putOrgRoleConflict(conflict: Omit<OrganizationRoleConflict, "roleAName" | "roleBName">): Promise<OrganizationRoleConflict>;
   /** Removes a Separation of Duties conflict pair by id. */
   removeOrgRoleConflict(workspace: string, id: string): Promise<boolean>;
+
+  /** Lists starter pack application records for an organization, oldest applied first (migration 698). */
+  starterPacks(workspace: string): Promise<AppliedStarterPack[]>;
+  /** Reads one starter pack application record for an organization. */
+  starterPack(workspace: string, packId: StarterPackId): Promise<AppliedStarterPack | undefined>;
+  /** Inserts or updates a starter pack application or removal record for an organization. */
+  putStarterPack(entry: AppliedStarterPack): Promise<void>;
 
   /**
    * Runs `change` so that either all of what it stores is kept or none of it. `change` reads and writes

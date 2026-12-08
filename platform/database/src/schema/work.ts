@@ -6,7 +6,7 @@ import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { AgentAttributionKind } from "@open-workspace/server-core/agents";
 import { auditAgentOf, type AuditRecord } from "@open-workspace/server-core/audit";
 import type { IdempotencyEntry } from "@open-workspace/server-core/idempotency";
-import type { RequestKind, RequestState } from "@open-workspace/core/request";
+import type { RequestApprovalVote, RequestKind, RequestState } from "@open-workspace/core/request";
 import { decidersNow, type RequestRecord } from "@open-workspace/server-core/requests/repository";
 import type { TaskRecord } from "@open-workspace/server-core/tasks/repository";
 import type { Migration } from "./migration.ts";
@@ -191,6 +191,17 @@ export const workMigrations: Migration[] = [{
   postgres: `ALTER TABLE requests ADD COLUMN review_input TEXT;
     UPDATE requests SET body = jsonb_set(body::jsonb, '{requiresReviewInput}', 'true'::jsonb)::text
     WHERE kind = 'confirmation' AND body::jsonb->>'capability' = 'mail.message.send';`,
+}, {
+  id: 700,
+  name: "multi-approver quorum columns on requests",
+  sqlite: `
+    ALTER TABLE requests ADD COLUMN required_approvals INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE requests ADD COLUMN approvals_json TEXT NOT NULL DEFAULT '[]';
+  `,
+  postgres: `
+    ALTER TABLE requests ADD COLUMN required_approvals INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE requests ADD COLUMN approvals_json TEXT NOT NULL DEFAULT '[]';
+  `,
 }];
 
 function requests(big: string) {
@@ -336,22 +347,28 @@ export interface RequestRow {
   id: string; workspace_id: string; kind: string; state: string; key: string; asker_id: string; body: string; route: string; stage: number; deciders: string;
   life_ms: number | string; created_at: number | string; expires_at: number | string; decided_at: number | string | null; decided_by: string | null; reason: string | null;
   used_at: number | string | null; task_id: string | null;
+  required_approvals: number; approvals_json: string;
 }
 /** The deciders in turn as the column keeps them: each key between line feeds, so that one is found whole. */
 export const decidersText = (keys: readonly string[]) => keys.length ? `\n${keys.join("\n")}\n` : "";
 export const deciderNeedle = (key: string) => `\n${key}\n`;
-export const requestColumns = "id, workspace_id, kind, state, key, asker_id, body, route, stage, deciders, life_ms, created_at, expires_at, decided_at, decided_by, reason, used_at, task_id";
+export const requestColumns = "id, workspace_id, kind, state, key, asker_id, body, route, stage, deciders, life_ms, created_at, expires_at, decided_at, decided_by, reason, used_at, task_id, required_approvals, approvals_json";
 export function requestValues(request: RequestRecord) {
-  const { id, workspace, kind, state, key, route, stage, lifeMs, createdAt, expiresAt, decidedAt, decidedBy, reason, usedAt, task, ...body } = request;
+  const { id, workspace, kind, state, key, route, stage, lifeMs, createdAt, expiresAt, decidedAt, decidedBy, reason, usedAt, task, requiredApprovals, approvals, ...body } = request;
+  const needed = Math.max(1, requiredApprovals ?? 1);
   return [id, workspace, kind, state, key, request.asker.id, JSON.stringify(body), JSON.stringify(route), stage, state === "waiting" ? decidersText(decidersNow(request)) : "",
-    lifeMs, createdAt, expiresAt, decidedAt ?? null, json(decidedBy), reason ?? null, usedAt ?? null, task ?? null];
+    lifeMs, createdAt, expiresAt, decidedAt ?? null, json(decidedBy), reason ?? null, usedAt ?? null, task ?? null, needed, JSON.stringify(approvals ?? [])];
 }
 export function requestRow(row: RequestRow): RequestRecord {
   const body = JSON.parse(row.body) as Omit<RequestRecord, "id" | "workspace" | "kind" | "state" | "key" | "route" | "stage" | "lifeMs" | "createdAt" | "expiresAt">;
+  const required = Number(row.required_approvals ?? 1);
+  const approvals = row.approvals_json ? JSON.parse(row.approvals_json) as RequestApprovalVote[] : [];
   return {
     id: row.id, workspace: row.workspace_id, kind: row.kind as RequestKind, state: row.state as RequestState, key: row.key, ...body,
     route: JSON.parse(row.route) as string[][], stage: row.stage, lifeMs: Number(row.life_ms), createdAt: Number(row.created_at), expiresAt: Number(row.expires_at),
     ...(row.decided_at !== null ? { decidedAt: Number(row.decided_at) } : {}), ...(row.decided_by ? { decidedBy: JSON.parse(row.decided_by) as { id: string; name: string } } : {}),
     ...(row.reason !== null ? { reason: row.reason } : {}), ...(row.used_at !== null ? { usedAt: Number(row.used_at) } : {}), ...(row.task_id !== null ? { task: row.task_id } : {}),
+    ...(required > 1 ? { requiredApprovals: required } : {}),
+    ...(approvals.length || required > 1 ? { approvals } : {}),
   };
 }

@@ -71,3 +71,9 @@ export async function makeAdministrator(page: Page) {
   await page.getByLabel("Organization name").fill("Analytical Engines");
   await page.getByRole("button", { name: "Create account" }).click();
 }
+
+/** Completes the optional Workspace starter pack step with Clean Slate when no model step precedes it. */
+export async function skipStarterPack(page: Page) {
+  await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Continue with Clean Slate" }).click();
+}

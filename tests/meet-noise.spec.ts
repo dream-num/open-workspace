@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { made, watchCapture, type Recorded } from "./support/meet-capture";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test.use({ launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] } });
 
@@ -17,6 +17,7 @@ test("a person chooses local microphone noise cancellation before and during a m
     await watchCapture(page, server.origin);
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await page.getByRole("button", { name: "Open the workspace" }).click();
     const response = await page.request.post(server.origin + "/workspace-api/capabilities/meet.meeting.create", { data: { title: "Microphone settings" } });
     expect(response.ok()).toBe(true);

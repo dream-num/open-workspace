@@ -5,7 +5,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Setup } from "@open-workspace/server-core/setup";
 
 export const agentStep: SetupStepDeclaration = {
-  id: platformSteps.agent, order: 30, title: "Meet your Workspace Agent",
+  id: platformSteps.agent, order: 40, scope: "personal", title: "Meet your Workspace Agent",
   description: "This name, character and face belong to your agent. Each team member has their own.",
   after: [platformSteps.connection], capabilities: ["copilot.agent.get", "copilot.agent.update", setupCapabilities.finishAgent.id],
   meanwhile: "The agent cannot introduce itself in conversation until a model is ready.",

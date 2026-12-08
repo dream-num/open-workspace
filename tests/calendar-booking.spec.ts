@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { captureSmtp, mailText } from "../apps/api/src/testing-smtp";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 /* BP2: an organizer publishes their calendar. Two visitors see only free slots, book without an account,
  * and manage the winning reservation using the private link delivered by SMTP. */
@@ -14,6 +14,7 @@ test("BP2: a guest books a published time, receives its email and can cancel fro
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     async function call<T>(id: string, input: object): Promise<T> {
       const response = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, { data: input });

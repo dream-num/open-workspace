@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory, labels, CSV/vCard import-export, PeoplePicker & hover card", async ({ page }, info) => {
   test.setTimeout(180_000);
@@ -7,6 +7,7 @@ test("BP50: Contacts tabs, Other contacts, shared external, browsable Directory,
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     await page.getByRole("button", { name: "Open the workspace" }).click();
 

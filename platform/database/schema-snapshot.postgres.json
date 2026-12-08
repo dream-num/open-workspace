@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 693,
-  "migrationCount": 277,
+  "lastMigrationId": 702,
+  "migrationCount": 285,
   "migrations": {
     "1": {
       "name": "files",
@@ -1110,9 +1110,41 @@
     "693": {
       "name": "AI output metadata registry and external chat platform output links",
       "sha256": "c3425989c15af65be65afcb3b8e5be3a4d8670accfe894a961833ba9a3d681b0"
+    },
+    "695": {
+      "name": "self-service profile customization flags and stored user avatars",
+      "sha256": "13c4642ee43c8d076d669b6554bd34492f8c2255b39d3c28ae74a900e2940945"
+    },
+    "696": {
+      "name": "per-organization personal onboarding state",
+      "sha256": "927cc895c93fec659ad9d27e328c0ab76e39593d65e2f5154029c81c8b72c009"
+    },
+    "697": {
+      "name": "one-time account activation codes and links",
+      "sha256": "9bf6b388443f5ec25515e0e5f8b6aceebeb496f16df43571296e8bd4c64d6b39"
+    },
+    "698": {
+      "name": "organization enterprise starter pack applications",
+      "sha256": "294651c3390d623af85b4959b47ec2522bfd8b6380899ffc07a55105e59c20e4"
+    },
+    "699": {
+      "name": "reasoning effort columns on model role bindings and uses",
+      "sha256": "8ace00d139140f3929151fc55a01e3dd9e51726584ce5445e3be22532c2d52f0"
+    },
+    "700": {
+      "name": "multi-approver quorum columns on requests",
+      "sha256": "9cabfc133e1d3ab4cc62fb625af6c82334e1cd6991c97befd668ce8149b77336"
+    },
+    "701": {
+      "name": "shared drive governance policy and controlled publishing submissions",
+      "sha256": "eaf10a64cee30e80a34664344ada4a64f7f5593d1e926c4fc393b0aae7620b01"
+    },
+    "702": {
+      "name": "personal profile bio/signature on users",
+      "sha256": "50bab9db3dec3c12c4d644306ff85fcc3cabf73f71c25baa4eedb65745d919fd"
     }
   },
-  "migrationsHash": "dbb8ab949c40388a87223a3a5b6a2e31bb30152bc19720de492bca5e5446dc25",
+  "migrationsHash": "eeb9d020f7b8d885ef89718101424f0f857623035b765f846c4aa3cf397aa277",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -16493,6 +16525,185 @@
         ]
       ]
     },
+    "drive_publish_submissions": {
+      "columns": {
+        "approved_count": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "decided_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "label_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "note": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "published_file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "request_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "required_approvals": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "source_file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "source_file_name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "source_revision": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "submitter_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "submitter_name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "supersedes_file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "target_drive_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "target_drive_name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "target_folder_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "drive_publish_submissions_request": {
+          "definition": "CREATE INDEX drive_publish_submissions_request ON public.drive_publish_submissions USING btree (workspace_id, request_id)",
+          "unique": false
+        },
+        "drive_publish_submissions_target": {
+          "definition": "CREATE INDEX drive_publish_submissions_target ON public.drive_publish_submissions USING btree (workspace_id, target_drive_id, status)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "embed_sessions": {
       "columns": {
         "created_at": {
@@ -18158,6 +18369,210 @@
       ],
       "uniqueConstraints": []
     },
+    "identity_activation_codes": {
+      "columns": {
+        "code_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "email": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "expires_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        },
+        "issued_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "link_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "require_employee_id": {
+          "default": "false",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "boolean"
+        },
+        "revoked_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "used_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "user_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "users",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "identity_activation_codes_code_hash": {
+          "definition": "CREATE INDEX identity_activation_codes_code_hash ON public.identity_activation_codes USING btree (code_hash)",
+          "unique": false
+        },
+        "identity_activation_codes_link_hash": {
+          "definition": "CREATE INDEX identity_activation_codes_link_hash ON public.identity_activation_codes USING btree (link_hash)",
+          "unique": false
+        },
+        "identity_activation_codes_workspace_user": {
+          "definition": "CREATE INDEX identity_activation_codes_workspace_user ON public.identity_activation_codes USING btree (workspace_id, user_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "identity_personal_onboarding": {
+      "columns": {
+        "completed_steps": {
+          "default": "'[]'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "user_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "users",
+          "to": [
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "identity_personal_onboarding_user": {
+          "definition": "CREATE INDEX identity_personal_onboarding_user ON public.identity_personal_onboarding USING btree (user_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "user_id"
+      ],
+      "uniqueConstraints": []
+    },
     "identity_scim_mappings": {
       "columns": {
         "external_id": {
@@ -18335,6 +18750,63 @@
           "token_hash"
         ]
       ]
+    },
+    "identity_user_avatars": {
+      "columns": {
+        "data": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bytea"
+        },
+        "media_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "sha256": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "user_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "users",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "user_id"
+      ],
+      "uniqueConstraints": []
     },
     "invitations": {
       "columns": {
@@ -27648,6 +28120,13 @@
           "primaryKey": 0,
           "type": "text"
         },
+        "reasoning_effort": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "role_kind": {
           "default": null,
           "generated": false,
@@ -28288,6 +28767,13 @@
           "type": "text"
         },
         "override_reason": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "reasoning_effort": {
           "default": null,
           "generated": false,
           "notNull": false,
@@ -31324,6 +31810,85 @@
       ],
       "uniqueConstraints": []
     },
+    "organization_starter_packs": {
+      "columns": {
+        "applied_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "applied_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "components": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "pack_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "removed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "resources": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "pack_id"
+      ],
+      "uniqueConstraints": []
+    },
     "other_contacts": {
       "columns": {
         "dismissed": {
@@ -32640,6 +33205,13 @@
     },
     "requests": {
       "columns": {
+        "approvals_json": {
+          "default": "'[]'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "asker_id": {
           "default": null,
           "generated": false,
@@ -32723,6 +33295,13 @@
           "notNull": false,
           "primaryKey": 0,
           "type": "text"
+        },
+        "required_approvals": {
+          "default": "1",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
         },
         "review_input": {
           "default": null,
@@ -36963,6 +37542,13 @@
           "primaryKey": 2,
           "type": "text"
         },
+        "governance_json": {
+          "default": "'{}'::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "locks_json": {
           "default": "'{}'::text",
           "generated": false,
@@ -37582,6 +38168,20 @@
     },
     "users": {
       "columns": {
+        "avatar_customized": {
+          "default": "false",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "boolean"
+        },
+        "bio": {
+          "default": "''::text",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "created_at": {
           "default": null,
           "generated": false,
@@ -37616,6 +38216,13 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "text"
+        },
+        "name_customized": {
+          "default": "false",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "boolean"
         },
         "picture": {
           "default": null,

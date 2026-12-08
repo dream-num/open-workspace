@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import type { AgentPersona } from "@open-workspace/copilot-contracts";
 import { changeAgent, loadAgent } from "./agent-store";
 import { createConversationStore, running } from "./store";
 
 export function FirstIdentityConversation({ onThinking, onSaving, onSaved, onSkip }: {
   onThinking(value: boolean): void;
   onSaving(value: boolean): void;
-  onSaved(previous: number, version: number): void;
+  onSaved(previous: number, version: number, updated?: { name: string; persona: AgentPersona }): void;
   onSkip(): Promise<void>;
 }) {
   const t = useT();
@@ -51,7 +52,7 @@ export function FirstIdentityConversation({ onThinking, onSaving, onSaved, onSki
     setBusy(true);
     try {
       const agent = await changeAgent({ name: proposal.name, persona: proposal.persona }, proposal.expectedVersion);
-      onSaved(proposal.expectedVersion, agent.version);
+      onSaved(proposal.expectedVersion, agent.version, { name: agent.name, persona: agent.persona });
       setSaved(true);
       await store.say(t("copilot.setup.intro.confirmed", { name: agent.name, persona: t(`copilot.persona.${agent.persona}`) }));
     } catch (error) {

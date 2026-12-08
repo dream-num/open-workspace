@@ -1,5 +1,5 @@
 import type { ModelKind, ModelNeed } from "@open-workspace/server-core/models";
-import type { FoundModel } from "./providers/index.ts";
+import type { Family, FoundModel } from "./providers/index.ts";
 import type { ModelCapability, ModelEntry } from "./repository.ts";
 
 /*
@@ -22,12 +22,37 @@ const families: [RegExp, ModelCapability[]][] = [
   [/^claude-(3|sonnet|opus|haiku)|^claude-[4-9]/i, capable],
   [/^claude/i, ["chat", "tools"]],
   [/^gemini/i, capable],
-  [/^deepseek-reasoner|^deepseek-r1/i, ["chat", "reasoning"]],
-  [/^deepseek/i, ["chat", "tools"]],
+  [/^deepseek-reasoner|^deepseek-r1/i, ["chat", "tools", "structured-output", "reasoning"]],
+  [/^deepseek/i, ["chat", "tools", "structured-output"]],
   [/^qwen.*-vl|^qvq/i, ["chat", "images-in"]],
   [/^qwq/i, ["chat", "reasoning"]],
   [/^qwen/i, ["chat", "tools", "structured-output"]],
+  [/^glm[-_]?[4-9]|^chatglm/i, ["chat", "tools", "structured-output"]],
+  [/^(kimi|moonshot)/i, ["chat", "tools", "structured-output"]],
+  [/^(doubao|ep-)/i, ["chat", "tools", "structured-output"]],
+  [/^(minimax|abab)/i, ["chat", "tools", "structured-output"]],
+  [/^grok[-_]?[2-9]/i, ["chat", "tools", "structured-output", "images-in"]],
+  [/^(llama[-_]?[34]|mistral|mixtral|codestral|command-r)/i, ["chat", "tools", "structured-output"]],
 ];
+
+/**
+ * Whether a provider family and model accept an adjustable reasoning-effort parameter.
+ * DeepSeek direct controls thinking by choosing between model IDs (`deepseek-chat` vs `deepseek-reasoner`)
+ * rather than a parameter, and arbitrary OpenAI-compatible servers may reject unknown reasoning fields.
+ */
+export function supportsReasoningEffort(
+  family: Family,
+  modelId: string,
+  capabilities: readonly ModelCapability[] = [],
+): boolean {
+  if (capabilities.length > 0 && !capabilities.includes("chat")) return false;
+  const id = (modelId.split("/").at(-1) ?? modelId).trim();
+  if (!id || /^deepseek/i.test(id)) return false;
+  if (family === "openai") return /^(o[1-9]|gpt-5)/i.test(id);
+  if (family === "anthropic") return /^claude-(3[.-]7|sonnet-4|opus-4|[4-9])/i.test(id);
+  if (family === "google") return /^gemini-(2\.5|[3-9])/i.test(id);
+  return false;
+}
 
 /** What a model of this id can do, by the catalog; a model nobody knows is taken for a chat model. */
 export function capabilitiesOf(found: FoundModel): ModelCapability[] {

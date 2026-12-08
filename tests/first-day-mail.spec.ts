@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { firstDayInbox } from "./support/first-day-inbox";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("SUT-08: first-day mail links open the personal guide, the invitation directory, member directory and phone home", async ({ page, browser }, info) => {
   test.setTimeout(180_000);
@@ -11,6 +11,7 @@ test("SUT-08: first-day mail links open the personal guide, the invitation direc
   try {
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible({ timeout: 30_000 });
     mailbox = await firstDayInbox();
     const call = async (id: string, input: object = {}, reader = page) => {

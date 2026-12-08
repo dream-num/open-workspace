@@ -64,7 +64,7 @@ test("AUD-BP-AT-01 to AUD-BP-AT-06: an administrator investigates all six BP37 a
     // 1. Bootstrap first administrator (Ada Lovelace, ada@example.com) on isolated server.
     await page.goto(server.link);
     await makeAdministrator(page);
-    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).first()).toBeVisible({ timeout: 60_000 });
+    await expect(page.getByRole("button", { name: "Open the workspace" }).or(page.getByLabel("Provider")).or(page.getByRole("heading", { name: "Workspace starter pack" })).first()).toBeVisible({ timeout: 60_000 });
 
     const session = await (await page.request.get(`${server.origin}/workspace-api/session`)).json();
     const adaId = session.principal.user.id as string;

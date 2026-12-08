@@ -69,6 +69,10 @@ export interface DirectoryCard extends DirectoryEntry {
    * those groups' members: a group whose members the organization shows only to its members is left out for others.
    */
   groups?: { id: string; name: string }[];
+  /** For a person: their short personal bio or signature (migration 702). */
+  bio?: string;
+  /** For a person: the display name of the organization they belong to in this directory. */
+  organizationName?: string;
   /** For a person: their time zone, for their local time. */
   timeZone?: string;
   /** For a person: their job title on the organization profile (BP51; DEP-024). */
@@ -180,6 +184,8 @@ export const directoryCardSchema: JsonSchema = {
   properties: {
     ...directoryEntrySchema.properties as Record<string, unknown>,
     groups: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, description: "The person's groups." },
+    bio: { type: "string", description: "For a person: their short personal bio or signature." },
+    organizationName: { type: "string", description: "For a person: the display name of the organization." },
     timeZone: { type: "string", description: "The person's time zone, as an IANA name, for their local time." },
     title: { type: "string", description: "For a person: their job title in the organization." },
     departmentId: { type: "string", description: "For a person: their visible primary department id." },

@@ -1,9 +1,23 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { registerPersonAction } from "@open-workspace/client-core/people/actions";
 import { CalendarDays, ListChecks } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("calendar", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+registerPersonAction({
+  id: ["calendar", "schedule"].join("."),
+  service: "calendar",
+  order: 30,
+  label: "calendar.personAction.schedule",
+  icon: CalendarDays,
+  applies: (entry) => (entry.kind === "person" || entry.kind === "group") && Boolean(entry.email),
+  run: (entry) => {
+    if (!entry.email) return;
+    window.location.hash = `#/calendar?invite=${encodeURIComponent(entry.email)}`;
+  },
+});
 
 /**
  * Calendar: calendars, events, free and busy and sharing on the workspace's own store (L1), laid out as Google

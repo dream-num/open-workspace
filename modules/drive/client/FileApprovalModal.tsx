@@ -6,6 +6,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { ArrowDown, ArrowUp, Plus, X } from "@open-workspace/client-core/ui/icons";
@@ -18,6 +19,7 @@ interface DraftApprover {
   key: string;
   target: FileApprovalTarget;
   label: string;
+  userName?: string;
 }
 
 export interface FileApprovalModalProps {
@@ -84,6 +86,7 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
         key: `user:${selectedUserId}:${Date.now()}`,
         target: { kind: "user", userId: selectedUserId },
         label: member ? `${member.name}${member.email ? ` (${member.email})` : ""}` : selectedUserId,
+        userName: member?.name,
       }]);
       setSelectedUserId("");
       return;
@@ -229,7 +232,11 @@ export default function FileApprovalModal({ file, policy, onClose, onRequested }
         {approvers.length > 0 && <ol className="dr-approval-step-list">
           {approvers.map((entry, idx) => <li key={entry.key} className="dr-approval-step-row">
             <span className="dr-approval-step-num">{idx + 1}</span>
-            <span className="dr-approval-step-label"><UserText>{entry.label}</UserText></span>
+            <span className="dr-approval-step-label">
+              {entry.target.kind === "user"
+                ? <PersonChip id={entry.target.userId} name={entry.userName ?? entry.label} size={20}/>
+                : <UserText>{entry.label}</UserText>}
+            </span>
             <span className="dr-approval-step-controls">
               {mode === "sequential" && <>
                 <button type="button" aria-label={t("drive.approvals.moveUp")} disabled={idx === 0} onClick={() => moveStep(idx, -1)}><ArrowUp size={14}/></button>

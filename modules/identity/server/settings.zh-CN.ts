@@ -18,6 +18,14 @@ export default {
     label: "轮换服务账号凭据时的重叠时间",
     description: "服务账号获得新凭据后，之前的凭据最多还能继续使用多少小时。一次轮换可以要求更短的时间，但不能更长。0 表示立即失效。",
   },
+  "identity.memberCanEditAvatar": {
+    label: "成员可自行更换个人头像",
+    description: "是否允许成员上传自定义位图头像（PNG、JPEG、GIF 或 WebP）或移除头像。对于由组织统一管理工牌照片的企业，可将其关闭。",
+  },
+  "identity.memberCanEditName": {
+    label: "成员可自行修改显示名称",
+    description: "是否允许成员在个人资料中修改自己的显示名称。未显式配置且组织已启用 SSO 或 SCIM 同步时，默认由组织目录集中管理，除非管理员明确允许。",
+  },
   "identity.ownSignIn": {
     label: "成员可使用工作区密码或通行密钥登录",
     description: "关闭后，账号已关联到公司登录服务的成员只能在该服务登录：工作区密码或通行密钥会被拒绝并说明原因。未关联的账号不受影响。",

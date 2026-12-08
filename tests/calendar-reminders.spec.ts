@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("a Calendar user chooses a repeat interval and changes their private reminder from the event", async ({ page }, info) => {
   test.setTimeout(100_000);
@@ -7,6 +7,7 @@ test("a Calendar user chooses a repeat interval and changes their private remind
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     const call = async (id: string, input: object) => {
       const response = await page.request.post(server.origin + "/workspace-api/capabilities/" + id, { data: input });
       expect(response.ok(), id + " " + await response.text()).toBe(true);

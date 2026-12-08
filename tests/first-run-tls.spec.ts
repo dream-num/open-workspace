@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { networkInterfaces } from "node:os";
 import { initializeLanHttps } from "../platform/server-core/src/tls/lan.ts";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 /*
  * BP41 Install and first run (OPS-001 to OPS-006; OPS-AT-02, OPS-AT-04):
@@ -68,6 +68,7 @@ test("OPS-AT-02: Admin HTTPS and device trust serves one-click OS trust download
 
     await page.goto(server.link, { waitUntil: "domcontentloaded" });
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await expect(page.getByRole("button", { name: "Open the workspace" })).toBeVisible({ timeout: 30_000 });
     await page.goto(server.origin + "/#/admin/p/console.https");
 

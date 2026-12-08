@@ -28,7 +28,7 @@ import { editableRepeat, repeatChoices } from "./layout";
  * with the choices it gives, and the event is saved only once the person has chosen (GLB-030).
  */
 
-export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean }
+export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean; attendees?: { id: string; name?: string }[] }
 
 /** Which occurrences a change or a deletion of a repeating event applies to, as Google Calendar asks. */
 export function ScopeDialog({ title, onChoose, onClose, choices = ["this", "following", "all"] }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void; choices?: Scope[] }) {
@@ -113,7 +113,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [description, setDescription] = useState(event?.description ?? "");
   // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
   const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId)?.attendees ?? [];
-  const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone]);
+  const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone, ...(event ? [] : draft?.attendees ?? [])]);
   const [guest, setGuest] = useState("");
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestActive, setGuestActive] = useState(0);

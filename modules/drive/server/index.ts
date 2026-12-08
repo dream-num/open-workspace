@@ -16,7 +16,7 @@ import {
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
-import { teamDriveEvents } from "@open-workspace/core/team-drives";
+import { teamDriveEvents, teamDriveGovernanceEvents } from "@open-workspace/core/team-drives";
 import {
   CREATION_KIND_LABELS, CREATION_KINDS, driveLabelEvents, isCreationKind, normalizeCreationKinds,
   type CreationKind, type CreationPolicy,
@@ -63,6 +63,7 @@ import { accessCapabilities, driveIdOf, fileRef, filesAccess, FILE } from "./acc
 import { driveAiCapabilities, driveModelFeatures, driveModelUses } from "./ai.ts";
 import { createDriveApprovals, driveApprovalSettings } from "./approvals.ts";
 import { driveAccessRequests } from "./requests.ts";
+import { drivePublishCapabilities } from "./publish.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
@@ -175,7 +176,7 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -1463,6 +1464,7 @@ export const files: ServerModule = {
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
     capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
+    const requests = services.find(REQUESTS);
     if (authorization) {
       capabilities.push(...accessCapabilities(authorization, {
         addressBook: () => services.find(ADDRESS_BOOK),
@@ -1472,9 +1474,28 @@ export const files: ServerModule = {
         nameOf: async (workspace, userId) => (await memberships?.people(workspace, [userId]).catch(() => []))?.[0]?.name ?? userId,
         isMember: async (workspace, userId) => !memberships || (await memberships.of(userId)).some((entry) => entry.id === workspace),
       }));
-      // Asking for access one does not have, routed and answered by Drive's own rules (AGP-033).
-      const requests = services.find(REQUESTS);
-      if (requests) capabilities.push(...driveAccessRequests({ repository, authorization, requests, memberships }));
+      // Asking for access one does not have, routed and answered by Drive's own rules (AGP-033, Wave 4B).
+      if (requests) {
+        capabilities.push(...driveAccessRequests({
+          repository,
+          authorization,
+          requests,
+          memberships,
+          announce,
+          get trustedDomains() { return services.find(TRUSTED_DOMAINS); },
+        }));
+      }
+    }
+    if (requests) {
+      capabilities.push(...drivePublishCapabilities({
+        repository,
+        access,
+        requests,
+        announce,
+        blobs,
+        release,
+        memberships,
+      }));
     }
     // Organization data export (Takeout; BP18, ADP-050): exports Drive catalog, shared drives and file contents.
     const MAX_EXPORT_FILE_BYTES = 50 * 1024 * 1024;
@@ -1572,9 +1593,9 @@ export const files: ServerModule = {
 export const teamDrives: ServerModule = {
   manifest: {
     id: "drive", version: "0.1.0", platform: 1, essential: true,
-    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS, CONFIGURATION],
+    requires: [FILES_REPOSITORY, CREATE_TEAM_DRIVE, AUTHORIZATION], optional: [EVENTS, MEMBERSHIPS, TRUSTED_DOMAINS, SERVICE_ACCOUNTS, SERVER_SKILLS, CONFIGURATION, REQUESTS],
     configuration: translateSettings(driveApprovalSettings, { "zh-CN": driveSettingsZhCN }),
-    events: [...Object.values(teamDriveEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents), ...Object.values(driveApprovalEvents)],
+    events: [...Object.values(teamDriveEvents), ...Object.values(teamDriveGovernanceEvents), ...Object.values(driveLabelEvents), ...Object.values(driveAiEvents), ...Object.values(driveApprovalEvents)],
     models: [...driveModelUses],
     aiFeatures: translateFeatures(driveModelFeatures, { "zh-CN": featuresZhCN }),
     attentionKinds: [
@@ -1673,6 +1694,7 @@ export const teamDrives: ServerModule = {
         memberships: services.find(MEMBERSHIPS),
         serviceAccounts: services.find(SERVICE_ACCOUNTS),
         trustedDomains: services.find(TRUSTED_DOMAINS),
+        requests: services.find(REQUESTS),
         maxMembers: async (workspace) => (await readSharedDriveLimits(configuration, workspace)).maxMembers,
         announce: async (caller, type, data, subject) => {
           if (events && caller.context) await events.publish(caller.context, type, data, { subject });

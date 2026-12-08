@@ -129,7 +129,7 @@ scenario("AI-01: a connection and the defaults turn nothing on; the quick set-up
   // What each feature sends is what its uses declare they send, in the kinds of the policy on where data may go (A2).
   assert.deepEqual(listed.map((entry) => `${entry.id} ${entry.runs} ${entry.proposed} ${entry.sends.join("+")}`), [
     "models.tidying asked false typed",
-    "modelsfixture.dictation asked false recordings", "modelsfixture.documents asked false documents", "modelsfixture.indexing itself false files", "modelsfixture.pictures asked false typed", "modelsfixture.summaries asked true typed",
+    "modelsfixture.summaries asked true typed", "modelsfixture.dictation asked false recordings", "modelsfixture.documents asked false documents", "modelsfixture.pictures asked false typed", "modelsfixture.indexing itself false files",
   ]);
   const summaries = listed.find((entry) => entry.id === "modelsfixture.summaries")!;
   assert.deepEqual([summaries.new, summaries.uses[0].proposal, summaries.uses[0].model], [false, { connection, model: "gpt-4.1" }, undefined]);
@@ -250,7 +250,7 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   assert.deepEqual(listed.find((entry) => entry.id === "translation.chat")!.uses.map((use) => [use.id, use.model?.model]), [["translation.message", "gpt-4.1-mini"]]);
   // Voice input in Copilot was turned off, and document translation had no model: both stay off, as before, and so do
   // the agent's work on its own and call hosting.
-  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.agentWork", "copilot.answersAloud", "copilot.callHosting", "copilot.dictation", "copilot.images", "models.tidying", "translation.documents"]);
+  assert.deepEqual(listed.filter((entry) => !entry.enabled).map((entry) => entry.id), ["copilot.answersAloud", "copilot.dictation", "copilot.images", "copilot.agentWork", "copilot.callHosting", "translation.documents", "models.tidying"]);
   assert.equal(listed.find((entry) => entry.id === "copilot.dictation")!.uses[0].enabled, false);
   assert.ok(listed.every((entry) => !entry.new), "what the deployment had when features came is not news");
   await upgraded.close();
@@ -260,10 +260,10 @@ scenario("AI-10: an upgraded deployment keeps on what it used, with those models
   await later.openAdministration();
   const arrived = await later.tool("models_feature_list");
   assert.deepEqual((arrived.features as Feature[]).filter((entry) => entry.new).map((entry) => `${entry.id} ${entry.enabled}`),
-    ["modelsfixture.dictation false", "modelsfixture.documents false", "modelsfixture.indexing false", "modelsfixture.pictures false", "modelsfixture.summaries false"]);
+    ["modelsfixture.summaries false", "modelsfixture.dictation false", "modelsfixture.documents false", "modelsfixture.pictures false", "modelsfixture.indexing false"]);
   assert.deepEqual(on(arrived.features), ["copilot.assistant", "translation.chat"]);
   assert.equal((await later.offered("modelsfixture.text.summarize"))?.state, "not_enabled");
-  assert.deepEqual(await later.tool("models_feature_acknowledge"), { acknowledged: ["modelsfixture.dictation", "modelsfixture.documents", "modelsfixture.indexing", "modelsfixture.pictures", "modelsfixture.summaries"] });
+  assert.deepEqual(await later.tool("models_feature_acknowledge"), { acknowledged: ["modelsfixture.summaries", "modelsfixture.dictation", "modelsfixture.documents", "modelsfixture.pictures", "modelsfixture.indexing"] });
   assert.ok((await later.features()).every((entry) => !entry.new));
   assert.deepEqual(await later.ok("models.feature.acknowledge"), { acknowledged: [] });
 

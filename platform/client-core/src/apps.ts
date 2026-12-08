@@ -37,6 +37,15 @@ export const returnLabel = (target: ReturnTarget) => target.label === "thread" ?
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
 
+/** Props passed to a module's lazy-loaded step inside Track B Personal Onboarding (`#/onboarding`, `#/welcome/:id`). */
+export interface PersonalOnboardingStepProps {
+  modelReady?: boolean;
+  showHeader?: boolean;
+  onComplete?: () => void | Promise<void>;
+  onLater?: () => void | Promise<void>;
+  primaryLabel?: string;
+}
+
 /** A module can identify the actor in a readable approval, using its own live name and mark. */
 export interface RequestIdentityProps {
   request: WorkspaceRequest;
@@ -215,6 +224,11 @@ export interface AppManifest {
   landing?: () => Promise<string | undefined>;
   /** A module’s introduction to a newly joined member, loaded only on their short welcome. */
   memberWelcome?: ComponentType;
+  /** Optional steps contributed to Track B Personal Onboarding (`#/onboarding`, `#/welcome/:id`), wrapped in `lazy`. */
+  personalOnboarding?: {
+    AgentStep?: ComponentType<PersonalOnboardingStepProps>;
+    SkillsStep?: ComponentType<PersonalOnboardingStepProps>;
+  };
   requestIdentity?: (request: WorkspaceRequest) => ComponentType<RequestIdentityProps> | undefined;
   /**
    * The organization's brand, when this app is where it is kept (brand.ts): its name, marks, color, font, shape and
@@ -282,6 +296,21 @@ export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) 
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
 export const unavailableFileOf = () => installed.find((app) => app.unavailableFile && app.state !== "planned")?.unavailableFile;
+
+/** Personal onboarding steps registered by enabled installed apps (e.g., Copilot's agent & work/skills steps). */
+export function personalOnboardingSteps(servicesOff?: readonly string[]): {
+  AgentStep?: ComponentType<PersonalOnboardingStepProps>;
+  SkillsStep?: ComponentType<PersonalOnboardingStepProps>;
+} {
+  let AgentStep: ComponentType<PersonalOnboardingStepProps> | undefined;
+  let SkillsStep: ComponentType<PersonalOnboardingStepProps> | undefined;
+  for (const app of installed) {
+    if (!app.personalOnboarding || app.state === "planned" || turnedOff(app, servicesOff)) continue;
+    AgentStep ??= app.personalOnboarding.AgentStep;
+    SkillsStep ??= app.personalOnboarding.SkillsStep;
+  }
+  return { AgentStep, SkillsStep };
+}
 
 /** How long the page waits for an app to say where a person starts, before it shows where they start otherwise. */
 const LANDING_WAIT = 3000;

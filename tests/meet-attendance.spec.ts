@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 test("the organizer tracks two people in a call and downloads its final attendance", async ({ browser, page: host }, info) => {
   test.setTimeout(90_000);
@@ -8,6 +8,7 @@ test("the organizer tracks two people in a call and downloads its final attendan
   try {
     await host.goto(server.link);
     await makeAdministrator(host);
+    await skipStarterPack(host);
     await expect(host.getByRole("heading", { name: "Your workspace is ready" })).toBeVisible();
     await host.getByRole("button", { name: "Open the workspace" }).click();
     const capability = async (id: string, input: object) => {

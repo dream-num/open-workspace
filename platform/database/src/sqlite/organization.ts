@@ -13,6 +13,7 @@ import {
   invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
+import { starterPackRow, type StarterPackDbRow } from "../schema/onboarding.ts";
 import { repositoryOf, withTransactionReads, type SqliteDatabase } from "./database.ts";
 
 export function sqliteOrganization(database: SqliteDatabase): OrganizationRepository {
@@ -31,7 +32,7 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
@@ -116,6 +117,15 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       value_json = excluded.value_json, updated_at = excluded.updated_at, updated_by = excluded.updated_by
   `);
   const removeMemberCustomAttr = sql("DELETE FROM workspace_member_custom_attributes WHERE workspace_id = ? AND user_id = ? AND attr_key = ?");
+  const listStarterPacks = sql("SELECT * FROM organization_starter_packs WHERE workspace_id = ? ORDER BY applied_at ASC, pack_id ASC");
+  const getStarterPack = sql("SELECT * FROM organization_starter_packs WHERE workspace_id = ? AND pack_id = ?");
+  const putStarterPack = sql(`
+    INSERT INTO organization_starter_packs (workspace_id, pack_id, status, components, resources, applied_by, applied_at, removed_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (workspace_id, pack_id) DO UPDATE SET
+      status = excluded.status, components = excluded.components, resources = excluded.resources,
+      applied_by = excluded.applied_by, applied_at = excluded.applied_at, removed_at = excluded.removed_at
+  `);
   const putGroup = sql(`
     INSERT INTO workspace_groups (id, workspace_id, name, email, description, created_at, kind, department_id, include_descendants) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, description = excluded.description,
@@ -883,6 +893,16 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       );
     },
     removeMemberCustomAttribute: (workspace, userId, key) => removeMemberCustomAttr.run(workspace, userId, key).changes > 0,
-  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes"] });
+    starterPacks: (workspace) => (listStarterPacks.all(workspace) as StarterPackDbRow[]).map(starterPackRow),
+    starterPack: (workspace, packId) => {
+      const row = getStarterPack.get(workspace, packId) as StarterPackDbRow | undefined;
+      return row && starterPackRow(row);
+    },
+    putStarterPack: (entry) => void putStarterPack.run(
+      entry.workspace, entry.packId, entry.status,
+      JSON.stringify(entry.components), JSON.stringify(entry.resources),
+      entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
+    ),
+  }, { readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

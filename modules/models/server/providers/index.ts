@@ -1,4 +1,5 @@
 import { ProviderFailure, failureOf } from "./failures.ts";
+import { supportsReasoningEffort } from "../catalog.ts";
 import type { ModelCapability } from "../repository.ts";
 import { deepLRequest } from "./translation.ts";
 import { createAnthropic } from "@ai-sdk/anthropic";
@@ -7,7 +8,7 @@ import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 import { APICallError, embedMany, generateText, jsonSchema, Output, streamText, type JSONValue, type ModelMessage, type ToolSet } from "ai";
 import type { JsonSchema } from "@open-workspace/core/capability";
-import type { GenerateResult, Message, MessagePart, ToolDefinition } from "@open-workspace/server-core/models";
+import type { GenerateResult, Message, MessagePart, ReasoningEffort, ToolDefinition } from "@open-workspace/server-core/models";
 
 /*
  * The providers inside the models module: the one place that imports the Vercel AI SDK (decision 0018). What leaves
@@ -52,7 +53,46 @@ export interface GenerateRequest {
   output?: JsonSchema;
   maxOutputTokens?: number;
   temperature?: number;
+  reasoningEffort?: ReasoningEffort;
   onText?(delta: string): void;
+}
+
+/**
+ * Maps an optional `reasoningEffort` into provider-specific Vercel AI SDK `providerOptions` only when the
+ * provider family and model explicitly support adjustable reasoning effort. Never sends unsupported reasoning
+ * fields to DeepSeek or arbitrary OpenAI-compatible servers.
+ */
+export function reasoningProviderOptions(
+  endpoint: Pick<Endpoint, "family" | "preset">,
+  model: string,
+  reasoningEffort?: ReasoningEffort,
+  capabilities: readonly ModelCapability[] = [],
+): Record<string, Record<string, JSONValue>> | undefined {
+  if (!reasoningEffort || !supportsReasoningEffort(endpoint.family, model, capabilities)) return undefined;
+  switch (endpoint.family) {
+    case "openai":
+      if (reasoningEffort === "off") return undefined;
+      return { openai: { reasoningEffort } };
+    case "anthropic":
+      return {
+        anthropic: {
+          thinking: reasoningEffort === "off"
+            ? { type: "disabled" }
+            : { type: "enabled", budgetTokens: reasoningEffort === "low" ? 2048 : reasoningEffort === "medium" ? 8192 : 20480 },
+        },
+      };
+    case "google":
+      return {
+        google: {
+          thinkingConfig: {
+            thinkingBudget: reasoningEffort === "off" ? 0 : reasoningEffort === "low" ? 2048 : reasoningEffort === "medium" ? 8192 : 24576,
+          },
+        },
+      };
+    case "openai-compatible":
+    case "deepl":
+      return undefined;
+  }
 }
 
 export { ProviderFailure, failureOf, retryAfterOf } from "./failures.ts";
@@ -174,10 +214,12 @@ export function providerFor(endpoint: Endpoint): Provider {
       const tools = request.tools?.length
         ? Object.fromEntries(request.tools.map((tool) => [tool.name, { description: tool.description, inputSchema: jsonSchema(tool.input as never) }])) as ToolSet
         : undefined;
+      const providerOptions = reasoningProviderOptions(endpoint, model, request.reasoningEffort);
       const options = {
         model: languageModel(endpoint, model), ...conversation(request.messages), maxRetries: 0, abortSignal: signal,
         ...(tools ? { tools } : {}), ...(request.output ? { output: Output.object({ schema: jsonSchema(request.output as never) }) } : {}),
         ...(request.maxOutputTokens ? { maxOutputTokens: request.maxOutputTokens } : {}), ...(request.temperature !== undefined ? { temperature: request.temperature } : {}),
+        ...(providerOptions ? { providerOptions } : {}),
       };
       try {
         if (!request.onText) {

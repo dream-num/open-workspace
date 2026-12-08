@@ -138,3 +138,50 @@ test("a new module carries its own AI feature translations into models.feature.l
     "zh-CN": { name: "组件助手", description: "起草组件文案。" },
   });
 });
+
+test("models.feature.list sorts features by core product value, then proposed, then asked before itself", async () => {
+  const repository = await deployment([]);
+  const manifests = [
+    { id: "zeta", models: [use("zeta.run", "chat")], aiFeatures: [feature("zeta.work", ["zeta.run"])] },
+    { id: "automation", models: [use("automation.flow", "chat")], aiFeatures: [feature("automation.flows", ["automation.flow"])] },
+    { id: "office", models: [use("office.write", "chat"), use("office.bg", "chat")], aiFeatures: [
+      feature("office.background", ["office.bg"], { runs: "itself" }),
+      feature("office.writing", ["office.write"], { proposed: true }),
+    ] },
+    { id: "copilot", models: [use("copilot.chat", "chat"), use("copilot.auto", "chat")], aiFeatures: [
+      feature("copilot.proactive", ["copilot.auto"], { runs: "itself" }),
+      feature("copilot.assistant", ["copilot.chat"], { proposed: true }),
+    ] },
+    { id: "knowledge", models: [use("knowledge.ask", "chat")], aiFeatures: [feature("knowledge.qa", ["knowledge.ask"], { proposed: true })] },
+  ];
+  const { features } = await setUp(repository, manifests);
+  const list = features.capabilities.find((entry) => entry.definition.id === "models.feature.list")!;
+  const answer = await list.run({}, context) as { features: { id: string }[] };
+  assert.deepEqual(answer.features.map((f) => f.id), [
+    "copilot.assistant",
+    "copilot.proactive",
+    "knowledge.qa",
+    "office.writing",
+    "office.background",
+    "automation.flows",
+    "zeta.work",
+  ]);
+});
+
+test("models.feature.enable reports exact missing capabilities when the configured role model lacks required capabilities", async () => {
+  const repository = await deployment([]);
+  await repository.putModel({ connection: "c1", model: "basic-chat", name: "Basic Chat", capabilities: ["chat"], corrected: false, enabled: true });
+  await repository.putDefault({ kind: "chat", model: { connection: "c1", model: "basic-chat" }, changedAt: 1, changedBy: "ada" });
+  const structuredManifest = {
+    id: "office",
+    models: [{ id: "office.plan", kind: "chat" as const, needs: ["structured-output" as const], label: "Presentation outline", description: "Generates structured outlines." }],
+    aiFeatures: [feature("office.presentations", ["office.plan"], { name: "Office presentations" })],
+  };
+  const { features } = await setUp(repository, [structuredManifest]);
+  const enable = features.capabilities.find((entry) => entry.definition.id === "models.feature.enable")!;
+  await assert.rejects(
+    async () => enable.run({ feature: "office.presentations", expectedVersion: 0 }, context),
+    (err: unknown) => err instanceof Error
+      && /Office presentations needs structured-output for Presentation outline, which the current chat model \(basic-chat\) does not declare/.test(err.message),
+  );
+});

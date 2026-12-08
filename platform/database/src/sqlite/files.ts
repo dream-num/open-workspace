@@ -1,3 +1,4 @@
+import { normalizeTeamDriveGovernance } from "@open-workspace/core/team-drives";
 import type { FilesRepository, FirstDayPair } from "@open-workspace/drive-server/repository";
 import {
   fileLabelColumns, fileLabelFromRow, fileLabelValues, labelDefinitionColumns, labelDefinitionFromRow, labelDefinitionValues,
@@ -9,7 +10,10 @@ import {
   fileLockValues, fileVersionColumns, fileVersionFromRow, fileVersionValues,
   type FileApprovalHistoryRow, type FileApprovalRow, type FileApprovalStepRow, type FileLockRow, type FileVersionRow,
 } from "../schema/drive-approvals.ts";
-import { organizePlanFromRow, teamDriveMember, teamDriveRow, type OrganizePlanRow, type TeamDriveMemberRow, type TeamDriveRow } from "../schema/drive.ts";
+import {
+  organizePlanFromRow, publishSubmissionColumns, publishSubmissionFromRow, publishSubmissionValues,
+  teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
+} from "../schema/drive.ts";
 import {
   catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
   uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
@@ -105,6 +109,78 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         UPDATE team_drives SET settings_json = ?, locks_json = ?, settings_version = settings_version + 1
         WHERE workspace_id = ? AND drive_id = ? AND settings_version = ?
       `).run(JSON.stringify(drive.settings), JSON.stringify(drive.locks), workspace, drive.id, drive.settingsVersion).changes > 0;
+    },
+    putTeamDriveGovernance(workspace, driveId, governance, expectedVersion) {
+      return database.prepare(`
+        UPDATE team_drives SET governance_json = ?, settings_version = settings_version + 1
+        WHERE workspace_id = ? AND drive_id = ? AND settings_version = ?
+      `).run(JSON.stringify(normalizeTeamDriveGovernance(governance)), workspace, driveId, expectedVersion).changes > 0;
+    },
+    findFileWorkspace(fileId) {
+      const row = database.prepare(`
+        SELECT files.*, users.name AS owner_name FROM files
+        LEFT JOIN users ON users.id = files.owner
+        WHERE files.id = ?
+      `).get(fileId) as (FileRow & { owner_name: string | null }) | undefined;
+      return row ? { workspace: row.workspace_id, file: ownedEntry(row) } : undefined;
+    },
+    putPublishSubmission(submission) {
+      database.prepare(`
+        INSERT INTO drive_publish_submissions (${publishSubmissionColumns.join(", ")})
+        VALUES (${publishSubmissionColumns.map(() => "?").join(", ")})
+        ON CONFLICT (workspace_id, id) DO UPDATE
+        SET request_id = excluded.request_id, source_file_id = excluded.source_file_id,
+            source_file_name = excluded.source_file_name, source_revision = excluded.source_revision,
+            target_drive_id = excluded.target_drive_id, target_drive_name = excluded.target_drive_name,
+            target_folder_id = excluded.target_folder_id, label_id = excluded.label_id,
+            supersedes_file_id = excluded.supersedes_file_id, published_file_id = excluded.published_file_id,
+            submitter_id = excluded.submitter_id, submitter_name = excluded.submitter_name,
+            note = excluded.note, status = excluded.status, required_approvals = excluded.required_approvals,
+            approved_count = excluded.approved_count, updated_at = excluded.updated_at, decided_at = excluded.decided_at
+      `).run(...publishSubmissionValues(submission));
+    },
+    publishSubmission(workspace, id) {
+      const row = database.prepare(
+        "SELECT * FROM drive_publish_submissions WHERE workspace_id = ? AND id = ?",
+      ).get(workspace, id) as PublishSubmissionRow | undefined;
+      return row && publishSubmissionFromRow(row);
+    },
+    publishSubmissionByRequest(workspace, requestId) {
+      const row = database.prepare(
+        "SELECT * FROM drive_publish_submissions WHERE workspace_id = ? AND request_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+      ).get(workspace, requestId) as PublishSubmissionRow | undefined;
+      return row && publishSubmissionFromRow(row);
+    },
+    publishSubmissions(workspace, filter = {}) {
+      const clauses = ["workspace_id = ?"];
+      const params: unknown[] = [workspace];
+      if (filter.targetDriveId) { clauses.push("target_drive_id = ?"); params.push(filter.targetDriveId); }
+      if (filter.status) { clauses.push("status = ?"); params.push(filter.status); }
+      if (filter.submitterId) { clauses.push("submitter_id = ?"); params.push(filter.submitterId); }
+      const limitSql = filter.limit !== undefined ? " LIMIT ?" : "";
+      if (filter.limit !== undefined) params.push(filter.limit);
+      return (database.prepare(
+        `SELECT * FROM drive_publish_submissions WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC, id DESC${limitSql}`,
+      ).all(...params) as PublishSubmissionRow[]).map(publishSubmissionFromRow);
+    },
+    updatePublishSubmission(workspace, id, patch) {
+      const sets: string[] = [];
+      const params: unknown[] = [];
+      if (patch.status !== undefined) { sets.push("status = ?"); params.push(patch.status); }
+      if (patch.approvedCount !== undefined) { sets.push("approved_count = ?"); params.push(Math.max(0, patch.approvedCount)); }
+      if ("publishedFileId" in patch) { sets.push("published_file_id = ?"); params.push(patch.publishedFileId ?? null); }
+      if (patch.decidedAt !== undefined) { sets.push("decided_at = ?"); params.push(patch.decidedAt); }
+      if (patch.updatedAt !== undefined) { sets.push("updated_at = ?"); params.push(patch.updatedAt); }
+      if (sets.length) {
+        const changed = database.prepare(
+          `UPDATE drive_publish_submissions SET ${sets.join(", ")} WHERE workspace_id = ? AND id = ?`,
+        ).run(...params, workspace, id).changes;
+        if (!changed) return undefined;
+      }
+      const row = database.prepare(
+        "SELECT * FROM drive_publish_submissions WHERE workspace_id = ? AND id = ?",
+      ).get(workspace, id) as PublishSubmissionRow | undefined;
+      return row && publishSubmissionFromRow(row);
     },
     list: (workspace, owner) => (list.all(workspace, owner) as FileRow[]).map(fileEntry),
     catalogIds: (workspace, after, limit) => (catalogIds.all(workspace, after, limit) as { id: string }[]).map(row => row.id),
@@ -395,7 +471,8 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
       `).run(...fileApprovalHistoryValues(workspace, entry));
     },
   }, { readJoins: [
-    "catalog", "teamDrives", "minutesDocument", "labelDefinitions", "allFileLabels",
+    "catalog", "teamDrives", "teamDriveMembers", "findFileWorkspace", "publishSubmission", "publishSubmissionByRequest", "publishSubmissions",
+    "minutesDocument", "labelDefinitions", "fileLabels", "allFileLabels",
     "fileVersions", "latestFileVersion", "fileLock", "allLockedFiles",
     "fileApprovals", "fileApproval", "fileApprovalSteps", "allFileApprovalSteps", "fileApprovalHistory",
   ] });

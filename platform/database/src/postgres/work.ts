@@ -331,7 +331,7 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
   const one = async (on: Queryable, id: string) => (await rows(on, `SELECT ${requestColumns} FROM requests WHERE id = $1`, [id]))[0];
   return repositoryOf<RequestRepository>(database, {
     async add(on, request, reviewInput) {
-      const put = await on.query(`INSERT INTO requests (${requestColumns}, review_input) VALUES (${placeholders(19)}) ON CONFLICT DO NOTHING`, [...requestValues(request), json(reviewInput)]);
+      const put = await on.query(`INSERT INTO requests (${requestColumns}, review_input) VALUES (${placeholders(requestColumns.split(",").length + 1)}) ON CONFLICT DO NOTHING`, [...requestValues(request), json(reviewInput)]);
       if (put.rowCount) return (await one(on, request.id))!;
       return (await rows(on, `SELECT ${requestColumns} FROM requests WHERE workspace_id = $1 AND key = $2 AND state = 'waiting'`, [request.workspace, request.key]))[0];
     },
@@ -367,6 +367,19 @@ export function postgresRequests(database: PostgresDatabase): RequestRepository 
     async end(on, id, change) {
       return (await rows(on, `UPDATE requests SET state = $1, decided_at = $2, decided_by = $3, reason = $4, deciders = '' WHERE id = $5 AND state = 'waiting' RETURNING ${requestColumns}`,
         [change.state, change.at, json(change.by), change.reason ?? null, id]))[0];
+    },
+    async recordApproval(on, id, vote) {
+      return (await rows(on, `
+        UPDATE requests
+        SET approvals_json = (approvals_json::jsonb || $2::jsonb)::text
+        WHERE id = $1
+          AND state = 'waiting'
+          AND NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(approvals_json::jsonb) AS elem
+            WHERE elem ->> 'id' = $3
+          )
+        RETURNING ${requestColumns}
+      `, [id, JSON.stringify([vote]), vote.id]))[0];
     },
     async advance(on, id, from, expiresAt) {
       const request = await one(on, id);

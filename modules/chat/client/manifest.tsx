@@ -1,9 +1,31 @@
 import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { registerPersonAction } from "@open-workspace/client-core/people/actions";
 import { MessagesSquare } from "@open-workspace/client-core/ui/icons";
 
 registerMessages("chat", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
+
+registerPersonAction({
+  id: ["chat", "message"].join("."),
+  service: "chat",
+  order: 10,
+  label: "chat.personAction.message",
+  icon: MessagesSquare,
+  applies: (entry) => entry.kind === "person",
+  run: async (entry) => {
+    try {
+      const [{ callCapability }, { conversationRoute }] = await Promise.all([
+        import("@open-workspace/client-core/capabilities"),
+        import("@open-workspace/core/navigation"),
+      ]);
+      const created = await callCapability<{ id: string }>("chat.conversation.create", { kind: "direct", people: [entry.id] });
+      window.location.hash = `#${conversationRoute(created.id)}`;
+    } catch {
+      window.location.hash = "#/chat";
+    }
+  },
+});
 
 const capability = (id: string) => id;
 const UNREAD_CAPABILITY = capability("chat.unread.get");

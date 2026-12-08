@@ -13,6 +13,10 @@ import type { EventDefinition } from "./event.ts";
  * in, and the capabilities the steps of the platform's own modules are made of.
  */
 
+/** Who a setup step applies to: the whole deployment, one organization, or one person. */
+export const setupStepScopes = ["deployment", "organization", "personal"] as const;
+export type SetupStepScope = (typeof setupStepScopes)[number];
+
 /** One step, as its module declares it in `ModuleManifest.setup`. */
 export interface SetupStepDeclaration {
   /** `<module>.<name>`, the module's id first: `models.connection`. */
@@ -38,11 +42,18 @@ export interface SetupStepDeclaration {
   meanwhile?: string;
   /** The deployment's to decide, not an organization's: shown to the deployment's administrators alone, as a connection to models is. */
   deployment?: true;
+  /** Scope of the step: deployment-wide, organization-wide, or personal to one signed-in member. */
+  scope?: SetupStepScope;
 }
 
 /** The ids of the steps the platform's own modules declare, for the pages that draw them and the servers that declare them. */
 export const platformSteps = {
-  administrator: "identity.administrator", connection: "models.connection", speech: "models.speech", agent: "copilot.agent", features: "models.features",
+  administrator: "identity.administrator",
+  connection: "models.connection",
+  speech: "models.speech",
+  agent: "copilot.agent",
+  features: "models.features",
+  starterPack: "organization.starterPack",
 } as const;
 
 /**
@@ -146,6 +157,7 @@ const stepSchema: JsonSchema = {
     id: { type: "string" }, module: { type: "string" }, order: { type: "number" }, title: { type: "string" }, description: { type: "string" },
     capabilities: { type: "array", items: { type: "string" } }, after: { type: "array", items: { type: "string" } }, required: { type: "boolean" },
     useKinds: { type: "array", items: { type: "string" } }, meanwhile: { type: "string" }, deployment: { type: "boolean", description: "The deployment's administrators' alone." },
+    scope: { enum: [...setupStepScopes], description: "Who this step applies to: the deployment, an organization, or a person." },
     state: { enum: [...setupStates] }, changedAt: { type: "number" },
     changedBy: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } } },
     waitingFor: { type: "array", items: { type: "string" }, description: "The steps it needs that are not done yet." },
@@ -251,9 +263,22 @@ export const setupCapabilities = {
     description: "Confirms the main model of the set-up: the deployment's default for chat uses, and for fast and image-reading uses where given. Defaults are what is proposed when an AI feature is turned on; confirming them turns nothing on. For the deployment's administrators.",
     input: {
       type: "object", required: ["main"], additionalProperties: false,
-      properties: { main: modelRef, fast: modelRef, vision: modelRef },
+      properties: {
+        main: modelRef,
+        fast: modelRef,
+        vision: modelRef,
+        reasoningEffort: { enum: ["off", "low", "medium", "high"], description: "Optional reasoning effort level for the main chat model when supported." },
+      },
     },
-    output: { type: "object", required: ["main"], properties: { main: modelRef, fast: modelRef, vision: modelRef } },
+    output: {
+      type: "object", required: ["main"],
+      properties: {
+        main: modelRef,
+        fast: modelRef,
+        vision: modelRef,
+        reasoningEffort: { enum: ["off", "low", "medium", "high"] },
+      },
+    },
   },
   speech: {
     ...administration, module: "models", id: "models.setup.speech", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
@@ -262,6 +287,40 @@ export const setupCapabilities = {
     input: { type: "object", required: ["model"], additionalProperties: false, properties: { model: modelRef } },
     output: { type: "object", required: ["model"], properties: { model: modelRef } },
   },
+  connectSpeech: {
+    ...administration, module: "models", id: "models.setup.connectspeech", kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },
+    acts: [{ act: "create", resource: "models.connection", reaches: ["outside"], undo: "models.connection.remove" }],
+    description: "Connects a speech-to-text provider in place during setup using a preset and its key or address, runs a live transcription probe before persisting anything, and keeps the connection only once a transcription model answered through it. Returns the new connection, proposed speech model, and probe timing. A provider that refuses or fails the live probe keeps nothing, not the key either. For the deployment's administrators.",
+    input: {
+      type: "object", required: ["preset"], additionalProperties: false,
+      properties: {
+        preset: { type: "string", description: "A preset's id, from models.preset.list." },
+        name: { type: "string", minLength: 1, maxLength: 80, description: "Optional display name for the new speech provider connection." },
+        address: { type: "string", description: "The address of its API, where the preset has none." },
+        key: { type: "string", description: "The provider's key: kept sealed once the live transcription probe succeeded, never shown again." },
+        model: { type: "string", minLength: 1, maxLength: 160, description: "Optional specific transcription model id to probe and propose." },
+        language: { type: "string", maxLength: 35, description: "Optional BCP 47 language tag used during the transcription probe." },
+      },
+    },
+    output: {
+      type: "object", required: ["connection", "model", "probe"], additionalProperties: false,
+      properties: {
+        connection: {
+          type: "object", required: ["id", "name", "preset", "models"], additionalProperties: false,
+          properties: { id: { type: "string" }, name: { type: "string" }, preset: { type: "string" }, models: { type: "integer" } },
+        },
+        model: modelRef,
+        probe: {
+          type: "object", required: ["ok", "latencyMs"], additionalProperties: false,
+          properties: {
+            ok: { type: "boolean", description: "Whether the live transcription probe succeeded." },
+            latencyMs: { type: "integer", minimum: 0, description: "Round-trip duration of the transcription probe in milliseconds." },
+            transcript: { type: "string", description: "Transcript text returned by the probe, when non-empty." },
+          },
+        },
+      },
+    },
+  },
 } as const satisfies Record<string, CapabilityDefinition>;
 
 /** What Admin publishes when a step's stored state changes. */
@@ -269,4 +328,126 @@ export const setupStepChanged: EventDefinition = {
   type: "admin.setup.step.changed", version: 1, resource: "admin.setup",
   description: "A step of the first set-up was done, left for later, dismissed or put back. `state` is what it is now.",
   data: { type: "object", required: ["step", "state"], properties: { step: { type: "string" }, state: { enum: [...setupStates] } } },
+};
+
+/* ---- Personal onboarding for every member joining an organization ---- */
+
+/** Ordered steps in a person's onboarding inside an organization. */
+export const personalOnboardingSteps = ["profile", "agent", "skills"] as const;
+export type PersonalOnboardingStep = (typeof personalOnboardingSteps)[number];
+
+/** Lifecycle state of a person's onboarding in one organization. */
+export const personalOnboardingStates = ["pending", "in_progress", "deferred", "completed"] as const;
+export type PersonalOnboardingState = (typeof personalOnboardingStates)[number];
+
+/** The caller's personal onboarding progress in the active organization. */
+export interface PersonalOnboardingView {
+  workspace: string;
+  userId: string;
+  state: PersonalOnboardingState;
+  completedSteps: PersonalOnboardingStep[];
+  remainingSteps: PersonalOnboardingStep[];
+  updatedAt?: number;
+}
+
+export const personalOnboardingViewSchema: JsonSchema = {
+  type: "object",
+  required: ["workspace", "userId", "state", "completedSteps", "remainingSteps"],
+  additionalProperties: false,
+  properties: {
+    workspace: { type: "string", description: "The active organization id." },
+    userId: { type: "string", description: "The signed-in member's user id." },
+    state: { enum: [...personalOnboardingStates], description: "Current personal onboarding state." },
+    completedSteps: { type: "array", items: { enum: [...personalOnboardingSteps] }, description: "Steps the member has completed." },
+    remainingSteps: { type: "array", items: { enum: [...personalOnboardingSteps] }, description: "Steps not yet completed, in display order." },
+    updatedAt: { type: "number", description: "Epoch milliseconds when the onboarding record last changed." },
+  },
+};
+
+const personalOnboardingBase = {
+  version: 1,
+  module: "identity",
+  execution: "inline",
+  openWorld: false,
+  channels: ["http", "mcp", "cli", "automation"],
+} as const;
+
+/** Capabilities for reading and advancing the signed-in person's onboarding in the active organization. */
+export const personalOnboardingCapabilities = {
+  get: {
+    ...personalOnboardingBase,
+    id: "identity.onboarding.get",
+    kind: "query",
+    effect: "none",
+    idempotent: true,
+    requires: { scopes: ["read"] },
+    acts: [{ act: "read", resource: "identity.account" }],
+    description: "Reads the signed-in member's personal onboarding progress in the active organization, including its overall state, completed steps, remaining steps, and last update timestamp.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: personalOnboardingViewSchema,
+  },
+  completeStep: {
+    ...personalOnboardingBase,
+    id: "identity.onboarding.step.complete",
+    kind: "command",
+    effect: "write",
+    idempotent: true,
+    requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.account" }],
+    description: "Marks one personal onboarding step (profile, agent, or skills) complete for the signed-in member in the active organization, transitions state to in_progress or completed when all steps are done, and returns the updated onboarding view.",
+    input: {
+      type: "object",
+      required: ["step"],
+      additionalProperties: false,
+      properties: {
+        step: { enum: [...personalOnboardingSteps], description: "The personal onboarding step to mark complete." },
+      },
+    },
+    output: personalOnboardingViewSchema,
+  },
+  finish: {
+    ...personalOnboardingBase,
+    id: "identity.onboarding.finish",
+    kind: "command",
+    effect: "write",
+    idempotent: true,
+    requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.account" }],
+    description: "Marks the signed-in member's personal onboarding completed in the active organization, even if optional steps were skipped, and returns the updated onboarding view.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: personalOnboardingViewSchema,
+  },
+  defer: {
+    ...personalOnboardingBase,
+    id: "identity.onboarding.defer",
+    kind: "command",
+    effect: "write",
+    idempotent: true,
+    requires: { scopes: ["write"] },
+    acts: [{ act: "edit", resource: "identity.account" }],
+    description: "Defers the signed-in member's personal onboarding for later in the active organization while keeping any already-completed steps intact, and returns the updated onboarding view.",
+    input: { type: "object", additionalProperties: false, properties: {} },
+    output: personalOnboardingViewSchema,
+  },
+} as const satisfies Record<string, CapabilityDefinition>;
+
+/** Published when a member's personal onboarding state or completed steps change in an organization. */
+export const personalOnboardingChanged: EventDefinition = {
+  type: "identity.onboarding.changed",
+  version: 1,
+  resource: "identity.account",
+  audience: "actor",
+  flowSubjectRead: true,
+  description: "A person's personal onboarding state or completed steps changed in an organization.",
+  data: {
+    type: "object",
+    additionalProperties: false,
+    required: ["userId", "state", "completedSteps"],
+    properties: {
+      userId: { type: "string", description: "The account's user id." },
+      state: { enum: [...personalOnboardingStates], description: "The onboarding state now." },
+      completedSteps: { type: "array", items: { enum: [...personalOnboardingSteps] }, description: "The steps completed so far." },
+      step: { enum: [...personalOnboardingSteps], description: "The step that was just completed, when applicable." },
+    },
+  },
 };

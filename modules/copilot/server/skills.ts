@@ -19,7 +19,7 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { AppliedSkill, OrganizationSkillSnapshot, RefusedSkill, ResolvedRoleSkill, Skills as SkillsPort } from "@open-workspace/server-core/skills";
 import { skillText, type ServerSkill, type ServerSkills } from "@open-workspace/server-core/server-skills";
 import type { CopilotRepository, StoredSkill } from "./repository.ts";
-import { skillTemplates } from "./skill-templates.ts";
+import { resolveSkillTemplate, skillTemplates } from "./skill-templates.ts";
 
 /*
  * The skills a person writes (WA6; WSA-006, FLW-016; DESIGN.md, "Skills"). A person's skill is a Drive file of the kind
@@ -55,8 +55,61 @@ const COMMON = new Set([
   "when", "asked", "what", "with", "that", "this", "from", "about", "into", "your", "their", "have", "will", "would", "should", "there", "which", "them",
   "they", "then", "than", "been", "were", "each", "other", "some", "more", "most", "such", "only", "also", "just", "like", "make", "made", "please",
 ]);
-/** A text's words of four letters or more, by their first five letters, as runs.ts compares tools' names. */
-const words = (text: string) => new Set((text.toLowerCase().match(/\p{L}{4,}/gu) ?? []).filter((word) => !COMMON.has(word)).map((word) => word.slice(0, 5)));
+/** Common CJK stop-bigrams (encoded with \u escapes per RU.1) ignored when matching prompts against skills. */
+const COMMON_CJK = new Set([
+  "\u5e2e\u6211", "\u4e00\u4e0b", "\u8fd9\u4e2a", "\u4ec0\u4e48", "\u9700\u8981", "\u53ef\u4ee5",
+  "\u8bf7\u5e2e", "\u7ed9\u6211", "\u6211\u4eec", "\u5173\u4e8e", "\u6216\u8005", "\u4ee5\u53ca",
+  "\u4e00\u4e2a", "\u8fd9\u91cc", "\u90a3\u4e2a", "\u600e\u4e48", "\u5982\u4f55", "\u8fdb\u884c",
+  "\u5904\u7406", "\u5f53\u88ab", "\u8981\u6c42", "\u5f53\u9700",
+]);
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]{2,}/gu;
+const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+
+/**
+ * Extracts matching tokens from both Latin/non-CJK scripts (4+ letter words stemmed to 5 letters, excluding COMMON)
+ * and CJK scripts (sliding 2-character bigrams over Han, Hiragana, Katakana, and Hangul runs, excluding COMMON_CJK).
+ */
+export function words(text: string): Set<string> {
+  const tokens = new Set<string>();
+  const lower = text.toLowerCase();
+  for (const word of lower.replace(CJK_CHAR, " ").match(/\p{L}{4,}/gu) ?? []) {
+    if (!COMMON.has(word)) tokens.add(word.slice(0, 5));
+  }
+  for (const run of lower.match(CJK_RUN) ?? []) {
+    const chars = [...run];
+    for (let i = 0; i < chars.length - 1; i += 1) {
+      const bigram = chars[i] + chars[i + 1];
+      if (!COMMON_CJK.has(bigram)) tokens.add(bigram);
+    }
+  }
+  return tokens;
+}
+
+/** Resolves the caller's preferred UI locale from execution context, falling back to optional locale/language fields. */
+function callerLocale(context: ExecutionContext): string | undefined {
+  const extra = context as ExecutionContext & { locale?: string; language?: string };
+  return context.localization?.uiLocale ?? extra.locale ?? extra.language;
+}
+
+/** Applies matching template translation fields for the caller's locale when available. */
+function localizeTemplate(tpl: SkillTemplate, locale: string | undefined): SkillText {
+  const fallback: SkillText = { name: tpl.name, description: tpl.description, instructions: tpl.instructions };
+  if (!locale || !tpl.translations) return fallback;
+  const normalized = locale.trim().toLowerCase();
+  if (!normalized) return fallback;
+  const entries = Object.entries(tpl.translations);
+  const exact = entries.find(([tag]) => tag.toLowerCase() === normalized)?.[1];
+  const matched = exact ?? entries.find(([tag]) => {
+    const primary = tag.toLowerCase().split("-")[0];
+    return normalized === primary || normalized.startsWith(`${primary}-`);
+  })?.[1];
+  if (!matched) return fallback;
+  return {
+    name: matched.name ?? tpl.name,
+    description: matched.description ?? tpl.description,
+    instructions: matched.instructions ?? tpl.instructions,
+  };
+}
 
 export interface SkillsOptions {
   repository: CopilotRepository;
@@ -204,9 +257,9 @@ export function createSkills(options: SkillsOptions) {
     return view(context, stored, new Map(), await personalAllowed(context.workspace), file);
   }
 
-  /** A template by its id: the workspace's, or a skill the organization published. */
+  /** A template by its id: the workspace's (including legacy aliases), or a skill the organization published. */
   async function template(context: ExecutionContext, id: string): Promise<SkillTemplate> {
-    const shipped = skillTemplates.find((entry) => entry.id === id);
+    const shipped = resolveSkillTemplate(id);
     if (shipped) return shipped;
     const published = await repository.skill(context.workspace, id);
     if (published?.scope === "organization" && published.text) return { id, source: "organization", ...published.text };
@@ -215,7 +268,10 @@ export function createSkills(options: SkillsOptions) {
 
   async function create(context: ExecutionContext, input: Partial<SkillText> & { template?: string; markdown?: string }): Promise<SkillView> {
     let base: Partial<SkillText> = {};
-    if (input.template) base = await template(context, input.template);
+    if (input.template) {
+      const resolved = await template(context, input.template);
+      base = localizeTemplate(resolved, callerLocale(context));
+    }
     if (input.markdown !== undefined) {
       try { base = readSkillMarkdown(input.markdown); } catch (error) { throw new WorkspaceError("invalid_input", error instanceof Error ? error.message : String(error)); }
     }

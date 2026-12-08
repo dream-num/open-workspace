@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { turnStandIn } from "../modules/rtc/server/turn.testing";
-import { CORE, freshServer, makeAdministrator } from "./support/first-run";
+import { CORE, freshServer, makeAdministrator, skipStarterPack } from "./support/first-run";
 
 /*
  * BP43 — Meetings through company networks (TURN relay) (TRN-001 to TRN-003; TRN-AT-02).
@@ -17,6 +17,7 @@ test("TRN-AT-02: administrator tests TURN relays in Admin and participant runs M
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
+    await skipStarterPack(page);
     await page.getByRole("button", { name: "Open the workspace" }).click();
     await expect.poll(async () => (await (await page.request.get(`${server.origin}/workspace-api/session`)).json()).principal?.workspace?.id).toBe("default");
 

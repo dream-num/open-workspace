@@ -953,3 +953,35 @@ test("Part M.7 live calls evaluate minConfidence specialist fallback, forward ta
     await rawTasks.stop();
   }
 });
+
+test("reasoningEffort threads from role binding, per-use setting, and per-call GenerateInput into provider.generate", async () => {
+  const seenEfforts: Array<string | undefined> = [];
+  const { repository, service } = await setUp(undefined, undefined, {
+    providerFor: () => ({
+      listModels: async () => [],
+      embed: async () => ({ embeddings: [] }),
+      generate: async (_model, request) => {
+        seenEfforts.push(request.reasoningEffort);
+        return { text: "ok", toolCalls: [], finish: "stop" as const, usage: { inputTokens: 5, outputTokens: 3 } };
+      },
+    }),
+  });
+  await repository.putRole({
+    workspace: "default", role: "chat", model: { connection: "c1", model: "gpt-4.1" },
+    reasoningEffort: "medium", version: 1, updatedBy: "ada", updatedAt: 1,
+  });
+
+  // 1. Falls back to role reasoningEffort ("medium").
+  await service.generate(ask("From role"), context);
+  // 2. Per-use reasoningEffort ("low") overrides role.
+  await repository.putUse({
+    workspace: "default", use: "minutes.summary", enabled: true,
+    model: { connection: "c1", model: "gpt-4.1" }, reasoningEffort: "low",
+    fallbacks: [], version: 2, changedAt: 2, changedBy: "ada",
+  });
+  await service.generate(ask("From use"), context);
+  // 3. Explicit per-call GenerateInput.reasoningEffort ("high") overrides both.
+  await service.generate({ ...ask("From caller"), reasoningEffort: "high" }, context);
+
+  assert.deepEqual(seenEfforts, ["medium", "low", "high"]);
+});

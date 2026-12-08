@@ -106,10 +106,35 @@ export interface SkillView extends SkillText {
   updatedAt: number;
 }
 
+/** Categories grouping skill templates for browsing during onboarding and in Copilot Skills. */
+export const skillTemplateCategories = [
+  "general",
+  "finance-legal",
+  "sales-customer",
+  "hr-operations",
+  "engineering-product",
+  "marketing-data",
+] as const;
+export type SkillTemplateCategory = (typeof skillTemplateCategories)[number];
+
+/** Localized strings for one skill template in a language tag (such as `"zh-CN"`). */
+export interface SkillTemplateTranslation {
+  name?: string;
+  description?: string;
+  outcomeSummary?: string;
+  examplePrompt?: string;
+  instructions?: string;
+}
+
 /** A skill to start from, offered by the workspace or published by the organization (WSA-006). */
 export interface SkillTemplate extends SkillText {
   id: string;
   source: "workspace" | "organization";
+  category?: SkillTemplateCategory;
+  featured?: boolean;
+  outcomeSummary?: string;
+  examplePrompt?: string;
+  translations?: Record<string, SkillTemplateTranslation>;
 }
 
 /** A skill a run or a step used, as it names it. */
@@ -150,6 +175,10 @@ export const skillEvents = {
 /** The setting by which an organization switches its people's own skills off (WSA-006). */
 export const PERSONAL_SKILLS_SETTING = "copilot.personalSkills";
 
+/** The setting mapping published organization skill ids to target department ids recommended to new members (`skillId -> departmentIds[]`). */
+export const skillWelcomeDepartmentSetting = "organization.welcomeSkillDepartments";
+export type WelcomeSkillDepartmentMap = Record<string, string[]>;
+
 /** A name as the Agent Skills format writes it: lower case letters, digits and single hyphens, at most 64 characters. */
 export function skillSlug(name: string): string {
   return name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64).replace(/-+$/, "") || "skill";
@@ -182,21 +211,38 @@ export function skillProblem(skill: Partial<SkillText>): string | undefined {
  * slug is only how the format writes it.
  */
 export function readSkillMarkdown(text: string): SkillText {
-  const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^﻿/, ""));
+  const found = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/.exec(text.replace(/^\uFEFF/, "").trimStart());
   if (!found) throw new Error("A SKILL.md starts with its frontmatter between --- lines.");
   const values: Record<string, string> = {};
+  const lines = found[1].split(/\r?\n/);
   let section = "";
-  for (const line of found[1].split(/\r?\n/)) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     const pair = /^(\s*)([A-Za-z][\w-]*):\s*(.*)$/.exec(line);
     if (!pair) continue;
     const [, indent, key, rest] = pair;
     if (!indent) section = rest.trim() ? "" : key;
     const raw = rest.trim();
     if (!raw) continue;
+    const fullKey = indent && section ? `${section}.${key}` : key;
+    if (/^[>|][+-]?$/.test(raw)) {
+      const folded = raw.startsWith(">");
+      const block: string[] = [];
+      while (index + 1 < lines.length) {
+        const next = lines[index + 1];
+        if (!next.trim()) { block.push(""); index += 1; continue; }
+        const nextIndent = /^(\s*)/.exec(next)?.[1].length ?? 0;
+        if (nextIndent <= indent.length) break;
+        block.push(next.trim());
+        index += 1;
+      }
+      values[fullKey] = folded ? block.filter(Boolean).join(" ") : block.join("\n").trim();
+      continue;
+    }
     let value = raw;
     if (/^".*"$/.test(raw)) { try { value = JSON.parse(raw) as string; } catch { value = raw.slice(1, -1); } }
     else if (/^'.*'$/.test(raw)) value = raw.slice(1, -1).replaceAll("''", "'");
-    values[indent && section ? `${section}.${key}` : key] = value;
+    values[fullKey] = value;
   }
   return { name: (values["metadata.title"] ?? values.name ?? "").trim(), description: (values.description ?? "").trim(), instructions: found[2].trim() };
 }

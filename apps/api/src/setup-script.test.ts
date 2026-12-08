@@ -104,7 +104,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(`${engine}: SUT-11 a 
 
   // The same workspace as by hand: every step's state, the organization, its administrator.
   const view = JSON.parse(await cli(["admin", "setup", "get"])) as SetupView;
-  assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "done"], ["models.speech", "later"], ["copilot.agent", "done"], ["models.features", "done"]]);
+  assert.deepEqual(view.steps.map((entry) => [entry.id, entry.state]), [["identity.administrator", "done"], ["models.connection", "done"], ["models.speech", "later"], ["models.features", "done"], ["organization.starterPack", "todo"], ["copilot.agent", "done"]]);
   assert.match(await cli(["setup"]), /later\s+models\.speech/);
   const organization = JSON.parse(await cli(["organization", "organization", "get"])) as { name: string };
   assert.equal(organization.name, "Analytical Engines");

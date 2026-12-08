@@ -5,7 +5,7 @@ import settingsZhCN from "./settings.zh-CN.ts";
 import { CAPABILITIES, contextFor, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { SETUP_PROBES } from "@open-workspace/server-core/setup";
 import { principalSetup } from "@open-workspace/server-core/setup-session";
-import { platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
+import { personalOnboardingChanged, platformSteps, type SetupStepDeclaration } from "@open-workspace/core/setup";
 import { grantCapabilities, grantNarrowed, grantCreated, grantRevoked, grantSettings } from "./grants.ts";
 import { organizationGrantRevoked } from "@open-workspace/core/developer";
 import { serviceAccountEvents } from "@open-workspace/core/service-account";
@@ -74,7 +74,9 @@ import type { SignInProvider } from "./provider.ts";
 import { ACCOUNTS_REPOSITORY, type AccountsRepository, type ExternalIdentity, type SessionHolder, type SignInWay } from "./repository.ts";
 import { serviceAccountSettings } from "./service-accounts.ts";
 import { ownAccounts, ownAccountSettings } from "./own-accounts.ts";
-import { accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
+import { accountCapabilities, accountEvents, OWN_ACCOUNTS } from "@open-workspace/core/accounts";
+import { activationService } from "./activation.ts";
+import { profileAndOnboardingService, profileSettings } from "./profile-onboarding.ts";
 import { secretKey, SECRETS, type SecretStore } from "@open-workspace/server-core/config/secrets";
 import { OUTBOUND_MAIL, type OutboundMail } from "@open-workspace/server-core/outbound-mail";
 import { agentAccounts } from "./agents.ts";
@@ -124,7 +126,7 @@ export { sessionSettings } from "./session-control.ts";
 export { createAccountProvisioning } from "./scim.ts";
 export { OAUTH_CONSENT_AUDIT, OAUTH_TOKEN_AUDIT } from "./apps.ts";
 export {
-  PASSKEY_ADD_AUDIT, PASSKEY_SIGN_IN_AUDIT, PASSWORD_SET_AUDIT, PASSWORD_SIGN_IN_AUDIT,
+  ACTIVATION_COMPLETE_AUDIT, PASSKEY_ADD_AUDIT, PASSKEY_SIGN_IN_AUDIT, PASSWORD_SET_AUDIT, PASSWORD_SIGN_IN_AUDIT,
   SECOND_STEP_ENABLE_AUDIT, SECOND_STEP_SIGN_IN_AUDIT,
 } from "./own-accounts.ts";
 /** How long someone may take at the provider before the attempt is forgotten. */
@@ -151,7 +153,7 @@ class Refused extends Error {
 
 /** The first step of the set-up (FR1, SET-010): nobody but the link's holder gets in until it is done. */
 export const administratorStep: SetupStepDeclaration = {
-  id: platformSteps.administrator, order: 10, required: true,
+  id: platformSteps.administrator, order: 10, required: true, scope: "deployment",
   title: "The administrator and the organization",
   description: "Who administers the workspace and how they sign in, the organization's name, and its language, formats and time zone.",
   capabilities: ["identity.setup.administrator"],
@@ -168,9 +170,9 @@ export function accountModule(installation?: InstallationSessions): ServerModule
     manifest: {
       id: "identity", version: "0.1.0", platform: 1, essential: true, requires: [ACCOUNTS_REPOSITORY], optional: [CHAT_PRIVATE_INBOX, { ...CHAT_FORWARD_DISPATCH, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, SETUP_PROBES, SERVER_SKILLS, CAPABILITIES, MEMBERSHIPS, ADMIN_PRIVILEGES, { ...SCIM_DIRECTORY, lookup: "on-use" }, POSTURE_SIGNALS, APPS_REPOSITORY, CONFIGURATION, EVENTS, AUDIT_LOG, SECRETS, OUTBOUND_MAIL, CHAT_PLATFORMS, CHAT_PLATFORM_REPOSITORY, CHAT_TARGET_REPOSITORY, PLATFORM_GRANT_REPOSITORY, LOCALIZATION, TIME, OUTSIDE_TRANSPORT, KEPT_CONNECTIONS, OUTSIDE_SOCKET, TASKS, REQUESTS, INSIDE_AGENT_FEED, MENTION_TASK_RECORD, { ...MENTIONABLE, lookup: "on-use" }, { ...AUTHORIZATION, lookup: "on-use" }, DELEGATION_POLICY],
       provides: [IDENTITY, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, CHAT_PRIVATE_SEND, CHAT_TARGETS, TASK_CREDENTIALS, TASK_BEARER, ACCOUNT_ADDRESSES, ACCOUNT_PROVISIONING, AGENT_DELEGATIONS, HOST_ACTS],
-      configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings, ...scimSettings], { "zh-CN": settingsZhCN }),
+      configuration: translateSettings([chatDeliveryRetention, platformLinkLifetime, platformTaskInputHours, ...grantSettings, ...trustSettings, ...appSettings, ...serviceAccountSettings, ...ownAccountSettings, ...profileSettings, ...signInServiceSettings, ...sessionSettings, ...requirementSettings, ...passwordPolicySettings, ...transportSettings, ...browserSettings, ...scimSettings], { "zh-CN": settingsZhCN }),
       setup: [administratorStep],
-      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(scimEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
+      events: [...Object.values(chatPlatformEvents), ...Object.values(chatTargetEvents), ...Object.values(platformLinkEvents), ...registeredPlatformScheduleEvents, grantNarrowed, grantCreated, grantRevoked, ...Object.values(trustEvents), organizationGrantRevoked, ...myAgentEvents, ...Object.values(serviceAccountEvents), ...Object.values(accountEvents), personalOnboardingChanged, ...Object.values(signInServiceEvents), ...Object.values(ssoProviderEvents), ...Object.values(scimEvents), ...Object.values(browserEvents), ...Object.values(sessionEvents), ...Object.values(delegationEvents)],
       privileges: [
         {
           id: "identity.apps.manage",
@@ -220,6 +222,19 @@ export function accountModule(installation?: InstallationSessions): ServerModule
           description: "Inspects the organization's encrypted connections (HTTPS/TLS) posture and trusted proxy configuration.",
           acts: ["read"],
           resourceKinds: ["identity.transport"],
+          departmentScopable: false,
+        },
+        {
+          id: "identity.activations.manage",
+          name: "Account activation codes",
+          description: "Issues, lists, and revokes one-time member account activation codes and links for bulk employee onboarding.",
+          acts: ["read", "create", "revoke"],
+          resourceKinds: ["identity.credential"],
+          capabilities: [
+            accountCapabilities.issueActivationBatch.id,
+            accountCapabilities.listActivations.id,
+            accountCapabilities.revokeActivation.id,
+          ],
           departmentScopable: false,
         },
       ],
@@ -816,6 +831,14 @@ export function accounts(config: Config, repository: AccountsRepository, members
     events: extra.events, audit: extra.audit, requireEncrypted,
   }) : undefined;
 
+  // Self-service profile, raster avatar, personal onboarding, and bulk one-time activation codes.
+  const profileOnboarding = !installation ? profileAndOnboardingService({
+    repository, memberships, configuration: extra.configuration, events: extra.events,
+  }) : undefined;
+  const activations = !installation ? activationService({
+    page, repository, memberships, mail: extra.mail, events: extra.events,
+  }) : undefined;
+
   const methods = () => installation ? [{ id: "installation", kind: "local" as const, name: "Sign in on this machine", start: routes.installationSignIn }] : [
     // The workspace's own accounts have no address to go to: the page shows their steps itself.
     ...(own ? [{ id: OWN_ACCOUNTS, kind: "password" as const, name: "Open Workspace account" }] : []),
@@ -862,7 +885,8 @@ export function accounts(config: Config, repository: AccountsRepository, members
   };
 
   const signIn = {
-    serve({ app, config: serving }: ServerContext): RunningModule {
+    serve(serverContext: ServerContext): RunningModule {
+      const { app, config: serving } = serverContext;
       // For the browser tests alone: a sign-in made hours old without waiting (session-control-fixture.ts).
       if (serving.testing && !installation) serveSessionControlFixture(app, { repository, apps: extra.apps, holderOf, sessionId });
       const method = { type: "object", properties: { method: { type: "string" } }, required: ["method"] } as const;
@@ -1039,12 +1063,15 @@ export function accounts(config: Config, repository: AccountsRepository, members
       browserSide?.serve(app);
       orgSso?.serve(app);
       scim?.serve(app);
+      profileOnboarding?.serve(serverContext);
       return {
         capabilities: [
           ...extra.apps ? [...grantCapabilities(extra.apps, extra.events), ...appCapabilities(extra.apps, extra.events, extra.catalog, extra.audit), ...trustCapabilities(extra.apps, memberships, () => extra.configuration, extra.events), ...apps?.services.capabilities ?? [], ...apps?.sso.capabilities ?? [], ...selfKept?.capabilities ?? []] : [],
           ...browserSide?.capabilities ?? [],
           ...orgSso?.capabilities ?? [],
           ...scim?.capabilities ?? [],
+          ...profileOnboarding?.capabilities ?? [],
+          ...activations?.capabilities ?? [],
           // Where a member is signed in, and an administrator's sign-out (ADP-003). An installation console has no members.
           ...installation ? [] : [...sessionControl({ repository, apps: extra.apps, memberships, configuration: extra.configuration, events: extra.events, adminPrivileges: extra.adminPrivileges }), ...transportCapabilityList(transport)],
         ],

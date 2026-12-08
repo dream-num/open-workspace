@@ -41,20 +41,22 @@ export function sqliteModels(database: SqliteDatabase): ModelsRepository {
   const removeDefault = sql("DELETE FROM models_defaults WHERE kind = ?");
   const roles = sql("SELECT * FROM models_role_bindings WHERE workspace_id = ? ORDER BY role_kind");
   const role = sql("SELECT * FROM models_role_bindings WHERE workspace_id = ? AND role_kind = ?");
-  const putRole = sql(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, version, updated_by, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const putRole = sql(`INSERT INTO models_role_bindings (workspace_id, role_kind, connection_id, model_id, fallback_connection_id, fallback_model_id, reasoning_effort, version, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, role_kind) DO UPDATE SET connection_id = excluded.connection_id, model_id = excluded.model_id,
       fallback_connection_id = excluded.fallback_connection_id, fallback_model_id = excluded.fallback_model_id,
+      reasoning_effort = excluded.reasoning_effort,
       version = excluded.version, updated_by = excluded.updated_by, updated_at = excluded.updated_at`);
   const removeRole = sql("DELETE FROM models_role_bindings WHERE workspace_id = ? AND role_kind = ?");
   const pendingRoleMoves = sql("SELECT workspace_id FROM models_role_moves ORDER BY workspace_id");
   const roleMoved = sql("DELETE FROM models_role_moves WHERE workspace_id = ?");
   const uses = sql("SELECT * FROM models_uses WHERE workspace_id = ? ORDER BY use_id");
   const use = sql("SELECT * FROM models_uses WHERE workspace_id = ? AND use_id = ?");
-  const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, version, changed_at, changed_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const putUse = sql(`INSERT INTO models_uses (workspace_id, use_id, enabled, model, fallbacks, follows_role, override_reason, override_by, override_at, reasoning_effort, version, changed_at, changed_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, use_id) DO UPDATE SET enabled = excluded.enabled, model = excluded.model, fallbacks = excluded.fallbacks,
       follows_role = excluded.follows_role, override_reason = excluded.override_reason, override_by = excluded.override_by, override_at = excluded.override_at,
+      reasoning_effort = excluded.reasoning_effort,
       version = excluded.version, changed_at = excluded.changed_at, changed_by = excluded.changed_by`);
   const addUsage = sql(`INSERT INTO models_usage (${budgetUsageColumns}) VALUES (${Array(23).fill("?").join(", ")})`);
   const charge = sql(`INSERT INTO models_usage (${budgetUsageColumns}, budget_reservation_id) VALUES (${Array(24).fill("?").join(", ")})`);

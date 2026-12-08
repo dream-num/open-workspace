@@ -1,4 +1,6 @@
+import type { AvatarMediaType } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
+import type { PersonalOnboardingState, PersonalOnboardingStep } from "@open-workspace/core/setup";
 import { token } from "@open-workspace/server-core/module";
 import type { BrowsersRepository } from "./browsers-repository.ts";
 import type { ScimRepository } from "./scim-repository.ts";
@@ -107,6 +109,51 @@ export interface StoredLink {
  * holding no credential. `personName` is read with it, for "Mochi · Ada's agent".
  */
 export interface StoredAgentAccount { workspace: string; id: string; person: string; name: string; personName?: string; createdAt: number; updatedAt: number; pausedAt?: number }
+
+/** A user's profile with self-service customization flags preserved across IdP syncs (migrations 695 & 702). */
+export interface StoredUserProfile {
+  id: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  bio?: string;
+  nameCustomized: boolean;
+  avatarCustomized: boolean;
+}
+
+/** A user's uploaded raster avatar bytes stored in the database (migration 695). */
+export interface StoredUserAvatar {
+  userId: string;
+  mediaType: AvatarMediaType;
+  data: Uint8Array;
+  sha256: string;
+  updatedAt: number;
+}
+
+/** Per-organization personal onboarding progress for one member (migration 696). */
+export interface StoredPersonalOnboarding {
+  workspace: string;
+  userId: string;
+  state: PersonalOnboardingState;
+  completedSteps: PersonalOnboardingStep[];
+  updatedAt: number;
+}
+
+/** One-time activation code & link hashes issued for a pre-created organization member (migration 697). */
+export interface StoredActivationCode {
+  id: string;
+  workspace: string;
+  userId: string;
+  email: string;
+  codeHash: string;
+  linkHash: string;
+  requireEmployeeId: boolean;
+  issuedBy: string;
+  createdAt: number;
+  expiresAt: number;
+  usedAt?: number;
+  revokedAt?: number;
+}
 
 export interface AccountsRepository {
   /**
@@ -250,6 +297,41 @@ export interface AccountsRepository {
   pauseAgentAccount(workspace: string, person: string, pausedAt: number | undefined, now: number): Promise<boolean>;
   /** Whether an active member of the organization goes by this name, or by it as their first word, in any case. */
   memberNamed(workspace: string, name: string): Promise<boolean>;
+
+  /* ---- Self-service profile, avatars, personal onboarding & activation codes (migrations 695-697) ---- */
+
+  /** Reads a user's profile and customization flags. */
+  userProfile(userId: string): Promise<StoredUserProfile | undefined>;
+  /** Updates a user's display name and marks `name_customized` (defaults to true). Returns whether the user exists. */
+  updateUserName(userId: string, name: string, customized?: boolean): Promise<boolean>;
+  /** Updates a user's display name (marking `name_customized`, defaults to true) and/or personal bio/signature. Returns whether the user exists. */
+  updateUserProfile(userId: string, patch: { name?: string; nameCustomized?: boolean; bio?: string }): Promise<boolean>;
+  /** Reads a user's stored custom avatar bytes and metadata. */
+  userAvatar(userId: string): Promise<StoredUserAvatar | undefined>;
+  /** Stores a user's custom avatar, sets `users.picture` to `pictureUrl`, and marks `avatar_customized`. */
+  putUserAvatar(avatar: StoredUserAvatar, pictureUrl: string): Promise<boolean>;
+  /** Removes a user's stored custom avatar, clears `users.picture`, and resets `avatar_customized`. */
+  removeUserAvatar(userId: string): Promise<boolean>;
+
+  /** Reads one member's personal onboarding progress in an organization. */
+  personalOnboarding(workspace: string, userId: string): Promise<StoredPersonalOnboarding | undefined>;
+  /** Saves one member's personal onboarding progress in an organization. */
+  putPersonalOnboarding(entry: StoredPersonalOnboarding): Promise<void>;
+
+  /** Stores a newly issued one-time activation code & link hash pair. */
+  putActivationCode(entry: StoredActivationCode): Promise<void>;
+  /** Reads an activation code record by id within an organization. */
+  activationCodeById(workspace: string, id: string): Promise<StoredActivationCode | undefined>;
+  /** Looks up an activation code record by the SHA-256 hash of its 8-character code. */
+  activationCodeByCodeHash(codeHash: string): Promise<StoredActivationCode | undefined>;
+  /** Looks up an activation code record by the SHA-256 hash of its one-time link token. */
+  activationCodeByLinkHash(linkHash: string): Promise<StoredActivationCode | undefined>;
+  /** Lists activation code records for an organization (optionally filtered to one user), newest first. */
+  activationCodes(workspace: string, userId?: string): Promise<StoredActivationCode[]>;
+  /** Atomically claims a pending, unexpired activation code once; returns the claimed record or undefined. */
+  claimActivationCode(id: string, now: number): Promise<StoredActivationCode | undefined>;
+  /** Revokes a pending activation code so it can no longer be claimed. Returns whether it was pending and revoked. */
+  revokeActivationCode(workspace: string, id: string, now: number): Promise<boolean>;
 
   /** Drops the sessions that ended and the attempts begun before `attemptsBefore`. */
   sweep(now: number, attemptsBefore: number): Promise<void>;

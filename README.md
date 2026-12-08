@@ -10,12 +10,21 @@ Requires Node.js 24 or later and pnpm 10.33.4.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
+pnpm start
 ```
+
+| Command | What it does |
+| --- | --- |
+| `pnpm start` | Builds if needed and starts Open Workspace in multi-user accounts mode with SQLite (`.data/`), printing the setup link on first run. |
+| `pnpm start --fresh` | Starts with a clean temporary data directory (`.data/fresh-*`) so you can try first-run setup from scratch without touching `.data/`. |
+| `pnpm start --local` | Starts in single-user local mode (`WORKSPACE_AUTH=local`) with no sign-in required. |
+| `pnpm dev` | Starts Vite and the workspace server together with hot reload (supports `--accounts`, `--fresh`, `--open`; also available via `pnpm start --dev`). |
+
+Pass `--open` to launch the setup link or workspace URL in your browser, `--port <number>` to choose a port (otherwise `pnpm start` picks the first free port in `3010–3030`), or `--help` for all options. Any variables set in `.env.local` or your environment are respected automatically.
 
 The first `pnpm install` lists the workspace's features in the terminal: accounts, Admin, Drive and the platform's own are always installed, and the others (the editors, Mail, Calendar, Chat and the rest) are chosen and can be left out. `pnpm features` changes the choice later.
 
-`pnpm dev` starts the page and the workspace server together; `pnpm dev:web` starts the page alone. Open the URL printed by Vite. The files are kept by the workspace server, in `.data/`; the first visit creates example files there. A page that runs without the server keeps them in browser storage instead, and hands them over the first time it meets a server. Drive is laid out like Google Drive and behaves like it: one click selects, a double click opens, and a right click opens the file menu. It provides folders, search, filters, starred and recent files, grid and list layouts, uploads by button or drag and drop, and Trash with undo. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/ui/drive.md](docs/ui/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/ui/home.md](docs/ui/home.md) records the comparison.
+`pnpm dev` starts the page and the workspace server together; `pnpm dev:web` starts the page alone. Open the URL printed by the startup banner or Vite. The files are kept by the workspace server, in `.data/`; the first visit creates example files there. A page that runs without the server keeps them in browser storage instead, and hands them over the first time it meets a server. Drive is laid out like Google Drive and behaves like it: one click selects, a double click opens, and a right click opens the file menu. It provides folders, search, filters, starred and recent files, grid and list layouts, uploads by button or drag and drop, and Trash with undo. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/ui/drive.md](docs/ui/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/ui/home.md](docs/ui/home.md) records the comparison.
 
 Every Univer capability that runs without a server is registered: charts, pivot tables, filters, data validation, comments, printing and more. Sharing, version history and comments by several people come with later work on the server and are disabled in the menus until then.
 

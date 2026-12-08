@@ -194,12 +194,25 @@ const reasons: Record<SignInError, string> = {
   failed: "workspace.signInError.failed",
 };
 
-/** Why the last attempt to sign in did not end in a session. It is read from the address and taken out of it. */
-export function takeSignInError() {
+/** Reads why the last sign-in attempt did not end in a session, without mutating the address during render. */
+export function readSignInError() {
   const address = new URL(window.location.href);
   const reason = address.searchParams.get(SIGN_IN_ERROR);
   if (!reason) return undefined;
+  return reasons[reason as SignInError] ?? reasons.failed;
+}
+
+/** Removes any sign-in error query parameter from the address after commit. */
+export function clearSignInError() {
+  const address = new URL(window.location.href);
+  if (!address.searchParams.has(SIGN_IN_ERROR)) return;
   address.searchParams.delete(SIGN_IN_ERROR);
   window.history.replaceState(null, "", address);
-  return reasons[reason as SignInError] ?? reasons.failed;
+}
+
+/** Why the last attempt to sign in did not end in a session. It is read from the address and taken out of it. */
+export function takeSignInError() {
+  const error = readSignInError();
+  if (error) clearSignInError();
+  return error;
 }

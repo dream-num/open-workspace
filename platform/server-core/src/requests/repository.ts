@@ -1,4 +1,4 @@
-import type { ActShown, RequestKind, RequestPlan, RequestResource, RequestState } from "@open-workspace/core/request";
+import type { ActShown, RequestApprovalVote, RequestKind, RequestPlan, RequestResource, RequestState } from "@open-workspace/core/request";
 
 /*
  * Where requests are kept (AP3; decision 0069, item 5): in the workspace database, both kinds, beside the tasks that
@@ -39,6 +39,10 @@ export interface RequestRecord {
   /** Every stage's deciders, as keys, the first stage first. */
   route: string[][];
   stage: number;
+  /** Number of distinct eligible approvers required before the request is approved (omitted or 1 for single-approver requests). */
+  requiredApprovals?: number;
+  /** Distinct eligible approvers who have approved this request so far. */
+  approvals?: RequestApprovalVote[];
   /** How long each stage lasts, in milliseconds: the request's life when it was made. */
   lifeMs: number;
   createdAt: number;
@@ -79,6 +83,11 @@ export interface RequestRepository {
   list(filter: RequestFilter): Promise<RequestRecord[]>;
   /** Ends a waiting request. Answers it as it is after, or `undefined` when it no longer waited. */
   end(id: string, end: { state: Exclude<RequestState, "waiting">; at: number; by?: RequestRecord["decidedBy"]; reason?: string }): Promise<RequestRecord | undefined>;
+  /**
+   * Atomically appends an approval vote to a waiting request only when `vote.id` has not already approved it.
+   * Returns the updated record, or `undefined` when the request is no longer waiting or `vote.id` already voted.
+   */
+  recordApproval(id: string, vote: RequestApprovalVote): Promise<RequestRecord | undefined>;
   /** Moves a waiting request from `from` to its next stage, until `expiresAt`. Answers whether it did. */
   advance(id: string, from: number, expiresAt: number): Promise<boolean>;
   /** Marks an approved request's act as run. Answers whether this call marked it: the act runs once. */

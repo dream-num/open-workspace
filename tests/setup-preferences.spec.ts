@@ -9,8 +9,10 @@ test("SUT-05: working independently and using a skill require the person's choic
   try {
     await page.goto(server.link);
     await makeAdministrator(page);
-    const step = page.getByRole("navigation", { name: "Steps of the set-up" }).getByRole("button", { name: "Meet your Workspace Agent" });
-    await expect(step).toBeVisible();
+    const rail = page.getByRole("navigation", { name: "Steps of the set-up" });
+    const featuresStep = rail.getByRole("button", { name: "Features, the few that matter" });
+    const agentStep = rail.getByRole("button", { name: "Meet your Workspace Agent" });
+    await expect(agentStep).toBeVisible();
     const request = async <T>(id: string, data = {}): Promise<T> => {
       const answer = await page.request.post(`${server.origin}/workspace-api/capabilities/${id}`, { data, headers: { origin: server.origin } });
       expect(answer.ok(), `${id}: ${await answer.text()}`).toBe(true);
@@ -24,65 +26,86 @@ test("SUT-05: working independently and using a skill require the person's choic
       private: true,
     });
     await page.reload();
-    await step.click();
-    const personal = page.getByLabel("Let my agent work on its own");
-    const organization = page.getByRole("region", { name: "Limits for everyone in this organization" });
-    const limit = organization.getByRole("group", { name: "Works on its own" });
-    const skill = page.getByRole("button", { name: "Turn on Quick overview" });
+
     const personalRule = async () => (await request<AgentRule[]>("copilot.policy.get")).find(rule => rule.key === "copilot.agentProactive")!;
     const made = () => request<SkillView[]>("copilot.skill.list");
-    await expect(skill).toBeVisible();
+
+    // 1. Organization AI safety boundaries live in Step O4 (Features): preview without saving, then defer leaves server untouched.
+    await featuresStep.click();
+    const boundaries = page.getByRole("region", { name: "Organization AI safety boundaries" });
+    await expect(boundaries).toBeVisible();
+    await expect(boundaries).not.toContainText("Saved version");
+    const orgProactive = boundaries.getByLabel("Proactive background check-ins");
+    const orgAutonomy = boundaries.getByLabel("Agent autonomy ceiling");
     const initial = await personalRule();
-    await personal.selectOption("false");
-    await limit.getByRole("combobox").selectOption("false");
-    await limit.getByRole("button", { name: "Review organization change" }).click();
-    await expect(limit.getByRole("status")).toContainText("Off");
+    await orgProactive.selectOption("false");
+    await expect(boundaries.getByRole("status")).toContainText("Off — agents only respond when asked");
     await page.getByRole("button", { name: "Later", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
-    await step.click();
-    await expect(personal).toHaveValue("");
-    await expect(limit).toContainText("Saved version 0");
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
     expect(await personalRule()).toEqual(initial);
     expect(await made()).toEqual([]);
 
-    await personal.selectOption("true");
-    await page.getByRole("button", { name: "Save my choice" }).click();
+    // 2. Personal proactive choice on Step P2 (Meet your Workspace Agent) persists, then is overridden when org sets proactive Off.
+    await agentStep.click();
+    const personalGroup = page.getByRole("radiogroup", { name: "Let my agent work on its own" });
+    const personalOn = personalGroup.getByRole("radio", { name: "On", exact: true });
+    const personalOff = personalGroup.getByRole("radio", { name: "Off", exact: true });
+    await expect(personalOn).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByText("Following default (On · the workspace's default).")).toBeVisible();
+    await personalOn.click();
     await expect.poll(async () => (await personalRule()).own).toBe(true);
-    await limit.getByRole("combobox").selectOption("false");
-    await limit.getByRole("button", { name: "Review organization change" }).click();
-    await limit.getByRole("button", { name: "Confirm organization change" }).click();
-    await expect(limit).toContainText("Saved version 1");
-    await expect(personal.locator('option[value="true"]')).toBeDisabled();
-    expect(await personalRule()).toMatchObject({ value: false, level: "organization", own: true, overridden: true });
-    const autonomy = organization.getByRole("group", { name: "Autonomy" });
-    await autonomy.getByRole("combobox").selectOption("suggest");
-    await autonomy.getByRole("button", { name: "Review organization change" }).click();
-    await expect(autonomy.getByRole("status")).toContainText("Suggest");
-    await request("admin.setting.change", { key: "copilot.agentAutonomy", value: "forMe", expectedVersion: 0, lock: "Pilot team" });
-    await autonomy.getByRole("button", { name: "Confirm organization change" }).click();
-    await expect(autonomy.getByRole("alert")).toBeVisible();
-    await expect(autonomy).toContainText("Pilot team");
-    await expect(autonomy).toContainText("Saved version 1");
+    await expect(personalOn).toHaveAttribute("aria-checked", "true");
 
-    // The server has committed the file when the browser loses the first response.
+    // 3. Commit org proactive = false in Features step; concurrent edit conflict on autonomy surfaces cleanly with lock reason.
+    await featuresStep.click();
+    await expect(boundaries).toBeVisible();
+    await orgProactive.selectOption("false");
+    await expect(boundaries.getByRole("status")).toContainText("Off — agents only respond when asked");
+    await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
+    await expect(page.getByRole("heading", { name: "Workspace starter pack" })).toBeVisible();
+    expect(await personalRule()).toMatchObject({ value: false, level: "organization", own: true, overridden: true });
+
+    await featuresStep.click();
+    await expect(boundaries).toBeVisible();
+    await orgAutonomy.selectOption("suggest");
+    await expect(boundaries.getByRole("status")).toContainText("Suggest only");
+    await request("admin.setting.change", { key: "copilot.agentAutonomy", value: "forMe", expectedVersion: 0, lock: "Pilot team" });
+    await page.getByRole("button", { name: /^Turn on \d+ features$/ }).click();
+    await expect(page.getByRole("alert")).toBeVisible();
+    await expect(boundaries).toContainText("Pilot team");
+
+    // 4. Back on Meet your Workspace Agent: personal "On" is now disabled by org limit, and SkillPickerModal enables a template idempotently.
+    await agentStep.click();
+    await expect(personalOn).toBeDisabled();
+    await expect(personalOff).toHaveAttribute("aria-checked", "true");
+
+    await page.getByRole("button", { name: "Choose skills…" }).click();
+    const modal = page.getByRole("dialog", { name: "Choose agent skills" });
+    await expect(modal).toBeVisible();
+    const skillList = modal.getByRole("region", { name: "Available skills" });
+    const toggle = skillList.getByRole("switch", { name: "Turn on Project summary" });
+    await expect(toggle).toBeVisible();
+
+    // The server has committed the file when the browser loses the first response; clicking again recovers idempotently.
     await page.route("**/workspace-api/capabilities/copilot.skill.create", async route => {
       const answer = await route.fetch();
       expect(answer.ok()).toBe(true);
       await route.abort();
     }, { times: 1 });
-    await skill.click();
+    await toggle.click();
     await expect.poll(async () => (await made()).length).toBe(1);
-    await expect(skill).toBeEnabled();
-    await skill.click();
-    await expect(page.getByRole("button", { name: "Turn off Quick overview" })).toBeVisible();
-    expect((await made()).map(({ template, state }) => [template, state])).toEqual([["quick-overview", "on"]]);
-    const cards = page.getByRole("region", { name: "How should your agent work?" }).getByRole("list");
-    const columns = () => cards.evaluate(element => getComputedStyle(element).gridTemplateColumns.split(" ").length);
-    expect(await columns()).toBe(2);
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    await expect(skillList.getByRole("switch", { name: "Turn off Project summary" })).toBeChecked();
+    expect((await made()).map(({ template, state }) => [template, state])).toEqual([["project-summary", "on"]]);
+    await modal.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(modal).toHaveCount(0);
+
+    const preferences = page.getByRole("region", { name: "How should your agent work?" });
+    await expect(preferences.getByRole("list", { name: "Active agent skills" })).toContainText("Project summary");
     await page.setViewportSize({ width: 390, height: 844 });
-    expect(await columns()).toBe(1);
-    await expect(organization).toBeVisible();
+    await expect(preferences).toBeVisible();
     expect(await page.evaluate(() => document.scrollingElement!.scrollWidth)).toBeLessThanOrEqual(390);
-    await test.info().attach("first-run-agent-preferences", { body: await organization.screenshot(), contentType: "image/png" });
+    await test.info().attach("first-run-agent-preferences", { body: await preferences.screenshot(), contentType: "image/png" });
   } finally { await server.stop(); }
 });

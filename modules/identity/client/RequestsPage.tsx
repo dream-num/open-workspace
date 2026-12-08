@@ -3,7 +3,7 @@ import { apps, type AppPageProps, type RequestIdentityProps } from "@open-worksp
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
-import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
+import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
 import { UserText } from "@open-workspace/client-core/text";
 import { requestEvents, requestOperations as ops, type RequestDecider, type WorkspaceRequest } from "@open-workspace/core/request";
 import { SERVICE_ACCOUNT_RESOURCE } from "@open-workspace/core/service-account";
@@ -55,13 +55,18 @@ function RequestDetails({ request }: { request: WorkspaceRequest }) {
   const t = useT();
   const locale = useLocale();
   const rows: [string, ReactNode][] = [];
-  if (request.app) rows.push([t("identity.request.fact.for"), <UserText>{request.asker.name}</UserText>]);
+  if (request.app) {
+    rows.push([
+      t("identity.request.fact.for"),
+      request.asker.kind === "person" ? <PersonChip id={request.asker.id} name={request.asker.name}/> : <UserText>{request.asker.name}</UserText>,
+    ]);
+  }
   if (request.kind === "access" && request.resource && !request.resource.name) rows.push([t("identity.request.fact.resource"), <UserText>{request.resource.id}</UserText>]);
   if (request.state === "waiting") {
     rows.push([t("identity.request.fact.deciders"), request.deciders.map(decider => deciderText(decider, t)).join(", ")]);
     rows.push([t("identity.request.fact.until"), <time dateTime={new Date(request.expiresAt).toISOString()}>{new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(request.expiresAt)}</time>]);
   }
-  if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), <UserText>{request.decidedBy.name}</UserText>]);
+  if (request.decidedBy) rows.push([t("identity.request.fact.decidedBy"), <PersonChip id={request.decidedBy.id} name={request.decidedBy.name}/>]);
   if (request.systemMessage === "organizationReview") rows.push([t("identity.request.fact.review"), t("identity.request.organizationReview")]);
   if (request.rule) rows.push([t("identity.request.fact.rule"), <UserText>{t("identity.request.fact.ruleLevel", { rule: request.rule.key, level: request.rule.level })}</UserText>]);
   return rows.length > 0 && <details className="rq-details"><summary><ShieldCheck size={18}/>{t("identity.request.details")}<ChevronDown size={18}/></summary><FactList rows={rows}/></details>;
@@ -74,16 +79,47 @@ function WithRequestIdentity({ request, children }: RequestIdentityProps) {
 
 function RequestActor({ request, identity }: { request: WorkspaceRequest; identity?: ReactNode }) {
   if (identity) return <>{identity}</>;
+  if (!request.app && request.asker.kind === "person") {
+    return <PersonChip id={request.asker.id} name={request.asker.name}/>;
+  }
   const name = request.app?.name ?? request.asker.name;
-  return <>{request.app || request.asker.kind === "service"
-    ? <span className="rq-app-mark"><Layers size={18}/></span> : <Avatar entry={{ kind: "person", name }}/>}<UserText>{name}</UserText></>;
+  return <><span className="rq-app-mark"><Layers size={18}/></span><UserText>{name}</UserText></>;
+}
+
+function RequestApproverVotes({ request }: { request: WorkspaceRequest }) {
+  const approvals = request.approvals ?? [];
+  if ((request.requiredApprovals ?? 1) <= 1 || approvals.length === 0) return null;
+  return <div className="rq-approvers">
+    {approvals.map((vote) => (
+      <span key={vote.id} className="rq-approver-vote">
+        <Check size={14} className="rq-approver-check" aria-hidden="true"/>
+        <PersonChip id={vote.id} name={vote.name} size={20}/>
+      </span>
+    ))}
+  </div>;
+}
+
+function RequestQuorum({ request }: { request: WorkspaceRequest }) {
+  const t = useT();
+  const required = request.requiredApprovals ?? 1;
+  if (required <= 1) return null;
+  const approvals = request.approvals ?? [];
+  return <section className="rq-quorum" aria-label={t("identity.request.quorumApprovedBy")}>
+    <div className="rq-quorum-head">
+      <span className="rq-caption">{t("identity.request.quorumApprovedBy")}</span>
+      <span className="rq-badge rq-quorum-badge">{t("identity.request.quorumProgress", { approved: approvals.length, required })}</span>
+    </div>
+    {approvals.length > 0 ? <RequestApproverVotes request={request}/> : <p className="rq-caption">{t("identity.request.quorumNone")}</p>}
+  </section>;
 }
 
 function RequestState({ request, live }: { request: WorkspaceRequest; live?: boolean }) {
   const t = useT();
   const Icon = request.state === "approved" ? CircleCheck : request.state === "waiting" || request.state === "lapsed" ? Clock3 : X;
+  const required = request.requiredApprovals ?? 1;
   return <div className="rq-state" role={live ? "status" : undefined}><span className="rq-badge" data-state={request.state}>
     <Icon size={15}/>{t(`identity.request.state.${request.state}`)}</span>
+    {required > 1 && <span className="rq-badge rq-quorum-badge">{t("identity.request.quorumProgress", { approved: request.approvals?.length ?? 0, required })}</span>}
     {live && request.state === "declined" && request.reason && <span className="rq-decline-note"> <UserText>{request.reason}</UserText></span>}</div>;
 }
 
@@ -162,6 +198,7 @@ function Decision({ id, request, identity, error, setRequest, setError }: {
         <header className="rq-actor"><RequestActor request={request} identity={identity}/></header></div><RequestState request={request} live/></div>
       <div className="rq-paper">
         <RequestPreview request={request} mail={mail} reviewingMail={!!reviewingMail}/>
+        <RequestQuorum request={request}/>
         <RequestDetails request={request}/>
       </div>
       {request.mayDecide && <section className="rq-decision" aria-label={t("identity.request.decision")}>
@@ -199,7 +236,8 @@ function All() {
     {requests.length ? <ul aria-label={heading}>{requests.map(item => <li key={item.id}>
       <WithRequestIdentity request={item}>{(request, identity) => <>
         <div className="rq-row-main"><a href={`#/requests/${encodeURIComponent(request.id)}`}><UserText>{titleOf(request, t)}</UserText></a>
-          <div className="rq-actor"><RequestActor request={request} identity={identity}/></div></div>
+          <div className="rq-actor"><RequestActor request={request} identity={identity}/></div>
+          <RequestApproverVotes request={request}/></div>
         <RequestState request={request}/><ChevronRight className="rq-forward" size={18}/>
       </>}</WithRequestIdentity>
     </li>)}</ul> : <p>{empty}</p>}

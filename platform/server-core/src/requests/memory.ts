@@ -34,6 +34,14 @@ export function memoryRequests(): RequestRepository {
       Object.assign(found, { state: end.state, decidedAt: end.at, ...(end.by ? { decidedBy: { ...end.by } } : {}), ...(end.reason ? { reason: end.reason } : {}) });
       return copy(found);
     },
+    async recordApproval(id, vote) {
+      const found = requests.get(id);
+      if (!found || found.state !== "waiting") return undefined;
+      const existing = found.approvals ?? [];
+      if (existing.some((entry) => entry.id === vote.id)) return undefined;
+      found.approvals = [...existing, { ...vote }];
+      return copy(found);
+    },
     async advance(id, from, expiresAt) {
       const found = requests.get(id);
       if (!found || found.state !== "waiting" || found.stage !== from || from + 1 >= found.route.length) return false;

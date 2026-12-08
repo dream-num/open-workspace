@@ -5,7 +5,7 @@ import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { fileRef, FILE_RESOURCE_TYPE as FILE, isTrashed, trashedIds, type FileView, type WorkspaceFile } from "@open-workspace/core/files";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { ContentUse } from "@open-workspace/core/protection";
-import type { TeamDriveRole } from "@open-workspace/core/team-drives";
+import { normalizeTeamDriveGovernance, type TeamDriveRole } from "@open-workspace/core/team-drives";
 import type { AddressBookDirectoryPort, AddressBookPort } from "@open-workspace/server-core/address-book";
 import type { AccessBoundary, AudienceGain, Authorization, Placement, Reach } from "@open-workspace/server-core/authorization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -27,6 +27,66 @@ export type { FileView };
 const driveFileRole: Record<TeamDriveRole, Role> = {
   viewer: "viewer", commenter: "commenter", contributor: "editor", contentManager: "editor", manager: "manager",
 };
+
+const teamDriveRoleRank: Record<TeamDriveRole, number> = {
+  viewer: 1,
+  commenter: 2,
+  contributor: 3,
+  contentManager: 4,
+  manager: 5,
+};
+
+/** Returns the higher of two Shared Drive roles (viewer < commenter < contributor < contentManager < manager). */
+export function higherTeamDriveRole(
+  left: TeamDriveRole | undefined,
+  right: TeamDriveRole | undefined,
+): TeamDriveRole | undefined {
+  if (!left) return right;
+  if (!right) return left;
+  return teamDriveRoleRank[left] >= teamDriveRoleRank[right] ? left : right;
+}
+
+/**
+ * Computes a caller's effective role on a Shared Drive by combining their explicit `team_drive_members` role with any
+ * automatic governance audience (`"members"` for active non-guest org members; `"departments"` for active non-guest
+ * members whose department chain includes a configured department or ancestor).
+ *
+ * Security invariants:
+ * - Explicitly removed members (`drive.removed`) never regain access through default audiences.
+ * - Organization guests (`role === "guest"`, non-service) NEVER receive `defaultAudience` (explicit membership only when `allowGuests`).
+ * - Service accounts (`actor.kind === "service"`) receive explicit membership only, never `defaultAudience`.
+ * - Callers without an org role or system actors receive `undefined`.
+ */
+export async function resolveEffectiveDriveRole(
+  drive: StoredTeamDrive,
+  context: ExecutionContext | undefined,
+  memberships?: Memberships,
+  cachedDepartmentChain?: () => Promise<string[]>,
+): Promise<TeamDriveRole | undefined> {
+  if (drive.removed) return undefined;
+  if (!context) return drive.role;
+  if (!context.role || context.actor.kind === "system") return undefined;
+  if (context.actor.kind === "service") return drive.role;
+  if (context.role === "guest") return drive.settings.allowGuests ? drive.role : undefined;
+
+  let effective: TeamDriveRole | undefined = drive.role;
+  const governance = normalizeTeamDriveGovernance(drive.governance);
+  if (governance.defaultAudience === "members") {
+    effective = higherTeamDriveRole(effective, governance.defaultAudienceRole);
+  } else if (
+    governance.defaultAudience === "departments"
+    && governance.defaultDepartmentIds.length > 0
+    && memberships?.departmentChain
+  ) {
+    const chain = cachedDepartmentChain
+      ? await cachedDepartmentChain()
+      : await memberships.departmentChain(context.workspace, { user: context.actor.id }).catch(() => []);
+    if (chain.some((departmentId) => governance.defaultDepartmentIds.includes(departmentId))) {
+      effective = higherTeamDriveRole(effective, governance.defaultAudienceRole);
+    }
+  }
+  return effective;
+}
 
 function parentsOf<File extends WorkspaceFile>(byId: Map<string, File>, file: File) {
   const parents: File[] = [];
@@ -158,19 +218,37 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
   }
   async function placedInDrives(caller: Caller, catalog: OwnedFile[], store: FilesRepository) {
     if (!catalog.some((file) => file.kind === "project")) return placementsOf(catalog);
-    const drives = new Map((await store.teamDrives(caller.workspace, caller.user)).map((drive) => [drive.id, drive]));
+    const rawDrives = await store.teamDrives(caller.workspace, caller.user);
+    const drives = new Map(rawDrives.map((drive) => [drive.id, drive]));
+    let departmentChainPromise: Promise<string[]> | undefined;
+    const getDepartmentChain = () => {
+      if (!departmentChainPromise) {
+        departmentChainPromise = caller.context && memberships?.departmentChain
+          ? memberships.departmentChain(caller.workspace, { user: caller.user }).catch(() => [])
+          : Promise.resolve([]);
+      }
+      return departmentChainPromise;
+    };
+    const effectiveRoles = new Map<string, TeamDriveRole | undefined>();
+    for (const drive of rawDrives) {
+      effectiveRoles.set(drive.id, await resolveEffectiveDriveRole(drive, caller.context, memberships, getDepartmentChain));
+    }
     return placementsOf(catalog, drives, (drive, file, parents) => {
-      const role = drive.role && driveFileRole[drive.role];
+      const effectiveRole = effectiveRoles.get(drive.id);
+      const role = effectiveRole && driveFileRole[effectiveRole];
       const root = file.id === drive.id;
-      const manages = drive.role === "manager";
-      const organizes = manages || drive.role === "contentManager";
+      const manages = effectiveRole === "manager";
+      const organizes = manages || effectiveRole === "contentManager";
       // The organization's own service accounts are not its guests to a shared drive (K6, the owner's choice); their
       // tokens act only in their own organization, so one of another never gets here as a member.
       const guest = caller.context?.role === "guest" && caller.context.actor.kind !== "service";
       const outsideOrganization = Boolean(caller.context && (!caller.context.role || caller.context.actor.kind === "system"));
       return {
-        id: drive.id, role, hidden: drive.removed || outsideOrganization ||
-          (guest && !drive.settings.allowGuests) || (!role && !drive.settings.allowNonMembers),
+        id: drive.id, role,
+        // A non-member never sees the Shared Drive root itself (strict no-upward-leakage), and sees individual files
+        // inside the drive only via direct grants when `allowNonMembers` is enabled.
+        hidden: drive.removed || outsideOrganization ||
+          (guest && !drive.settings.allowGuests) || (!role && (root || !drive.settings.allowNonMembers)),
         actions: root ? { edit: manages, manage_access: manages, share: false, move: false, trash: manages, restore: manages, delete: manages }
           : { move: organizes, trash: organizes, restore: organizes, delete: manages },
         floors: drive.settings.allowViewerCopies ? {} : { copy: "editor", take_out: "editor" },
@@ -179,19 +257,43 @@ export function filesAccess(repository: FilesRepository, authorization: Authoriz
         creatorsManage: drive.settings.creatorsManage,
         // The drive's members, read only to say who a move gives the file to (issue #481).
         async members() {
-          return (await store.teamDriveMembers(caller.workspace, drive.id)).filter((member) => member.role)
+          const entries: { subject: Subject; role: Role }[] = (await store.teamDriveMembers(caller.workspace, drive.id))
+            .filter((member) => member.role)
             .map((member) => ({ subject: { kind: "user" as const, id: member.userId }, role: driveFileRole[member.role] }));
+          const governance = normalizeTeamDriveGovernance(drive.governance);
+          if (governance.defaultAudience === "members") {
+            entries.push({ subject: { kind: "members" }, role: driveFileRole[governance.defaultAudienceRole] });
+          } else if (governance.defaultAudience === "departments" && governance.defaultDepartmentIds.length > 0 && memberships?.departmentMemberUserIds) {
+            const deptUsers = new Set<string>();
+            for (const deptId of governance.defaultDepartmentIds) {
+              for (const uid of await memberships.departmentMemberUserIds(caller.workspace, deptId, true).catch(() => [])) {
+                deptUsers.add(uid);
+              }
+            }
+            const audienceRole = driveFileRole[governance.defaultAudienceRole];
+            for (const uid of deptUsers) entries.push({ subject: { kind: "user", id: uid }, role: audienceRole });
+          }
+          return entries;
         },
         async permitsGrant(subject) {
           if (root) return false;
           if (subject.kind !== "user") return drive.settings.allowNonMembers;
           const recipient = (await repository.teamDrives(caller.workspace, subject.id)).find((entry) => entry.id === drive.id);
-          if (!recipient || recipient.removed || (!recipient.role && !drive.settings.allowNonMembers)) return false;
+          if (!recipient || recipient.removed) return false;
+          const organization = memberships ? (await memberships.of(subject.id)).find((entry) => entry.id === caller.workspace) : undefined;
+          const account = !organization ? await serviceAccounts?.of(subject.id) : undefined;
+          const recipientContext: ExecutionContext | undefined = organization
+            ? { workspace: caller.workspace, actor: { id: subject.id, name: subject.id, kind: "person" }, role: organization.role, scopes: [], channel: "page", requestId: "" }
+            : account?.active && account.workspace === caller.workspace
+              ? { workspace: caller.workspace, actor: { id: subject.id, name: account.name, kind: "service" }, role: "guest", scopes: [], channel: "page", requestId: "" }
+              : undefined;
+          const recipientRole = recipientContext
+            ? await resolveEffectiveDriveRole(recipient, recipientContext, memberships)
+            : recipient.role;
+          if (!recipientRole && !drive.settings.allowNonMembers) return false;
           if (drive.settings.allowGuests || !memberships) return true;
-          const organization = (await memberships.of(subject.id)).find((entry) => entry.id === caller.workspace);
           if (organization) return organization.role !== "guest";
           // Nobody's member, a service account of this organization is still one of its own; one of another is not.
-          const account = await serviceAccounts?.of(subject.id);
           return Boolean(account?.active && account.workspace === caller.workspace);
         },
       };

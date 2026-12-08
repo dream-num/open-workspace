@@ -174,6 +174,47 @@ async function seeded() {
     await store.putTeamDriveMember("default", "project", "u-grace", null);
     const [drive] = await store.teamDrives("default", "u-ada");
     await store.putTeamDriveSettings("default", { ...drive, settings: { ...drive.settings, allowViewerCopies: false } });
+    await store.putTeamDriveGovernance("default", "project", {
+      ownerDepartmentId: "dept-eng",
+      defaultAudience: "departments",
+      defaultAudienceRole: "viewer",
+      defaultDepartmentIds: ["dept-eng"],
+      accessApproval: {
+        approverSource: "department_heads",
+        requiredApprovals: 2,
+        approverUserIds: [],
+        departmentId: null,
+        allowCrossDepartmentRequests: true,
+        allowCrossOrganizationRequests: false,
+      },
+      publishApproval: {
+        enabled: true,
+        approverSource: "drive_managers",
+        requiredApprovals: 2,
+        approverUserIds: [],
+        departmentId: null,
+        defaultLabelId: null,
+        lockOnPublish: true,
+      },
+    }, drive.settingsVersion + 1);
+  });
+  await files.putPublishSubmission({
+    id: "pub-move-1",
+    workspace: "default",
+    requestId: "req-pub-move-1",
+    sourceFileId: "sheet",
+    sourceFileName: "Budget",
+    sourceRevision: now + 2,
+    targetDriveId: "project",
+    targetDriveName: "Team",
+    submitterId: "u-ada",
+    submitterName: "Ada",
+    note: "Ready to publish Q4 budget",
+    status: "waiting",
+    requiredApprovals: 2,
+    approvedCount: 1,
+    createdAt: now + 4,
+    updatedAt: now + 5,
   });
   // Ada shares her folder with Grace, who stars it; Ada keeps its people's list to editors.
   const access = sqliteAccess(database);
@@ -1091,13 +1132,13 @@ function expectedTables() {
     { table: "user_identities", rows: 1 }, { table: "sessions", rows: 1 }, { table: "sign_in_attempts", rows: 1 },
     { table: "administrators", rows: 1 },
     { table: "account_logins", rows: 0 }, { table: "account_passwords", rows: 0 }, { table: "account_passkeys", rows: 0 }, { table: "account_second_steps", rows: 0 },
-    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "identity_scim_tokens", rows: 1 }, { table: "identity_scim_mappings", rows: 1 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
+    { table: "account_recovery_codes", rows: 0 }, { table: "account_links", rows: 0 }, { table: "account_password_history", rows: 0 }, { table: "browser_keys", rows: 0 }, { table: "browser_authenticators", rows: 0 }, { table: "member_sign_outs", rows: 0 }, { table: "sso_providers", rows: 1 }, { table: "saml_assertions", rows: 1 }, { table: "identity_scim_tokens", rows: 1 }, { table: "identity_scim_mappings", rows: 1 }, { table: "identity_user_avatars", rows: 0 }, { table: "identity_personal_onboarding", rows: 0 }, { table: "identity_activation_codes", rows: 0 }, { table: "memberships", rows: 1 }, { table: "invitations", rows: 0 }, { table: "workspace_domains", rows: 0 }, { table: "workspace_trusted_domains", rows: 1 },
     { table: "workspace_groups", rows: 3 }, { table: "workspace_group_members", rows: 3 },
     { table: "workspace_dynamic_group_rules", rows: 1 }, { table: "workspace_member_custom_attributes", rows: 1 },
     { table: "workspace_group_settings", rows: 1 }, { table: "workspace_group_topics", rows: 1 }, { table: "workspace_group_posts", rows: 1 },
     { table: "workspace_group_join_requests", rows: 1 }, { table: "workspace_target_audiences", rows: 1 },
     { table: "workspace_departments", rows: 2 }, { table: "workspace_department_members", rows: 2 }, { table: "workspace_department_heads", rows: 1 }, { table: "workspace_admin_scopes", rows: 1 }, { table: "workspace_directory_attributes", rows: 0 },
-    { table: "workspace_admin_roles", rows: 1 }, { table: "workspace_admin_role_assignments", rows: 1 }, { table: "workspace_org_roles", rows: 2 }, { table: "workspace_org_role_holders", rows: 2 }, { table: "workspace_org_role_conflicts", rows: 1 },
+    { table: "workspace_admin_roles", rows: 1 }, { table: "workspace_admin_role_assignments", rows: 1 }, { table: "workspace_org_roles", rows: 2 }, { table: "workspace_org_role_holders", rows: 2 }, { table: "workspace_org_role_conflicts", rows: 1 }, { table: "organization_starter_packs", rows: 0 },
     { table: "config_values", rows: 1 }, { table: "config_history", rows: 1 }, { table: "config_exception_orders", rows: 1 }, { table: "secrets", rows: 5 },
     { table: "tasks", rows: 0 }, { table: "outbox", rows: 0 }, { table: "audit_log", rows: 0 }, { table: "idempotency_keys", rows: 0 }, { table: "requests", rows: 0 },
     { table: "automation_flows", rows: 0 }, { table: "automation_runs", rows: 0 },
@@ -1121,7 +1162,7 @@ function expectedTables() {
     { table: "models_ai_disclosure_policies", rows: 1 }, { table: "models_ai_disclosure_user_prefs", rows: 1 },
     { table: "models_ai_disclosure_records", rows: 1 }, { table: "models_ai_text_marks", rows: 1 },
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
-    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 },
+    { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 }, { table: "drive_publish_submissions", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
     { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
@@ -1363,6 +1404,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.fileApprovalSteps("default", "appr-move-1"), await before.fileApprovalSteps("default", "appr-move-1"));
   assert.deepEqual(await moved.fileApprovalHistory("default", { fileId: "sheet" }), await before.fileApprovalHistory("default", { fileId: "sheet" }));
   for (const user of ["u-ada", "u-grace"]) assert.deepEqual(await moved.teamDrives("default", user), await before.teamDrives("default", user));
+  assert.deepEqual(await moved.publishSubmissions("default"), await before.publishSubmissions("default"));
+  assert.deepEqual(await moved.publishSubmissionByRequest("default", "req-pub-move-1"), await before.publishSubmissionByRequest("default", "req-pub-move-1"));
+  assert.deepEqual(await moved.findFileWorkspace("sheet"), await before.findFileWorkspace("sheet"));
   assert.deepEqual(await moved.marks("default", "u-grace"), { folder: { starred: true } });
   const [chatBefore, chatMoved] = [sqliteChat(source), postgresChat(target)];
   assert.deepEqual(await chatMoved.conversation("default", "studio"), await chatBefore.conversation("default", "studio"));

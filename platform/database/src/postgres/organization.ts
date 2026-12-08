@@ -12,6 +12,7 @@ import {
   invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
+import { starterPackRow, type StarterPackDbRow } from "../schema/onboarding.ts";
 import { repositoryOf, withTransactionReads, type PostgresDatabase, type Queryable } from "./database.ts";
 
 async function acceptedDestination(on: Queryable, workspace: string, userId: string) {
@@ -20,7 +21,7 @@ async function acceptedDestination(on: Queryable, workspace: string, userId: str
   return destinationOf(rows[0]?.invitation_destination ?? null);
 }
 
-const memberColumns = `memberships.user_id, users.name, users.email, users.picture, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
   FROM memberships JOIN users ON users.id = memberships.user_id`;
 const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
   dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
@@ -1004,6 +1005,31 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       "DELETE FROM workspace_member_custom_attributes WHERE workspace_id = $1 AND user_id = $2 AND attr_key = $3",
       [workspace, userId, key],
     )).rowCount ?? 0) > 0,
-  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes"] });
+    starterPacks: async (on, workspace) => (await on.query<StarterPackDbRow>(
+      'SELECT * FROM organization_starter_packs WHERE workspace_id = $1 ORDER BY applied_at ASC, pack_id COLLATE "C" ASC',
+      [workspace],
+    )).rows.map(starterPackRow),
+    async starterPack(on, workspace, packId) {
+      const [row] = (await on.query<StarterPackDbRow>(
+        "SELECT * FROM organization_starter_packs WHERE workspace_id = $1 AND pack_id = $2",
+        [workspace, packId],
+      )).rows;
+      return row && starterPackRow(row);
+    },
+    async putStarterPack(on, entry) {
+      await on.query(
+        `INSERT INTO organization_starter_packs (workspace_id, pack_id, status, components, resources, applied_by, applied_at, removed_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         ON CONFLICT (workspace_id, pack_id) DO UPDATE SET
+           status = excluded.status, components = excluded.components, resources = excluded.resources,
+           applied_by = excluded.applied_by, applied_at = excluded.applied_at, removed_at = excluded.removed_at`,
+        [
+          entry.workspace, entry.packId, entry.status,
+          JSON.stringify(entry.components), JSON.stringify(entry.resources),
+          entry.appliedBy, entry.appliedAt, entry.removedAt ?? null,
+        ],
+      );
+    },
+  }, { lock: "organization", reads: ["config"], readJoins: ["member", "members", "activeRoles", "membershipsOf", "domains", "trustedDomains", "groupsOf", "group", "groupByEmail", "groupMemberRole", "groupSettings", "allGroupSettings", "targetAudiences", "targetAudience", "adminScopes", "adminRoles", "adminRole", "adminRoleAssignments", "adminRoleAssignment", "orgRoles", "orgRole", "orgRoleByName", "orgRoleHolders", "orgRoleHolder", "orgRoleConflicts", "orgRoleConflict", "departments", "department", "departmentHeads", "memberDepartments", "allMemberDepartments", "directoryAttributes", "directoryAttribute", "allGroupMemberEdges", "dynamicGroupRules", "dynamicGroupRule", "memberCustomAttributes", "starterPacks", "starterPack"] });
   return { ...store, withTransactionReads: (work) => withTransactionReads(database, work) };
 }

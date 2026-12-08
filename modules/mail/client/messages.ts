@@ -755,4 +755,5 @@ export default {
   "mail.admin.external.lastSynced": "Last synced",
   "mail.aiDisclosure.sentByAi": "AI-generated — Sent by AI assistant",
   "mail.aiDisclosure.containsAi": "Contains AI-generated content",
+  "mail.personAction.sendEmail": "Send email",
 } satisfies Record<string, string>;

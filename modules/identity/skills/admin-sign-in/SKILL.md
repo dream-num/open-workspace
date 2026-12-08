@@ -116,6 +116,21 @@ The page is Admin › Security › SCIM provisioning. Administrators manage orga
 - `capability:identity.scim.token.revoke` immediately revokes an active SCIM token so subsequent SCIM calls using it are rejected with 401. Ask first before revoking an active integration token.
 - `setting:identity.scim.ownsDepartmentTree` (`false` by default): when enabled alongside an active SCIM token, inbound SCIM 2.0 provisioning owns the organization's department tree and manual administrator creates, updates, moves, and archives via `organization.department.*` are refused (`409 conflict`) until turned off or SCIM tokens are revoked.
 
+### Member profile self-edit policies
+
+Administrators can decide whether members may edit their own display name or upload a custom raster profile photo (PNG, JPEG, GIF, or WebP; SVG is rejected):
+
+- `setting:identity.memberCanEditName`: whether members may change their own display name (`true` by default; when left unset in an organization with an active OIDC/SAML SSO provider or active SCIM provisioning token, display names stay managed centrally until an administrator explicitly turns this on). Ask first before loosening name controls in an SSO/SCIM-managed directory.
+- `setting:identity.memberCanEditAvatar`: whether members may upload or remove their own profile photo (`true` by default). Turn off for organizations that enforce corporate badge photos centrally.
+
+### Bulk employee account activation (CSV onboarding)
+
+When employees are pre-created in the directory (for example via bulk CSV import), administrators issue one-time 8-character activation codes and single-use activation links so each employee can set their own passkey or password and sign in for the first time:
+
+- `capability:identity.account.activation.batch` (`oneTimeResult`): issues one-time activation codes and links for a batch of active members in this organization (never deployment administrators or members of other organizations), storing only SHA-256 hashes and returning plaintext codes and links once. Because the result contains one-time secrets, direct the administrator to run it in Admin or their own terminal rather than repeating codes or links in chat. Supports optional `expiresInHours` (default 72, up to 720) and `requireEmployeeId` to verify the member's directory employee ID at activation time.
+- `capability:identity.account.activation.list`: lists activation records for the organization (optionally filtered by `userId` or lifecycle `status`: `pending`, `used`, `revoked`, or `expired`) with timestamps only, never returning codes, links, or hashes.
+- `capability:identity.account.activation.revoke`: revokes a pending activation code and its companion link so they can no longer be claimed. Ask first before revoking an active onboarding code.
+
 ### Signing a member out
 
 For a lost device or an account someone else may be using. `capability:identity.session.list` with the member's `user` id (from `capability:organization.member.list`) answers where they are signed in to this organization: each browser session that works in it, with its browser and system, when it began and was last used, and how many apps they connected here. Sessions of theirs in other organizations are not shown: say so, and that those organizations' administrators end them. `capability:identity.session.end` with `session` ends that one; with `all: true` it signs the member out of this organization: every session that works in it, the tokens of their apps in it and what those apps queued, and no older session of theirs can switch to it. A guest answers `not_found`; an owner is signed out by an owner, and a deployment administrator by the deployment's. Neither can be undone, and the member may sign in again at once: to keep someone out, suspend or remove them with `capability:organization.member.update` or `capability:organization.member.remove`. Ask first, and name the member and what will end.

@@ -756,4 +756,10 @@ export default {
   "mail.aiDisclosure.sentByAi": "AI-generated — Sent by AI assistant",
   "mail.aiDisclosure.containsAi": "Contains AI-generated content",
   "mail.personAction.sendEmail": "Send email",
+  // BP87: mailPart anchor navigation status banners.
+  "mail.anchor.moved": "This passage moved.",
+  "mail.anchor.unavailable.deleted": "The source location is unavailable: this message was deleted.",
+  "mail.anchor.unavailable.unreadable": "The source location is unavailable: you do not currently have permission to read this message.",
+  "mail.anchor.unavailable.versionNotRetained": "The source location is unavailable: the pinned version is no longer retained.",
+  "mail.anchor.unavailable.notFound": "The source location is unavailable: the cited passage could not be found in this message.",
 } satisfies Record<string, string>;

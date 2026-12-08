@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { textOfHtml } from "@open-workspace/core/html-text";
+import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { useSession } from "@open-workspace/client-core/account";
 import { describe } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -9,10 +11,28 @@ import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
 import { CalendarDays, Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
-import type { MailCalendarInvite, MailCard, MailMessage, MailPreview } from "@open-workspace/mail-contracts";
+import {
+  isPlainMimePart,
+  MAIL_HTML_MIME_PART,
+  MAIL_PLAIN_MIME_PART,
+  normalizeMailBodyText,
+  splitMailParagraphs,
+  type MailCalendarInvite,
+  type MailCard,
+  type MailMessage,
+  type MailPreview,
+} from "@open-workspace/mail-contracts";
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
 import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
+
+export interface MailAnchorHighlight {
+  messageId: string;
+  mimePart: string;
+  startOffset: number;
+  quote?: PassageAnchorQuote;
+  status: "exact" | "moved";
+}
 
 /*
  * What Web Mail draws of a message it reads (E4): its HTML, cleaned on the server, in a frame that runs nothing and
@@ -23,7 +43,7 @@ import { deliveryDetail } from "./delivery";
 
 /** The frame's own rules: pictures from data addresses only, inline styles, nothing else; links open in a new tab. */
 const FRAME_HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:">`
-  + `<base target="_blank"><style>html,body{margin:0;padding:0}body{font:14px/20px Arial,Helvetica,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}img{max-width:100%;height:auto}</style>`;
+  + `<base target="_blank"><style>html,body{margin:0;padding:0}body{font:14px/20px Arial,Helvetica,sans-serif;color:#1f1f1f;overflow-wrap:anywhere}img{max-width:100%;height:auto}[data-anchor-highlight="true"]{background:#fef7e0;color:#6e3b00;border-radius:4px;padding:1px 4px;box-shadow:inset 3px 0 0 #0b57d0}</style>`;
 const unescape = (value: string) => value.replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 const dataUrl = (type: string, content: string) => `data:${type};base64,${content}`;
 const quote = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
@@ -35,9 +55,99 @@ export function filled(html: string, inline: Record<string, string>, remote: Rec
     .replace(/data-remote="(\d+)"/g, (whole, index: string) => remote[Number(index)]?.startsWith("data:image/") ? `src="${quote(remote[Number(index)])}"` : whole);
 }
 
+function clearHtmlHighlight(doc: Document) {
+  for (const mark of [...doc.querySelectorAll('mark[data-anchor-generated="true"]')]) {
+    const parent = mark.parentNode;
+    if (!parent) continue;
+    while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+    parent.removeChild(mark);
+    parent.normalize();
+  }
+  for (const el of [...doc.querySelectorAll('[data-anchor-highlight="true"]')]) {
+    el.removeAttribute("data-anchor-highlight");
+    el.removeAttribute("data-anchor-part");
+    el.removeAttribute("data-anchor-offset");
+    el.removeAttribute("data-anchor-status");
+  }
+}
+
+function applyHtmlHighlight(frameEl: HTMLIFrameElement, htmlSource: string, highlight?: MailAnchorHighlight) {
+  const doc = frameEl.contentDocument;
+  if (!doc?.body) return;
+  clearHtmlHighlight(doc);
+  if (!highlight) return;
+
+  let target = highlight.quote?.exact?.trim() ?? "";
+  if (!target) {
+    const paragraphs = splitMailParagraphs(textOfHtml(htmlSource), MAIL_HTML_MIME_PART, "lines");
+    const enclosing = paragraphs.find((entry) => highlight.startOffset >= entry.startOffset && highlight.startOffset < entry.endOffset)
+      ?? paragraphs.find((entry) => entry.startOffset >= highlight.startOffset);
+    target = enclosing?.text ?? "";
+  }
+  if (!target) return;
+
+  const normalizeWs = (value: string) => value.replace(/\s+/g, " ").trim();
+  const normalizedTarget = normalizeWs(target);
+  const blocks = [...doc.body.querySelectorAll<HTMLElement>("p, li, blockquote, pre, h1, h2, h3, h4, h5, h6, td, th, div")];
+  const exactMatches = blocks.filter((el) => normalizeWs(el.textContent ?? "") === normalizedTarget);
+  const innermostExact = exactMatches.filter((el) => !exactMatches.some((other) => other !== el && el.contains(other)));
+  let highlighted: HTMLElement | undefined = innermostExact[0];
+
+  if (!highlighted) {
+    const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      const text = node.nodeValue ?? "";
+      const index = text.indexOf(target);
+      if (index < 0) continue;
+      const before = text.slice(0, index);
+      const match = text.slice(index, index + target.length);
+      const after = text.slice(index + target.length);
+      const mark = doc.createElement("mark");
+      mark.setAttribute("data-anchor-generated", "true");
+      mark.textContent = match;
+      const parent = node.parentNode;
+      if (parent) {
+        if (before) parent.insertBefore(doc.createTextNode(before), node);
+        parent.insertBefore(mark, node);
+        if (after) parent.insertBefore(doc.createTextNode(after), node);
+        parent.removeChild(node);
+        highlighted = mark;
+        break;
+      }
+    }
+  }
+
+  if (!highlighted) {
+    const containing = blocks.filter((el) => normalizeWs(el.textContent ?? "").includes(normalizedTarget));
+    const innermost = containing.filter((el) => !containing.some((other) => other !== el && el.contains(other)));
+    highlighted = innermost[0];
+  }
+
+  if (!highlighted) return;
+  highlighted.setAttribute("data-anchor-highlight", "true");
+  highlighted.setAttribute("data-anchor-part", highlight.mimePart);
+  highlighted.setAttribute("data-anchor-offset", String(highlight.startOffset));
+  highlighted.setAttribute("data-anchor-status", highlight.status);
+
+  const inner = doc.documentElement;
+  if (inner) frameEl.style.height = `${Math.max(40, inner.scrollHeight)}px`;
+
+  const panel = frameEl.closest(".ml-panel");
+  if (panel) {
+    const rect = highlighted.getBoundingClientRect();
+    const frameRect = frameEl.getBoundingClientRect();
+    const panelRect = panel.getBoundingClientRect();
+    const targetTop = panel.scrollTop + (frameRect.top - panelRect.top) + rect.top - (panel.clientHeight / 2) + (rect.height / 2);
+    panel.scrollTo({ top: Math.max(0, targetTop) });
+  } else {
+    highlighted.scrollIntoView({ block: "center" });
+  }
+}
+
 /** A message's cleaned HTML in a sandboxed frame, with Gmail's bar for pictures not displayed. */
-export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
+export function HtmlBody({ html, remote, inline = {}, label, onRemote, anchorHighlight }: {
   html: string; remote: number; inline?: Record<string, string>; label: string; onRemote: () => Promise<RemoteImage[]>;
+  anchorHighlight?: MailAnchorHighlight;
 }) {
   const t = useT();
   const frame = useRef<HTMLIFrameElement>(null);
@@ -48,7 +158,13 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
   const fit = () => {
     const inner = frame.current?.contentDocument?.documentElement;
     if (frame.current && inner) frame.current.style.height = `${Math.max(40, inner.scrollHeight)}px`;
+    if (frame.current && anchorHighlight) applyHtmlHighlight(frame.current, html, anchorHighlight);
   };
+  useEffect(() => {
+    if (frame.current?.contentDocument?.body) {
+      applyHtmlHighlight(frame.current, html, anchorHighlight);
+    }
+  }, [html, anchorHighlight]);
   async function show() {
     setLoading(true);
     setProblem("");
@@ -74,24 +190,74 @@ export function HtmlBody({ html, remote, inline = {}, label, onRemote }: {
   </div>;
 }
 
-/** Keep plain mail as text. A web address on a line of its own can be opened without fetching it while reading. */
-function PlainBody({ text }: { text: string }) {
-  return <div className="ml-body-text">{text.split(/^(https?:\/\/[^\s<>"']+)$/gim).map((part, index) => {
+function renderPlainLinks(slice: string, keyPrefix: string) {
+  return slice.split(/^(https?:\/\/[^\s<>"']+)$/gim).map((part, index) => {
     if (index % 2 === 0) return part;
     try {
       const url = new URL(part);
       if (url.username || url.password) return part;
-      return <a key={index} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
+      return <a key={`${keyPrefix}-${index}`} href={url.href} target="_blank" rel="noopener noreferrer">{part}</a>;
     } catch {
       return part;
     }
-  })}</div>;
+  });
+}
+
+function resolvePlainHighlightRange(normalized: string, highlight?: MailAnchorHighlight): { start: number; end: number } | undefined {
+  if (!highlight) return undefined;
+  if (highlight.quote?.exact) {
+    const exact = highlight.quote.exact;
+    if (highlight.startOffset >= 0 && normalized.slice(highlight.startOffset, highlight.startOffset + exact.length) === exact) {
+      return { start: highlight.startOffset, end: highlight.startOffset + exact.length };
+    }
+    const idx = normalized.indexOf(exact);
+    if (idx >= 0) return { start: idx, end: idx + exact.length };
+  }
+  if (highlight.startOffset >= 0 && highlight.startOffset < normalized.length) {
+    const paragraphs = splitMailParagraphs(normalized, MAIL_PLAIN_MIME_PART);
+    const enclosing = paragraphs.find((entry) => highlight.startOffset >= entry.startOffset && highlight.startOffset < entry.endOffset)
+      ?? paragraphs.find((entry) => entry.startOffset >= highlight.startOffset);
+    if (enclosing) return { start: enclosing.startOffset, end: enclosing.endOffset };
+    const nextBreak = normalized.indexOf("\n", highlight.startOffset);
+    return { start: highlight.startOffset, end: nextBreak >= 0 ? nextBreak : normalized.length };
+  }
+  return undefined;
+}
+
+/** Keep plain mail as text. A web address on a line of its own can be opened without fetching it while reading. */
+function PlainBody({ text, anchorHighlight }: { text: string; anchorHighlight?: MailAnchorHighlight }) {
+  const highlightRef = useRef<HTMLElement>(null);
+  const normalized = useMemo(() => normalizeMailBodyText(text), [text]);
+  const range = useMemo(() => resolvePlainHighlightRange(normalized, anchorHighlight), [normalized, anchorHighlight]);
+  useEffect(() => {
+    if (range && highlightRef.current) {
+      highlightRef.current.scrollIntoView({ block: "center" });
+    }
+  }, [range?.start, range?.end, anchorHighlight?.mimePart, anchorHighlight?.status]);
+  if (!range || !anchorHighlight) {
+    return <div className="ml-body-text">{renderPlainLinks(normalized, "body")}</div>;
+  }
+  return <div className="ml-body-text">
+    {range.start > 0 ? renderPlainLinks(normalized.slice(0, range.start), "before") : null}
+    <mark
+      ref={highlightRef}
+      className="ml-anchor-highlight"
+      data-anchor-highlight="true"
+      data-anchor-part={anchorHighlight.mimePart}
+      data-anchor-offset={String(range.start)}
+      data-anchor-status={anchorHighlight.status}
+    >
+      {renderPlainLinks(normalized.slice(range.start, range.end), "match")}
+    </mark>
+    {range.end < normalized.length ? renderPlainLinks(normalized.slice(range.end), "after") : null}
+  </div>;
 }
 
 /** A message's body: its cleaned HTML with its inline pictures, or its text. */
-export function MessageBody({ mailbox, message }: { mailbox: string; message: MailMessage }) {
+export function MessageBody({ mailbox, message, anchorHighlight }: { mailbox: string; message: MailMessage; anchorHighlight?: MailAnchorHighlight }) {
   const t = useT();
   const [inline, setInline] = useState<Record<string, string>>({});
+  const activeHighlight = anchorHighlight?.messageId === message.id ? anchorHighlight : undefined;
   useEffect(() => {
     if (!message.html) return;
     const wanted = message.attachments.filter((file) => file.cid && message.html!.includes(`data-cid="${quote(file.cid)}"`) && file.type.startsWith("image/"));
@@ -100,8 +266,14 @@ export function MessageBody({ mailbox, message }: { mailbox: string; message: Ma
       .then((found) => { if (current) setInline(Object.fromEntries(found)); }, () => undefined);
     return () => { current = false; };
   }, [mailbox, message.id, message.html]);
-  if (!message.html) return <PlainBody text={message.text}/>;
-  return <HtmlBody html={message.html} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)}/>;
+  if (!message.html) return <PlainBody text={message.text} anchorHighlight={activeHighlight}/>;
+  if (activeHighlight && isPlainMimePart(activeHighlight.mimePart) && activeHighlight.quote?.exact) {
+    const htmlPlain = normalizeMailBodyText(textOfHtml(message.html));
+    if (!htmlPlain.includes(activeHighlight.quote.exact)) {
+      return <PlainBody text={message.text} anchorHighlight={activeHighlight}/>;
+    }
+  }
+  return <HtmlBody html={message.html} remote={message.remote ?? 0} inline={inline} label={t("mail.read.body", { from: message.from })} onRemote={() => mailApi.remote(mailbox, message.id)} anchorHighlight={activeHighlight}/>;
 }
 
 /**

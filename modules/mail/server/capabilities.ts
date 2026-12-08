@@ -4,7 +4,9 @@ import {
   deliveryStatuses, MAIL_AI_BODY_LIMIT, MAIL_AI_INSTRUCTIONS_LIMIT, MAIL_AI_QUESTION_LIMIT, MAIL_ASSISTANT_USE, MAIL_IMPORT_MAX_MAILBOXES, mailAbilities, mailAiDraftActions, mailAiReplyModes, mailAiTones, mailBlockedActions, mailConditions, mailConnectKinds, mailExternalSyncStatuses, mailFolders, mailImportItemStates, mailImportJobStates, mailImportProviderPresets, mailImportScopes, mailImportSourceKinds, mailModes, mailMoves, mailProtections, mailProviderKinds, mailRuleActionTypes, mailRuleDirections, mailSecurities, mailSpamActions,
 } from "@open-workspace/mail-contracts";
 import { vacationCapabilities, type VacationUpdate } from "@open-workspace/mail-contracts/vacation";
+import { anchorResolutionResultSchema } from "@open-workspace/core/anchors";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import { mailImportChangeInput, mailImportCreateInput, mailImportIdInput, mailImportViewSchema, personalImportChangeInput, personalImportCreateInput, personalImportListInput, type PersonalMailImport } from "@open-workspace/core/mail-import";
 import { MAILBOX_RESOURCE, MAIL_PROOFREAD_BODY_LIMIT, MAIL_WRITING_PROMPT_LIMIT, MAIL_WRITING_USE } from "@open-workspace/mail-contracts";
 import type { MailImports } from "./imports.ts";
@@ -17,6 +19,7 @@ import { agentCall } from "@open-workspace/server-core/agents";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
 import type { MailAi } from "./ai.ts";
+import { resolveMailPartAnchor } from "./anchors.ts";
 import { confirmedSend, type Mail } from "./service.ts";
 
 /*
@@ -506,6 +509,37 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
           historyComplete: { type: "boolean", description: "Whether the provider returned the complete conversation for checking if a message is unanswered." } } },
       },
       run: (input: Input, context: ExecutionContext) => mail.thread(context, input as never),
+    },
+    {
+      definition: {
+        ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "mail.anchor.resolve",
+        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox", reaches: ["outside"] }],
+        description: "Resolves a pinned mailPart passage anchor against the live message in one of the caller's readable mailboxes, checking current read access first, locating exact or quote-re-anchored paragraph offsets, and reporting why an anchor is unavailable without leaking unreadable or deleted sources (E.8).",
+        input: {
+          type: "object", additionalProperties: false, required: ["mailbox", "message", "mimePart", "startOffset"],
+          properties: {
+            mailbox: mailboxField,
+            message: messageField,
+            mimePart: { type: "string", minLength: 1, maxLength: 128, pattern: "\\S", description: "MIME part identifier within the message, such as text/plain or text/html." },
+            startOffset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "UTF-16 start offset of the cited paragraph inside the MIME part's normalized text." },
+            quote: passageAnchorQuoteSchema,
+            revision: { type: "string", minLength: 1, maxLength: 200, description: "Optional pinned message revision recorded when the citation was created." },
+          },
+        },
+        output: anchorResolutionResultSchema,
+      },
+      run: (input: Input, context: ExecutionContext) => resolveMailPartAnchor(context, mail, {
+        resource: { workspace: context.workspace, type: "mail.message", id: JSON.stringify([String(input.mailbox), String(input.message)]) },
+        anchor: {
+          kind: "mailPart",
+          mailboxId: String(input.mailbox),
+          messageId: String(input.message),
+          mimePart: String(input.mimePart),
+          startOffset: Number(input.startOffset),
+          ...(input.quote ? { quote: input.quote as PassageAnchorQuote } : {}),
+        },
+        ...(typeof input.revision === "string" && input.revision ? { revision: input.revision } : {}),
+      }),
     },
     {
       definition: {

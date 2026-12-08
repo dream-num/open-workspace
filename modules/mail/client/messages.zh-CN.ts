@@ -759,4 +759,10 @@ export default {
   "mail.aiDisclosure.sentByAi": "AI 生成 — 由 AI 助手发送",
   "mail.aiDisclosure.containsAi": "包含 AI 生成内容",
   "mail.personAction.sendEmail": "发邮件",
+  // BP87: mailPart anchor navigation status banners.
+  "mail.anchor.moved": "该段落位置已移动。",
+  "mail.anchor.unavailable.deleted": "来源位置不可用：此邮件已被删除。",
+  "mail.anchor.unavailable.unreadable": "来源位置不可用：您当前没有权限查看此邮件。",
+  "mail.anchor.unavailable.versionNotRetained": "来源位置不可用：固定的历史版本已不再保留。",
+  "mail.anchor.unavailable.notFound": "来源位置不可用：在此邮件中未找到引用的段落。",
 } satisfies Record<string, string>;

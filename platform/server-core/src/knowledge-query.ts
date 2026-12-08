@@ -1,6 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import type { KnowledgeSearchInput } from "@open-workspace/core/knowledge";
+import type { KnowledgeSearchInput, PassageAnchor } from "@open-workspace/core/knowledge";
 import { decodeCursor, encodeCursor, sortContext } from "@open-workspace/intl/paging";
 import { contentLanguage, searchQuery, searchRules, type SearchQuery } from "@open-workspace/intl/search";
 import { agentCall } from "./agents.ts";
@@ -133,18 +133,36 @@ function* fragments(value?: string) {
   }
 }
 
+export type ProductPassageAnchor =
+  | PassageAnchor
+  | ((fragment: { field: string; start: number; text: string }) => PassageAnchor);
+
+export type ProductPassageField =
+  | readonly [field: string, value: string | undefined]
+  | readonly [field: string, value: string | undefined, anchor: ProductPassageAnchor];
+
 /** Reconstruct exactly the same source fragment when a citation is opened, without storing private product text. */
 export function productPassages(options: {
-  context: ExecutionContext; type: string; id: string; revision: string; at?: number; href: string;
-  places: { type: string; id: string }[]; people: string[]; fields: readonly [string, string | undefined][]; prefix?: string; language?: string;
+  context: ExecutionContext; type: string; id: string; revision: string; at?: number; href?: string;
+  anchor?: ProductPassageAnchor;
+  places: { type: string; id: string }[]; people: string[]; fields: readonly ProductPassageField[]; prefix?: string; language?: string;
 }): NativeKnowledgeHit[] {
   const hits: NativeKnowledgeHit[] = [];
-  for (const [field, value] of options.fields) {
+  for (const [field, value, fieldAnchor] of options.fields) {
     for (const { start, part } of fragments(value)) {
+      const configured = fieldAnchor ?? options.anchor;
+      let anchor: PassageAnchor;
+      if (configured) {
+        anchor = typeof configured === "function" ? configured({ field, start, text: part }) : configured;
+      } else if (options.href) {
+        anchor = { kind: "source", href: options.href };
+      } else {
+        throw new Error("productPassages requires either an anchor or href.");
+      }
       hits.push({ resource: { workspace: options.context.workspace, type: options.type, id: options.id }, key: JSON.stringify([options.prefix ?? "", field, start]),
         revision: options.revision, updatedAt: options.at ?? 0, text: part, field: "body", language: options.language ?? contentLanguage(part, options.context.localization?.uiLocale ?? "en-US"),
         places: options.places.map(place => ({ workspace: options.context.workspace, ...place })),
-        people: options.people, anchor: { kind: "source", href: options.href } });
+        people: options.people, anchor });
     }
   }
   return hits;

@@ -15,14 +15,16 @@ import {
   ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
+import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { Availability } from "@open-workspace/core/capability";
-import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
+import type { Mailbox, MailFolder, MailFolderList, MailLabel, MailMessage, MailMove, MailPartAnchor, MailStatus, MailSummary } from "@open-workspace/mail-contracts";
 import { AddMailbox } from "./AddMailbox";
 import { mailApi, blobOf, PAGE_SIZE, type MailPageAnswer, type ThreadAnswer } from "./api";
 import { Composer, type ComposerHandle } from "./Composer";
+import { parseMailPartAnchorQuery, resolveMailPartTarget } from "./knowledge-navigation";
 import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
-import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original } from "./Reading";
+import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
@@ -51,7 +53,21 @@ const AliasesDialog = lazy(() => import("./AliasesDialog.tsx"));
  */
 
 type View = MailFolder | "search" | "label";
-interface Place { mailbox?: string; view: View; query: string; label?: string; message?: string }
+interface Place {
+  mailbox?: string;
+  view: View;
+  query: string;
+  label?: string;
+  message?: string;
+  anchor?: MailPartAnchor;
+  anchorRevision?: string;
+  anchorPassageId?: string;
+}
+interface AnchorBanner {
+  kind: "moved" | "unavailable";
+  reason?: string;
+  text: string;
+}
 const views: View[] = ["inbox", "sent", "drafts", "all", "spam", "trash", "search", "label"];
 const NAVIGATION: MailFolder[] = ["inbox", "sent", "drafts", "all", "spam", "trash"];
 /** The changes to a mailbox the open page reads again for: any of Mail's events about it (new mail, moves, labels, marks, sends, drafts). */
@@ -63,11 +79,37 @@ const ALL_INBOXES = "__all__";
 type ListedMessage = MailSummary & { mailbox?: string };
 
 export function placeOf(route: string): Place {
-  const [, , mailbox, view, ...rest] = route.split("?")[0].split("/");
+  const [rawPath, rawQuery = ""] = route.split("?", 2);
+  const [, , mailbox, view, ...rest] = rawPath.split("/");
+  if (mailbox === "message" && view) {
+    const messageId = decodeURIComponent(view);
+    const parsed = parseMailPartAnchorQuery(rawQuery, { messageId });
+    const explicitMailbox = parsed.anchor?.mailboxId || new URLSearchParams(rawQuery).get("mailbox")?.trim() || undefined;
+    return {
+      mailbox: explicitMailbox,
+      view: "all",
+      query: "",
+      message: messageId,
+      ...(parsed.anchor ? { anchor: parsed.anchor } : {}),
+      ...(parsed.revision ? { anchorRevision: parsed.revision } : {}),
+      ...(parsed.passageId ? { anchorPassageId: parsed.passageId } : {}),
+    };
+  }
   const known = views.includes(view as View) ? view as View : "inbox";
-  if (known === "search") return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) };
-  if (known === "label") return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: "", label: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) };
-  return { mailbox: mailbox && decodeURIComponent(mailbox), view: known, query: "", ...(rest[0] ? { message: decodeURIComponent(rest[0]) } : {}) };
+  const decodedMailbox = mailbox && decodeURIComponent(mailbox);
+  const attachAnchor = (base: Place): Place => {
+    if (!base.message || !rawQuery) return base;
+    const parsed = parseMailPartAnchorQuery(rawQuery, { mailboxId: base.mailbox, messageId: base.message });
+    return {
+      ...base,
+      ...(parsed.anchor ? { anchor: parsed.anchor } : {}),
+      ...(parsed.revision ? { anchorRevision: parsed.revision } : {}),
+      ...(parsed.passageId ? { anchorPassageId: parsed.passageId } : {}),
+    };
+  };
+  if (known === "search") return attachAnchor({ mailbox: decodedMailbox, view: known, query: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) });
+  if (known === "label") return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", label: decodeURIComponent(rest[0] ?? ""), ...(rest[1] ? { message: decodeURIComponent(rest[1]) } : {}) });
+  return attachAnchor({ mailbox: decodedMailbox, view: known, query: "", ...(rest[0] ? { message: decodeURIComponent(rest[0]) } : {}) });
 }
 export function routeOf(place: Place): string {
   const base = `#/mail/${encodeURIComponent(place.mailbox ?? "")}/${place.view}`;
@@ -306,7 +348,7 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
-function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar }: {
+function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar, anchorHighlight, anchorBanner }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   assistant?: Availability; timeZone: string; aiPanelOpen: boolean; onToggleAiPanel: () => void;
   labels?: MailLabel[]; onMove: (to: MailMove) => void; onLabel: (label: string, on: boolean) => void; onCreateLabel: () => void;
@@ -314,6 +356,8 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
   onForward: (message: MailMessage) => void; onForwardAttached: (message: MailMessage) => void;
   onDownload: (message: MailMessage, attachment: MailMessage["attachments"][number]) => void; onDownloadMessage: (message: MailMessage) => void; onUnread: () => void;
   onBlockSender: (sender: string) => void;
+  anchorHighlight?: MailAnchorHighlight;
+  anchorBanner?: AnchorBanner;
 }) {
   const t = useT();
   const last = thread.messages[thread.messages.length - 1];
@@ -347,6 +391,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
       <button type="button" className="ml-round" disabled={retained} onClick={onUnread} aria-label={t("mail.web.markUnread")} title={t(retained ? "mail.web.retained" : "mail.web.markUnread")}><Mail size={20}/></button>
     </div>
     <h2 className="ml-subject">{thread.subject || t("mail.web.noSubject")}</h2>
+    {anchorBanner && <p className={`ml-anchor-banner ${anchorBanner.kind}`} role="status" data-anchor-status={anchorBanner.kind} data-anchor-reason={anchorBanner.reason}>{anchorBanner.text}</p>}
     {last && <ThreadAiTools key={`${mailbox.address}:${thread.id}:${last.id}`} mailbox={mailbox.address} message={last} canSend={canSend}
       assistant={assistant} timeZone={timeZone} panelOpen={aiPanelOpen} onTogglePanel={onToggleAiPanel}
       onReplyWithText={onReplyWithText} onDraftSaved={onDraftSaved}/>}
@@ -369,7 +414,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
       {message.protection && <p className="ml-protection"><ShieldCheck size={14} aria-hidden="true"/>{t(`mail.read.protection.${message.protection}`)}</p>}
       {message.aiGenerated && <p className="ml-ai-banner" data-testid="mail-ai-banner" role="note">{t("mail.aiDisclosure.sentByAi")}</p>}
       {message.calendarInvite && <CalendarInviteCard mailbox={mailbox.address} invite={message.calendarInvite}/>}
-      <MessageBody mailbox={mailbox.address} message={message}/>
+      <MessageBody mailbox={mailbox.address} message={message} anchorHighlight={anchorHighlight}/>
       {message.cards?.length ? <div className="ml-cards" role="group" aria-label={t("mail.card.files")}>{message.cards.map((card) => <FileCard key={card.file} card={card}/>)}</div> : null}
       {message.folders.includes("sent") && <Delivery mailbox={mailbox.address} message={message.id}/>}
       {message.attachments.some((file) => !shownInline(message, file)) && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
@@ -457,8 +502,12 @@ export default function WebMail({ app, route }: AppPageProps) {
   }, [settingsDialog]);
   useEffect(() => () => { openingDraft.current++; }, [address]);
   useEffect(() => {
-    if (!place.mailbox && address && mailboxes) location.replace(routeOf({ ...place, mailbox: address }));
-  }, [place.mailbox, address, mailboxes]);
+    if (!place.mailbox && address && mailboxes) {
+      const rawQuery = route.split("?", 2)[1];
+      const suffix = rawQuery ? `?${rawQuery}` : "";
+      location.replace(`${routeOf({ ...place, mailbox: address })}${suffix}`);
+    }
+  }, [place.mailbox, address, mailboxes, route]);
   useEffect(() => {
     if (!address) return;
     answers.switchTo(address);
@@ -536,7 +585,61 @@ export default function WebMail({ app, route }: AppPageProps) {
   // Only the conversation the provider returned for this route may describe what is open.
   // Its body and attachments stay in Mail until a reader invokes the authorized thread query.
   const organization = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-  const visibleThread = !listProblem && current?.rights.read && thread?.mailbox === address &&
+  const [anchorResolution, setAnchorResolution] = useState<{ key: string; result: AnchorResolutionResult }>();
+  const anchorRequestKey = useMemo(() => {
+    if (!place.anchor && !place.anchorPassageId) return "";
+    return JSON.stringify([address ?? "", place.message ?? "", place.anchor ?? null, place.anchorRevision ?? "", place.anchorPassageId ?? ""]);
+  }, [address, place.message, place.anchor, place.anchorRevision, place.anchorPassageId]);
+  useEffect(() => {
+    if (!anchorRequestKey || !mailboxes) { setAnchorResolution(undefined); return; }
+    let active = true;
+    void resolveMailPartTarget({
+      anchor: place.anchor,
+      revision: place.anchorRevision,
+      passageId: place.anchorPassageId,
+      fallbackMailbox: address,
+      workspace: organization,
+    }).then((result) => {
+      if (active && result) setAnchorResolution({ key: anchorRequestKey, result });
+    }, () => undefined);
+    return () => { active = false; };
+  }, [anchorRequestKey, mailboxes, place.anchor, place.anchorRevision, place.anchorPassageId, address, organization]);
+
+  const activeAnchorResolution = anchorRequestKey && anchorResolution?.key === anchorRequestKey ? anchorResolution.result : undefined;
+  const anchorBanner: AnchorBanner | undefined = useMemo(() => {
+    if (!activeAnchorResolution) return undefined;
+    if (activeAnchorResolution.status === "moved") {
+      return { kind: "moved", text: t("mail.anchor.moved") };
+    }
+    if (activeAnchorResolution.status === "unavailable") {
+      const reason = activeAnchorResolution.reason ?? "not_found";
+      const messageId = reason === "deleted"
+        ? "mail.anchor.unavailable.deleted"
+        : reason === "unreadable"
+          ? "mail.anchor.unavailable.unreadable"
+          : reason === "version_not_retained"
+            ? "mail.anchor.unavailable.versionNotRetained"
+            : "mail.anchor.unavailable.notFound";
+      return { kind: "unavailable", reason, text: t(messageId) };
+    }
+    return undefined;
+  }, [activeAnchorResolution, t]);
+  const anchorHighlight: MailAnchorHighlight | undefined = useMemo(() => {
+    if (!activeAnchorResolution) return undefined;
+    if ((activeAnchorResolution.status !== "exact" && activeAnchorResolution.status !== "moved") || activeAnchorResolution.resolvedAnchor?.kind !== "mailPart") {
+      return undefined;
+    }
+    return {
+      messageId: activeAnchorResolution.resolvedAnchor.messageId,
+      mimePart: activeAnchorResolution.resolvedAnchor.mimePart,
+      startOffset: activeAnchorResolution.resolvedAnchor.startOffset,
+      quote: activeAnchorResolution.resolvedAnchor.quote ?? place.anchor?.quote,
+      status: activeAnchorResolution.status,
+    };
+  }, [activeAnchorResolution, place.anchor?.quote]);
+  const anchorBlocksMessage = activeAnchorResolution?.status === "unavailable"
+    && (activeAnchorResolution.reason === "deleted" || activeAnchorResolution.reason === "unreadable");
+  const visibleThread = !listProblem && !anchorBlocksMessage && current?.rights.read && thread?.mailbox === address &&
     thread?.messages.some(message => message.id === place.message) ? thread : undefined;
   const selectedMessage = visibleThread && !draft ? place.message : undefined;
   const canDraftReply = current?.rights.sendAs === true && current.abilities?.some(ability => ability.ability === "drafts" && ability.available) === true;
@@ -851,10 +954,12 @@ export default function WebMail({ app, route }: AppPageProps) {
           <button type="button" className="ml-filled" onClick={() => setAdding({ reconnect: current })}>{t("mail.web.reconnect")}</button>
         </div>}
         {notice && <p className="ml-notice" role="status">{notice} <button type="button" className="ml-text-button" onClick={() => setNotice("")}>{t("mail.web.dismiss")}</button></p>}
-        {listProblem && <p className="ml-problem" role="alert">{listProblem}</p>}
-        {!listProblem && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
+        {anchorBanner && !visibleThread && <p className={`ml-anchor-banner ${anchorBanner.kind}`} role="alert" data-anchor-status={anchorBanner.kind} data-anchor-reason={anchorBanner.reason}>{anchorBanner.text}</p>}
+        {listProblem && !(anchorBanner && !visibleThread) && <p className="ml-problem" role="alert">{listProblem}</p>}
+        {!listProblem && !(anchorBanner && !visibleThread) && place.message && !visibleThread && <p className="ml-empty" role="status">{t("mail.web.loading")}</p>}
         {visibleThread && current && <Conversation thread={visibleThread} mailbox={current} locale={locale} assistant={status?.assistant} timeZone={readerZone}
           aiPanelOpen={aiPanel} onToggleAiPanel={() => setAiPanel((open) => !open)} changeStar={changeStar} back={back}
+          anchorHighlight={anchorHighlight} anchorBanner={anchorBanner}
           onReply={reply} onReplyWithText={(message, text) => reply(message, false, text)}
           onDraftSaved={(savedMsg) => { setNotice(savedMsg); loadFolders(); }}
           onForward={forward} onForwardAttached={forwardAttached} onDownload={downloadFile} onDownloadMessage={downloadMessage} onUnread={markUnread} onBlockSender={blockSender}

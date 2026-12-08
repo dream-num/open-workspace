@@ -1,7 +1,7 @@
 import { CellValueType, type ICellData, type IRange, type IWorkbookData } from "@univerjs/core";
 import type { IChartSnapshot } from "@univerjs-pro/engine-chart";
 import type { IChartSourceHeaderTitle } from "@univerjs-pro/engine-chart";
-import type { AddPassage } from "./knowledge.ts";
+import { quoteForText, type AddPassage } from "./knowledge.ts";
 import { savedResource, visibleSheets } from "./knowledge-comments.ts";
 import { parsedReference, savedDefinedNames } from "./tools/ranges.ts";
 import { columnName } from "./tools/sheets.ts";
@@ -10,9 +10,13 @@ export const visibleCell = (cell?: ICellData) => typeof cell?.p?.body?.dataStrea
   cell?.v == null ? undefined : cell.t === CellValueType.BOOLEAN ? String(Boolean(Number(cell.v))) : String(cell.v);
 
 export function indexCell(sheetId: string, row: number, column: number, cell: ICellData | undefined, add: AddPassage) {
-  const anchor = { kind: "cell" as const, sheetId, row, column };
-  add(anchor, visibleCell(cell));
-  if (typeof cell?.f === "string") add(anchor, cell.f, "formula");
+  const visible = visibleCell(cell);
+  const quote = quoteForText(visible);
+  add({ kind: "cell", sheetId, row, column, ...(quote ? { quote } : {}) }, visible);
+  if (typeof cell?.f === "string") {
+    const formulaQuote = quoteForText(cell.f);
+    add({ kind: "cell", sheetId, row, column, ...(formulaQuote ? { quote: formulaQuote } : {}) }, cell.f, "formula");
+  }
 }
 
 type SourceRange = { unitId: string; subUnitId: string; range: IRange };

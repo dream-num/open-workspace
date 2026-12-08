@@ -603,7 +603,16 @@ export function toWebAnnotationTarget(
   return buildSpecificResource(targetSource, selectors, revision);
 }
 
-function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
+/** A match returned by `findQuoteInText` with UTF-16 offsets and disambiguation score (E.8). */
+export interface QuoteMatch {
+  start: number;
+  end: number;
+  exact: string;
+  score: number;
+}
+
+/** Extracts and normalizes the optional `quote` on any text-bearing `PassageAnchor` kind. */
+export function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   switch (anchor.kind) {
     case "paragraph":
     case "cell":
@@ -618,39 +627,87 @@ function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   }
 }
 
-function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
+function commonSuffixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let matched = 0;
+  while (matched < limit && a.charCodeAt(a.length - 1 - matched) === b.charCodeAt(b.length - 1 - matched)) {
+    matched++;
+  }
+  return matched;
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const limit = Math.min(a.length, b.length);
+  let matched = 0;
+  while (matched < limit && a.charCodeAt(matched) === b.charCodeAt(matched)) {
+    matched++;
+  }
+  return matched;
+}
+
+function scoreQuoteContext(text: string, idx: number, quote: PassageAnchorQuote): number {
+  let score = 0;
+  if (quote.prefix) {
+    const before = text.slice(Math.max(0, idx - quote.prefix.length), idx);
+    const matched = commonSuffixLength(before, quote.prefix);
+    score += matched;
+    if (before === quote.prefix) score += quote.prefix.length;
+  }
+  if (quote.suffix) {
+    const afterStart = idx + quote.exact.length;
+    const after = text.slice(afterStart, afterStart + quote.suffix.length);
+    const matched = commonPrefixLength(after, quote.suffix);
+    score += matched;
+    if (after === quote.suffix) score += quote.suffix.length;
+  }
+  return score;
+}
+
+/**
+ * Pure quote-search helper for E.8 re-anchoring. Locates `quote.exact` in `text`, disambiguating
+ * repeated occurrences by scoring adjacent `prefix` and `suffix` context (up to 32 code points each).
+ */
+export function findQuoteInText(text: string, quote: PassageAnchorQuote | undefined): QuoteMatch | undefined {
+  const normalized = normalizeAnchorQuote(quote);
+  if (!normalized || !text) return undefined;
   const candidates: number[] = [];
   let cursor = 0;
   while (cursor <= text.length) {
-    const idx = text.indexOf(quote.exact, cursor);
+    const idx = text.indexOf(normalized.exact, cursor);
     if (idx === -1) break;
     candidates.push(idx);
     cursor = idx + 1;
   }
   if (candidates.length === 0) return undefined;
-  if (candidates.length === 1) return candidates[0];
+  if (candidates.length === 1) {
+    const start = candidates[0];
+    return {
+      start,
+      end: start + normalized.exact.length,
+      exact: normalized.exact,
+      score: scoreQuoteContext(text, start, normalized),
+    };
+  }
 
   let bestIndex = candidates[0];
   let bestScore = -1;
   for (const idx of candidates) {
-    let score = 0;
-    if (quote.prefix) {
-      const before = text.slice(Math.max(0, idx - quote.prefix.length), idx);
-      if (before === quote.prefix) score += 2;
-      else if (before.endsWith(quote.prefix.slice(-Math.min(8, quote.prefix.length)))) score += 1;
-    }
-    if (quote.suffix) {
-      const afterStart = idx + quote.exact.length;
-      const after = text.slice(afterStart, afterStart + quote.suffix.length);
-      if (after === quote.suffix) score += 2;
-      else if (after.startsWith(quote.suffix.slice(0, Math.min(8, quote.suffix.length)))) score += 1;
-    }
+    const score = scoreQuoteContext(text, idx, normalized);
     if (score > bestScore) {
       bestScore = score;
       bestIndex = idx;
     }
   }
-  return bestIndex;
+  return {
+    start: bestIndex,
+    end: bestIndex + normalized.exact.length,
+    exact: normalized.exact,
+    score: bestScore,
+  };
+}
+
+function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
+  return findQuoteInText(text, quote)?.start;
 }
 
 function unavailableResult(

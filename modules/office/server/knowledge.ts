@@ -1,4 +1,4 @@
-import type { SourcePassage } from "@open-workspace/core/knowledge";
+import { normalizeAnchorQuote, type PassageAnchor, type PassageAnchorQuote, type SourcePassage } from "@open-workspace/core/knowledge";
 import { BaseFieldType, type IBaseSnapshot, type IDocumentData, type IWorkbookData } from "@univerjs/core";
 import { getBoardConnectorLabelText, type IBoardData, type IBoardPageElement } from "@univerjs-pro/boards";
 import { indexPdf } from "./knowledge-pdf.ts";
@@ -17,11 +17,39 @@ export function sourceLanguage(tag: unknown) {
 }
 const plain = (s: string) => s.replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ").trim();
 
+function cleanContext(text: string | undefined, side: "prefix" | "suffix"): string | undefined {
+  if (typeof text !== "string" || !text) return undefined;
+  const normalized = text.replace(/\r\n|\r/gu, "\n").replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ");
+  const trimmed = side === "prefix" ? normalized.trimStart() : normalized.trimEnd();
+  return trimmed.trim().length > 0 ? trimmed : undefined;
+}
+
+/** Builds a normalized `PassageAnchorQuote` (exact + <=32 code point prefix/suffix) for text-bearing Office passages (E.8). */
+export function quoteForText(input: string | undefined, prefix?: string, suffix?: string): PassageAnchorQuote | undefined {
+  const exact = typeof input === "string" ? plain(input) : "";
+  if (!exact) return undefined;
+  return normalizeAnchorQuote({
+    exact,
+    ...(prefix ? { prefix } : {}),
+    ...(suffix ? { suffix } : {}),
+  });
+}
+
+function coordinateAnchor(anchor: PassageAnchor): PassageAnchor {
+  if ("quote" in anchor && anchor.quote !== undefined) {
+    const { quote: _quote, ...rest } = anchor;
+    return rest as PassageAnchor;
+  }
+  return anchor;
+}
+
 export function addPassage(passages: SourcePassage[], language: string): AddPassage {
   return (anchor, input, field, key) => {
     const text = typeof input === "string" ? plain(input) : "";
     if (!text) return;
-    passages.push({ key: key ?? JSON.stringify(field ? [anchor, field] : anchor), anchor, language, text, ...(field && { field }) });
+    // Strip variable quote text from the default coordinate key so passage IDs and incremental sheet deltas stay stable.
+    const base = coordinateAnchor(anchor);
+    passages.push({ key: key ?? JSON.stringify(field ? [base, field] : base), anchor, language, text, ...(field && { field }) });
   };
 }
 
@@ -80,8 +108,14 @@ export function officePassages(kind: string, snapshot: unknown, includeSnapshotC
     const doc = snapshot as IDocumentData;
     const collect = (body: IDocumentData["body"], segmentId?: string) => {
       if (typeof body?.dataStream !== "string") return;
-      for (const match of body.dataStream.matchAll(/[^\r\n]+/gu)) {
-        add({ kind: "paragraph", start: match.index, ...(segmentId ? { segmentId } : {}) }, match[0]);
+      const stream = body.dataStream;
+      for (const match of stream.matchAll(/[^\r\n]+/gu)) {
+        const start = match.index;
+        const end = start + match[0].length;
+        const prefix = cleanContext(stream.slice(Math.max(0, start - 128), start), "prefix");
+        const suffix = cleanContext(stream.slice(end, end + 128), "suffix");
+        const quote = quoteForText(match[0], prefix, suffix);
+        add({ kind: "paragraph", start, ...(segmentId ? { segmentId } : {}), ...(quote ? { quote } : {}) }, match[0]);
       }
     };
     collect(doc.body);
@@ -114,7 +148,9 @@ export function officePassages(kind: string, snapshot: unknown, includeSnapshotC
     for (const { subUnitId, thread } of commentLocations(kind, snapshot)) {
       for (const comment of [thread, ...thread.children ?? []]) {
         if (comment.threadId === thread.threadId && comment.id) {
-          add({ kind: "comment", subUnitId, threadId: thread.threadId, commentId: comment.id }, comment.text?.dataStream, "comment");
+          const text = comment.text?.dataStream;
+          const quote = quoteForText(text);
+          add({ kind: "comment", subUnitId, threadId: thread.threadId, commentId: comment.id, ...(quote ? { quote } : {}) }, text, "comment");
         }
       }
     }

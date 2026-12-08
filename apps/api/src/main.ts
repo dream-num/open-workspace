@@ -7,6 +7,7 @@ import { CapabilityRuleError } from "@open-workspace/server-core/capabilities";
 import { SettingError } from "@open-workspace/server-core/module";
 import { createLogger, logConsole } from "./logs.ts";
 import { enablePending } from "./enable.ts";
+import { prepareLanListener } from "./lan-https.ts";
 import { installed } from "./modules.ts";
 import { compose, version } from "./server.ts";
 
@@ -58,6 +59,11 @@ if (await enablePending(config, { version, features: installed.filter((module) =
   }
 }
 config = await publicOriginForStartup(config, sealer(() => secretKey(config.secretKey, join(config.data, "secret.key"))));
+const lanHttps = process.argv.includes("--serve-lan-https");
+const lan = lanHttps
+  ? await prepareLanListener(config, config.url).catch((error: unknown) => stop(error))
+  : undefined;
+if (lan) config = { ...config, url: lan.origin };
 const installation = process.env.OPEN_WORKSPACE_LOCAL_INSTALLATION;
 const server = await compose(config, undefined, installation ? { loginLink: installation === "login" } : undefined, { log }).catch((error: unknown) => {
   if (error instanceof SettingError || error instanceof ModuleError || error instanceof CapabilityRuleError) stop(error);
@@ -65,6 +71,7 @@ const server = await compose(config, undefined, installation ? { loginLink: inst
 });
 
 // A process that is the worker alone listens for nothing: it delivers events and runs tasks (WORKSPACE_WORKER).
+let lanRunning: Awaited<ReturnType<NonNullable<typeof lan>["listen"]>> | undefined;
 if (config.worker === "only") {
   console.info(`Workspace worker is running; data in ${config.data}`);
 } else try {
@@ -74,6 +81,15 @@ if (config.worker === "only") {
   stop((error as NodeJS.ErrnoException).code === "EADDRINUSE"
     ? `${config.host}:${config.port} is in use. If a workspace server is already running (pnpm dev starts one), nothing more is needed; otherwise free the port or set PORT.`
     : error);
+}
+if (lan) {
+  try {
+    lanRunning = await lan.listen();
+  } catch (error) {
+    await server.close().catch(() => undefined);
+    stop(error);
+  }
+  console.info(`Workspace LAN HTTPS is running at ${lan.origin}`);
 }
 if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port} as ${config.roles.join(", ")}; data in ${config.data}`);
 // `pnpm dev` waits for this before it starts the page.
@@ -85,6 +101,7 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, async () => {
     if (closing) return;
     closing = true;
+    await lanRunning?.close();
     await server.close();
     process.exit(0);
   });

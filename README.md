@@ -16,6 +16,7 @@ pnpm start
 | Command | What it does |
 | --- | --- |
 | `pnpm start` | Builds if needed and starts Open Workspace in multi-user accounts mode with SQLite (`.data/`), printing the setup link on first run. |
+| `pnpm start --https` | Auto-detects your private LAN IPv4 (or pass `--ip <ipv4>`), enrolls a local HTTPS CA in `.data/lan-https/`, and serves `https://<ip>:<port>` so cameras, microphones, passkeys, and **Admin › HTTPS and device trust** work across devices. Add `--trust` to install local OS root trust once (macOS, Windows, Linux). |
 | `pnpm start --fresh` | Starts with a clean temporary data directory (`.data/fresh-*`) so you can try first-run setup from scratch without touching `.data/`. |
 | `pnpm start --local` | Starts in single-user local mode (`WORKSPACE_AUTH=local`) with no sign-in required. |
 | `pnpm dev` | Starts Vite and the workspace server together with hot reload (supports `--accounts`, `--fresh`, `--open`; also available via `pnpm start --dev`). |

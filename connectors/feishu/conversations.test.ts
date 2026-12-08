@@ -50,3 +50,34 @@ for (const platform of ["feishu", "lark"] as const) {
     assert.deepEqual(read({ items: [{ member_id_type: "user_id", member_id: "private" }], has_more: false }), { failed: "unknown" });
   });
 }
+
+test("Feishu and Lark pairedText.revised distinguishes recall refusals from transient failures", () => {
+  for (const platform of ["feishu", "lark"] as const) {
+    const revised = feishuConversations(platform).pairedText!.revised;
+    const label = platform === "lark" ? "Lark" : "Feishu";
+    assert.deepEqual(revised({ status: 200, body: JSON.stringify({ code: 0 }) }, "oc_1", "om_1", true), { sent: true });
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 230011, msg: "message has been deleted" }) }, "oc_1", "om_1", true), { sent: true });
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 230110, msg: "message recalled" }) }, "oc_1", "om_1", false), { sent: false });
+    // Non-retriable recall refusals (e.g., past Feishu's 24h bot recall window) surface a reason without throwing retriably.
+    assert.deepEqual(
+      revised({ status: 400, body: JSON.stringify({ code: 230018, msg: "The message cannot be recalled after 24 hours." }) }, "oc_1", "om_1", true),
+      { sent: false, reason: "The message cannot be recalled after 24 hours." },
+    );
+    assert.deepEqual(
+      revised({ status: 200, body: JSON.stringify({ code: 230027 }) }, "oc_1", "om_1", true),
+      { sent: false, reason: `${label} error 230027` },
+    );
+    // Edit failures keep returning PlatformFailure.
+    assert.deepEqual(
+      revised({ status: 400, body: JSON.stringify({ code: 230018, msg: "cannot edit" }) }, "oc_1", "om_1", false),
+      { failed: "unknown" },
+    );
+    // Rate limits, missing permissions, revocations, membership errors and 5xx stay PlatformFailure.
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 230020, msg: "rate limited" }) }, "oc_1", "om_1", true), { failed: "rate_limited" });
+    assert.deepEqual(revised({ status: 429, body: JSON.stringify({ code: 99991400 }) }, "oc_1", "om_1", true), { failed: "rate_limited" });
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 99991672 }) }, "oc_1", "om_1", true), { failed: "missing_permission" });
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 99991662 }) }, "oc_1", "om_1", true), { failed: "revoked" });
+    assert.deepEqual(revised({ status: 400, body: JSON.stringify({ code: 230002 }) }, "oc_1", "om_1", true), { failed: "not_in_conversation" });
+    assert.deepEqual(revised({ status: 500, body: "internal error" }, "oc_1", "om_1", true), { failed: "unknown" });
+  }
+});

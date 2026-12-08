@@ -68,6 +68,6 @@ test("version 1 Chat events declare only change metadata and keep personal updat
   const fields = (type: string) => Object.keys(events[type].data.properties as object).sort();
   assert.deepEqual(fields("chat.message.created"), ["conversation", "message", "sender", "thread"]);
   assert.deepEqual(fields("chat.message.edited"), ["conversation", "message", "thread"]);
-  assert.deepEqual(fields("chat.message.removed"), ["by", "conversation", "message", "thread"]);
+  assert.deepEqual(fields("chat.message.removed"), ["by", "conversation", "kind", "message", "thread"]);
   assert.deepEqual(fields("chat.notification.created"), ["conversation", "message", "notification", "reason", "thread"]);
 });

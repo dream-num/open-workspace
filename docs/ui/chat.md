@@ -290,3 +290,35 @@ CA7 ([requirements-agent-host.md](../requirements-agent-host.md), AGH-260 to AGH
 - **Short surveys** (`SpaceSurveys.tsx`): **More options → Create survey** opens a dialog for 1 to 10 choice or short-text questions (anonymous by default with privacy explanation). The timeline card (`ch-survey-card`) offers **Answer privately** (opening an isolated submission dialog that never posts to the timeline), **Submitted** status, **Close and compile** for creators/managers, and compiled choice bars and anonymized written answers once closed.
 - **Daily stand-up** (`SpaceStandup.tsx`): **More options → Daily stand-up** opens the check-in and management dialog (and **About this agent** shows `StandupSection` when the `standups` duty is enabled). Managers configure working-day schedule, reminder lead, cut-off, optional G4 business calendar ID, and prompt questions, and can start or compile a round; members submit or update their daily answers and blockers before cut-off. `tests/chat-async-work.spec.ts` verifies all three flows at 1440 × 900 and 390 × 844.
 
+## Message recall and taking back messages
+
+`CHAT-112` to `CHAT-117` ([requirements-chat.md](../requirements-chat.md#312-message-recall)). Google Chat provides unlimited **Delete** with no time-limited recall, no client-only **Re-edit**, and no Admin **Taking back messages** policy panel to measure side by side; the recall notice, hover toolbar states, and Admin policy controls follow Chat's measured hover bar (`28px` buttons above the message), `.ch-removed` typography, and `Admin › Apps › Chat` `40px` form fields using the interface pack tokens (`--ow-*`). Measured in real Chrome via `tests/chat-recall.spec.ts` at `1440 × 900` (desktop) and `390 × 844` (phone) in English and Simplified Chinese with zero horizontal overflow (`scrollWidth === innerWidth`).
+
+### Timeline recall notice and inline Re-edit
+
+| Element | Desktop (`1440 × 900`, measured) | Phone (`390 × 844`) | Notes |
+| --- | --- | --- | --- |
+| Recall notice (`.ch-removed.ch-recalled`) | `207 × 20 px` (`14px/20px`, italic, `--ow-color-on-surface-variant`, inline inside `.ch-body`) | Same typography; wraps cleanly inside the message column without overflow | Displays `"You recalled a message"` for the author, `"<name> recalled a message"` for other members, and `"<name> (<platform>) recalled a message"` for inbound bridged recalls (BR9); preserves any thread replies under a recalled root. Moderation removals in recall mode show `"A manager removed a message from <name>"` (`"Message removed"` in remove mode) |
+| Inline **Re-edit** button (`.ch-reedit`) | `51 × 20 px` inline after the notice (`12px/16px` weight `500`, `--ow-color-primary`, `margin-inline-start: 8px`, `padding: 2px 6px`, radius `4px`, hover `--ow-color-state-hover`) | `min-height: 44px` touch target (`inline-flex`, centered) | Rendered only for the recalling author while `chat.recallReedit` is on and client-only `recalledText` remains in memory (at most `chat.recallReeditMinutes`, default 5 min). Restores text and unanchored mentions into the composer and clears itself on click, timer expiry, leaving the conversation, or reload |
+| Bridge warning status | Inline status / alert banner (`12px/16px`, `--ow-color-on-surface-variant` on `--ow-color-surface-tonal`, radius `8px`, padding `8px 12px`) | Full-width inside timeline column | Shown when `chat.message.remove` returns non-fatal `bridgeWarnings` (e.g., Feishu past its 24-hour ceiling) while the local recall stands |
+
+### Hover toolbar Recall action
+
+| State | Control geometry | Visual & accessibility treatment |
+| --- | --- | --- |
+| Enabled (**Recall** in `"recall"` mode within `chat.recallWindowMinutes`, or **Remove** in `"remove"` mode / manager moderation) | `28 × 28px` round icon button inside `.ch-actions` (`border-radius: 20px`, positioned above the message, matching Google Chat's measured `28px` hover bar); `36 × 36px` / `>= 44px` hit target on phone | `--ow-color-on-surface-variant` icon, `--ow-color-state-hover` on hover, `2px` `--ow-color-primary` `:focus-visible` outline; localized label ("Recall" / "Remove") |
+| Disabled with reason (author in `"recall"` mode after `chat.recallWindowMinutes` elapsed) | Same `28 × 28px` slot inside `.ch-actions` | `disabled`, `opacity: 0.5`, `cursor: default`; `title` and accessible description state the refusal reason naming the configured recall window (never hidden silently and never faked). Space managers and organization administrators viewing another member's message keep **Remove** enabled without a window |
+
+### Admin › Apps › Chat › Taking back messages
+
+Rendered inside `ChatPolicyPanel` (`Admin › Apps › Chat`) with the existing `40px` desktop (`44px` phone) policy form rhythm and zero horizontal overflow (`scrollWidth === innerWidth`) measured via `tests/chat-recall.spec.ts`: `.ch-takeback-group` (with Recall expanded and help open) measures `1086 × 545 px` (EN) / `1086 × 547 px` (`zh-CN`) at `1440 × 900`, and `324 × 844 px` (EN) / `324 × 768 px` (`zh-CN`) at `390 × 844`:
+
+| Control | Specification | Notes |
+| --- | --- | --- |
+| Mode radio choices (`chat.messageTakeBack`) | Two stacked radio options: **Remove** (default) and **Recall**, each with a `14px/20px` label and `12px/16px` `--ow-color-on-surface-variant` description (`min-height: 36px` desktop, `44px` phone, `8px` gap) | Switching between **Remove** and **Recall** reveals/enables or hides/disables the recall-only controls below |
+| Recall window (`chat.recallWindowMinutes`) | Numeric input (`height: 40px` desktop / `44px` phone, radius `8px`, `1px` `--ow-color-outline`) paired with a unit selector (`Minutes`, `Hours`, `Days`) | Defaults to `24` hours (`1440` min); enforces bounds `2` minutes to `7` days (`10080` min) |
+| Re-edit toggle & duration (`chat.recallReedit`, `chat.recallReeditMinutes`) | Checkbox row (`min-height: 36px` desktop / `44px` phone) plus numeric minutes input (`1..60`, default `5`, `40px` height desktop / `44px` phone) | Duration input disables when **Allow re-editing recalled text** is unchecked |
+| Policy note (`.ch-policy-note`) | `12px/16px` `--ow-color-on-surface-variant` | States that space managers and administrators can still remove any message at any time, that recalled messages follow retention rules and legal holds, and that changing the mode applies only to later actions |
+| Help disclosure | Native `<details>` / `<summary>` (`13px/20px` weight `500` `--ow-color-primary` summary; `12px/18px` `--ow-color-on-surface-variant` body) | Explains the published default sources (Feishu 24-hour default, WeChat 2-minute minimum and 5-minute client-only re-edit) and bridged platform limits (such as Feishu's 24-hour ceiling) |
+
+

@@ -289,7 +289,14 @@ export interface ChatMessage {
   files: FileCard[];
   meeting?: MeetingCard;
   edited?: number;
-  removed?: { at: number; by: "author" | "manager" | "administrator" | "retention" };
+  removed?: {
+    at: number;
+    by: "author" | "manager" | "administrator" | "retention";
+    /** Present as `"recall"` when the author recalled the message under recall mode (CHAT-113, CHAT-114). */
+    kind?: RemovalKind;
+    /** Policy mode in effect when the removal happened, so later mode changes never rewrite earlier notices (CHAT-112). */
+    mode?: MessageTakeBackMode;
+  };
   reactions: Reaction[];
   /** A voice message: its recording. Its `text` is the transcript once that is ready, and empty until then. */
   voice?: VoiceClip;
@@ -598,10 +605,51 @@ export interface ConversationView {
   historyEnabled: boolean;
   /** Whether the organization locked conversation history so individual conversations cannot toggle it (CHT-BP-001). */
   historyLocked: boolean;
+  /** Effective organization policy for taking back messages (CHAT-112 to CHAT-114). */
+  takeBack?: TakeBackPolicy;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// Chat policies (BP33; CHT-BP-001 to CHT-BP-012).
+// Chat policies (BP33; CHT-BP-001 to CHT-BP-012; CHAT-112 to CHAT-117).
+
+export const messageTakeBackModes = ["remove", "recall"] as const;
+export type MessageTakeBackMode = (typeof messageTakeBackModes)[number];
+
+export const removalKinds = ["remove", "recall"] as const;
+export type RemovalKind = (typeof removalKinds)[number];
+
+/** Effective organization message take-back policy exposed to conversation participants (CHAT-112 to CHAT-114). */
+export interface TakeBackPolicy {
+  mode: MessageTakeBackMode;
+  windowMinutes: number;
+  reedit: boolean;
+  reeditMinutes: number;
+}
+
+/** Text and mentions returned once to the author on recall when re-edit is allowed (CHAT-113, CHAT-114). */
+export interface RecalledText {
+  text: string;
+  mentions: Mention[];
+  everyone: boolean;
+}
+
+/** Non-fatal notice returned when a bridged platform refused the recall while the local recall still stands (CHAT-115). */
+export interface BridgeRecallWarning {
+  platform: string;
+  platformName: string;
+  reason: string;
+  message: string;
+}
+
+/** Result of `chat.message.remove` (CHAT-012, CHAT-113, CHAT-115). */
+export interface RemoveMessageResult {
+  conversation: string;
+  message: string;
+  removed: boolean;
+  mode: MessageTakeBackMode;
+  recalledText?: RecalledText;
+  bridgeWarnings?: BridgeRecallWarning[];
+}
 
 export const historyDefaults = ["on", "off"] as const;
 export type HistoryDefault = (typeof historyDefaults)[number];
@@ -631,6 +679,14 @@ export interface ChatPolicyView {
   trustedDomainsOnly: boolean;
   /** Whether the organization's `identity.appAccess` restricts apps to administrator-trusted apps. */
   identityAppAccess: "any" | "trusted";
+  /** How authors take back their messages: `"remove"` (default, Google Chat) or `"recall"` (time-limited with notice, CHAT-112). */
+  messageTakeBack: MessageTakeBackMode;
+  /** How many minutes after sending an author may recall a message (2 to 10080, default 1440; CHAT-112). */
+  recallWindowMinutes: number;
+  /** Whether authors may re-edit recalled text in their client composer (default true; CHAT-112). */
+  recallReedit: boolean;
+  /** How many minutes after recalling an author may re-edit recalled text (1 to 60, default 5; CHAT-112). */
+  recallReeditMinutes: number;
 }
 
 /** A pending or answered Chat invitation when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
@@ -767,8 +823,8 @@ export const chatEvents: EventDefinition[] = [
   conversationEvent("chat.message.created", "A message was posted, in the main timeline or as a reply in a thread. Read its text with chat.message.get.",
     { conversation, message, thread, sender: id("Who wrote it.") }),
   conversationEvent("chat.message.edited", "A message's text was changed by its author.", { conversation, message, thread }),
-  conversationEvent("chat.message.removed", "A message was removed by its author, a manager, an administrator or the retention policy.",
-    { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] } }),
+  conversationEvent("chat.message.removed", "A message was removed or recalled by its author, a manager, an administrator or the retention policy.",
+    { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] }, kind: { type: "string", enum: ["remove", "recall"] } }),
   conversationEvent("chat.message.transcribed", "A voice message's transcript was made, or could not be. With `ready` the message's text is the transcript: read it with chat.message.get.",
     { conversation, message, thread, state: { type: "string", enum: ["ready", "none", "failed"] } }),
   ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",

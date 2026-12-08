@@ -50,4 +50,20 @@ export default {
     label: "受信任的第三方聊天应用列表",
     description: "当 chat.thirdPartyApps 设为 trusted_only 时明确允许在聊天中使用的连接器和第三方应用 ID 列表。",
   },
+  "chat.messageTakeBack": {
+    label: "消息撤回/删除模式",
+    description: "作者收回已发消息的方式：remove（默认）不限时删除消息，recall 在限时内撤回并保留撤回提示。",
+  },
+  "chat.recallWindowMinutes": {
+    label: "消息撤回时限（分钟）",
+    description: "启用撤回模式后，作者发送消息后允许撤回的分钟数（2 至 10080，默认 1440 即 24 小时）。",
+  },
+  "chat.recallReedit": {
+    label: "允许撤回后重新编辑",
+    description: "是否允许作者在撤回文字消息后的短时间内将原文重新载入输入框进行编辑。",
+  },
+  "chat.recallReeditMinutes": {
+    label: "撤回后重新编辑时限（分钟）",
+    description: "撤回文字消息后客户端提供重新编辑的分钟数（1 至 60，默认 5 分钟）。",
+  },
 } satisfies Record<string, SettingTranslation>;

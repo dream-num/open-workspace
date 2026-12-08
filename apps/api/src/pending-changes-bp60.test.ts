@@ -223,10 +223,12 @@ dualDb("PND-BP-AT-01: own secretary writes directly with 'by your secretary' ver
 
   // Wait for the 1.2s collaboration mirror debounce from undo to flush to Drive before starting the next Copilot run,
   // preventing the delayed mirror write from bumping `savedAt` mid-run and triggering a stale-revision conflict.
+  const beforeMirror = await ok<{ savedAt?: number; createdAt: number }>("drive.file.read", { id: quote }, ada);
+  const mirrorBaseline = Math.max(beforeMirror.savedAt ?? beforeMirror.createdAt, undone.output.undoneAt as number);
   const mirrorDeadline = Date.now() + 5_000;
   while (Date.now() < mirrorDeadline) {
-    const latest = await ok<{ versions: unknown[] }>("drive.file.versions", { id: quote }, ada);
-    if (latest.versions.length > history.versions.length) break;
+    const latest = await ok<{ savedAt?: number; createdAt: number }>("drive.file.read", { id: quote }, ada);
+    if ((latest.savedAt ?? latest.createdAt) > mirrorBaseline) break;
     await new Promise((r) => setTimeout(r, 50));
   }
 

@@ -1,0 +1,63 @@
+import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import type { EvidenceKind } from "@open-workspace/core/decisions";
+import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
+
+/*
+ * Optional client-core contribution hook for "Use as evidence" (E.15, BP91).
+ *
+ * Chat, Office, Mail, Minutes, Calendar, and Tasks menus check `hasDecisionEvidencePicker()` and call
+ * `openDecisionEvidencePicker(target)` without importing `modules/decisions/client` or adding picker UI
+ * to the first-load entry script.
+ */
+
+export interface DecisionEvidenceMenuTarget {
+  anchor: PinnedAnchor;
+  quote?: PassageAnchorQuote;
+  title?: string;
+  excerpt?: string;
+  suggestedKind?: EvidenceKind;
+  suggestedDecisionId?: string;
+  sourceApp?: string;
+}
+
+export type DecisionEvidencePickerHandler = (target: DecisionEvidenceMenuTarget) => void | Promise<void>;
+
+let pickerHandler: DecisionEvidencePickerHandler | undefined;
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const listener of listeners) listener();
+}
+
+/**
+ * Registers the workspace's "Use as evidence" picker handler (called by `modules/decisions/client`).
+ * Returns a disposer that clears the handler if it is still the registered one.
+ */
+export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHandler | undefined): () => void {
+  pickerHandler = handler;
+  notify();
+  return () => {
+    if (pickerHandler === handler) {
+      pickerHandler = undefined;
+      notify();
+    }
+  };
+}
+
+export function hasDecisionEvidencePicker(): boolean {
+  return pickerHandler !== undefined;
+}
+
+export function subscribeDecisionEvidencePicker(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+/** Opens the registered evidence picker for `target`. Returns `false` cleanly when Decisions is unavailable. */
+export function openDecisionEvidencePicker(target: DecisionEvidenceMenuTarget): boolean {
+  if (!pickerHandler) return false;
+  void pickerHandler(target);
+  return true;
+}

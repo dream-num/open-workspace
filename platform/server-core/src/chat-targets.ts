@@ -74,6 +74,13 @@ export interface ChatPrivateInbox {
 }
 export const CHAT_PRIVATE_INBOX = token<ChatPrivateInbox>("chat.private-inbox", "opted-in inbound messages for named private channels", "on-use");
 
+export interface RevisePrivateResult {
+  sent: boolean;
+  platform: string;
+  platformName: string;
+  reason?: string;
+}
+
 export interface ChatTargets {
   /** Current local consent to this installed private channel. Checking a previously received post does not call Slack. */
   privateChannelGrant?(context: ExecutionContext, target: string, route: string): Promise<(PrivateChannelAddress & { since: number }) | undefined>;
@@ -81,7 +88,7 @@ export interface ChatTargets {
   pairedParent?(workspace: string, address: PrivateChannelAddress, rule: string, native: string): Promise<string | undefined>;
   /** Update only the accepted private copy of a specific native message, under the rule's current authority. */
   revisePrivate?(context: ExecutionContext, target: string, route: string, address: PrivateChannelAddress,
-    revision: { rule: string; native: string; event: string; at: number; text?: string }, authorize: () => Promise<void>): Promise<void>;
+    revision: { rule: string; native: string; event: string; at: number; text?: string }, authorize: () => Promise<void>): Promise<RevisePrivateResult | void>;
   /** Verify the exact installed private channel and, for a received post, its named speaker. */
   privateChannel?(context: ExecutionContext, target: string, route: string, authorize: () => Promise<void>,
     post?: { installationRevision: number; speaker?: never } | { installationRevision: number; speaker: string; message?: string; text: string; textLimit: number }):

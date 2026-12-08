@@ -13,6 +13,10 @@ export const chatPolicySettingKeys = {
   externalFileSharing: "chat.externalFileSharing",
   thirdPartyApps: "chat.thirdPartyApps",
   thirdPartyAppsAllowlist: "chat.thirdPartyApps.allowlist",
+  messageTakeBack: "chat.messageTakeBack",
+  recallWindowMinutes: "chat.recallWindowMinutes",
+  recallReedit: "chat.recallReedit",
+  recallReeditMinutes: "chat.recallReeditMinutes",
 } as const;
 
 export const chatAdminManagedSettings: readonly string[] = [

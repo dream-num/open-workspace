@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 702,
-  "migrationCount": 285,
+  "lastMigrationId": 703,
+  "migrationCount": 286,
   "migrations": {
     "1": {
       "name": "files",
@@ -1142,9 +1142,13 @@
     "702": {
       "name": "personal profile bio/signature on users",
       "sha256": "50bab9db3dec3c12c4d644306ff85fcc3cabf73f71c25baa4eedb65745d919fd"
+    },
+    "703": {
+      "name": "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)",
+      "sha256": "afb8eaa53b930246c947f8b660a32dec6f2a4b4c2dd0f673231310f4e829db75"
     }
   },
-  "migrationsHash": "b4c0ae9a151cb2d683160211857b744019f63a697d89e6bca5c84f22a33f5437",
+  "migrationsHash": "c76c075433cc841f407eecdff7b40528e937e5ceefbd116a95ce49bdfb7a4416",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -10710,6 +10714,20 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "removed_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "removed_mode": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "retaining": {
           "default": "0",
           "generated": false,
@@ -10883,6 +10901,10 @@
       },
       "foreignKeys": [],
       "indexes": {
+        "chat_notifications_message": {
+          "definition": "CREATE INDEX chat_notifications_message ON chat_notifications (workspace_id, message_id)",
+          "unique": false
+        },
         "chat_notifications_user": {
           "definition": "CREATE INDEX chat_notifications_user ON chat_notifications (workspace_id, user_id, at)",
           "unique": false

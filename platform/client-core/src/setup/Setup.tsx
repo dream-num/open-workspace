@@ -2,11 +2,10 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import type { Session } from "@open-workspace/core/api";
 import { platformSteps, setupCapabilities, setupRoutes, type SetupState, type SetupStepView, type SetupView } from "@open-workspace/core/setup";
 import { adminPages, setupStepPages } from "../admin";
-import { homeApp } from "../apps";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "../atmosphere";
 import { callCapability } from "../capabilities";
 import { translateText, useT } from "../i18n";
-import { ProductIcon } from "../shell";
+import { WorkspaceMark } from "../shell";
 import { Administrator } from "./Administrator";
 import { stillness } from "./Typed";
 import "./setup.css";
@@ -19,11 +18,27 @@ import "./setup.css";
  */
 
 const ADMINISTRATOR = platformSteps.administrator;
+const SETUP_TOKEN_KEY = "ow:setup:pending-token";
+const TOKEN_PATTERN = /^[\w-]{20,100}$/;
 
 /** Reads the set-up token from `#/setup/<link>` purely during render; cleared after commit (SET-051). */
 function readLink(route: string): string | undefined {
   const match = /^\/setup\/([\w-]{20,100})$/.exec(route);
   return match ? match[1] : undefined;
+}
+function readStoredToken(): string | undefined {
+  try {
+    const value = window.sessionStorage.getItem(SETUP_TOKEN_KEY) ?? undefined;
+    return value && TOKEN_PATTERN.test(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+function writeStoredToken(value: string) {
+  try { window.sessionStorage.setItem(SETUP_TOKEN_KEY, value); } catch { /* storage unavailable */ }
+}
+function clearStoredToken() {
+  try { window.sessionStorage.removeItem(SETUP_TOKEN_KEY); } catch { /* storage unavailable */ }
 }
 const asked = (route: string) => new URLSearchParams(route.split("?")[1] ?? "").get("step") ?? undefined;
 const titleOf = (step: Pick<SetupStepView, "id" | "title">) => translateText(`${step.id.split(".")[0]}.setup.${step.id.split(".")[1]}.title`, step.title);
@@ -46,13 +61,30 @@ const isPersonalStep = (step: SetupStepView) =>
 
 export default function Setup({ route, who }: { route: string; who: Session | null }) {
   const t = useT();
-  const [token] = useState(() => readLink(route));
+  const [token, setToken] = useState<string | undefined>(() => {
+    const fromRoute = readLink(route);
+    if (fromRoute) {
+      writeStoredToken(fromRoute);
+      return fromRoute;
+    }
+    return readStoredToken();
+  });
   useEffect(() => {
-    if (!token) return;
+    const fromRoute = readLink(route);
+    if (fromRoute) {
+      writeStoredToken(fromRoute);
+      setToken(fromRoute);
+    }
     if (/^#\/setup\/([\w-]{20,100})$/.test(window.location.hash)) {
       history.replaceState(null, "", `${window.location.pathname}${window.location.search}#/setup`);
     }
-  }, [token]);
+  }, [route]);
+  // Clear sessionStorage as soon as setup/begin consumes or rejects the token, but keep the in-memory
+  // `token` state until `done()` reloads into the signed-in session so `<Administrator>` never unmounts
+  // mid-submit while creating the administrator and setting their password/passkey.
+  const consumeToken = useCallback(() => {
+    clearStoredToken();
+  }, []);
   const [state, setState] = useState<SetupState | null>();
   const [view, setView] = useState<SetupView | null>();
   const [current, setCurrent] = useState<string | undefined>(() => asked(route));
@@ -67,7 +99,11 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const read = useCallback(async () => {
     const answer = await fetch(setupRoutes.state, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<SetupState> : null, () => null);
     setState(answer);
-    if (answer?.administrator && principal) setView(await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null));
+    if (answer?.administrator) {
+      clearStoredToken();
+      setToken(undefined);
+      if (principal) setView(await callCapability<SetupView>(setupCapabilities.get.id, {}).catch(() => null));
+    }
     return answer;
   }, [principal]);
   useEffect(() => { void read(); }, [read]);
@@ -119,9 +155,10 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
     body = <section className="setup-step">
       <BlurTitle as="h1" text={t("workspace.setup.linkEnded")}/>
       <p className="setup-lead">{t("workspace.setup.linkEndedLead")}</p>
+      <div className="setup-actions"><a className="primary" href="#/">{t("workspace.signIn")}</a></div>
     </section>;
   } else if (!state.administrator) {
-    body = <Administrator token={token} begun={holder} done={finishAdministrator}
+    body = <Administrator token={token} begun={holder} done={finishAdministrator} onTokenUsed={consumeToken}
       known={{ ...(principal && principal.user.name !== "Set-up" ? { name: principal.user.name } : {}), ...(principal?.workspace?.name ? { organization: principal.workspace.name } : {}) }}/>;
   } else if (!principal) {
     body = <section className="setup-step">
@@ -184,68 +221,100 @@ export default function Setup({ route, who }: { route: string; who: Session | nu
   const totalSteps = steps.length;
   const doneSteps = steps.filter((step) => step.state === "done" || step.state === "dismissed").length;
   const progress = totalSteps > 0 ? doneSteps / totalSteps : 0;
+  const openIndex = Math.max(0, steps.findIndex((step) => step.id === open));
+  const stepCode = `${String(openIndex + 1).padStart(2, "0")} / ${String(Math.max(1, totalSteps)).padStart(2, "0")}`;
+  const activeTrackLabel = shown && isPersonalStep(shown) ? "workspace.setup.track.personal" : "workspace.setup.track.workspace";
 
   return <main className={`setup${alive ? " setup-alive" : ""}`}>
     <AuroraStage alive={alive} intensity={alive ? "vivid" : "subtle"}/>
     <div className="setup-frame">
       <nav className="setup-rail" aria-label={t("workspace.setup.steps")}>
-        <div className="setup-rail-head">
-          <ProductIcon kind={homeApp().id} size={28}/>
-          <p className="setup-product">{t("workspace.setup.title")}</p>
-        </div>
-        {totalSteps > 0 && <div className="setup-progress">
-          <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
-          <div className="setup-progress-track" aria-hidden="true">
-            <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+        <div className="setup-rail-bar">
+          <div className="setup-rail-head">
+            <WorkspaceMark size={28}/>
+            <p className="setup-product">{t("workspace.setup.title")}</p>
           </div>
-        </div>}
-        {tracks.map((track) => (
-          <div className="setup-track" key={track.id}>
-            {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
-            <ol>
-              {track.steps.map((step) => <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined}>
-                <span className="setup-step-dot" aria-hidden="true"/>
-                <div className="setup-step-meta">
-                  {view && step.state !== "dismissed" && step.id !== ADMINISTRATOR
-                    ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{named(step)}</button>
-                    : <span>{named(step)}</span>}
-                  <small>{label(step)}</small>
-                </div>
-              </li>)}
-            </ol>
+          <div className="setup-tracks">
+            {tracks.map((track) => (
+              <div className="setup-track" key={track.id}>
+                {tracks.length > 1 && <p className="setup-track-label">{t(track.label)}</p>}
+                <ol>
+                  {track.steps.map((step) => {
+                    const index = steps.findIndex((entry) => entry.id === step.id) + 1;
+                    const title = named(step);
+                    const clickable = Boolean(view && step.state !== "dismissed" && step.id !== ADMINISTRATOR);
+                    const content = <>
+                      <span className="setup-step-dot" aria-hidden="true">
+                        {step.state === "done"
+                          ? <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.2 6.2 4.8 8.8 9.8 3.4" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                          : index}
+                      </span>
+                      <span className="setup-step-meta">{title}</span>
+                    </>;
+                    const status = label(step);
+                    return <li key={step.id} className={stepClass(step)} aria-current={step.id === open ? "step" : undefined} aria-description={status} data-tip={`${index}. ${title} · ${status}`}>
+                      {clickable
+                        ? <button type="button" onClick={() => { setHelpOpen(false); openStep(step.id); }}>{content}</button>
+                        : <span>{content}</span>}
+                    </li>;
+                  })}
+                </ol>
+              </div>
+            ))}
           </div>
-        ))}
-        <div className="setup-rail-stage" aria-hidden="true">
-          <LazyHairlineStage variant={stageVariant(open)} alive={alive} compact/>
+          {totalSteps > 0 && <div className="setup-progress">
+            <small>{t("workspace.setup.progress", { done: doneSteps, total: totalSteps })}</small>
+            <div className="setup-progress-track" aria-hidden="true">
+              <span className="setup-progress-fill" style={{ transform: `scaleX(${progress})` }}/>
+            </div>
+          </div>}
         </div>
       </nav>
-      <div className="setup-content">
-        {!window.isSecureContext && <p className="setup-note" role="note">
-          {t("workspace.setup.insecureMedia")}{" "}
-          <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
-        </p>}
-        {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
-          {(["steps", "help"] as const).map(tab => {
-            const selected = (tab === "help") === showingHelp;
-            return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}
-              tabIndex={selected ? 0 : -1} aria-selected={selected} onClick={() => setHelpOpen(tab === "help")}
-              onKeyDown={event => {
-                if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-                event.preventDefault();
-                const help = event.key === "End" || (event.key !== "Home" && tab === "steps");
-                setHelpOpen(help);
-                document.getElementById(`setup-tab-${help ? "help" : "steps"}`)?.focus();
-              }}>{t(tab === "steps" ? "workspace.setup.tabSteps" : "workspace.setup.tabHelp")}</button>;
-          })}
-        </div>}
-        <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
-          <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
-            <SpotlightSurface flush className="setup-spotlight">{body}</SpotlightSurface>
+      <div className="setup-stage">
+        <aside className="setup-hero" aria-label={t("workspace.brand.showcaseLabel")}>
+          <p className="setup-hero-kicker">
+            <span>{stepCode}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t(activeTrackLabel)}</span>
+          </p>
+          <p className="setup-hero-lead">{t("workspace.brand.positioning")}</p>
+          <div className="setup-rail-stage" aria-hidden="true">
+            <LazyHairlineStage variant={stageVariant(open)} alive={alive}/>
           </div>
+          <ul className="setup-hero-pillars">
+            <li>{t("workspace.brand.pillar.record")}</li>
+            <li>{t("workspace.brand.pillar.context")}</li>
+            <li>{t("workspace.brand.pillar.sovereign")}</li>
+          </ul>
+        </aside>
+        <div className="setup-content">
+          {!window.isSecureContext && <p className="setup-note" role="note">
+            {t("workspace.setup.insecureMedia")}{" "}
+            <a href="#/admin/p/console.https">{t("workspace.setup.insecureMediaLink")}</a>
+          </p>}
+          {canAsk && <div className="setup-tabs" role="tablist" aria-label={t("workspace.setup.title")}>
+            {(["steps", "help"] as const).map(tab => {
+              const selected = (tab === "help") === showingHelp;
+              return <button type="button" role="tab" key={tab} id={`setup-tab-${tab}`} aria-controls={`setup-panel-${tab}`}
+                tabIndex={selected ? 0 : -1} aria-selected={selected} onClick={() => setHelpOpen(tab === "help")}
+                onKeyDown={event => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const help = event.key === "End" || (event.key !== "Home" && tab === "steps");
+                  setHelpOpen(help);
+                  document.getElementById(`setup-tab-${help ? "help" : "steps"}`)?.focus();
+                }}>{t(tab === "steps" ? "workspace.setup.tabSteps" : "workspace.setup.tabHelp")}</button>;
+            })}
+          </div>}
+          <div id="setup-panel-steps" role={canAsk ? "tabpanel" : undefined} aria-labelledby={canAsk ? "setup-tab-steps" : undefined} hidden={showingHelp}>
+            <div className="setup-page" key={`${open ?? "end"}:${turn}`}>
+              <SpotlightSurface className="setup-spotlight">{body}</SpotlightSurface>
+            </div>
+          </div>
+          {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
+            {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
+          </div>}
         </div>
-        {canAsk && Help && <div id="setup-panel-help" role="tabpanel" aria-labelledby="setup-tab-help" hidden={!showingHelp}>
-          {showingHelp && <Suspense fallback={<p role="status">{t("workspace.setup.opening")}</p>}><Help route=""/></Suspense>}
-        </div>}
       </div>
     </div>
   </main>;

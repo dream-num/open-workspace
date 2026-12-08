@@ -1,9 +1,8 @@
 import { useId, type ReactNode } from "react";
-import { homeApp } from "./apps";
 import { AuroraStage, BlurTitle, LazyHairlineStage, SpotlightSurface, type HairlineVariant } from "./atmosphere";
 import { getLocale, localeNames, setLocale, useT } from "./i18n";
 import { interfaceLocales } from "./localization";
-import { ProductIcon } from "./shell";
+import { WorkspaceMark } from "./shell";
 import { CircleAlert } from "./ui/icons";
 
 /**
@@ -26,7 +25,7 @@ export function SignInCard({ title, lead, person, error, className, stage = "por
     <div className="sign-in-shell">
       <section className="sign-in-showcase" aria-label={t("workspace.brand.showcaseLabel")}>
         <div className="sign-in-brand">
-          <ProductIcon kind={homeApp().id} size={36}/>
+          <WorkspaceMark size={36}/>
           <span className="sign-in-brand-name">{t("workspace.brand.name")}</span>
         </div>
         <p className="sign-in-tagline">{t("workspace.brand.positioning")}</p>
@@ -41,7 +40,7 @@ export function SignInCard({ title, lead, person, error, className, stage = "por
       </section>
       <SpotlightSurface className={`sign-in-card${className ? ` ${className}` : ""}`}>
         <div className="sign-in-head">
-          <ProductIcon kind={homeApp().id} size={44}/>
+          <WorkspaceMark size={44}/>
           <BlurTitle as="h1" text={title}/>
           {lead && <p className="sign-in-lead">{lead}</p>}
           {person && <p className="sign-in-person sign-in-chip">{person}</p>}

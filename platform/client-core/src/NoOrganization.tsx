@@ -3,9 +3,8 @@ import type { PendingInvitation } from "@open-workspace/core/organization";
 import type { User } from "@open-workspace/core/api";
 import { answerInvitation, signOut } from "./account";
 import { Avatar } from "./AccountMenu";
-import { homeApp } from "./apps";
 import { useT } from "./i18n";
-import { errorText, ProductIcon } from "./shell";
+import { errorText, WorkspaceMark } from "./shell";
 import { CircleAlert, MailPlus } from "./ui/icons";
 
 /**
@@ -19,7 +18,7 @@ export default function NoOrganization({ user, invitations }: { user: User; invi
   return <main className="sign-in">
     <div className="sign-in-card">
       <div>
-        <ProductIcon kind={homeApp().id} size={48}/>
+        <WorkspaceMark size={48}/>
         <h1>{t("workspace.noOrganization")}</h1>
         <p>{t("workspace.noOrganizationLead")}</p>
         <p className="sign-in-person"><Avatar user={user} size={24}/>{user.email ?? user.name}</p>

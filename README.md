@@ -15,15 +15,17 @@ pnpm start
 
 | Command | What it does |
 | --- | --- |
-| `pnpm start` | Builds if needed and starts Open Workspace in multi-user accounts mode with SQLite (`.data/`), printing the setup link on first run. |
-| `pnpm start --https` | Auto-detects your private LAN IPv4 (or pass `--ip <ipv4>`), enrolls a local HTTPS CA in `.data/lan-https/`, and serves `https://<ip>:<port>` so cameras, microphones, passkeys, and **Admin › HTTPS and device trust** work across devices. Add `--trust` to install local OS root trust once (macOS, Windows, Linux). |
+| `pnpm start` | Builds if needed and starts the full Open Workspace (accounts mode, SQLite in `.data/`, built-in Chat, and auto-managed local Meet media/voice services), printing the setup link on first run. |
+| `pnpm start --https` | Auto-detects your private LAN IPv4 (or pass `--ip <ipv4>`), enrolls a local HTTPS CA in `.data/lan-https/`, and serves `https://<ip>:<port>` so cameras, microphones, passkeys, Meet media, and **Admin › HTTPS and device trust** work across devices. Add `--trust` to install local OS root trust once (macOS, Windows, Linux). |
+| `pnpm start --minimal` | Starts without local Meet media/call-voice companion services (also `--no-media`). |
+| `pnpm start --only <list>` | Starts core plus only the named features for that run (or `--without <list>` to omit features). |
 | `pnpm start --fresh` | Starts with a clean temporary data directory (`.data/fresh-*`) so you can try first-run setup from scratch without touching `.data/`. |
 | `pnpm start --local` | Starts in single-user local mode (`WORKSPACE_AUTH=local`) with no sign-in required. |
 | `pnpm dev` | Starts Vite and the workspace server together with hot reload (supports `--accounts`, `--fresh`, `--open`; also available via `pnpm start --dev`). |
 
 Pass `--open` to launch the setup link or workspace URL in your browser, `--port <number>` to choose a port (otherwise `pnpm start` picks the first free port in `3010–3030`), or `--help` for all options. Any variables set in `.env.local` or your environment are respected automatically.
 
-The first `pnpm install` lists the workspace's features in the terminal: accounts, Admin, Drive and the platform's own are always installed, and the others (the editors, Mail, Calendar, Chat and the rest) are chosen and can be left out. `pnpm features` changes the choice later.
+`pnpm install` installs every built feature by default with no interactive prompts so every deployment gets the complete experience out of the box (Chat uses the built-in stateless SQLite/PostgreSQL backend by default; Matrix/Tuwunel is optional). To customize installed features by command, run `pnpm features --only office,mail`, `pnpm features --without chat,meet`, `pnpm features --all`, or `pnpm features --interactive`.
 
 `pnpm dev` starts the page and the workspace server together; `pnpm dev:web` starts the page alone. Open the URL printed by the startup banner or Vite. The files are kept by the workspace server, in `.data/`; the first visit creates example files there. A page that runs without the server keeps them in browser storage instead, and hands them over the first time it meets a server. Drive is laid out like Google Drive and behaves like it: one click selects, a double click opens, and a right click opens the file menu. It provides folders, search, filters, starred and recent files, grid and list layouts, uploads by button or drag and drop, and Trash with undo. Drive also previews uploaded pictures, video, audio, PDF, Markdown and text, and groups files in projects next to My files; [docs/ui/drive.md](docs/ui/drive.md) has the details. Docs are paged documents; Smart Docs are documents without pages. Each editor has its own home page, laid out like the Google Docs home screen: a template strip, recent files as a grid or a list, and a drawer that leads to the other editors and to Drive, the file manager. Documents, spreadsheets and presentations have starter templates. [docs/ui/home.md](docs/ui/home.md) records the comparison.
 

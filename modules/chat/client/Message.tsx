@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -9,7 +9,7 @@ import { appById, kindById } from "@open-workspace/client-core/apps";
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -347,9 +347,34 @@ export interface MessageActions {
   copyLink(message: ChatMessage): void;
 }
 
+export function isOwnMessageSender(sender: ChatAuthor, me: string): boolean {
+  return sender.kind === "person" && !("platform" in sender && sender.platform) && sender.id === me;
+}
+
+/** Notice shown for a removed or recalled message (CHAT-012, CHAT-112 to CHAT-115, CHAT-117). */
+export function removedNoticeText(message: ChatMessage, me: string, t: ReturnType<typeof useT>): string {
+  if (message.removed?.kind === "recall") {
+    return isOwnMessageSender(message.sender, me) ? t("chat.youRecalled") : t("chat.recalledBy", { name: message.sender.name });
+  }
+  if (message.removed?.mode === "recall" && (message.removed.by === "manager" || message.removed.by === "administrator")) {
+    return t("chat.managerRemoved", { name: message.sender.name });
+  }
+  return t("chat.messageRemoved");
+}
+
+function formatRecallReason(windowMinutes: number, t: ReturnType<typeof useT>): string {
+  if (windowMinutes >= 2880 && windowMinutes % 1440 === 0) {
+    return t("chat.recall.expiredDays", { count: windowMinutes / 1440 });
+  }
+  if (windowMinutes >= 60 && windowMinutes < 2880 && windowMinutes % 60 === 0) {
+    return t("chat.recall.expiredHours", { count: windowMinutes / 60 });
+  }
+  return t("chat.recall.expiredMinutes", { count: windowMinutes });
+}
+
 interface MessageProps {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
-  compact?: boolean; highlighted?: boolean; meetReady: boolean; children?: ReactNode;
+  compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void; children?: ReactNode;
 }
 
 export function MessageView(props: MessageProps) {
@@ -379,7 +404,7 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
 }
 
-function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, children, locale }: MessageProps & { locale: string }) {
+function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
   // control under it that shows the original and the translation again (docs/ui/chat.md, "Translate").
@@ -412,6 +437,24 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     catch (failure) { setAsking({ error: errorText(failure) }); }
   }
   const [reacting, setReacting] = useState(false);
+  const effectiveTakeBack = takeBack ?? conversation.takeBack;
+  const nonMessageCard = Boolean(message.notice || message.approvalCard || message.meetingProposal);
+  const recallDeadline = effectiveTakeBack?.mode === "recall" ? message.sentAt + effectiveTakeBack.windowMinutes * 60_000 : undefined;
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (recallDeadline === undefined || !mine || Boolean(message.removed) || nonMessageCard) return;
+    const current = Date.now();
+    const remaining = recallDeadline - current;
+    if (remaining <= 0) {
+      if (now <= recallDeadline) setNow(current);
+      return;
+    }
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining + 250, 2_147_000_000));
+    return () => window.clearTimeout(timer);
+  }, [recallDeadline, mine, message.removed, nonMessageCard, now]);
+  const refreshClock = () => {
+    if (recallDeadline !== undefined && now <= recallDeadline) setNow(Date.now());
+  };
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
   if (!app && message.notice) {
@@ -419,8 +462,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const manager = conversation.kind === "space" && conversation.role === "manager";
   const removed = Boolean(message.removed);
+  const isRecallNotice = message.removed?.kind === "recall" || (message.removed?.mode === "recall" && (message.removed.by === "manager" || message.removed.by === "administrator"));
+  const isOwnRecall = message.removed?.kind === "recall" && isOwnMessageSender(message.sender, me);
+  const recallExpired = recallDeadline !== undefined && now > recallDeadline;
+  const recallReason = effectiveTakeBack?.mode === "recall" ? formatRecallReason(effectiveTakeBack.windowMinutes, t) : undefined;
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}>
+    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
+    onMouseEnter={refreshClock} onFocus={refreshClock}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -428,7 +476,10 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
       </div>}
-      {removed ? <p className="ch-removed">{t("chat.messageRemoved")}</p> : <>
+      {removed ? (isRecallNotice ? <p className="ch-removed ch-recalled">
+        <span>{removedNoticeText(message, me, t)}</span>
+        {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
+      </p> : <p className="ch-removed">{t("chat.messageRemoved")}</p>) : <>
         <div className={!app && !message.voice && !message.unavailable && (message.text || message.quote) ? "ch-bubble" : undefined}>
           {message.quote && <Quote quote={message.quote} conversation={conversation.id} me={me} link/>}
           {message.forwarded && <p className="ch-forward-origin">
@@ -477,7 +528,17 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
       {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
-      {(mine || manager) && actions.remove && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>}
+      {!nonMessageCard && actions.remove && (effectiveTakeBack?.mode === "recall" ? (
+        mine ? (
+          !recallExpired
+            ? <button type="button" aria-label={t("chat.recall")} title={t("chat.recall")} onClick={() => actions.remove!(message)}><Undo2 size={18}/></button>
+            : manager
+              ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
+              : <button type="button" disabled aria-label={t("chat.recall")} title={recallReason} aria-description={recallReason}><Undo2 size={18}/></button>
+        ) : manager
+          ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
+          : null
+      ) : (mine || manager) && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>)}
       {(actions.quote || actions.forward || actions.pin) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
         {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
         {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}

@@ -1,4 +1,4 @@
-import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView } from "@open-workspace/chat-contracts";
+import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -30,7 +30,7 @@ import { CreatePollDialog } from "./SpacePolls";
 import { CreateSurveyDialog } from "./SpaceSurveys";
 import { StandupDialog } from "./SpaceStandup";
 import { messageId, type ChatStorage, type Pending } from "./local";
-import { AuthorName, Avatar, Card, External, MessageView, type MessageActions, type Translation } from "./Message";
+import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type MessageActions, type Translation } from "./Message";
 
 /*
  * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
@@ -69,9 +69,10 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink }: {
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink, canReedit, onReedit }: {
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+  canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -95,7 +96,7 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
     const compact = Boolean(previous?.sender.kind === "person" && message.sender.kind === "person" && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;
     shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
-      compact={compact} highlighted={message.id === highlight} meetReady={meetReady}>
+      compact={compact} highlighted={message.id === highlight} meetReady={meetReady} takeBack={conversation.takeBack} canReedit={canReedit(message)} onReedit={onReedit}>
       {conversation.kind === "space" && !message.removed && !replies?.replies && threadLink &&
         <a className="ch-thread-summary ch-first-reply" href={threadLink(message)}>{t("chat.replyPlaceholder")}</a>}
       {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
@@ -160,6 +161,12 @@ function shownTranslations(conversation: string, locale: string, refused: (reaso
   };
 }
 
+/** In-memory recalled text held on the author's client only for the re-edit window (CHAT-113, CHAT-114). */
+interface RecalledDraft extends RecalledText {
+  thread: string | null;
+  expiresAt: number;
+}
+
 export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, onLeft, onChanged }: {
   storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; onLeft(): void; onChanged(): void;
 }) {
@@ -174,6 +181,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [editing, setEditing] = useState<ChatMessage>();
   const [threadEditing, setThreadEditing] = useState<ChatMessage>();
   const [quotePick, setQuotePick] = useState<{ message: ChatMessage; thread?: string }>();
+  const [recalledDrafts, setRecalledDrafts] = useState<Record<string, RecalledDraft>>({});
+  const [reeditPick, setReeditPick] = useState<{ key: number; thread: string | null; draft: RecalledText }>();
+  const reeditSeq = useRef(0);
+  const [bridgeWarning, setBridgeWarning] = useState("");
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
@@ -277,6 +288,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     setMessages([]);
     setEditing(undefined);
     setQuotePick(undefined);
+    setRecalledDrafts({});
+    setReeditPick(undefined);
+    setBridgeWarning("");
     readFrom.current = undefined;
     void (async () => {
       try {
@@ -426,12 +440,43 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (rootId === activeThread.current || loadedRoots.current.has(rootId)) summaries.current?.changed(rootId);
   }
 
+  // Clear expired client-only recalled drafts right when their re-edit window ends (CHAT-113).
+  useEffect(() => {
+    const entries = Object.entries(recalledDrafts);
+    if (!entries.length) return;
+    const now = Date.now();
+    if (entries.some(([, entry]) => entry.expiresAt <= now)) {
+      setRecalledDrafts((current) => {
+        const next: Record<string, RecalledDraft> = {};
+        for (const [key, value] of Object.entries(current)) {
+          if (value.expiresAt > now) next[key] = value;
+        }
+        return next;
+      });
+      return;
+    }
+    const earliest = Math.min(...entries.map(([, entry]) => entry.expiresAt));
+    const timer = window.setTimeout(() => {
+      const cutoff = Date.now();
+      setRecalledDrafts((current) => {
+        const next: Record<string, RecalledDraft> = {};
+        for (const [key, value] of Object.entries(current)) {
+          if (value.expiresAt > cutoff) next[key] = value;
+        }
+        return next;
+      });
+    }, Math.max(0, earliest - now) + 50);
+    return () => window.clearTimeout(timer);
+  }, [recalledDrafts]);
+
   // What others do arrives over the live channel (K2), for this conversation and the reader's own inbox.
   useLiveEvents(["chat.*"], (event: EventEnvelope) => {
+    // The types are named without the module's prefix, which the page's message ids share.
+    const kind = event.type.slice(event.module.length + 1);
+    if (kind === "policy.changed") { void refreshView(); return; }
     const data = event.data as { conversation?: string; message?: string; thread?: string | null; member?: boolean };
     if (data.conversation !== id) return;
-    // The types are named without the module's prefix, which the page's message ids share.
-    switch (event.type.slice(event.module.length + 1)) {
+    switch (kind) {
       case "message.created":
         if (!data.thread) mainArrivals.current?.changed();
         else {
@@ -572,7 +617,22 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
     } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
-    remove: (entry) => void chatApi.removeMessage(id, entry.id).then(() => refreshMessage(entry.id, entry.thread ?? null), (failure) => setError(errorText(failure))),
+    remove: (entry) => void chatApi.removeMessage(id, entry.id).then((result) => {
+      if (editing?.id === entry.id) setEditing(undefined);
+      if (threadEditing?.id === entry.id) setThreadEditing(undefined);
+      const takeBack = view?.takeBack;
+      if (result.mode === "recall" && result.recalledText && takeBack?.reedit) {
+        const expiresAt = Date.now() + takeBack.reeditMinutes * 60_000;
+        setRecalledDrafts((current) => ({
+          ...current,
+          [entry.id]: { ...result.recalledText!, thread: entry.thread ?? null, expiresAt },
+        }));
+      }
+      if (result.bridgeWarnings?.length) {
+        setBridgeWarning(result.bridgeWarnings.map((warning) => warning.message).join(" "));
+      }
+      return refreshMessage(entry.id, entry.thread ?? null);
+    }, (failure) => setError(errorText(failure))),
     cancelTask: async (entry, task) => {
       await chatApi.cancelTask(task);
       await refreshMessage(entry.id, entry.thread ?? null);
@@ -581,6 +641,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     pin: (entry) => void chatApi.pin(id, entry.id).then(() => setSide("pins"), (failure) => setError(errorText(failure))),
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
+  const canReedit = (entry: ChatMessage) => Boolean(recalledDrafts[entry.id] && recalledDrafts[entry.id].expiresAt > Date.now());
+  function handleReedit(entry: ChatMessage) {
+    const recalled = recalledDrafts[entry.id];
+    if (!recalled || recalled.expiresAt <= Date.now()) return;
+    const draft: RecalledText = { text: recalled.text, mentions: recalled.mentions, everyone: recalled.everyone };
+    const key = ++reeditSeq.current;
+    if (recalled.thread) {
+      setThreadEditing(undefined);
+      if (openThread !== recalled.thread) setOpenThread(recalled.thread);
+      setReeditPick({ key, thread: recalled.thread, draft });
+    } else {
+      setEditing(undefined);
+      setReeditPick({ key, thread: null, draft });
+    }
+  }
   async function edit(entry: ChatMessage, draft: Draft) {
     const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone));
     applyMessage(fresh);
@@ -674,6 +749,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {view.kind !== "self" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">{t("chat.history.offBanner")}</p>}
     {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
     {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
+    {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}
     {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
     <div className="ch-conversation-body">
       <div className="ch-main">
@@ -681,9 +757,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
-            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+          reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
+          onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
           onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
           label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
       </div>
@@ -701,11 +779,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>
         <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
-          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady}/>
+          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit}/>
             : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
           <div className="ch-reply-count">{t("chat.replies", { count: replies.length })}</div>
           {replies.map((reply) => <div key={reply.id} id={`reply-${reply.id}`}>
-            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady}/>
+            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit}/>
           </div>)}
           {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
             <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>
@@ -713,12 +791,14 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           </article>)}
         </div>
         <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
+          reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
+          onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
           onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
           label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
       </aside>}
       {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}
       {side === "summary" && !openThread && <ConversationSummaryPanel conversationId={view.id} onClose={() => setSide(undefined)}/>}
-      {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} onClose={() => setSide(undefined)}/>}
+      {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} me={me} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
     {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>
@@ -758,7 +838,7 @@ const replyEvents = ["message.created", "message.edited", "message.removed", "me
 
 const pinEvents = ["message.pinned", "message.unpinned", "message.removed"].map(type => "chat." + type);
 
-function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files" | "pins"; conversation: ConversationView; onClose(): void }) {
+function SidePanel({ kind, conversation, me, onClose }: { kind: "threads" | "files" | "pins"; conversation: ConversationView; me: string; onClose(): void }) {
   const t = useT();
   const locale = useLocale();
   const [filter, setFilter] = useState<"all" | "following" | "mentions" | "awaitingReply">("all");
@@ -792,7 +872,7 @@ function SidePanel({ kind, conversation, onClose }: { kind: "threads" | "files" 
     <ul>
       {kind === "threads" && threads?.map((root) => <li key={root.id}>
         <a href={`#${chatRoute({ conversation: conversation.id, thread: root.id })}`}>
-          <Avatar person={root.sender} size={24}/><span><strong><AuthorName author={root.sender}/></strong><small>{root.removed ? t("chat.messageRemoved") : root.text.slice(0, 120)}</small>
+          <Avatar person={root.sender} size={24}/><span><strong><AuthorName author={root.sender}/></strong><small>{root.removed ? removedNoticeText(root, me, t) : root.text.slice(0, 120)}</small>
             <small>{t("chat.replies", { count: root.replies?.replies ?? 0 })}{root.replies?.unread ? ` · ${t("chat.unreadCount", { count: root.replies.unread })}` : ""}</small></span>
         </a>
       </li>)}

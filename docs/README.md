@@ -1,5 +1,7 @@
 # Documentation
 
+**Open Workspace is a self-hostable system of record for decisions, built on a complete workspace** ([decision 0083](decisions/0083-positioning-system-of-record-for-decisions.md)): one place with one set of rights where people and their agents prepare, discuss, decide, carry out, and review their work, keeping the full decision context for both the organization and AI.
+
 Every document of the project, what it answers, and the rules for keeping them. Start here.
 
 ## Which document answers what
@@ -14,6 +16,8 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | What is built next, and what counts as done | [roadmap.md](roadmap.md) | Work packages and their status, and the one list of what is left to the second phase |
 | What has to be in place before and during the work, who provides it, and where every part stands | [preparation.md](preparation.md) | The owner's steps, accounts and services, machines, open decisions |
 | What do we use from others, and under which license | [licenses.md](licenses.md) | The inventory, by [decision 0019](decisions/0019-licenses.md); `pnpm check` refuses a license the rule does not allow |
+| Which standards Open Workspace aligns with internally and exchanges at its edges | [standards.md](standards.md) | Aligned (W3C PROV-O, W3C Web Annotation, `schema.org`, IBIS, OMG DMN) and Exchanged (`CloudEvents 1.0`, `OCEL 2.0`, `XES`, `BPMN 2.0`, `TRL`, `Croissant`, `W3C Trace Context`, `OTel GenAI`, `MCP`, `A2A`, `C2PA`) standards and the three standards rules |
+| What each decision, evidence, policy, and cross-system term means | [glossary.md](glossary.md) | Canonical definitions shared across documents, capabilities, and UI texts |
 | Why was it done this way | [decisions/](decisions/) | One record per choice that had alternatives. A record is not edited after the fact; a new one supersedes it |
 | How does a portal embed a file picker or an editor | [guides/embedding.md](guides/embedding.md) | Session grants, portal integration and saved changes |
 | How do I add an app, a server module or a tool | [guides/extending.md](guides/extending.md) | How the code works today |
@@ -32,6 +36,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How does the workspace mark and disclose AI-generated content across regions | [compliance/ai-disclosure.md](compliance/ai-disclosure.md) | China 2025-09-01 Measures & GB 45438-2025, EU AI Act Art. 50, C2PA format matrix and deployer checklist (BP65 Requirement W) |
 | What can a program do through MCP | [guides/mcp.md](guides/mcp.md) | How the code works today |
 | How do n8n, Power Automate, Zapier and external automation tools connect | [guides/external-automation.md](guides/external-automation.md) | How the code works today |
+| How do decisions and workflows work across ERP, CRM and external automation systems | [guides/across-systems.md](guides/across-systems.md) | Three driver patterns, declared handovers, `traceparent` tracing, graded outcomes, stewards and circuit breakers (extends `external-automation.md`) |
 | What does the default client look like and why | [ui/](ui/README.md) (including [accessibility](ui/accessibility.md)) | Behavior of the default suite, WCAG 2.2 AA compliance and Univer canvas limits, and the measures taken from Google's products |
 | How do I work in this repository | [AGENTS.md](../AGENTS.md) | Rules for people and agents. `CLAUDE.md` points to it |
 | How do I run it | [README.md](../README.md) | Set-up, commands, settings |
@@ -121,6 +126,13 @@ Decisions so far:
 | [0080](decisions/0080-outside-services-through-connectors.md) | Web search, reading, CRM, code and external collection go strictly through administrator-connected X6/X8 connections (no built-in browser service, crawler, sandbox VM or search engine; secretary is not a general open agent); removes parallel `copilot_connectors` store with lossless migration, adds verified residency-aware search presets, outbound DLP & argument transparency, Part N.5 containment, monthly usage caps, and inbound outside-agent limits (BP66) |
 | [0081](decisions/0081-bitemporal-knowledge-access.md) | Bitemporal knowledge: every historical query (`asOf`, `knownAt`, `knowledge.fact.history`) and conflict review checks the caller's current access to underlying sources at query time (extending 0031); point-in-time historical access is explicitly refused, and personal erasure physically removes every bitemporal version (BP68) |
 | [0082](decisions/0082-ai-output-feedback.md) | AI output feedback: 4-level non-interruptive explicit feedback taxonomy (Levels 0–3), extended implicit signals stored in the BP54/N.6 learning table with weights, knowledge-before-models Part U review routing, strict org-local privacy with S.1 minimum group size and cross-dataset deletion, and Decision 0054 no-model gating (BP69) |
+| [0083](decisions/0083-positioning-system-of-record-for-decisions.md) | Positioning: Open Workspace as a self-hostable system of record for decisions and an AI context platform built on a complete workspace; refuses integration-layer, general-agent, and pure-office-suite alternatives (BP71) |
+| [0084](decisions/0084-phase-1-boundary.md) | Phase 1 boundary: complete 300-seat single-machine workspace plus the decision layer (`BP71`–`BP92`), ST.2 Finish/Parity-only/Phase-2 treatments, freeze list, three standing review disciplines (settings, standards, decision stage), and Phase 1 exit criteria (BP71) |
+| [0085](decisions/0085-apache-2-license.md) | Source license: Open Workspace licensed under `Apache-2.0`; Univer packages remain licensed separately (extending 0007 and 0019); commercial, production Univer license, and contribution terms deferred to the owner (BP71, BP72) |
+| [0086](decisions/0086-agents-decide-within-delegation.md) | Agents deciding within delegation: per-type `agentDecision` (`not allowed` default, `with review` default-on mode via BP60 pending change, bounded audited `without review` opt-in), extending AX1 delegation with Part N.5 outside-content exclusion (BP71, BP74) |
+| [0087](decisions/0087-policies-in-force.md) | Policies in force: Drive documents labelled `"Policy"` whose BP55 approved/locked version is in force for `[effectiveFrom, effectiveUntil]`, `Policy` in the core ontology, compliance-only acknowledgement never evaluating individuals (0077), no separate policy module (BP71, BP84) |
+| [0088](decisions/0088-time-in-decisions.md) | Time in decisions: six times and one availability constraint modelled on `modules/decisions`, execution plans reusing Univer Bases Gantt smart tables and `modules/todos`, no separate project-management module in Phase 1 (BP71, BP83) |
+| [0089](decisions/0089-decision-evidence-anchors-provenance-stances.md) | Decision evidence: completed 19-kind `PassageAnchor` with quotes, locations aligned to W3C Web Annotation, provenance aligned to W3C PROV-O without RDF, versioned options, stated/inferred/confirmed assertions, lineage by independent origin, non-voting stances on proposals, and no retroactive history mining in Phase 1 (BP71, BP85–BP92) |
 
 ## Rules
 

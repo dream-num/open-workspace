@@ -37,6 +37,12 @@
 - name: needs-owner
   color: "e37400"
   description: A decision only the owner of the repository makes
+- name: phase-2
+  color: "5f6368"
+  description: Deferred to phase 2 by decision 0084
+- name: trial
+  color: "00897b"
+  description: Found while using the workspace ourselves (RD.3)
 
 # Impact: when it holds; each asks for its part of the pull request's description.
 - name: ui
@@ -67,6 +73,7 @@
 - { name: "area:copilot", color: "c8e6c9", description: "modules/copilot, the Workspace Agent" }
 - { name: "area:models", color: "c8e6c9", description: "modules/models" }
 - { name: "area:knowledge", color: "c8e6c9", description: "modules/knowledge" }
+- { name: "area:decisions", color: "c8e6c9", description: "modules/decisions" }
 - { name: "area:sites", color: "c8e6c9", description: "modules/sites" }
 - { name: "area:chat", color: "c8e6c9", description: "modules/chat" }
 - { name: "area:meet", color: "c8e6c9", description: "modules/meet and the calls" }
@@ -89,3 +96,5 @@
 - { name: "agent:1", color: "0e8a16", description: "Taken by Agent 1: Drive, Office, storage, Sites, several machines" }
 - { name: "agent:2", color: "1d76db", description: "Taken by Agent 2: Chat, calls and Meet, Mail, people, notifications" }
 - { name: "agent:3", color: "d93f0b", description: "Taken by Agent 3: localization, interface, Flows, calendar" }
+- { name: "agent:4", color: "006b75", description: "Taken by Agent 4: parallel lane for anchors, extraction and decisions" }
+- { name: "agent:5", color: "7057ff", description: "Taken by Agent 5: parallel lane for stances and decision-trace datasets" }

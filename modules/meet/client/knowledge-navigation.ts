@@ -28,6 +28,23 @@ export type ResolvedTranscriptSegment =
   | { status: "changed_readonly"; transcript: Transcript; segment: TranscriptSegment; startMs: number; recording?: RecordingView }
   | { status: "unavailable"; reason: "unreadable" | "not_found" };
 
+/** Maximum Unicode code points serialized for `quote.exact` in hash URLs to keep anchor links bounded. */
+export const URL_QUOTE_EXACT_MAX_CHARS = 240;
+
+function sliceStartCodePoints(text: string, maxCodePoints: number): string {
+  const chars = [...text];
+  return chars.length <= maxCodePoints ? text : chars.slice(0, maxCodePoints).join("");
+}
+
+function safeDecodeURIComponent(raw: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return decoded ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseNonNegInt(raw: string | null): number | undefined {
   if (!raw || !/^\d+$/.test(raw)) return undefined;
   const value = Number(raw);
@@ -37,9 +54,10 @@ function parseNonNegInt(raw: string | null): number | undefined {
 function parseQuoteParams(params: URLSearchParams): PassageAnchorQuote | undefined {
   const exact = params.get("quote");
   if (!exact) return undefined;
+  const boundedExact = sliceStartCodePoints(exact, URL_QUOTE_EXACT_MAX_CHARS);
   const prefix = params.get("prefix") ?? undefined;
   const suffix = params.get("suffix") ?? undefined;
-  return normalizeAnchorQuote({ exact, ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) });
+  return normalizeAnchorQuote({ exact: boundedExact, ...(prefix ? { prefix } : {}), ...(suffix ? { suffix } : {}) });
 }
 
 /**
@@ -59,7 +77,7 @@ export function transcriptSegmentHref(
   params.set("endMs", String(Math.max(Math.round(anchor.startMs), Math.round(anchor.endMs))));
   const normalizedQuote = normalizeAnchorQuote(anchor.quote);
   if (normalizedQuote) {
-    params.set("quote", normalizedQuote.exact);
+    params.set("quote", sliceStartCodePoints(normalizedQuote.exact, URL_QUOTE_EXACT_MAX_CHARS));
     if (normalizedQuote.prefix) params.set("prefix", normalizedQuote.prefix);
     if (normalizedQuote.suffix) params.set("suffix", normalizedQuote.suffix);
   }
@@ -93,7 +111,8 @@ export function parseTranscriptSegmentRoute(route: string): TranscriptAnchorRout
   const passageId = params.get("passage")?.trim() || undefined;
 
   if (parts[1] === "transcript" && parts[2] && parts[3] && /^\d+$/.test(parts[3])) {
-    const transcriptId = decodeURIComponent(parts[2]);
+    const transcriptId = safeDecodeURIComponent(parts[2]);
+    if (!transcriptId) return undefined;
     const revision = Number(parts[3]);
     const segmentId = params.get("segment")?.trim() || undefined;
     const callId = params.get("callId")?.trim() || undefined;
@@ -110,9 +129,10 @@ export function parseTranscriptSegmentRoute(route: string): TranscriptAnchorRout
   }
 
   if (parts[1] === "transcript-anchor" && parts[2] && parts[3] && /^\d+$/.test(parts[3]) && parts[4]) {
-    const callId = decodeURIComponent(parts[2]);
+    const callId = safeDecodeURIComponent(parts[2]);
+    const segmentId = safeDecodeURIComponent(parts[4]);
+    if (!callId || !segmentId) return undefined;
     const revision = Number(parts[3]);
-    const segmentId = decodeURIComponent(parts[4]);
     const transcriptId = params.get("transcript")?.trim() || undefined;
     return {
       callId,
@@ -294,23 +314,30 @@ async function resolveTranscriptIdForCall(
 export async function loadTranscriptSegmentAnchor(target: TranscriptAnchorRouteTarget): Promise<ResolvedTranscriptSegment> {
   let effective: TranscriptAnchorRouteTarget = { ...target };
 
-  // When opened via an opaque Knowledge passage ID, verify live ACLs and hydrate the canonical anchor first.
+  // When opened via an opaque Knowledge passage ID, verify live ACLs first and fill only missing target fields
+  // so explicitly pinned URL `revision` and `quote` remain intact for `moved` / `changed_readonly` detection.
   if (effective.passageId) {
     try {
       const passage = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id: effective.passageId });
       if (passage.anchor.kind !== "transcriptSegment") {
         return { status: "unavailable", reason: "not_found" };
       }
+      if (effective.transcriptId && effective.transcriptId !== passage.resource.id) {
+        return { status: "unavailable", reason: "not_found" };
+      }
+      if (effective.callId && effective.callId !== passage.anchor.callId) {
+        return { status: "unavailable", reason: "not_found" };
+      }
       const parsedRev = parseNonNegInt(passage.anchor.transcriptRevision);
       effective = {
         ...effective,
-        transcriptId: passage.resource.id,
-        callId: passage.anchor.callId,
-        segmentId: passage.anchor.segmentId,
-        startMs: passage.anchor.startMs,
-        endMs: passage.anchor.endMs,
-        ...(parsedRev !== undefined ? { revision: parsedRev } : {}),
-        ...(passage.anchor.quote ? { quote: passage.anchor.quote } : {}),
+        transcriptId: effective.transcriptId ?? passage.resource.id,
+        callId: effective.callId ?? passage.anchor.callId,
+        segmentId: effective.segmentId ?? passage.anchor.segmentId,
+        startMs: effective.startMs ?? passage.anchor.startMs,
+        endMs: effective.endMs ?? passage.anchor.endMs,
+        ...(effective.revision !== undefined ? { revision: effective.revision } : parsedRev !== undefined ? { revision: parsedRev } : {}),
+        ...(effective.quote ? { quote: effective.quote } : passage.anchor.quote ? { quote: passage.anchor.quote } : {}),
       };
     } catch {
       return { status: "unavailable", reason: "unreadable" };

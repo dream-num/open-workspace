@@ -22,14 +22,17 @@ export function RecordingPlayback({ recording, compact = false, target }: { reco
   const speech = target && "passage" in target ? target : undefined;
   const passage = speech?.passage;
   const original = useMemo(() => (passage ? passageTarget(clocks, passage) : undefined), [clocks, passage]);
+  const hasSpeech = Boolean(speech && passage);
+  const originalObject = original?.object;
+  const originalSeconds = original?.seconds;
+  const fallbackObject = recording.objects[0]?.name;
+  const targetStartMs = speech?.startMs ?? passage?.startMs;
   const initialAnchorPosition = useMemo<RecordingPosition | undefined>(() => {
-    if (!speech || !passage) return undefined;
-    if (original) return { object: original.object, seconds: original.seconds, autoplay: false };
-    const fallbackObject = recording.objects[0]?.name;
+    if (!hasSpeech) return undefined;
+    if (originalObject !== undefined) return { object: originalObject, seconds: originalSeconds, autoplay: false };
     if (!fallbackObject) return undefined;
-    const ms = speech.startMs ?? passage.startMs;
-    return { object: fallbackObject, seconds: Math.max(0, ms / 1000), autoplay: false };
-  }, [speech, passage, original, recording.objects]);
+    return { object: fallbackObject, seconds: Math.max(0, (targetStartMs ?? 0) / 1000), autoplay: false };
+  }, [hasSpeech, originalObject, originalSeconds, fallbackObject, targetStartMs]);
 
   const [position, setPosition] = useState<RecordingPosition | undefined>(() => initialAnchorPosition);
   const [media, setMedia] = useState<HTMLMediaElement | null>(null);

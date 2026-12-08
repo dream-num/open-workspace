@@ -141,15 +141,28 @@ export function navigateToTaskAnchor(
   return href;
 }
 
+function safeDecodeURIComponent(raw: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return decoded ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Parses Tasks route parameters for `task` anchor navigation. */
 export function parseTaskAnchorRoute(route: string): TaskAnchorTarget | undefined {
   const [path, query = ""] = route.split("?", 2);
   const parts = path.split("/");
   if (parts[1] !== "calendar" || parts[2] !== "tasks") return undefined;
   const params = new URLSearchParams(query);
-  const taskId = parts[3] === "item" && parts[4]
-    ? decodeURIComponent(parts[4])
-    : params.get("task")?.trim() || undefined;
+  let taskId: string | undefined;
+  if (parts[3] === "item" && parts[4]) {
+    taskId = safeDecodeURIComponent(parts[4]);
+    if (!taskId) return undefined;
+  } else {
+    taskId = params.get("task")?.trim() || undefined;
+  }
   const listId = params.get("list")?.trim() || undefined;
   const passageId = params.get("passage")?.trim() || undefined;
   if (!taskId && !passageId) return undefined;

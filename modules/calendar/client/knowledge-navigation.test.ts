@@ -70,7 +70,7 @@ test("findMatchingOccurrence matches visible occurrence by start or recurrenceId
   assert.equal(dateOfCalendarEvent({ time: { kind: "instant", start: "2031-05-16T09:00:00.000Z", end: "2031-05-16T10:00:00.000Z" } }, "UTC"), "2031-05-16");
 });
 
-test("taskAnchorHref and parseTaskAnchorRoute round-trip task anchors", () => {
+test("taskAnchorHref and parseTaskAnchorRoute round-trip task anchors and reject malformed encoding", () => {
   const href = taskAnchorHref({ kind: "task", listId: "list-finance", taskId: "task-77" }, { passageId: "source.t77" });
   assert.equal(href, "#/calendar/tasks/item/task-77?list=list-finance&anchor=1&passage=source.t77");
   assert.deepEqual(parseTaskAnchorRoute(href.slice(1)), {
@@ -79,4 +79,5 @@ test("taskAnchorHref and parseTaskAnchorRoute round-trip task anchors", () => {
     passageId: "source.t77",
     anchor: true,
   });
+  assert.equal(parseTaskAnchorRoute("/calendar/tasks/item/%ZZ?list=list-finance&anchor=1"), undefined);
 });

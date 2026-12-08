@@ -9,7 +9,6 @@ import type { MeetingSummary, RecordingView, Transcript } from "@open-workspace/
 import {
   loadTranscriptSegmentAnchor,
   parseRecordingFileAnchorQuery,
-  resolveTranscriptSegmentInTranscript,
   type ResolvedTranscriptSegment,
   type TranscriptAnchorRouteTarget,
 } from "./knowledge-navigation";
@@ -24,8 +23,31 @@ import "./meet.css";
  * Drive file who may play and download it. A reader without access is told so and nothing more.
  */
 
+function anchorTargetKey(target: TranscriptAnchorRouteTarget | undefined): string {
+  if (!target) return "";
+  return JSON.stringify([
+    target.transcriptId ?? "",
+    target.callId ?? "",
+    target.revision ?? "",
+    target.segmentId ?? "",
+    target.startMs ?? "",
+    target.endMs ?? "",
+    target.passageId ?? "",
+    target.quote?.exact ?? "",
+    target.quote?.prefix ?? "",
+    target.quote?.suffix ?? "",
+  ]);
+}
+
 export default function RecordingFile({ file, back }: FileViewProps) {
-  const anchorQuery = useMemo(() => parseRecordingFileAnchorQuery(typeof location !== "undefined" ? location.hash : ""), []);
+  const [hash, setHash] = useState(() => (typeof location !== "undefined" ? location.hash : ""));
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const sync = () => setHash(location.hash);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const anchorQuery = useMemo(() => parseRecordingFileAnchorQuery(hash), [hash]);
   return <RecordingReader file={file} back={back} anchorQuery={anchorQuery}/>;
 }
 
@@ -45,6 +67,7 @@ export function MinutesSource({ summary, item, revision, evidence }: { summary: 
 
 export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarget }) {
   const t = useT();
+  const targetKey = anchorTargetKey(target);
   const [resolved, setResolved] = useState<ResolvedTranscriptSegment>();
   useEffect(() => {
     let live = true;
@@ -53,7 +76,8 @@ export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarg
       if (live) setResolved(result);
     });
     return () => { live = false; };
-  }, [target]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetKey]);
 
   if (!resolved) return <p role="status">{t("meet.recordingFile.loading")}</p>;
   if (resolved.status === "unavailable") {
@@ -124,10 +148,17 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
   }, [file.id, initialRecording]);
 
   const recording = found?.recording?.id === file.id ? found.recording : undefined;
+  const anchorQueryKey = anchorTargetKey(anchorQuery);
+  const hasExplicitTarget = Boolean(target);
 
   useEffect(() => {
-    if (!anchorQuery || target || !recording) return;
+    if (!anchorQuery || hasExplicitTarget || !recording) {
+      setQueryTarget(undefined);
+      setQueryUnavailable(false);
+      return;
+    }
     let live = true;
+    setQueryTarget(undefined);
     setQueryUnavailable(false);
     void (async () => {
       let resolved: ResolvedTranscriptSegment | undefined;
@@ -139,15 +170,15 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
           sourceRevision: recording.revision,
         }).catch(() => ({ transcript: undefined }));
         if (located.transcript) {
-          const latest = await callCapability<Transcript>("transcription.transcript.get", { transcript: located.transcript }).catch(() => undefined);
-          if (latest) {
-            const matched = resolveTranscriptSegmentInTranscript(latest, anchorQuery);
-            if (matched) resolved = { status: matched.status, transcript: latest, segment: matched.segment, startMs: matched.startMs, recording };
-          }
+          resolved = await loadTranscriptSegmentAnchor({
+            ...anchorQuery,
+            transcriptId: located.transcript,
+            callId: recording.callId,
+          });
         }
       }
       if (!live) return;
-      if (!resolved || resolved.status === "unavailable") {
+      if (!resolved || resolved.status === "unavailable" || resolved.transcript.recordingRef?.id !== recording.id) {
         setQueryTarget(undefined);
         setQueryUnavailable(true);
         return;
@@ -155,7 +186,8 @@ function RecordingReader({ file, back, target, initialRecording, anchorQuery }: 
       setQueryTarget({ transcript: resolved.transcript, passage: resolved.segment, startMs: resolved.startMs, status: resolved.status });
     })();
     return () => { live = false; };
-  }, [anchorQuery, target, recording]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchorQueryKey, hasExplicitTarget, recording?.id, recording?.revision, recording?.callId]);
 
   const activeTarget = target ?? queryTarget;
   return <div className="ph mr-file">

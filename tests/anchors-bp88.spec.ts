@@ -158,7 +158,7 @@ test("BP88 Acceptance #5: clicking cited transcriptSegment, calendarEvent, and t
     await expect.poll(() => player.evaluate((el: HTMLMediaElement) => el.currentTime), { timeout: 10_000 }).toBeGreaterThanOrEqual(0.035);
 
     // Edit an earlier segment so transcript revision bumps; clicking the old anchor falls back via quote with "This passage moved."
-    await ok("transcription.transcript.edit", {
+    const bumpEdit = await ok<{ revision: number }>("transcription.transcript.edit", {
       transcript: transcriptId,
       expectedRevision: transcriptRev,
       segmentId: "mic-1:0",
@@ -174,6 +174,18 @@ test("BP88 Acceptance #5: clicking cited transcriptSegment, calendarEvent, and t
     await page.goto(server.origin + "/#/meet");
     await clickCitationLink(page, callOnlyUrl, "Cite transcript segment by callId");
     await expect(page.locator("li[data-segment-id='mic-1:1'][data-anchor-highlight='true']")).toContainText(targetLine, { timeout: 15_000 });
+
+    // Edit the cited segment's own words so Step 3 opens the retained revision read-only with "This passage has changed since."
+    await ok("transcription.transcript.edit", {
+      transcript: transcriptId,
+      expectedRevision: bumpEdit.revision,
+      segmentId: "mic-1:1",
+      text: "Revised discount terms pending legal sign-off.",
+    });
+    await page.goto(server.origin + "/#/meet");
+    await clickCitationLink(page, transcriptUrl, "Cite edited transcript segment");
+    await expect(page.locator("[data-anchor-status='changed_readonly']")).toHaveText("This passage has changed since.", { timeout: 15_000 });
+    await expect(page.locator("li[data-segment-id='mic-1:1'][data-anchor-highlight='true']")).toContainText(targetLine);
 
     // Refuses unreadable call cleanly without exposing transcript content.
     await page.goto(server.origin + "/#/meet/transcript-anchor/unreadable-call-999/1/mic-1%3A0?startMs=1000&endMs=2000");

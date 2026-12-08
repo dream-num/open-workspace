@@ -216,6 +216,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(updatedHit.anchor.quote?.prefix, editedPrev.slice(-QUOTE_CONTEXT_MAX_CHARS));
     }
 
+    // Protected-place exclusion: protecting the filed recording's Drive file immediately excludes its `transcriptSegment` passages.
+    await ok("authorization.protection.set", {
+      resource: { type: "drive.file", id: recordingId },
+      reverifyHours: 1,
+      approvers: "administrators",
+    }, admin);
+    assert.deepEqual(await find("eighty-five percent Solstice discount", { module: "transcription" }, ada), []);
+    await deniedPassage(updatedHit.id, ada);
+
     // -------------------------------------------------------------------------
     // 2. `calendarEvent` producer, W3C SpecificResource mapping, and ACLs
     // -------------------------------------------------------------------------
@@ -382,5 +391,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ok("todos.list.unshare", { list: financeList.id, subject: { kind: "user", id: "bob" } }, ada);
     assert.deepEqual(await find("annual prepayment wire", { module: "todos" }, bob), []);
     await deniedPassage(taskHit.id, bob);
+
+    // Dismissed-task exclusion: a proposed pending task is searchable until dismissed, after which search and passage.get exclude it.
+    const proposedTask = await ok<{ id: string; state: string }>("todos.item.create", {
+      list: financeList.id,
+      title: "Dismissed Solstice follow-up check",
+      proposed: true,
+    }, ada);
+    assert.equal(proposedTask.state, "pending");
+    const [pendingTaskHit] = await find("Dismissed Solstice follow-up check", { module: "todos" }, ada);
+    assert.ok(pendingTaskHit, "expected pending task anchor before dismissal");
+    assert.equal(pendingTaskHit.anchor.kind, "task");
+    if (pendingTaskHit.anchor.kind === "task") {
+      assert.equal(pendingTaskHit.anchor.listId, financeList.id);
+      assert.equal(pendingTaskHit.anchor.taskId, proposedTask.id);
+    }
+    const dismissedTask = await ok<{ id: string; state: string }>("todos.item.dismiss", { item: proposedTask.id }, ada);
+    assert.equal(dismissedTask.state, "dismissed");
+    assert.deepEqual(await find("Dismissed Solstice follow-up check", { module: "todos" }, ada), []);
+    await deniedPassage(pendingTaskHit.id, ada);
   });
 }

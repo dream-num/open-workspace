@@ -62,7 +62,10 @@ export function Tasks({ me, zone, item, list, anchor, passage, onOpenItem }: {
       setPanel(undefined);
       setHighlightedTask(undefined);
       setAnchorNotice(undefined);
-      setAnchorUnavailable(false);
+      setAnchorUnavailable((was) => {
+        if (was) setProblem(undefined);
+        return false;
+      });
       return;
     }
     let current = true;
@@ -108,7 +111,7 @@ export function Tasks({ me, zone, item, list, anchor, passage, onOpenItem }: {
         setAnchorUnavailable(false);
         setProblem(undefined);
         if (anchor) {
-          setView("all");
+          setView(todo.state === "pending" ? "pending" : "all");
           setHidden((previous) => {
             if (!previous.has(todo.list)) return previous;
             const next = new Set(previous);
@@ -134,7 +137,7 @@ export function Tasks({ me, zone, item, list, anchor, passage, onOpenItem }: {
       }
     })();
     return () => { current = false; };
-  }, [item, list, anchor, passage, todos, me, t]);
+  }, [item, list, anchor, passage, me, t]);
   useEffect(() => {
     if (!highlightedTask) return;
     const row = boardRef.current?.querySelector<HTMLElement>(`li[data-task-id="${CSS.escape(highlightedTask.taskId)}"]`);

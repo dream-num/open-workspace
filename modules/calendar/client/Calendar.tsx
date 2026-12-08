@@ -116,14 +116,24 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [highlightedOccurrenceId, setHighlightedOccurrenceId] = useState<string>();
   const [anchorProblem, setAnchorProblem] = useState<string>();
   const openedEvent = useRef("");
+  const activeAnchorRoute = useRef("");
   useEffect(() => {
     if (!calendarAnchor) {
+      const wasAnchorRoute = activeAnchorRoute.current !== "";
       openedEvent.current = "";
+      activeAnchorRoute.current = "";
       setHighlightedOccurrenceId(undefined);
       setAnchorProblem(undefined);
+      if (wasAnchorRoute) setDialog((previous) => (previous?.kind === "details" ? undefined : previous));
       return;
     }
     if (openedEvent.current === route) return;
+    if (activeAnchorRoute.current !== route) {
+      activeAnchorRoute.current = route;
+      setHighlightedOccurrenceId(undefined);
+      setAnchorProblem(undefined);
+      setDialog((previous) => (previous?.kind === "details" ? undefined : previous));
+    }
     let active = true;
     void (async () => {
       let targetCalendarId = calendarAnchor.calendarId;

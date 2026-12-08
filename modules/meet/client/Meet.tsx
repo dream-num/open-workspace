@@ -41,7 +41,7 @@ export default function Meet(props: AppPageProps) {
   // `?answer=1` follows the call's id when the person accepted it from the ringing card.
   const [first, second, third, revision, evidence] = partsOf(props.route.split("?")[0]);
   const code = first ? meetingCodeOf(first) : undefined;
-  const transcriptTarget = parseTranscriptSegmentRoute(props.route);
+  const transcriptTarget = useMemo(() => parseTranscriptSegmentRoute(props.route), [props.route]);
   let page;
   if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={[second, third, revision, evidence].join("/")} summary={second} item={Number(third)} revision={revision === undefined ? undefined : Number(revision)} evidence={evidence === undefined ? undefined : Number(evidence)}/>;
   else if (transcriptTarget) {

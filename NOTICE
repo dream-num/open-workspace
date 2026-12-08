@@ -1,0 +1,22 @@
+Open Workspace
+Copyright 2026 DreamNum / Open Workspace contributors
+
+This product is licensed under the Apache License, Version 2.0 (the "License");
+you may not use this work except in compliance with the License. See the LICENSE
+file in the root of this repository for the full text of the License.
+
+Third-Party Components and Separate Licenses:
+
+1. Univer Packages (@univerjs/*, @univerjs-pro/*, @univer-cli/*)
+   Univer packages used by Open Workspace are NOT governed by Open Workspace's
+   Apache-2.0 license unless an individual package explicitly declares so; they
+   retain their own separate licenses and terms. See:
+   - docs/decisions/0007-development-license.md (bundled localhost development
+     runtime license)
+   - docs/licenses.md (inventory of installed packages and their licenses)
+
+2. Other Third-Party Software
+   All other third-party dependencies retain their respective licenses and
+   copyright notices. See docs/licenses.md for the dependency inventory and run
+   `pnpm build` to generate dist/third-party-licenses.txt (or `pnpm sbom` for a
+   machine-readable CycloneDX 1.5 SBOM).

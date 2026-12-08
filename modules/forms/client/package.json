@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/forms-client",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Forms in the page: form gallery, builder, branching runner, public form page, quiz grading, and response analytics",

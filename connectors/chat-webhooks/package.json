@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/connector-chat-webhooks",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Chat platforms' incoming webhooks: the addresses each accepts, the post of a text and the reading of the answer",

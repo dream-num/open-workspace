@@ -1,6 +1,7 @@
 {
   "name": "@open-workspace/connector-discord",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "description": "Discord as a chat platform: mentions and direct messages over the Gateway the workers keep open, replies through the REST API",

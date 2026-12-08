@@ -1,9 +1,11 @@
 /*
  * Drive (class prefix `dr-`). Sizes, spacing and colors were read from Google Drive on 2026-11-19 in a 2152px
- * wide window: a 64px bar with the search field at 256px, a 256px side column with a 56px New button and 32px
- * navigation pills, a white panel with 16px corners, 32px filter chips, 48px folder tiles and square file cards
- * on a 16px gap, 48px list rows, and 320px menus on the tonal surface. The preview page further down and the
- * details dialog were not measured. The last desktop grid track reserves the measured 56px right column.
+ * wide window and verified across 600px..3400px viewports on 2026-12-08: a 64px bar with the search field at 256px,
+ * a 256px side column with a 56px New button and 32px navigation pills, a white panel with 16px corners, 32px filter
+ * chips, 48px folder tiles and 1:1 square file/shared-drive cards on a 16px CSS grid gap with 0.5px item margins
+ * (236px track pitch, 219px minimum card width, 17px visual gap, and a 2-column floor on desktop), 48px list rows,
+ * and 320px menus on the tonal surface. The preview page further down and the details dialog were not measured.
+ * The last desktop grid track reserves the measured 56px right column.
  */
 .dr { display: grid; grid-template: 64px minmax(0, 1fr) / 256px minmax(0, 1fr) 56px; height: 100dvh; overflow: hidden;
   background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
@@ -122,11 +124,11 @@
 .dr-content > .dr-text { margin-block: 12px 0; margin-inline: 20px 0; }
 .dr-group { margin-block: 16px 8px; margin-inline: 4px 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
 section:first-child > .dr-group { margin-top: 8px; }
-.dr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 17px; padding: 1px; }
-.dr-tiles { margin-bottom: 31px; }
+.dr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, calc((100% - 16px) / 2)), 1fr)); gap: 16px; padding-top: 4px; }
+.dr-tiles { margin-bottom: 28px; }
 .dr-tiles:last-child { margin-bottom: 0; }
 .dr-item { cursor: default; user-select: none; outline-offset: -2px !important; }
-.dr-tile, .dr-card { min-width: 0; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
+.dr-tile, .dr-card { min-width: 0; margin: 0.5px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
 .dr-tile:hover, .dr-card:hover { background: var(--ow-color-tonal-surface-hover); }
 .dr-tile { display: flex; align-items: center; gap: 12px; height: var(--ow-control-height-48); padding-block: 0; padding-inline: 12px 4px; }
 .dr-tile strong, .dr-card-head strong { flex: 1; min-width: 0; font-weight: var(--ow-font-weight-medium); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -134,6 +136,9 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-card { display: flex; flex-direction: column; aspect-ratio: 1; }
 .dr-card-head { display: flex; align-items: center; flex: 0 0 48px; gap: 16px; padding-block: 0; padding-inline: 16px 4px; }
 .dr-card-thumb { position: relative; flex: 1; min-height: 0; margin: 0 8px 8px; border-radius: var(--ow-radius-4); background: var(--ow-color-paper); overflow: hidden; }
+.dr-card-thumb.dr-drive-thumb { background: transparent; }
+.dr-drive-cover { display: block; width: 100%; height: 100%; }
+.dr-drive-cover svg { display: block; width: 100%; height: 100%; }
 .dr-card.with-reason .dr-card-thumb { margin-bottom: 0; }
 /* A spreadsheet's thumbnail is the top of a printed page, as on the Sheets home screen (home.css). */
 .dr-card-thumb.padded { padding: 8.8% 8.3% 0; }
@@ -229,7 +234,8 @@ section:first-child > .dr-group { margin-top: 8px; }
   .dr-head h1, .dr-crumbs a { font-size: var(--ow-font-size-20); line-height: var(--ow-font-line-28); }
   .dr-chips, .dr-section, .dr-selection { margin-inline-end: 12px; }
   .dr-content { padding-block: 0 16px; padding-inline: 12px 8px; }
-  .dr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .dr-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding-top: 0; }
+  .dr-tile, .dr-card { margin: 0; }
   .dr-list th:nth-child(2), .dr-list td:nth-child(2), .dr-list th:nth-child(4), .dr-list td:nth-child(4), .dr-quick { display: none; }
   .dr-list th:not(:first-child) { width: 30%; }
   .dr-list th:last-child { width: 44px; }
@@ -257,7 +263,8 @@ section:first-child > .dr-group { margin-top: 8px; }
 :root[data-form-factor="mobile"] .dr-more { width: 44px; height: var(--ow-control-height-44); flex-basis: 44px; }
 :root[data-form-factor="mobile"] .dr-menu-item { min-height: var(--ow-control-height-44); }
 :root[data-form-factor="mobile"] .dr-menu { max-width: calc(100vw - 16px); }
-:root[data-form-factor="mobile"] .dr-grid { grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); }
+:root[data-form-factor="mobile"] .dr-grid { grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); padding-top: 0; }
+:root[data-form-factor="mobile"] .dr-tile, :root[data-form-factor="mobile"] .dr-card { margin: 0; }
 
 /*
  * The Drive file viewer (class prefix `dv-`): a dark stage with the file in the middle and its actions in a bar
@@ -324,7 +331,8 @@ section:first-child > .dr-group { margin-top: 8px; }
 .dr-drives-list th:nth-child(2) { width: 32%; }
 .dr-drives-list th:last-child { width: 56px; }
 .dr-drives-list .dr-more { width: 36px; height: var(--ow-control-height-36); flex-basis: 36px; }
-.dr-drive-picture { width: 24px; height: var(--ow-control-height-24); flex: none; display: grid; place-items: center; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dr-drive-picture { width: 24px; height: var(--ow-control-height-24); flex: none; display: block; overflow: hidden; border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dr-drive-picture svg { display: block; width: 100%; height: 100%; }
 .dr-drive-head { min-height: 72px; height: auto; gap: 8px; padding-block: 8px; }
 .dr-drive-title { flex: 1; min-width: 0; }
 .dr-drive-title h1 { min-width: 0; margin: 0; padding: 0; line-height: var(--ow-font-line-28); }

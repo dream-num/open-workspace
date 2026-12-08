@@ -158,9 +158,16 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ow-node-compile
+          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
+      - name: Enable persistent Node compile cache
+        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Verify the evidence required to reuse a tested pull request
         run: node --test .github/scripts/verified-pr-tree.test.mjs
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm check
         env:
           WORKSPACE_TEST_DATABASE_URL: ${{ needs.changes.outputs.full == 'true' && 'postgres://workspace:workspace@127.0.0.1:5432/postgres' || '' }}
@@ -179,7 +186,7 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         run: |
           cd services/media
-          pnpm install --ignore-workspace --frozen-lockfile
+          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
           # The worker comes prebuilt; without it the install would compile it, which this job has no time for.
           test -x node_modules/mediasoup/worker/out/Release/mediasoup-worker
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test service.test.ts mediasoup.test.ts
@@ -188,7 +195,7 @@ jobs:
         if: needs.changes.outputs.full == 'true'
         run: |
           cd services/call-voice
-          pnpm install --ignore-workspace --frozen-lockfile
+          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
           # The Opus addon comes prebuilt and must load: without it the tests on libopus would be skipped unseen.
           node -e "const { OpusEncoder } = require('@discordjs/opus'); new OpusEncoder(16000, 1)"
           node --experimental-strip-types --no-warnings=ExperimentalWarning --test
@@ -213,7 +220,7 @@ jobs:
 
   # The unit and API tests, most of them on both databases, split by file into shards that run at once. The files
   # are those of `pnpm test:unit`; a test file must not depend on another having run before it. They run on GitHub's
-  # machines as four shards, which can all run at once however many pull requests wait. A run started by hand may
+  # machines as eight shards, which can all run at once however many pull requests wait. A run started by hand may
   # send them to the project's own Linux machines (label ow-linux) as two shards instead; the repository variable no
   # longer does, because three local machines became the queue for every pull request. Fork pull requests use GitHub's
   # machines.
@@ -225,7 +232,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.changes.outputs.local_unit == 'true' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        shard: ${{ fromJSON(needs.changes.outputs.local_unit == 'true' && '[1, 2]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     services:
       postgres:
         image: postgres:15
@@ -261,6 +268,15 @@ jobs:
         if: runner.environment == 'self-hosted'
         run: echo "npm_config_store_dir=$RUNNER_TOOL_CACHE/open-workspace-pnpm-store" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Restore Node compile cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ow-node-compile
+          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
+      - name: Enable Node compile cache
+        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - run: node scripts/modules.mjs
       - run: .github/scripts/start-seaweedfs.sh
       - name: The machine the tests share
@@ -284,12 +300,19 @@ jobs:
           printf '%s\n' "$POSTGRES" > "$clients/service"
           for tool in pg_dump pg_restore psql; do install -m 0755 .github/scripts/postgres-recovery-client.sh "$clients/$tool"; done
           echo "$clients" >> "$GITHUB_PATH"
+      - name: Restore Node compile cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ow-node-compile
+          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
+      - name: Enable Node compile cache
+        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Unit and API tests, shard ${{ matrix.shard }} of ${{ strategy.job-total }}
         run: >-
           node --experimental-strip-types --test --test-concurrency=${{ steps.machine.outputs.workers }} --test-shard=${{ matrix.shard }}/${{ strategy.job-total }} "platform/**/*.test.ts" "modules/**/*.test.ts" "protocols/**/*.test.ts" "connectors/**/*.test.ts" "apps/**/*.test.ts" "scripts/*.test.mjs"
         env:
-          # Unit files run in separate Node processes but load the same workspace and SDK modules.
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
           WORKSPACE_TEST_S3_ENDPOINT: http://127.0.0.1:8333
           WORKSPACE_TEST_S3_BUCKET: workspace-contract
@@ -299,16 +322,14 @@ jobs:
       - name: Backup-wipe-restore-compare and upgrade-rollback drill (SQLite & PostgreSQL)
         if: matrix.shard == 1
         env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
         run: |
           node --experimental-strip-types --test --test-reporter=tap apps/api/src/backup-restore-drill.test.ts | tee "$RUNNER_TEMP/backup-drill.tap"
           grep -Eq '^# pass [1-9][0-9]*$' "$RUNNER_TEMP/backup-drill.tap"
           grep -Fx '# skipped 0' "$RUNNER_TEMP/backup-drill.tap"
       - name: Stored-data upgrade drill and Univer document compatibility suite (BP45, SQLite & PostgreSQL)
-        if: matrix.shard == 1
+        if: matrix.shard == 2
         env:
-          NODE_COMPILE_CACHE: ${{ runner.temp }}/unit-node-compile-cache
           WORKSPACE_TEST_DATABASE_URL: postgres://workspace:workspace@127.0.0.1:5432/postgres
         run: |
           node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/schema-snapshot.mjs --check --require-postgres
@@ -342,6 +363,15 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Restore Node compile cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ow-node-compile
+          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
+      - name: Enable Node compile cache
+        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - run: node scripts/modules.mjs
       - uses: actions/cache@v4
         with:
@@ -459,7 +489,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile --prefer-offline
       - if: matrix.directory == 'dist'
         run: pnpm build
       - if: matrix.directory == 'dist-render'
@@ -468,7 +498,7 @@ jobs:
         if: matrix.directory == 'dist-render'
         run: |
           cd services/covers
-          pnpm install --ignore-workspace --frozen-lockfile
+          pnpm install --ignore-workspace --frozen-lockfile --prefer-offline
           WORKSPACE_RENDER_PAGE="$GITHUB_WORKSPACE/dist-render" UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types --test server.test.ts
       - uses: actions/upload-artifact@v4
         with:
@@ -488,8 +518,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # A pull request from this repository gets a fourth shard.
-        shard: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && '[1,2,3,4]' || '[1,2,3]') }}
+        # A pull request from this repository spreads E2E across eight shards to keep wall-clock time low.
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && '[1,2,3,4,5,6,7,8]' || '[1,2,3]') }}
         storage: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["local","s3"]' || '["local"]') }}
     services:
       postgres:
@@ -513,6 +543,15 @@ jobs:
           node-version: 24
           cache: ${{ runner.os != 'macOS' && 'pnpm' || '' }}
       - run: pnpm install --frozen-lockfile --prefer-offline
+      - name: Restore Node compile cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/ow-node-compile
+          key: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: node-compile-${{ runner.os }}-${{ runner.arch }}-node24-
+      - name: Enable Node compile cache
+        run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:
           name: e2e-dist
@@ -537,7 +576,7 @@ jobs:
           WORKSPACE_COVERS_URL: http://127.0.0.1:3020
           WORKSPACE_TEST_EXPECT_COVERS: ready
         run: |
-          pnpm --dir services/covers install --ignore-workspace --frozen-lockfile
+          pnpm --dir services/covers install --ignore-workspace --frozen-lockfile --prefer-offline
           UNIVER_RENDER_BROWSER="$(command -v google-chrome)" node --experimental-strip-types services/covers/main.ts &
           covers_pid=$!
           trap 'kill "$covers_pid" || true' EXIT
@@ -558,7 +597,7 @@ jobs:
         run: |
           # The service and the workspace share a secret, and the workspace signs join grants with a key: both made here.
           export WORKSPACE_RTC_MEDIA_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_GRANT_KEY="$(openssl rand -hex 32)"
-          pnpm --dir services/media install --ignore-workspace --frozen-lockfile
+          pnpm --dir services/media install --ignore-workspace --frozen-lockfile --prefer-offline
           test -x services/media/node_modules/mediasoup/worker/out/Release/mediasoup-worker
           WORKSPACE_RTC_LISTEN_IP=127.0.0.1 WORKSPACE_RTC_WORKERS=1 node --experimental-strip-types services/media/main.ts &
           media_pid=$!
@@ -571,7 +610,7 @@ jobs:
           # The call voice service (MA2) hears the microphones for captions; the media service gives them to it on
           # the loopback, where packets may go in the clear.
           export WORKSPACE_RTC_CALL_VOICE_SECRET="$(openssl rand -hex 32)" WORKSPACE_RTC_CALL_VOICE_URL=http://127.0.0.1:3070
-          pnpm --dir services/call-voice install --ignore-workspace --frozen-lockfile
+          pnpm --dir services/call-voice install --ignore-workspace --frozen-lockfile --prefer-offline
           # Its receiving ports stay below the Linux ephemeral client-port range too.
           PORT=3070 WORKSPACE_CALL_VOICE_PORTS=24200-24299 node --experimental-strip-types services/call-voice/main.ts &
           voice_pid=$!

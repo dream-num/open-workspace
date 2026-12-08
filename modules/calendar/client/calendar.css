@@ -265,6 +265,11 @@
 .cal-todo-row.step { padding-inline-start: 42px; }
 .cal-todo-row.done .cal-todo-open { color: var(--ow-color-on-surface-variant); text-decoration: line-through; }
 .cal-todo-row[draggable="true"] { cursor: grab; }
+.cal-todo-row[data-anchor-highlight="true"] { background: var(--ow-color-warning-container); box-shadow: inset 3px 0 0 var(--ow-color-primary); }
+.cal-card[data-anchor-list="true"] { border-color: var(--ow-color-primary); }
+.cal-event[data-anchor-highlight="true"], .cal-bar[data-anchor-highlight="true"], .cal-chip[data-anchor-highlight="true"] { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
+.cal-anchor-detail { box-shadow: 0 0 0 2px var(--ow-color-primary); }
+.cal-anchor-notice { width: min(680px, 100%); margin: 0; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cal-ring { flex: none; width: 18px; height: var(--ow-control-height-18); margin-top: 1px; padding: 0; border: 2px solid var(--ow-color-on-surface-variant); border-radius: var(--ow-radius-circle); background: transparent; cursor: pointer; }
 .cal-ring:hover { border-color: var(--ow-color-primary); }
 .cal-ring.done { border-color: var(--ow-color-primary); background: var(--ow-color-primary) content-box; padding: 2px; }

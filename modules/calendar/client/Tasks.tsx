@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { ChevronDown, ChevronRight, Clock3, Link, ListChecks, Plus, Repeat, Star, StarFilled, Trash2 } from "@open-workspace/client-core/ui/icons";
+import { knowledgeCapabilities, type KnowledgePassage } from "@open-workspace/core/knowledge";
 import type { PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { spaceIdOfTodoList } from "@open-workspace/core/space-todos";
 import { addDays, createTimeService, dateOf } from "@open-workspace/intl/time";
@@ -25,16 +27,22 @@ const time = createTimeService();
 const filters: TodoView[] = ["all", "starred", "pending", "overdue", "today", "upcoming", "undated", "assigned", "shared", "done"];
 const hiddenLists = (me: string) => `ow.calendar.tasks.hidden.${me}`;
 
-export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZoneId; item?: string; onOpenItem: (id?: string) => void }) {
+export function Tasks({ me, zone, item, list, anchor, passage, onOpenItem }: {
+  me: string; zone: TimeZoneId; item?: string; list?: string; anchor?: boolean; passage?: string; onOpenItem: (id?: string) => void;
+}) {
   const t = useT();
   const [lists, setLists] = useState<TodoList[]>([]);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [view, setView] = useState<TodoView>("all");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(hiddenLists(me)) ?? "[]") as string[]));
-  const [panel, setPanel] = useState<{ todo?: Todo; draft?: TodoDraft }>();
+  const [panel, setPanel] = useState<{ todo?: Todo; draft?: TodoDraft; highlighted?: boolean }>();
+  const [highlightedTask, setHighlightedTask] = useState<{ taskId: string; listId: string; moved: boolean }>();
+  const [anchorNotice, setAnchorNotice] = useState<string>();
+  const [anchorUnavailable, setAnchorUnavailable] = useState(false);
   const [newList, setNewList] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [snack, setSnack] = useState<string>();
+  const boardRef = useRef<HTMLElement>(null);
   const load = useCallback(() => {
     void Promise.all([todosApi.lists(), todosApi.items({ timeZone: zone })]).then(([foundLists, found]) => { setLists(foundLists); setTodos(found); setProblem(undefined); },
       (failure: Error) => setProblem(failure.message));
@@ -48,16 +56,90 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
   }, load);
   useEffect(() => () => window.clearTimeout(soon.current), []);
   useEffect(() => { if (!snack) return; const timer = window.setTimeout(() => setSnack(undefined), 4000); return () => window.clearTimeout(timer); }, [snack]);
-  // A to-do named in the address opens in the panel, as a link from a notification does.
+  // A to-do named in the address or cited via a `task` anchor opens its list & panel under live rights.
   useEffect(() => {
-    if (!item) { setPanel(undefined); return; }
+    if (!item && !passage) {
+      setPanel(undefined);
+      setHighlightedTask(undefined);
+      setAnchorNotice(undefined);
+      setAnchorUnavailable(false);
+      return;
+    }
     let current = true;
-    // The task may still be visible after the reader loses (or gains) access to its source.
-    void todosApi.get(item).then(todo => { if (current) setPanel({ todo }); }, (failure: Error) => {
-      if (current) { setPanel(undefined); setProblem(failure.message); }
-    });
+    void (async () => {
+      let targetTaskId = item;
+      let requestedList = list;
+      if (passage) {
+        try {
+          const hit = await callCapability<KnowledgePassage>(knowledgeCapabilities.get.id, { id: passage });
+          if (!current) return;
+          if (hit.anchor.kind !== "task") {
+            setPanel(undefined);
+            setHighlightedTask(undefined);
+            setAnchorNotice(undefined);
+            setAnchorUnavailable(true);
+            setProblem(t("calendar.tasks.anchorUnavailable"));
+            return;
+          }
+          targetTaskId = hit.anchor.taskId;
+          requestedList = hit.anchor.listId;
+        } catch {
+          if (!current) return;
+          setPanel(undefined);
+          setHighlightedTask(undefined);
+          setAnchorNotice(undefined);
+          setAnchorUnavailable(true);
+          setProblem(t("calendar.tasks.anchorUnavailable"));
+          return;
+        }
+      }
+      if (!targetTaskId) return;
+      try {
+        const todo = await todosApi.get(targetTaskId);
+        if (!current) return;
+        if (todo.state === "dismissed") {
+          setPanel(undefined);
+          setHighlightedTask(undefined);
+          setAnchorNotice(undefined);
+          setAnchorUnavailable(Boolean(anchor));
+          setProblem(t("calendar.tasks.anchorUnavailable"));
+          return;
+        }
+        setAnchorUnavailable(false);
+        setProblem(undefined);
+        if (anchor) {
+          setView("all");
+          setHidden((previous) => {
+            if (!previous.has(todo.list)) return previous;
+            const next = new Set(previous);
+            next.delete(todo.list);
+            localStorage.setItem(hiddenLists(me), JSON.stringify([...next]));
+            return next;
+          });
+          const moved = Boolean(requestedList && requestedList !== todo.list);
+          setHighlightedTask({ taskId: todo.id, listId: todo.list, moved });
+          setAnchorNotice(moved ? t("calendar.tasks.anchorMoved") : undefined);
+        } else {
+          setHighlightedTask(undefined);
+          setAnchorNotice(undefined);
+        }
+        setPanel({ todo, highlighted: Boolean(anchor) });
+      } catch (failure) {
+        if (!current) return;
+        setPanel(undefined);
+        setHighlightedTask(undefined);
+        setAnchorNotice(undefined);
+        setAnchorUnavailable(Boolean(anchor));
+        setProblem(anchor ? t("calendar.tasks.anchorUnavailable") : (failure instanceof Error ? failure.message : String(failure)));
+      }
+    })();
     return () => { current = false; };
-  }, [item, todos]);
+  }, [item, list, anchor, passage, todos, me, t]);
+  useEffect(() => {
+    if (!highlightedTask) return;
+    const row = boardRef.current?.querySelector<HTMLElement>(`li[data-task-id="${CSS.escape(highlightedTask.taskId)}"]`);
+    if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "center" });
+  }, [highlightedTask, lists, todos]);
 
   const today = time.today(zone);
   const top = todos.filter((todo) => !todo.parent);
@@ -122,11 +204,12 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
       </section>
       <PersonalTaskRules/>
     </aside>
-    <main className="cal-board" aria-label={t("calendar.tasks.title")}>
-      {problem && <p className="cal-problem" role="alert">{problem}</p>}
+    <main ref={boardRef} className="cal-board" aria-label={t("calendar.tasks.title")}>
+      {problem && <p className="cal-problem" role="alert" data-anchor-status={anchorUnavailable ? "unavailable" : undefined}>{problem}</p>}
+      {anchorNotice && <p className="cal-anchor-notice" role="status" data-anchor-status="moved">{anchorNotice}</p>}
       {view === "all" && pending.length > 0 && <section className="cal-card cal-pending" aria-label={t("calendar.tasks.pendingCount", { count: pending.length })}>
         <h2>{t("calendar.tasks.pendingCount", { count: pending.length })}</h2>
-        <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row">
+        <ul>{pending.map((todo) => <li key={todo.id} className="cal-todo-row" data-task-id={todo.id} data-anchor-highlight={highlightedTask?.taskId === todo.id ? "true" : undefined}>
           <span className="cal-todo-main">
             <button type="button" className="cal-todo-open" onClick={() => onOpenItem(todo.id)}>{todo.title}</button>
             <TodoChips todo={todo} zone={zone} today={today} me={me}/>
@@ -138,10 +221,13 @@ export function Tasks({ me, zone, item, onOpenItem }: { me: string; zone: TimeZo
       </section>}
       {view === "all"
         ? shownLists.map((list) => <ListCard key={list.id} list={list} name={listName(list)} todos={top.filter((todo) => todo.list === list.id && matches(todo))} stepsOf={stepsOf}
+          highlightedTaskId={highlightedTask?.taskId} highlightedListId={highlightedTask?.listId}
           zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>)
-        : <ListCard name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf} zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>}
+        : <ListCard name={t(`calendar.tasks.view.${view}`)} todos={filtered} stepsOf={stepsOf}
+          highlightedTaskId={highlightedTask?.taskId} highlightedListId={highlightedTask?.listId}
+          zone={zone} today={today} me={me} onOpen={(todo) => onOpenItem(todo.id)} onChanged={changed} onFail={fail}/>}
     </main>
-    {panel && <TodoPanel key={panel.todo?.id ?? "new"} todo={panel.todo} draft={panel.draft} lists={lists} zone={zone} me={me}
+    {panel && <TodoPanel key={panel.todo?.id ?? "new"} todo={panel.todo} draft={panel.draft} highlighted={panel.highlighted} lists={lists} zone={zone} me={me}
       onClose={() => { setPanel(undefined); onOpenItem(undefined); }} onChanged={changed}/>}
     {snack && <div className="cal-snackbar" role="status">{snack}</div>}
   </div>;
@@ -170,8 +256,8 @@ export function TodoChips({ todo, zone, today, me }: { todo: Todo; zone: TimeZon
   </span>;
 }
 
-function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChanged, onFail }: {
-  list?: TodoList; name: string; todos: Todo[]; stepsOf: (todo: Todo) => Todo[]; zone: TimeZoneId; today: PlainDate; me: string;
+function ListCard({ list, name, todos, stepsOf, highlightedTaskId, highlightedListId, zone, today, me, onOpen, onChanged, onFail }: {
+  list?: TodoList; name: string; todos: Todo[]; stepsOf: (todo: Todo) => Todo[]; highlightedTaskId?: string; highlightedListId?: string; zone: TimeZoneId; today: PlainDate; me: string;
   onOpen: (todo: Todo) => void; onChanged: (message: string) => void; onFail: (failure: unknown) => void;
 }) {
   const t = useT();
@@ -180,6 +266,9 @@ function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChang
   const [dragged, setDragged] = useState<string>();
   const open = todos.filter((todo) => todo.state !== "done").sort((left, right) => left.position - right.position);
   const done = todos.filter((todo) => todo.state === "done");
+  useEffect(() => {
+    if (highlightedTaskId && done.some((todo) => todo.id === highlightedTaskId)) setShowDone(true);
+  }, [highlightedTaskId, done]);
   const writable = !list || list.access !== "read";
   const finish = (todo: Todo) => todo.state === "done"
     ? void todosApi.reopen(todo.id).then(() => onChanged(t("calendar.tasks.reopened")), onFail)
@@ -208,6 +297,7 @@ function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChang
     if (todo) place(todo, index > open.indexOf(todo) ? index - 1 : index);
   };
   const row = (todo: Todo, index: number, step = false) => <li key={todo.id} className={`cal-todo-row ${todo.state === "done" ? "done" : ""} ${step ? "step" : ""}`}
+    data-task-id={todo.id} data-anchor-highlight={highlightedTaskId === todo.id ? "true" : undefined}
     draggable={!step && writable && todo.state !== "done" && list !== undefined} onDragStart={() => setDragged(todo.id)} onDragOver={(event) => { if (dragged) event.preventDefault(); }}
     onDrop={step ? undefined : drop(index)}>
     <button type="button" className={`cal-ring ${todo.state === "done" ? "done" : ""}`} disabled={todo.access === "read" || todo.state === "pending"}
@@ -223,7 +313,7 @@ function ListCard({ list, name, todos, stepsOf, zone, today, me, onOpen, onChang
       {todo.starred ? <StarFilled size={18}/> : <Star size={18}/>}
     </button>}
   </li>;
-  return <section className="cal-card" aria-label={name}>
+  return <section className="cal-card" aria-label={name} data-list-id={list?.id} data-anchor-list={list && list.id === highlightedListId ? "true" : undefined}>
     <h2>{name}{list && !list.primary && !spaceIdOfTodoList(list.id) && list.access === "manage" && <button type="button" className="cal-round tiny" aria-label={t("calendar.tasks.deleteList", { name })}
       title={t("calendar.tasks.deleteList", { name })} onClick={() => void todosApi.deleteList(list.id).then(() => onChanged(t("calendar.tasks.listDeleted")), onFail)}><Trash2 size={16}/></button>}</h2>
     {list && writable && (adding === undefined

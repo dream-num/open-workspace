@@ -1,5 +1,6 @@
 import type { RecordingView, Transcript, TranscriptMatches, TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { normalizeAnchorQuote, type PassageAnchor, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
@@ -7,6 +8,82 @@ import { productPage, productPassages, productRead } from "@open-workspace/serve
 import type { TranscriptRepository } from "./repository.ts";
 
 const type = "transcription.transcript";
+
+export type TranscriptSegmentAnchor = Extract<PassageAnchor, { kind: "transcriptSegment" }>;
+
+/**
+ * Builds a normalized `PassageAnchorQuote` (exact excerpt plus up to 32 code points of prefix/suffix context)
+ * for one fragment of a transcript segment using surrounding text within the segment or neighboring segments.
+ */
+export function quoteForTranscriptSegment(
+  segments: readonly TranscriptSegment[],
+  segment: TranscriptSegment,
+  fragmentText: string,
+  fragmentStart = 0,
+): PassageAnchorQuote | undefined {
+  const full = segment.text.trim();
+  const exact = fragmentText.trim();
+  if (!exact) return undefined;
+  const index = segments.findIndex(item => item.segmentId === segment.segmentId);
+
+  let prefix: string | undefined;
+  if (fragmentStart > 0) {
+    prefix = full.slice(0, fragmentStart);
+  } else if (index > 0) {
+    for (let i = index - 1; i >= 0; i--) {
+      const text = segments[i].text.trim();
+      if (text) {
+        prefix = text;
+        break;
+      }
+    }
+  }
+
+  let suffix: string | undefined;
+  if (fragmentStart + fragmentText.length < full.length) {
+    suffix = full.slice(fragmentStart + fragmentText.length);
+  } else if (index >= 0) {
+    for (let i = index + 1; i < segments.length; i++) {
+      const text = segments[i].text.trim();
+      if (text) {
+        suffix = text;
+        break;
+      }
+    }
+  }
+
+  return normalizeAnchorQuote({
+    exact: fragmentText,
+    ...(prefix ? { prefix } : {}),
+    ...(suffix ? { suffix } : {}),
+  });
+}
+
+/** Constructs a canonical `transcriptSegment` `PassageAnchor` independent of meeting minutes (Z.17 E.8, E.9). */
+export function buildTranscriptSegmentAnchor(
+  transcript: Transcript,
+  callId: string,
+  segment: TranscriptSegment,
+  fragmentText = segment.text,
+  fragmentStart = 0,
+): TranscriptSegmentAnchor | undefined {
+  const trimmedCall = callId.trim();
+  const trimmedSegment = segment.segmentId.trim();
+  if (!trimmedCall || !trimmedSegment) return undefined;
+  const startMs = Math.max(0, Math.round(segment.startMs));
+  const endMs = Math.max(startMs, Math.round(segment.endMs));
+  const quote = quoteForTranscriptSegment(transcript.segments, segment, fragmentText, fragmentStart);
+  return {
+    kind: "transcriptSegment",
+    callId: trimmedCall,
+    transcriptRevision: String(transcript.revision),
+    segmentId: trimmedSegment,
+    startMs,
+    endMs,
+    ...(quote ? { quote } : {}),
+  };
+}
+
 export function transcriptKnowledge(registry: CapabilityRegistry, repository: TranscriptRepository, authorization?: Authorization): NativeKnowledgeSource {
   async function open(context: ExecutionContext, id: string) {
     const transcript = await productRead<Transcript>(registry, context, "transcription.transcript.get", { transcript: id });
@@ -23,15 +100,26 @@ export function transcriptKnowledge(registry: CapabilityRegistry, repository: Tr
   }
   function passages(context: ExecutionContext, source: { transcript: Transcript; recording?: RecordingView; live?: NonNullable<Transcript["liveSource"]> }, segment: TranscriptSegment) {
     const { transcript, recording, live } = source;
+    const callId = recording ? recording.callId : live!.call;
+    if (!callId.trim()) return [];
     const people = segment.speaker.confirmedUserId ? [segment.speaker.confirmedUserId] : [];
     const startedAt = recording ? recording.timeline.startedAt : live!.startedAt;
     const places = recording
       ? [{ type: "rtc.call", id: recording.callId }, { type: "recording.recording", id: recording.id }]
       : [{ type: "rtc.call", id: live!.call }];
-    return productPassages({ context, type, id: transcript.id, revision: String(transcript.revision), at: startedAt + segment.startMs,
+    const baseHits = productPassages({ context, type, id: transcript.id, revision: String(transcript.revision), at: startedAt + segment.startMs,
       href: "#/meet/transcript/" + encodeURIComponent(transcript.id) + "/" + transcript.revision + "?" + new URLSearchParams({ segment: segment.segmentId }),
       places, people, prefix: segment.segmentId,
       fields: [["speech", segment.text]], language: segment.language });
+    return baseHits.flatMap(hit => {
+      let start = 0;
+      try {
+        const parsed: unknown = JSON.parse(hit.key);
+        if (Array.isArray(parsed) && typeof parsed[2] === "number" && parsed[2] >= 0) start = parsed[2];
+      } catch { /* Keep start=0 for single-fragment segments. */ }
+      const anchor = buildTranscriptSegmentAnchor(transcript, callId, segment, hit.text, start);
+      return anchor ? [{ ...hit, anchor }] : [];
+    });
   }
   return {
     module: "transcription", placeTypes: ["rtc.call", "recording.recording"],

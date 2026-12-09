@@ -1439,6 +1439,14 @@ export function createCalls(options: CallsOptions): Calls {
         return { state: "unsupported", reason: error instanceof Error ? error.message : String(error) };
       }
     },
+    async supports(id, need, context) {
+      try {
+        const { list } = await admitted(id, context, [need], { asking: true });
+        return list.length > 0;
+      } catch {
+        return false;
+      }
+    },
     configured: (workspace) => hasConfiguredModel(repository, workspace),
   };
 

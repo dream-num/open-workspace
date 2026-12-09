@@ -91,6 +91,7 @@ test("BP80: Admin exports for process analysis tools (OCEL 2.0, XES, partial BPM
     await expect(importResult).toContainText("1 cases");
     await expect(importResult).toContainText("2 events");
     await expect(importSection.getByTestId("process-standards-imports-table")).toContainText("ap-invoices-q4.ocel.json");
+    await expect(importSection.getByTestId("process-standards-imports-table")).toContainText("Object-centric activity log (OCEL 2.0 JSON)");
 
     // 2. Import a BPMN 2.0 process diagram via the UI
     const sampleBpmn = `<?xml version="1.0" encoding="UTF-8"?>
@@ -114,16 +115,19 @@ test("BP80: Admin exports for process analysis tools (OCEL 2.0, XES, partial BPM
     await expect(importResult).toContainText("Contract Sign-off Diagram");
     await expect(page.locator('[data-process-slug="contract-sign-off-diagram"]')).toBeVisible();
 
-    // 3. Export OCEL 2.0 JSON via "Export for process analysis tools"
+    // 3. Export OCEL 2.0 JSON via "Export for process analysis tools" (selected process scope)
+    await page.locator('[data-process-slug="accounts-payable-q4"]').click();
     await exportSection.getByTestId("process-standards-export-format").selectOption("ocel2_json");
+    await exportSection.getByTestId("process-standards-export-scope").selectOption("selected");
     await exportSection.getByTestId("process-standards-export-btn").click();
     const exportResult = exportSection.getByTestId("process-standards-export-result");
     await expect(exportResult).toBeVisible();
     await expect(exportResult).toContainText("-ocel2.json");
     await expect(exportSection.getByTestId("process-standards-download-btn")).toBeVisible();
 
-    // 4. Export XES via "Export for process analysis tools"
+    // 4. Export XES via "Export for process analysis tools" (all workspace activity)
     await exportSection.getByTestId("process-standards-export-format").selectOption("xes");
+    await exportSection.getByTestId("process-standards-export-scope").selectOption("all");
     await exportSection.getByTestId("process-standards-export-btn").click();
     await expect(exportResult).toContainText(".xes");
     await expect(exportResult).toContainText("1849-2023");

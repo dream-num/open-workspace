@@ -35,8 +35,11 @@ export const MAX_OCEL_JSON_BYTES = 10 * 1024 * 1024;
 export const MAX_OCEL_SQLITE_BYTES = 10 * 1024 * 1024;
 export const MAX_OCEL_EVENTS = 50_000;
 export const MAX_OCEL_OBJECTS = 50_000;
+export const MAX_OCEL_OBJECT_TYPE_ROWS = MAX_OCEL_OBJECTS * 4;
 export const MAX_OCEL_RELATIONS = 200_000;
+export const MAX_OCEL_ATTRIBUTES = 500_000;
 export const MAX_OCEL_TYPE_TABLES = 200;
+const VIRTUAL_TABLE_RE = /^\s*CREATE\s+VIRTUAL\s+TABLE\b/i;
 const SQLITE_HEADER_MAGIC = Buffer.from("SQLite format 3\0", "ascii");
 const SAFE_SQL_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -77,20 +80,6 @@ const WORKSPACE_ONTOLOGY_ALIASES: Record<string, string> = {
   meeting: "Meeting",
   project: "Project",
 };
-
-const CONFIRMED_OUTCOME_VALUES = new Set([
-  "completed_in_business_terms",
-  "completed",
-  "confirmed",
-  "succeeded",
-  "success",
-  "approved",
-  "paid",
-  "settled",
-  "closed_won",
-  "fulfilled",
-  "delivered",
-]);
 
 const FAILED_OUTCOME_VALUES = new Set([
   "failed",
@@ -171,46 +160,21 @@ export function mapObjectTypeToOntology(
   return { ontologyType: `custom:${trimmed || "Unknown"}`, matched: false };
 }
 
+/**
+ * Y.9 strict outcome classification:
+ * ONLY classifies an imported case as `completed_in_business_terms` when an explicit outcome attribute
+ * equals `completed_in_business_terms`. Activity names (`decision.decided`, `approved`, `completed`, etc.)
+ * and intermediate grades (`sent`, `accepted`, `stored`) NEVER promote a case to confirmed business success;
+ * ambiguous or unconfirmed cases strictly default to `"unknown"`.
+ */
 export function inferOutcomeStatus(
   explicitOutcome: unknown,
-  activities: readonly string[],
+  _activities?: readonly string[],
 ): ImportedCaseOutcomeStatus {
   if (typeof explicitOutcome === "string" && explicitOutcome.trim()) {
     const norm = explicitOutcome.trim().toLowerCase().replace(/[\s-]+/g, "_");
     if (norm === "completed_in_business_terms") return "completed_in_business_terms";
-    if (norm === "failed" || FAILED_OUTCOME_VALUES.has(norm)) return "failed";
-    if (norm === "unknown" || norm === "sent" || norm === "accepted" || norm === "stored" || norm === "pending" || norm === "running") {
-      return "unknown";
-    }
-    if (CONFIRMED_OUTCOME_VALUES.has(norm)) return "completed_in_business_terms";
-  }
-  const last = activities.at(-1)?.trim().toLowerCase().replace(/[\s-]+/g, "_") ?? "";
-  if (!last) return "unknown";
-  if (last.includes("unknown") || last.includes("pending") || last.includes("waiting") || last.includes("sent_only")) {
-    return "unknown";
-  }
-  if (
-    last.includes("fail")
-    || last.includes("reject")
-    || last.includes("cancel")
-    || last.includes("abort")
-    || last.includes("error")
-    || last.includes("declin")
-  ) {
-    return "failed";
-  }
-  if (
-    last.includes("completed_in_business_terms")
-    || last.includes("complete")
-    || last.includes("confirm")
-    || last.includes("approv")
-    || last.includes("settl")
-    || last.includes("paid")
-    || last.includes("fulfill")
-    || last.includes("close")
-    || last.includes("decided")
-  ) {
-    return "completed_in_business_terms";
+    if (FAILED_OUTCOME_VALUES.has(norm)) return "failed";
   }
   return "unknown";
 }
@@ -322,6 +286,7 @@ export function parseOcel2Json(rawText: string): { log: Ocel2Log; warnings: stri
   }
 
   let totalRelations = 0;
+  let totalAttributes = 0;
   const objects: Ocel2Object[] = [];
   for (let i = 0; i < rawObjects.length; i++) {
     const raw = rawObjects[i];
@@ -353,6 +318,10 @@ export function parseOcel2Json(rawText: string): { log: Ocel2Log; warnings: stri
             qualifier: typeof r.qualifier === "string" && r.qualifier.trim() ? r.qualifier.trim() : "related",
           }))
       : undefined;
+    totalAttributes += attributes?.length ?? 0;
+    if (totalAttributes > MAX_OCEL_ATTRIBUTES) {
+      throw new WorkspaceError("invalid_input", `OCEL 2.0 JSON exceeds maximum of ${MAX_OCEL_ATTRIBUTES} attributes.`);
+    }
     totalRelations += relationships?.length ?? 0;
     if (totalRelations > MAX_OCEL_RELATIONS) {
       throw new WorkspaceError("invalid_input", `OCEL 2.0 JSON exceeds maximum of ${MAX_OCEL_RELATIONS} relationships.`);
@@ -396,6 +365,10 @@ export function parseOcel2Json(rawText: string): { log: Ocel2Log; warnings: stri
             qualifier: typeof r.qualifier === "string" && r.qualifier.trim() ? r.qualifier.trim() : "related",
           }))
       : undefined;
+    totalAttributes += attributes?.length ?? 0;
+    if (totalAttributes > MAX_OCEL_ATTRIBUTES) {
+      throw new WorkspaceError("invalid_input", `OCEL 2.0 JSON exceeds maximum of ${MAX_OCEL_ATTRIBUTES} attributes.`);
+    }
     totalRelations += relationships?.length ?? 0;
     if (totalRelations > MAX_OCEL_RELATIONS) {
       throw new WorkspaceError("invalid_input", `OCEL 2.0 JSON exceeds maximum of ${MAX_OCEL_RELATIONS} relationships.`);
@@ -621,11 +594,38 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
     }
 
     try {
-      const tableRows = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>;
-      if (tableRows.length > MAX_OCEL_TYPE_TABLES + 16) {
+      // Defense-in-depth against malicious SQLite schemas/views/triggers/virtual tables.
+      db.exec("PRAGMA trusted_schema = OFF; PRAGMA query_only = ON;");
+
+      const masterRows = db.prepare("SELECT name, type, sql FROM sqlite_master").all() as Array<{
+        name: string;
+        type: string;
+        sql: string | null;
+      }>;
+      const existingTables = new Set<string>();
+      for (const row of masterRows) {
+        const objType = String(row.type ?? "").toLowerCase();
+        const objName = String(row.name ?? "");
+        const objSql = typeof row.sql === "string" ? row.sql : "";
+        if (objType === "view" || objType === "trigger") {
+          throw new WorkspaceError(
+            "invalid_input",
+            `OCEL 2.0 SQLite file rejected: ${objType} "${objName}" is forbidden for security.`,
+          );
+        }
+        if (objType === "table") {
+          if (VIRTUAL_TABLE_RE.test(objSql)) {
+            throw new WorkspaceError(
+              "invalid_input",
+              `OCEL 2.0 SQLite file rejected: virtual table "${objName}" is forbidden for security.`,
+            );
+          }
+          existingTables.add(objName);
+        }
+      }
+      if (existingTables.size > MAX_OCEL_TYPE_TABLES + 16) {
         throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite file exceeds maximum table count (${MAX_OCEL_TYPE_TABLES}).`);
       }
-      const existingTables = new Set(tableRows.map((r) => String(r.name)));
       for (const req of ["event", "object", "event_map_type", "object_map_type", "event_object"]) {
         if (!existingTables.has(req)) {
           throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite file is missing required table "${req}".`);
@@ -648,11 +648,24 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
         throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite file exceeds maximum of ${MAX_OCEL_RELATIONS} relationships.`);
       }
 
-      const eventMapRows = db.prepare("SELECT ocel_type, ocel_type_map FROM event_map_type").all() as Array<{ ocel_type: string; ocel_type_map: string }>;
-      const objectMapRows = db.prepare("SELECT ocel_type, ocel_type_map FROM object_map_type").all() as Array<{ ocel_type: string; ocel_type_map: string }>;
+      const eventMapRows = db.prepare(
+        `SELECT ocel_type, ocel_type_map FROM event_map_type LIMIT ${MAX_OCEL_TYPE_TABLES + 1}`,
+      ).all() as Array<{ ocel_type: string; ocel_type_map: string }>;
+      if (eventMapRows.length > MAX_OCEL_TYPE_TABLES) {
+        throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite event_map_type exceeds maximum of ${MAX_OCEL_TYPE_TABLES} entries.`);
+      }
+      const objectMapRows = db.prepare(
+        `SELECT ocel_type, ocel_type_map FROM object_map_type LIMIT ${MAX_OCEL_TYPE_TABLES + 1}`,
+      ).all() as Array<{ ocel_type: string; ocel_type_map: string }>;
+      if (objectMapRows.length > MAX_OCEL_TYPE_TABLES) {
+        throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite object_map_type exceeds maximum of ${MAX_OCEL_TYPE_TABLES} entries.`);
+      }
 
       const eventDetailsById = new Map<string, { time: string; attributes: Array<{ name: string; value: string }> }>();
       const eventTypes: Ocel2EventType[] = [];
+      const visitedEventTables = new Set<string>();
+      let totalEventTypeRows = 0;
+      let totalAttributes = 0;
 
       for (const row of eventMapRows) {
         const typeName = String(row.ocel_type);
@@ -664,14 +677,24 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
           continue;
         }
         const pragmaCols = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
-        const attrCols = pragmaCols.map((c) => String(c.name)).filter((c) => c !== "ocel_id" && c !== "ocel_time");
+        const attrCols = pragmaCols
+          .map((c) => String(c.name))
+          .filter((c) => c !== "ocel_id" && c !== "ocel_time" && !FORBIDDEN_KEYS.has(c));
         eventTypes.push({
           name: typeName,
           attributes: attrCols.map((name) => ({ name, type: "string" })),
         });
-        const rows = db.prepare(`SELECT * FROM "${tableName}" LIMIT ${MAX_OCEL_EVENTS + 1}`).all() as Array<Record<string, unknown>>;
-        if (rows.length > MAX_OCEL_EVENTS) {
-          throw new WorkspaceError("invalid_input", `Table "${tableName}" exceeds maximum event row bound.`);
+        const tableKey = tableName.toLowerCase();
+        if (visitedEventTables.has(tableKey)) {
+          warnings.push(`Skipped duplicate event_map_type reference to table "${tableName}".`);
+          continue;
+        }
+        visitedEventTables.add(tableKey);
+        const remaining = MAX_OCEL_EVENTS - totalEventTypeRows;
+        const rows = db.prepare(`SELECT * FROM "${tableName}" LIMIT ${remaining + 1}`).all() as Array<Record<string, unknown>>;
+        totalEventTypeRows += rows.length;
+        if (totalEventTypeRows > MAX_OCEL_EVENTS) {
+          throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite event type tables exceed cumulative maximum of ${MAX_OCEL_EVENTS} rows.`);
         }
         for (const r of rows) {
           const id = String(r.ocel_id ?? "");
@@ -680,6 +703,10 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
           const attributes: Array<{ name: string; value: string }> = [];
           for (const col of attrCols) {
             if (r[col] !== null && r[col] !== undefined) {
+              totalAttributes += 1;
+              if (totalAttributes > MAX_OCEL_ATTRIBUTES) {
+                throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite exceeds cumulative maximum of ${MAX_OCEL_ATTRIBUTES} attributes.`);
+              }
               attributes.push({ name: col, value: String(r[col]) });
             }
           }
@@ -689,6 +716,8 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
 
       const objectDetailsById = new Map<string, Array<{ name: string; time: string; value: string }>>();
       const objectTypes: Ocel2ObjectType[] = [];
+      const visitedObjectTables = new Set<string>();
+      let totalObjectTypeRows = 0;
 
       for (const row of objectMapRows) {
         const typeName = String(row.ocel_type);
@@ -702,14 +731,22 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
         const pragmaCols = db.prepare(`PRAGMA table_info("${tableName}")`).all() as Array<{ name: string }>;
         const attrCols = pragmaCols
           .map((c) => String(c.name))
-          .filter((c) => c !== "ocel_id" && c !== "ocel_time" && c !== "ocel_changed_field");
+          .filter((c) => c !== "ocel_id" && c !== "ocel_time" && c !== "ocel_changed_field" && !FORBIDDEN_KEYS.has(c));
         objectTypes.push({
           name: typeName,
           attributes: attrCols.map((name) => ({ name, type: "string" })),
         });
-        const rows = db.prepare(`SELECT * FROM "${tableName}" LIMIT ${MAX_OCEL_OBJECTS + 1}`).all() as Array<Record<string, unknown>>;
-        if (rows.length > MAX_OCEL_OBJECTS) {
-          throw new WorkspaceError("invalid_input", `Table "${tableName}" exceeds maximum object row bound.`);
+        const tableKey = tableName.toLowerCase();
+        if (visitedObjectTables.has(tableKey)) {
+          warnings.push(`Skipped duplicate object_map_type reference to table "${tableName}".`);
+          continue;
+        }
+        visitedObjectTables.add(tableKey);
+        const remaining = MAX_OCEL_OBJECT_TYPE_ROWS - totalObjectTypeRows;
+        const rows = db.prepare(`SELECT * FROM "${tableName}" LIMIT ${remaining + 1}`).all() as Array<Record<string, unknown>>;
+        totalObjectTypeRows += rows.length;
+        if (totalObjectTypeRows > MAX_OCEL_OBJECT_TYPE_ROWS) {
+          throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite object type tables exceed cumulative maximum of ${MAX_OCEL_OBJECT_TYPE_ROWS} rows.`);
         }
         for (const r of rows) {
           const id = String(r.ocel_id ?? "");
@@ -718,6 +755,10 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
           const list = objectDetailsById.get(id) ?? [];
           for (const col of attrCols) {
             if (r[col] !== null && r[col] !== undefined) {
+              totalAttributes += 1;
+              if (totalAttributes > MAX_OCEL_ATTRIBUTES) {
+                throw new WorkspaceError("invalid_input", `OCEL 2.0 SQLite exceeds cumulative maximum of ${MAX_OCEL_ATTRIBUTES} attributes.`);
+              }
               list.push({ name: col, time, value: String(r[col]) });
             }
           }
@@ -784,6 +825,12 @@ export function parseOcel2SqliteBuffer(rawBuffer: Buffer): { log: Ocel2Log; warn
         log: { objectTypes, eventTypes, objects, events },
         warnings,
       };
+    } catch (err) {
+      if (err instanceof WorkspaceError) throw err;
+      throw new WorkspaceError(
+        "invalid_input",
+        `Malformed OCEL 2.0 SQLite database: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       db.close();
     }
@@ -894,12 +941,14 @@ export function deriveCasesAndStepsFromOcel2(
     const actors = new Set<string>();
     let explicitOutcome: string | undefined;
     let departmentId: string | undefined;
-    let decisionId: string | undefined;
+    const decisionIds = new Set<string>();
     let restricted = false;
 
     const events: ProcessImportedCaseEvent[] = sorted.map((ev) => {
       const attrs: Record<string, unknown> = {};
-      for (const a of ev.attributes ?? []) attrs[a.name] = a.value;
+      for (const a of ev.attributes ?? []) {
+        if (!FORBIDDEN_KEYS.has(a.name)) attrs[a.name] = a.value;
+      }
       const actor = typeof attrs["org:resource"] === "string"
         ? attrs["org:resource"]
         : typeof attrs.actor === "string"
@@ -913,7 +962,7 @@ export function deriveCasesAndStepsFromOcel2(
       const deptAttr = attrs.department_id ?? attrs.departmentId ?? attrs.department;
       if (typeof deptAttr === "string" && deptAttr.trim()) departmentId = deptAttr.trim();
       const decAttr = attrs.decision_id ?? attrs.decisionId;
-      if (typeof decAttr === "string" && decAttr.trim()) decisionId = decAttr.trim();
+      if (typeof decAttr === "string" && decAttr.trim()) decisionIds.add(decAttr.trim());
       if (attrs.restricted === "true" || attrs.scope === "restricted") restricted = true;
 
       return {
@@ -934,13 +983,18 @@ export function deriveCasesAndStepsFromOcel2(
       if (!obj) continue;
       const mapped = mapObjectTypeToOntology(obj.type, extraOntologyTypes);
       const objAttrs: Record<string, unknown> = {};
-      for (const a of obj.attributes ?? []) objAttrs[a.name] = a.value;
+      for (const a of obj.attributes ?? []) {
+        if (!FORBIDDEN_KEYS.has(a.name)) objAttrs[a.name] = a.value;
+      }
       if (!explicitOutcome && typeof objAttrs.outcome_status === "string") explicitOutcome = objAttrs.outcome_status;
       if (!explicitOutcome && typeof objAttrs.gradedOutcome === "string") explicitOutcome = objAttrs.gradedOutcome;
       if (!explicitOutcome && typeof objAttrs.outcome === "string") explicitOutcome = objAttrs.outcome;
       if (!departmentId && typeof objAttrs.departmentId === "string") departmentId = objAttrs.departmentId;
-      if (!decisionId && mapped.ontologyType === "Decision") {
-        decisionId = typeof objAttrs.decisionId === "string" ? objAttrs.decisionId : obj.id.replace(/^decision:/, "");
+      if (mapped.ontologyType === "Decision" || obj.type.toLowerCase() === "decision") {
+        const extracted = typeof objAttrs.decisionId === "string" && objAttrs.decisionId.trim()
+          ? objAttrs.decisionId.trim()
+          : obj.id.replace(/^decision:/, "").trim();
+        if (extracted) decisionIds.add(extracted);
       }
       if (objAttrs.scope === "restricted" || objAttrs.restricted === "true") restricted = true;
       objects.push({
@@ -954,20 +1008,26 @@ export function deriveCasesAndStepsFromOcel2(
     const timestamps = events.map((e) => Date.parse(e.time)).filter((t) => Number.isFinite(t));
     const startedAt = timestamps.length ? Math.min(...timestamps) : undefined;
     const endedAt = timestamps.length ? Math.max(...timestamps) : undefined;
-    const outcomeStatus = inferOutcomeStatus(explicitOutcome, events.map((e) => e.activity));
+    const outcomeStatus = inferOutcomeStatus(explicitOutcome);
 
     // Update process step graph
     for (let i = 0; i < events.length; i++) {
       const ev = events[i]!;
       const stepId = slugifyProcessName(ev.activity);
+      const explicitRole = typeof ev.attributes?.["org:role"] === "string"
+        ? ev.attributes["org:role"]
+        : typeof ev.attributes?.role === "string"
+          ? ev.attributes.role
+          : undefined;
       const existing = stepMap.get(stepId) ?? {
         id: stepId,
         name: ev.activity,
         app: typeof ev.attributes?.app === "string" ? ev.attributes.app : "imported",
-        ...(typeof ev.attributes?.role === "string" ? { role: ev.attributes.role } : ev.actor ? { role: ev.actor } : {}),
+        ...(explicitRole ? { role: explicitRole } : {}),
         transitions: new Set<string>(),
         durations: [],
       };
+      if (!existing.role && explicitRole) existing.role = explicitRole;
       if (i + 1 < events.length) {
         const nextEv = events[i + 1]!;
         const nextId = slugifyProcessName(nextEv.activity);
@@ -978,9 +1038,10 @@ export function deriveCasesAndStepsFromOcel2(
       stepMap.set(stepId, existing);
     }
 
+    const allDecisionIds = [...decisionIds];
     const metadata: Record<string, unknown> = {
       sourceFormat: "ocel2",
-      ...(decisionId ? { decisionId } : {}),
+      ...(allDecisionIds.length ? { decisionId: allDecisionIds[0], decisionIds: allDecisionIds } : {}),
       ...(restricted ? { restricted: true } : {}),
     };
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -62,6 +62,22 @@ function signStandard(secret: string, id: string, timestamp: number, body: strin
     "webhook-signature": `v1,${createHmac("sha256", key).update(signed).digest("base64")}`,
     ...extraHeaders,
   };
+}
+
+function buildSqlitePayloadB64(setup: (db: DatabaseSync) => void): string {
+  const dir = mkdtempSync(join(tmpdir(), "bp80-http-sqlite-"));
+  const file = join(dir, "payload.sqlite");
+  try {
+    const db = new DatabaseSync(file);
+    try {
+      setup(db);
+    } finally {
+      db.close();
+    }
+    return readFileSync(file).toString("base64");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 async function setupServer(context: TestContext, engine: (typeof engines)[number]) {
@@ -727,5 +743,394 @@ for (const engine of engines) {
     assert.ok(graceCtxMcp.similarSuccessfulCases.some((c) => c.caseKey === "case:disc-private-grace"), "Authorized owner Grace should see her own confirmed-success case");
     assert.ok(!graceCtxMcp.similarSuccessfulCases.some((c) => c.caseKey === "case:disc-unknown-1"));
     assert.ok(!graceCtxMcp.similarSuccessfulCases.some((c) => c.caseKey === "case:disc-failed-1"));
+
+    // -------------------------------------------------------------------------
+    // 6. Adversarial Regression: Malicious OCEL 2.0 SQLite imports (HTTP 400, never 500)
+    // -------------------------------------------------------------------------
+    const dupMapSqlite = buildSqlitePayloadB64((db) => {
+      db.exec(`
+        CREATE TABLE event (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE object (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE event_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE object_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE event_object (ocel_event_id TEXT, ocel_object_id TEXT, ocel_qualifier TEXT);
+        CREATE TABLE object_object (ocel_source_id TEXT, ocel_target_id TEXT, ocel_qualifier TEXT);
+        CREATE TABLE event_submit (ocel_id TEXT PRIMARY KEY, ocel_time TEXT);
+        INSERT INTO event VALUES ('e-dup-1', 'SubmitA');
+        INSERT INTO event_map_type VALUES ('SubmitA', 'submit'), ('SubmitB', 'submit'), ('SubmitC', 'submit');
+        INSERT INTO event_submit VALUES ('e-dup-1', '2026-11-05T09:00:00.000Z');
+      `);
+    });
+    const dupMapImport = await okHttp<ProcessStandardsImportResult>("models.process.standards.import", {
+      format: "ocel2_sqlite",
+      sourceName: "dup-map.ocel.sqlite",
+      processName: "Dedup Map Process",
+      payload: dupMapSqlite,
+    }, ada);
+    assert.equal(dupMapImport.importRecord.eventCount, 1, "Duplicate map_type entries MUST NOT amplify event count");
+    assert.ok(dupMapImport.warnings.some((w) => /duplicate event_map_type/i.test(w)));
+
+    const missingColSqlite = buildSqlitePayloadB64((db) => {
+      db.exec(`
+        CREATE TABLE event (ocel_id TEXT PRIMARY KEY);
+        CREATE TABLE object (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE event_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE object_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE event_object (ocel_event_id TEXT, ocel_object_id TEXT, ocel_qualifier TEXT);
+      `);
+    });
+    const missingColRes = await callHttp("models.process.standards.import", {
+      format: "ocel2_sqlite",
+      sourceName: "missing-col.sqlite",
+      payload: missingColSqlite,
+    }, ada);
+    assert.equal(missingColRes.status, 400, "Missing SQLite column MUST return HTTP 400 (never 500)");
+
+    const viewSqlite = buildSqlitePayloadB64((db) => {
+      db.exec(`
+        CREATE TABLE event (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE object (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE event_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE object_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE event_object (ocel_event_id TEXT, ocel_object_id TEXT, ocel_qualifier TEXT);
+        CREATE VIEW evil_view AS SELECT 1 AS x;
+      `);
+    });
+    const viewRes = await callHttp("models.process.standards.import", {
+      format: "ocel2_sqlite",
+      sourceName: "evil-view.sqlite",
+      payload: viewSqlite,
+    }, ada);
+    assert.equal(viewRes.status, 400, "SQLite containing VIEW MUST be rejected with 400");
+
+    const vtabSqlite = buildSqlitePayloadB64((db) => {
+      db.exec(`
+        CREATE TABLE event (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE object (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE event_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE object_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE event_object (ocel_event_id TEXT, ocel_object_id TEXT, ocel_qualifier TEXT);
+        CREATE VIRTUAL TABLE evil_fts USING fts5(body);
+      `);
+    });
+    const vtabRes = await callHttp("models.process.standards.import", {
+      format: "ocel2_sqlite",
+      sourceName: "evil-vtab.sqlite",
+      payload: vtabSqlite,
+    }, ada);
+    assert.equal(vtabRes.status, 400, "SQLite containing VIRTUAL TABLE MUST be rejected with 400");
+
+    const overflowSqlite = buildSqlitePayloadB64((db) => {
+      db.exec(`
+        CREATE TABLE event (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE object (ocel_id TEXT PRIMARY KEY, ocel_type TEXT);
+        CREATE TABLE event_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE object_map_type (ocel_type TEXT, ocel_type_map TEXT);
+        CREATE TABLE event_object (ocel_event_id TEXT, ocel_object_id TEXT, ocel_qualifier TEXT);
+        CREATE TABLE event_a (ocel_id TEXT, ocel_time TEXT);
+        CREATE TABLE event_b (ocel_id TEXT, ocel_time TEXT);
+        INSERT INTO event_map_type VALUES ('A', 'a'), ('B', 'b');
+      `);
+      const insA = db.prepare("INSERT INTO event_a VALUES (?, '2026-11-05T00:00:00Z')");
+      const insB = db.prepare("INSERT INTO event_b VALUES (?, '2026-11-05T00:00:00Z')");
+      db.exec("BEGIN");
+      for (let i = 0; i < 26_000; i++) insA.run(`oa-${i}`);
+      for (let i = 0; i < 26_000; i++) insB.run(`ob-${i}`);
+      db.exec("COMMIT");
+    });
+    const overflowRes = await callHttp("models.process.standards.import", {
+      format: "ocel2_sqlite",
+      sourceName: "overflow.sqlite",
+      payload: overflowSqlite,
+    }, ada);
+    assert.equal(overflowRes.status, 400, "Cumulative SQLite row overflow MUST be rejected with 400");
+
+    // -------------------------------------------------------------------------
+    // 7. Adversarial Regression: Malicious XML (ReDoS, deep nesting, __proto__)
+    // -------------------------------------------------------------------------
+    const evilLanesBpmn = `<?xml version="1.0"?><bpmn:definitions><bpmn:process id="p_evil" name="Evil">`
+      + `<bpmn:lane id="l" name="L">`.repeat(30_000)
+      + `</bpmn:process></bpmn:definitions>`;
+    const evilLanesRes = await callHttp("models.process.standards.import", {
+      format: "bpmn2",
+      sourceName: "evil-lanes.bpmn",
+      payload: evilLanesBpmn,
+    }, ada);
+    assert.equal(evilLanesRes.status, 400);
+
+    const evilCommentsXes = `<?xml version="1.0"?><log>` + `<!-- `.repeat(30_000) + `</log>`;
+    const evilCommentsRes = await callHttp("models.process.standards.import", {
+      format: "xes",
+      sourceName: "evil-comments.xes",
+      payload: evilCommentsXes,
+    }, ada);
+    assert.equal(evilCommentsRes.status, 400);
+
+    const nestedTraceRes = await callHttp("models.process.standards.import", {
+      format: "xes",
+      sourceName: "nested-trace.xes",
+      payload: `<log><trace><trace><string key="concept:name" value="x"/></trace></trace></log>`,
+    }, ada);
+    assert.equal(nestedTraceRes.status, 400);
+
+    const protoXesRes = await callHttp("models.process.standards.import", {
+      format: "xes",
+      sourceName: "proto.xes",
+      payload: `<log><trace><string key="__proto__" value="polluted"/></trace></log>`,
+    }, ada);
+    assert.equal(protoXesRes.status, 400);
+
+    // -------------------------------------------------------------------------
+    // 8. Y.9 Round-Trip: `decision.decided` WITHOUT confirmed business outcome
+    //    re-imports as `"unknown"` (NOT `completed_in_business_terms`) and is
+    //    excluded from `copilot.process.context`!
+    // -------------------------------------------------------------------------
+    const unconfirmedDec = await okHttp<{ id: string }>("decisions.decision.create", {
+      question: "Unconfirmed Trial Vendor Extension Without Outcome?",
+      deciderIds: [adaId],
+      informedIds: [bobId],
+      options: [{ title: "Approve trial extension", summary: "No business settlement yet" }],
+    }, ada);
+    const unconfirmedFull = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.get", { id: unconfirmedDec.id }, ada);
+    await okHttp("decisions.decide", {
+      decisionId: unconfirmedDec.id,
+      optionId: unconfirmedFull.options[0]!.id,
+      rationale: "Decided internally, business outcome not yet confirmed.",
+    }, ada);
+
+    const rtExport = await okHttp<ProcessStandardsExportResult>("models.process.standards.export", {
+      format: "ocel2_json",
+      sinceMs: nowMs - dayMs,
+      untilMs: nowMs + dayMs,
+    }, ada);
+    const rtImport = await okHttp<ProcessStandardsImportResult>("models.process.standards.import", {
+      format: "ocel2_json",
+      sourceName: "y9-roundtrip.ocel.json",
+      processName: "Y9 Roundtrip Check",
+      payload: rtExport.content,
+    }, ada);
+    const rtCases = await harness.database.processStandards.listImportedCases("default", { processId: rtImport.process.id, limit: 200 });
+    const unconfirmedCase = rtCases.find((c) => c.caseKey.includes(unconfirmedDec.id) || c.objects.some((o) => o.id === `decision:${unconfirmedDec.id}`));
+    assert.ok(unconfirmedCase, "Expected round-tripped case for decided-only decision");
+    assert.equal(unconfirmedCase.outcomeStatus, "unknown", "Y.9: decision.decided without confirmed business outcome MUST re-import as unknown");
+
+    const rtCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: rtImport.process.id,
+    }, bob);
+    assert.ok(
+      !rtCtx.similarSuccessfulCases.some((c) => c.caseKey === unconfirmedCase.caseKey || c.decisionId === unconfirmedDec.id),
+      "Y.9: unconfirmed decided-only case MUST NOT appear in copilot.process.context",
+    );
+
+    // -------------------------------------------------------------------------
+    // 9. Multi-Decision Read-Rights Bypass Regression:
+    //    Case referencing BOTH a public decision AND Grace's private decision
+    //    MUST be excluded for Bob and included for Grace!
+    // -------------------------------------------------------------------------
+    const multiDecOcel: Ocel2Log = {
+      objectTypes: [
+        { name: "Case", attributes: [] },
+        { name: "Decision", attributes: [] },
+      ],
+      eventTypes: [{ name: "Finalize Multi-Decision Deal", attributes: [] }],
+      objects: [
+        { id: "case:multi-dec-1", type: "Case", attributes: [{ name: "outcome_status", time: "2026-11-06T00:00:00Z", value: "completed_in_business_terms" }] },
+        { id: `decision:${publicDec.id}`, type: "Decision" },
+        { id: `decision:${privateGraceDec.id}`, type: "Decision" },
+      ],
+      events: [
+        {
+          id: "e-multi-1",
+          type: "Finalize Multi-Decision Deal",
+          time: "2026-11-06T12:00:00.000Z",
+          attributes: [
+            { name: "outcome_status", value: "completed_in_business_terms" },
+            { name: "role", value: "Deal Desk" },
+          ],
+          relationships: [
+            { objectId: "case:multi-dec-1", qualifier: "belongs_to_case" },
+            { objectId: `decision:${publicDec.id}`, qualifier: "public_decision" },
+            { objectId: `decision:${privateGraceDec.id}`, qualifier: "private_decision" },
+          ],
+        },
+      ],
+    };
+    const multiDecImport = await okHttp<ProcessStandardsImportResult>("models.process.standards.import", {
+      format: "ocel2_json",
+      sourceName: "multi-dec.ocel.json",
+      processName: "Multi Decision Rights Check",
+      payload: JSON.stringify(multiDecOcel),
+    }, ada);
+    const bobMultiCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: multiDecImport.process.id,
+    }, bob);
+    assert.ok(!bobMultiCtx.similarSuccessfulCases.some((c) => c.caseKey === "case:multi-dec-1"), "Multi-decision case MUST be excluded for Bob when ANY referenced decision is unreadable");
+    assert.ok(bobMultiCtx.excludedUnauthorizedCount >= 1);
+
+    const graceMultiCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: multiDecImport.process.id,
+    }, grace);
+    assert.ok(graceMultiCtx.similarSuccessfulCases.some((c) => c.caseKey === "case:multi-dec-1"), "Grace (who can read BOTH decisions) should see the multi-decision case");
+
+    // -------------------------------------------------------------------------
+    // 10. Department-Scoped Case Regression (`memberships.departmentChain`):
+    //     Grace in FP&A (child of Finance) CAN see a Finance-restricted case;
+    //     Bob (not in Finance) CANNOT!
+    // -------------------------------------------------------------------------
+    const finDept = await okHttp<{ id: string }>("organization.department.create", { name: "Finance BP80", code: "FIN80" }, ada);
+    const fpaDept = await okHttp<{ id: string }>("organization.department.create", { name: "FP&A BP80", parentId: finDept.id, code: "FPA80" }, ada);
+    await okHttp("organization.member.departments.set", {
+      userId: graceId,
+      primaryDepartmentId: fpaDept.id,
+      secondaryDepartmentIds: [],
+    }, ada);
+
+    await harness.database.processStandards.putImportedCases([{
+      id: "case-dept-restricted-bp80",
+      workspaceId: "default",
+      importId: multiDecImport.importRecord.id,
+      processId: multiDecImport.process.id,
+      caseKey: "case:finance-dept-only",
+      events: [{ id: "ev-fin-1", activity: "Finalize Multi-Decision Deal", time: "2026-11-07T10:00:00.000Z" }],
+      objects: [],
+      outcomeStatus: "completed_in_business_terms",
+      startedAt: Date.parse("2026-11-07T10:00:00.000Z"),
+      endedAt: Date.parse("2026-11-07T11:00:00.000Z"),
+      actors: ["Finance Controller"],
+      departmentId: finDept.id,
+      metadata: { departmentRestricted: true },
+    }]);
+
+    const graceDeptCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: multiDecImport.process.id,
+    }, grace);
+    assert.ok(
+      graceDeptCtx.similarSuccessfulCases.some((c) => c.caseKey === "case:finance-dept-only"),
+      "Grace (member of child dept FP&A under Finance) MUST see Finance-restricted case via departmentChain",
+    );
+
+    const bobDeptCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: multiDecImport.process.id,
+    }, bob);
+    assert.ok(
+      !bobDeptCtx.similarSuccessfulCases.some((c) => c.caseKey === "case:finance-dept-only"),
+      "Bob (outside Finance department) MUST NOT see Finance-restricted case",
+    );
+
+    // -------------------------------------------------------------------------
+    // 11. `processId`-Filtered Export Regression:
+    //     Exporting with `processId: xesImport.process.id` includes ONLY that
+    //     process's events/cases and excludes unrelated workspace activity!
+    // -------------------------------------------------------------------------
+    const scopedExport = await okHttp<ProcessStandardsExportResult>("models.process.standards.export", {
+      format: "ocel2_json",
+      processId: xesImport.process.id,
+    }, ada);
+    const scopedLog = JSON.parse(scopedExport.content) as Ocel2Log;
+    assert.ok(scopedLog.events.some((e) => e.type === "Submit Vendor Application"), "Scoped export must contain target process events");
+    assert.ok(scopedLog.objects.some((o) => o.id === "case:vendor-case-101"), "Scoped export must contain target process case");
+    assert.ok(!scopedExport.content.includes("corr-q4-deal-2"), "Scoped export MUST exclude unrelated workspace trace spans");
+    assert.ok(!scopedExport.content.includes("erp.invoice.settle"), "Scoped export MUST exclude unrelated ERP spans");
+    assert.ok(!scopedLog.objects.some((o) => o.id === `decision:${publicDec.id}`), "Scoped export MUST exclude unrelated workspace decisions");
+
+    // -------------------------------------------------------------------------
+    // 12. XES `org:role` vs `org:resource` Regression:
+    //     Person full names in `org:resource` MUST NEVER leak into `typicalRoles`
+    //     or `usualPath[].role`!
+    // -------------------------------------------------------------------------
+    const roleVsResourceXes = `<?xml version="1.0" encoding="UTF-8"?>
+<log xes.version="1849-2023" xmlns="http://www.xes-standard.org/">
+  <string key="concept:name" value="Privacy Role Check XES"/>
+  <trace>
+    <string key="concept:name" value="privacy-case-1"/>
+    <string key="ow:outcome_status" value="completed_in_business_terms"/>
+    <event>
+      <string key="concept:name" value="Audit Controls"/>
+      <date key="time:timestamp" value="2026-11-08T09:00:00.000Z"/>
+      <string key="org:resource" value="Jane Secretname"/>
+      <string key="org:role" value="Compliance Auditor"/>
+    </event>
+    <event>
+      <string key="concept:name" value="Archive Report"/>
+      <date key="time:timestamp" value="2026-11-08T10:00:00.000Z"/>
+      <string key="org:resource" value="John Privateperson"/>
+    </event>
+  </trace>
+</log>`;
+    const roleXesImport = await okHttp<ProcessStandardsImportResult>("models.process.standards.import", {
+      format: "xes",
+      sourceName: "privacy-role-check.xes",
+      payload: roleVsResourceXes,
+    }, ada);
+    const roleXesCtx = await okHttp<ProcessContextResult>("copilot.process.context", {
+      processId: roleXesImport.process.id,
+    }, bob);
+    assert.deepEqual(roleXesCtx.typicalRoles, ["Compliance Auditor"]);
+    assert.ok(!JSON.stringify(roleXesCtx).includes("Jane Secretname"), "org:resource full name MUST NOT leak into process context");
+    assert.ok(!JSON.stringify(roleXesCtx).includes("John Privateperson"), "org:resource full name MUST NOT leak into process context");
+
+    // -------------------------------------------------------------------------
+    // 13. Defense-in-Depth (#9):
+    //     a) Per-export random nonce pseudonymization (different actor_* across exports)
+    //     b) CloudEvents structured payloadSchema check (no fallback to envelope id/type)
+    // -------------------------------------------------------------------------
+    const exportA = await okHttp<ProcessStandardsExportResult>("models.process.standards.export", {
+      format: "ocel2_json",
+      sinceMs: nowMs - dayMs,
+      untilMs: nowMs + dayMs,
+    }, ada);
+    const exportB = await okHttp<ProcessStandardsExportResult>("models.process.standards.export", {
+      format: "ocel2_json",
+      sinceMs: nowMs - dayMs,
+      untilMs: nowMs + dayMs,
+    }, ada);
+    const actorsA = new Set(
+      (JSON.parse(exportA.content) as Ocel2Log).events
+        .flatMap((e) => e.attributes ?? [])
+        .filter((a) => a.name === "org:resource" && a.value.startsWith("actor_"))
+        .map((a) => a.value),
+    );
+    const actorsB = new Set(
+      (JSON.parse(exportB.content) as Ocel2Log).events
+        .flatMap((e) => e.attributes ?? [])
+        .filter((a) => a.name === "org:resource" && a.value.startsWith("actor_"))
+        .map((a) => a.value),
+    );
+    assert.ok(actorsA.size >= 1 && actorsB.size >= 1, "Expected pseudonymized actor_* attributes in both exports");
+    for (const pseudo of actorsA) {
+      assert.ok(!actorsB.has(pseudo), `Pseudonym ${pseudo} MUST NOT repeat across independent exports (per-export random nonce)`);
+    }
+
+    const schemaHook = await okHttp<IncomingWebhookWithSecret>("automation.webhook.create", {
+      flowId: createdFlow.id,
+      hmacMode: "standard_webhooks",
+      runAsKind: "owner",
+      payloadSchema: {
+        type: "object",
+        required: ["id", "type"],
+        properties: { id: { type: "string" }, type: { type: "string" } },
+      },
+    }, ada);
+    const schemaHookPath = new URL(schemaHook.url).pathname;
+    const emptyDataCe = JSON.stringify({
+      specversion: "1.0",
+      id: "ce-schema-bypass-attempt",
+      source: "https://erp.example.com/orders",
+      type: "com.erp.order.submitted",
+      data: {},
+    });
+    const schemaBypassRes = await harness.server.app.inject({
+      method: "POST",
+      url: schemaHookPath,
+      headers: signStandard(schemaHook.secret, "msg-ce-schema-1", tsSec, emptyDataCe, {
+        "content-type": "application/cloudevents+json",
+      }),
+      payload: emptyDataCe,
+    });
+    assert.equal(
+      schemaBypassRes.statusCode,
+      400,
+      "Structured CloudEvent with empty data MUST fail a data payloadSchema requiring id/type (no envelope fallback unless schema declares specversion)",
+    );
   });
 }

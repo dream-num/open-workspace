@@ -8,14 +8,22 @@ import type {
   Bpmn2SequenceFlow,
 } from "@open-workspace/core/process-standards";
 import { slugifyProcessName } from "./process-standards-ocel.ts";
-import { assertSafeXmlInput, decodeXmlEntities, escapeXmlAttr, parseXmlAttributes } from "./process-standards-xes.ts";
+import {
+  assertSafeXmlInput,
+  decodeXmlEntities,
+  escapeXmlAttr,
+  MAX_XML_DEPTH,
+  parseXmlAttributes,
+  stripXmlCommentsAndPis,
+} from "./process-standards-xes.ts";
 
 /*
- * Y.8 — Pure-TypeScript BPMN 2.0 Safe XXE-Free Parser & Stated-Partial Exporter (`BP80`).
+ * Y.8 — Pure-TypeScript BPMN 2.0 Safe XXE-Free Linear Parser & Stated-Partial Exporter (`BP80`).
  *
- * - Import: parses `<process>` (`startEvent`, `userTask`, `serviceTask`, `exclusiveGateway`,
- *   `parallelGateway`, `inclusiveGateway`, `endEvent`, `sequenceFlow`, and `lane` roles)
- *   into declared `M.2` processes so discovered maps can be compared with declared diagrams.
+ * - Import: single-pass O(N) linear parser (zero quadratic `[\s\S]*?` block regexes) importing
+ *   `<process>` (`startEvent`, `userTask`, `serviceTask`, `exclusiveGateway`, `parallelGateway`,
+ *   `inclusiveGateway`, `endEvent`, `sequenceFlow`, and `<lane>` / `<flowNodeRef>` roles) into
+ *   declared `M.2` processes so discovered maps can be compared with declared diagrams.
  * - Export: stated-partial export of Open Workflow DSL 1.0 flows (or `M.2` processes) to BPMN 2.0 XML,
  *   ALWAYS returning `partial: true` and `omittedFeatures: [...]` (keeping Open Workflow DSL 1.0 as
  *   native flow format per ADR 0036).
@@ -43,22 +51,13 @@ const BPMN_TAG_TO_KIND: Record<string, Bpmn2NodeKind> = {
 };
 
 // ---------------------------------------------------------------------------
-// BPMN 2.0 Safe XXE-Free Parser
+// BPMN 2.0 Safe Single-Pass O(N) XXE-Free Parser
 // ---------------------------------------------------------------------------
 
 export function parseBpmn2Xml(xml: string): Bpmn2ProcessModel {
   assertSafeXmlInput(xml, "BPMN 2.0");
 
-  const stripped = xml.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "");
-  const processTagRe = /<(?:[A-Za-z_][\w.-]*:)?process\b([^<>]*)>/i;
-  const procMatch = processTagRe.exec(stripped);
-  if (!procMatch) {
-    throw new WorkspaceError("invalid_input", "BPMN 2.0 XML must contain a <process> element.");
-  }
-
-  const procAttrs = parseXmlAttributes(procMatch[1] ?? "");
-  const processId = procAttrs.id?.trim() || "bpmn-process";
-  const processName = procAttrs.name?.trim() || processId;
+  const stripped = stripXmlCommentsAndPis(xml, "BPMN 2.0");
 
   const warnings: string[] = [];
   const nodes: Bpmn2Node[] = [];
@@ -66,39 +65,85 @@ export function parseBpmn2Xml(xml: string): Bpmn2ProcessModel {
   const sequenceFlows: Bpmn2SequenceFlow[] = [];
   const roleByNodeId = new Map<string, string>();
 
-  // Extract optional lane -> flowNodeRef role mappings
-  const laneBlockRe = /<(?:[A-Za-z_][\w.-]*:)?lane\b([^<>]*)>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?lane>/gi;
-  let laneMatch: RegExpExecArray | null;
-  while ((laneMatch = laneBlockRe.exec(stripped)) !== null) {
-    const laneAttrs = parseXmlAttributes(laneMatch[1] ?? "");
-    const laneName = laneAttrs.name?.trim();
-    if (!laneName) continue;
-    const refRe = /<(?:[A-Za-z_][\w.-]*:)?flowNodeRef\b[^<>]*>([\s\S]*?)<\/(?:[A-Za-z_][\w.-]*:)?flowNodeRef>/gi;
-    let refMatch: RegExpExecArray | null;
-    while ((refMatch = refRe.exec(laneMatch[2] ?? "")) !== null) {
-      const nodeRef = decodeXmlEntities(refMatch[1] ?? "").trim();
-      if (nodeRef) roleByNodeId.set(nodeRef, laneName);
-    }
-  }
+  let foundProcess = false;
+  let inFirstProcess = false;
+  let firstProcessClosed = false;
+  let processId = "bpmn-process";
+  let processName = "bpmn-process";
 
-  // Extract elements inside the first `<process>...</process>` block (or whole doc if nested).
-  const procEndIdx = stripped.search(/<\/(?:[A-Za-z_][\w.-]*:)?process\s*>/i);
-  const procBody = procEndIdx > procMatch.index
-    ? stripped.slice(procMatch.index + procMatch[0].length, procEndIdx)
-    : stripped.slice(procMatch.index + procMatch[0].length);
+  // Linear single-pass XML tag scanner with bounded nesting depth (zero quadratic backtracking).
+  const openTags: string[] = [];
+  const laneStack: string[] = [];
+  let flowNodeRefStartIdx = -1;
 
   const tagRe = /<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
-  let tagMatch: RegExpExecArray | null;
-  while ((tagMatch = tagRe.exec(procBody)) !== null) {
-    if (tagMatch[1] === "/") continue;
-    const rawTag = tagMatch[2]!;
+  let match: RegExpExecArray | null;
+
+  while ((match = tagRe.exec(stripped)) !== null) {
+    const isClose = match[1] === "/";
+    const rawTag = match[2]!;
     const localTag = rawTag.includes(":") ? rawTag.split(":").pop()! : rawTag;
-    const attrs = parseXmlAttributes(tagMatch[3] ?? "");
+    const attrText = match[3] ?? "";
+    const isSelfClose = match[4] === "/";
+
+    if (isClose) {
+      if (localTag === "flowNodeRef" && flowNodeRefStartIdx >= 0) {
+        const inner = decodeXmlEntities(stripped.slice(flowNodeRefStartIdx, match.index)).trim();
+        const activeLane = laneStack[laneStack.length - 1];
+        if (inner && activeLane) roleByNodeId.set(inner, activeLane);
+        flowNodeRefStartIdx = -1;
+      }
+      if (localTag === "lane" && laneStack.length > 0) {
+        laneStack.pop();
+      }
+      if (localTag === "process" && inFirstProcess) {
+        inFirstProcess = false;
+        firstProcessClosed = true;
+      }
+      if (openTags.length > 0 && openTags[openTags.length - 1] === localTag) {
+        openTags.pop();
+      }
+      continue;
+    }
+
+    if (!isSelfClose) {
+      if (openTags.length + 1 > MAX_XML_DEPTH) {
+        throw new WorkspaceError("invalid_input", `BPMN 2.0 XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+      }
+      openTags.push(localTag);
+    }
+
+    if (localTag === "lane") {
+      if (!isSelfClose) {
+        const laneAttrs = parseXmlAttributes(attrText);
+        laneStack.push(laneAttrs.name?.trim() ?? "");
+      }
+      continue;
+    }
+
+    if (localTag === "flowNodeRef") {
+      if (!isSelfClose && laneStack.length > 0) {
+        flowNodeRefStartIdx = match.index + match[0].length;
+      }
+      continue;
+    }
+
+    if (localTag === "process" && !foundProcess) {
+      foundProcess = true;
+      const procAttrs = parseXmlAttributes(attrText);
+      processId = procAttrs.id?.trim() || "bpmn-process";
+      processName = procAttrs.name?.trim() || processId;
+      if (!isSelfClose) inFirstProcess = true;
+      continue;
+    }
+
+    if (!inFirstProcess || firstProcessClosed) continue;
 
     if (localTag === "sequenceFlow") {
       if (sequenceFlows.length >= MAX_BPMN_FLOWS) {
         throw new WorkspaceError("invalid_input", `BPMN 2.0 XML exceeds maximum of ${MAX_BPMN_FLOWS} sequenceFlow elements.`);
       }
+      const attrs = parseXmlAttributes(attrText);
       const id = attrs.id?.trim() || `flow-${sequenceFlows.length + 1}`;
       const sourceRef = attrs.sourceRef?.trim() ?? "";
       const targetRef = attrs.targetRef?.trim() ?? "";
@@ -120,6 +165,7 @@ export function parseBpmn2Xml(xml: string): Bpmn2ProcessModel {
     if (nodes.length >= MAX_BPMN_NODES) {
       throw new WorkspaceError("invalid_input", `BPMN 2.0 XML exceeds maximum of ${MAX_BPMN_NODES} flow nodes.`);
     }
+    const attrs = parseXmlAttributes(attrText);
     const id = attrs.id?.trim() || `${kind}-${nodes.length + 1}`;
     if (nodeIds.has(id)) {
       warnings.push(`Duplicate BPMN node id "${id}" skipped.`);
@@ -131,15 +177,22 @@ export function parseBpmn2Xml(xml: string): Bpmn2ProcessModel {
       id,
       kind,
       name,
-      ...(roleByNodeId.has(id) ? { role: roleByNodeId.get(id) } : {}),
     });
   }
 
+  if (!foundProcess) {
+    throw new WorkspaceError("invalid_input", "BPMN 2.0 XML must contain a <process> element.");
+  }
   if (nodes.length === 0) {
     throw new WorkspaceError("invalid_input", "BPMN 2.0 <process> does not contain any recognizable BPMN flow nodes.");
   }
 
-  // Validate sequenceFlow references
+  // Attach roles discovered in `<lane>` blocks (works whether `<laneSet>` appeared before or after nodes).
+  for (const node of nodes) {
+    const laneRole = roleByNodeId.get(node.id);
+    if (laneRole) node.role = laneRole;
+  }
+
   const validFlows: Bpmn2SequenceFlow[] = [];
   for (const flow of sequenceFlows) {
     if (!nodeIds.has(flow.sourceRef) || !nodeIds.has(flow.targetRef)) {
@@ -167,7 +220,6 @@ export function bpmn2ModelToProcessSteps(model: Bpmn2ProcessModel): ProcessStepD
     outgoing.set(flow.sourceRef, list);
   }
 
-  // BFS topological order from startEvents so usualPath reads naturally start -> end
   const nodeById = new Map(model.nodes.map((n) => [n.id, n]));
   const ordered: Bpmn2Node[] = [];
   const visited = new Set<string>();

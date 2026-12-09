@@ -78,6 +78,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
   const [statusNote, setStatusNote] = useState("");
   // BP80 Process Standards (Y.8): Export for process analysis tools & Import process log or diagram
   const [exportFormat, setExportFormat] = useState<ProcessStandardsFormat>("ocel2_json");
+  const [exportScope, setExportScope] = useState<"all" | "selected">("all");
   const [exportFlowId, setExportFlowId] = useState("");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportResult, setExportResult] = useState<ProcessStandardsExportResult | null>(null);
@@ -215,7 +216,9 @@ export default function ProcessesPage(_props: AdminPageProps) {
         format: exportFormat,
         ...(exportFormat === "bpmn2" && exportFlowId.trim()
           ? { flowId: exportFlowId.trim() }
-          : selectedSlug ? { processId: selectedSlug } : {}),
+          : (exportFormat === "bpmn2" || exportScope === "selected") && selectedSlug
+            ? { processId: selectedSlug }
+            : {}),
       });
       setExportResult(res);
       setStatusNote(t("models.processes.standards.exportReady", { fileName: res.fileName, bytes: res.byteLength }));
@@ -248,6 +251,13 @@ export default function ProcessesPage(_props: AdminPageProps) {
   function onImportFileSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (!file) return;
+    const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setFailure(t("models.processes.standards.fileTooLarge"));
+      event.target.value = "";
+      return;
+    }
+    setFailure("");
     setImportSourceName(file.name);
     if (file.name.toLowerCase().endsWith(".sqlite") || file.name.toLowerCase().endsWith(".db")) {
       setImportFormat("ocel2_sqlite");
@@ -257,12 +267,17 @@ export default function ProcessesPage(_props: AdminPageProps) {
         const comma = result.indexOf(",");
         setImportPayload(comma >= 0 ? result.slice(comma + 1) : result);
       };
+      reader.onerror = () => {
+        setFailure(t("models.processes.standards.fileReadFailed"));
+      };
       reader.readAsDataURL(file);
     } else {
       if (file.name.toLowerCase().endsWith(".xes")) setImportFormat("xes");
       else if (file.name.toLowerCase().endsWith(".bpmn") || file.name.toLowerCase().endsWith(".xml")) setImportFormat("bpmn2");
       else setImportFormat("ocel2_json");
-      void file.text().then((text) => setImportPayload(text));
+      void file.text()
+        .then((text) => setImportPayload(text))
+        .catch(() => setFailure(t("models.processes.standards.fileReadFailed")));
     }
   }
 
@@ -537,6 +552,19 @@ export default function ProcessesPage(_props: AdminPageProps) {
               ))}
             </select>
           </label>
+          {exportFormat !== "bpmn2" && (
+            <label className="md-field">
+              <span>{t("models.processes.standards.exportScopeLabel")}</span>
+              <select
+                data-testid="process-standards-export-scope"
+                value={exportScope}
+                onChange={(e) => setExportScope(e.target.value as "all" | "selected")}
+              >
+                <option value="all">{t("models.processes.standards.exportScopeAll")}</option>
+                <option value="selected" disabled={!selectedSlug}>{t("models.processes.standards.exportScopeSelected")}</option>
+              </select>
+            </label>
+          )}
           {exportFormat === "bpmn2" && (
             <label className="md-field">
               <span>{t("models.processes.standards.flowIdLabel")}</span>
@@ -674,7 +702,7 @@ export default function ProcessesPage(_props: AdminPageProps) {
             <tbody>{recentImports.map((imp) => (
               <tr key={imp.id} data-import-id={imp.id}>
                 <td><strong>{imp.sourceName}</strong></td>
-                <td><span className="ad-status">{imp.format}</span></td>
+                <td><span className="ad-status">{t(`models.processes.standards.format.${imp.format}`)}</span></td>
                 <td>{imp.caseCount} / {imp.eventCount} / {imp.objectCount}</td>
                 <td>{new Date(imp.importedAt).toLocaleString(locale)}</td>
               </tr>

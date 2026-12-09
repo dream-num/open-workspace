@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ProcessCatalogEntry, ProcessStepDefinition } from "@open-workspace/core/process-ops";
@@ -138,6 +138,40 @@ function safeRoleLabel(raw: string): string | undefined {
   return trimmed;
 }
 
+/** Collects EVERY decision ID referenced anywhere on an imported case (metadata, objects, or events). */
+function extractAllCaseDecisionIds(c: ProcessImportedCaseRecord): string[] {
+  const ids = new Set<string>();
+  const meta = c.metadata ?? {};
+  if (typeof meta.decisionId === "string" && meta.decisionId.trim()) {
+    ids.add(meta.decisionId.trim());
+  }
+  if (Array.isArray(meta.decisionIds)) {
+    for (const raw of meta.decisionIds) {
+      if (typeof raw === "string" && raw.trim()) ids.add(raw.trim());
+    }
+  }
+  for (const obj of c.objects ?? []) {
+    if (obj.ontologyType === "Decision" || obj.type.toLowerCase() === "decision") {
+      const attrId = obj.attributes?.decisionId ?? obj.attributes?.decision_id;
+      if (typeof attrId === "string" && attrId.trim()) {
+        ids.add(attrId.trim());
+      } else {
+        const stripped = obj.id.replace(/^decision:/i, "").trim();
+        if (stripped) ids.add(stripped);
+      }
+    }
+  }
+  for (const ev of c.events ?? []) {
+    const attrs = ev.attributes;
+    if (!attrs) continue;
+    for (const key of ["decision_id", "decisionId", "ow:decision_id"]) {
+      const val = attrs[key];
+      if (typeof val === "string" && val.trim()) ids.add(val.trim());
+    }
+  }
+  return [...ids];
+}
+
 function decodeBase64Strict(raw: string): Buffer {
   const cleaned = raw.replace(/\s+/g, "");
   if (!cleaned) {
@@ -196,7 +230,7 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
     }
     if (adminPrivileges) {
       const scope = await adminPrivileges.scopeForPrivileges(context, privileges).catch(() => undefined);
-      if (scope?.mode === "organization" || scope?.mode === "department") return;
+      if (scope?.mode === "organization") return;
       throw new WorkspaceError("forbidden", message);
     }
     if (!isUnrestrictedOrgAdmin(context)) {
@@ -240,7 +274,8 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
     const warnings: string[] = [];
     const allowPersonal = Boolean(input.includePersonalData) && isUnrestrictedOrgAdmin(context);
     const deidentified = !allowPersonal;
-    const salt = `bp80:${workspace}`;
+    // Per-export random 16-byte nonce: consistent within this export, non-linkable across exports.
+    const salt = `bp80:${workspace}:${randomBytes(16).toString("hex")}`;
     const formatActor = (actorId: string | undefined): string | undefined => {
       if (!actorId?.trim()) return undefined;
       if (!deidentified) return actorId.trim();
@@ -257,7 +292,7 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       return true;
     };
 
-    // Optional process lookup (by id or slug)
+    // Optional process lookup (by id or slug). When specified, strictly scope every source to `targetProcess`.
     let targetProcess: ProcessCatalogEntry | undefined;
     if (input.processId) {
       targetProcess = (await processOpsRepository.getProcess(workspace, input.processId))
@@ -266,6 +301,38 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         throw new WorkspaceError("not_found", `Process "${input.processId}" was not found.`);
       }
     }
+
+    const instances = await processOpsRepository.listProcessInstances(workspace, {
+      ...(targetProcess ? { processId: targetProcess.id } : {}),
+      ...(input.sinceMs !== undefined ? { from: input.sinceMs } : {}),
+      ...(input.untilMs !== undefined ? { to: input.untilMs } : {}),
+      limit: 1000,
+    });
+    const processImportedCases = targetProcess
+      ? await repository.listImportedCases(workspace, { processId: targetProcess.id, limit: 1000 })
+      : [];
+
+    const allowedCorrelations = targetProcess ? new Set<string>() : undefined;
+    const allowedDecisionIds = targetProcess ? new Set<string>() : undefined;
+    if (targetProcess && allowedCorrelations && allowedDecisionIds) {
+      for (const inst of instances) {
+        allowedCorrelations.add(inst.correlationId);
+      }
+      for (const c of processImportedCases) {
+        allowedCorrelations.add(c.caseKey);
+        allowedCorrelations.add(c.caseKey.replace(/^case:/, ""));
+        for (const dId of extractAllCaseDecisionIds(c)) allowedDecisionIds.add(dId);
+      }
+    }
+    const matchesProcessScope = (opts: { correlationId?: string; decisionId?: string }): boolean => {
+      if (!targetProcess || !allowedCorrelations || !allowedDecisionIds) return true;
+      if (opts.decisionId && allowedDecisionIds.has(opts.decisionId)) return true;
+      if (opts.correlationId) {
+        const bare = opts.correlationId.replace(/^case:/, "");
+        if (allowedCorrelations.has(opts.correlationId) || allowedCorrelations.has(bare)) return true;
+      }
+      return false;
+    };
 
     const objectMap = new Map<string, Ocel2Object>();
     const objectTypeAttrNames = new Map<string, Set<string>>();
@@ -358,9 +425,21 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         if (!inWindow(createdMs) && (decidedMs === undefined || !inWindow(decidedMs))) {
           continue;
         }
+        const corrKey = dec.projectId ? `project:${dec.projectId}:decision:${dec.id}` : `decision:${dec.id}`;
+        if (targetProcess && allowedCorrelations && allowedDecisionIds) {
+          const decProcessMatch =
+            dec.typeId === targetProcess.slug
+            || dec.typeId === targetProcess.id
+            || dec.fields?.processId === targetProcess.id
+            || dec.fields?.processSlug === targetProcess.slug
+            || allowedDecisionIds.has(dec.id)
+            || allowedCorrelations.has(corrKey);
+          if (!decProcessMatch) continue;
+          allowedDecisionIds.add(dec.id);
+          allowedCorrelations.add(corrKey);
+        }
         decisionCount += 1;
         const decObjId = `decision:${dec.id}`;
-        const corrKey = dec.projectId ? `project:${dec.projectId}:decision:${dec.id}` : `decision:${dec.id}`;
         const ladderSteps = crossSystemOutcomes
           ? await crossSystemOutcomes.listOutcomeSteps(workspace, dec.id).catch(() => [])
           : [];
@@ -539,6 +618,9 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
         if (ref.decisionId && !(await canReadDecisionId(ref.decisionId))) {
           continue; // Never leak references belonging to unreadable private decisions
         }
+        if (!matchesProcessScope({ correlationId: ref.correlationId, decisionId: ref.decisionId })) {
+          continue;
+        }
         externalReferenceCount += 1;
         const refObjId = `extref:${ref.id}`;
         const tsIso = new Date(ref.updatedAt).toISOString();
@@ -575,6 +657,9 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       });
       for (const span of spans) {
         if (span.decisionId && !(await canReadDecisionId(span.decisionId))) {
+          continue;
+        }
+        if (!matchesProcessScope({ correlationId: span.correlationId, decisionId: span.decisionId })) {
           continue;
         }
         const timeIso = new Date(span.startedAt).toISOString();
@@ -630,6 +715,7 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       for (const g of graded) {
         if (!inWindow(g.recordedAt)) continue;
         if (g.decisionId && !(await canReadDecisionId(g.decisionId))) continue;
+        if (!matchesProcessScope({ correlationId: g.correlationId, decisionId: g.decisionId })) continue;
         const timeIso = new Date(g.recordedAt).toISOString();
         const caseObjId = ensureCaseObject(g.correlationId, timeIso, [
           { name: "outcome_status", value: g.gradedOutcome === "completed_in_business_terms" ? "completed_in_business_terms" : "unknown" },
@@ -669,6 +755,10 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
           continue;
         }
         const corr = ev.correlationid || ev.id;
+        const evDecisionId = ev.resourcetype === "decisions.decision" ? ev.subject : undefined;
+        if (!matchesProcessScope({ correlationId: corr, decisionId: evDecisionId })) {
+          continue;
+        }
         const caseObjId = ensureCaseObject(corr, ev.time);
         const actor = formatActor(ev.actorid);
         const rels: Array<{ objectId: string; qualifier: string }> = [
@@ -701,13 +791,58 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       }
     }
 
-    // 6. M.2 Process instances
-    const instances = await processOpsRepository.listProcessInstances(workspace, {
-      ...(targetProcess ? { processId: targetProcess.id } : {}),
-      ...(input.sinceMs !== undefined ? { from: input.sinceMs } : {}),
-      ...(input.untilMs !== undefined ? { to: input.untilMs } : {}),
-      limit: 1000,
-    });
+    // 6. M.2 Process instances & targetProcess imported cases (rights-filtered)
+    for (const c of processImportedCases) {
+      const cDecisionIds = extractAllCaseDecisionIds(c);
+      let allDecisionsReadable = true;
+      for (const dId of cDecisionIds) {
+        if (!(await canReadDecisionId(dId))) {
+          allDecisionsReadable = false;
+          break;
+        }
+      }
+      if (!allDecisionsReadable) continue;
+      const caseStartIso = c.startedAt !== undefined ? new Date(c.startedAt).toISOString() : new Date(now()).toISOString();
+      const caseObjId = ensureCaseObject(c.caseKey, caseStartIso, [
+        { name: "processId", value: c.processId },
+        { name: "outcome_status", value: c.outcomeStatus },
+        ...(c.departmentId ? [{ name: "departmentId", value: c.departmentId }] : []),
+      ]);
+      for (const obj of c.objects) {
+        registerObject({
+          id: obj.id,
+          type: obj.type,
+          ...(obj.attributes
+            ? {
+                attributes: Object.entries(obj.attributes).map(([k, v]) => ({
+                  name: k,
+                  time: caseStartIso,
+                  value: String(v ?? ""),
+                })),
+              }
+            : {}),
+          relationships: [{ objectId: caseObjId, qualifier: "belongs_to_case" }],
+        });
+      }
+      for (const ev of c.events) {
+        const evMs = Date.parse(ev.time);
+        if (!inWindow(evMs)) continue;
+        const actor = formatActor(ev.actor);
+        registerEvent({
+          id: `ev:imported:${c.id}:${ev.id}`,
+          type: ev.activity,
+          time: ev.time,
+          attributes: [
+            { name: "correlation_id", value: c.caseKey },
+            { name: "process_id", value: c.processId },
+            ...(actor ? [{ name: "org:resource", value: actor }] : []),
+            { name: "lifecycle:transition", value: ev.lifecycle ?? "complete" },
+          ],
+          relationships: [{ objectId: caseObjId, qualifier: "belongs_to_case" }],
+        });
+      }
+    }
+
     for (const inst of instances) {
       const startIso = new Date(inst.startedAt).toISOString();
       const caseObjId = ensureCaseObject(inst.correlationId, startIso, [
@@ -1224,12 +1359,17 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
       let callerDepartmentIds: Set<string> | undefined;
       const getCallerDepartments = async (): Promise<Set<string>> => {
         if (callerDepartmentIds) return callerDepartmentIds;
-        const member = memberships?.membership
-          ? await memberships.membership(workspaceId, context.actor.id).catch(() => undefined)
-          : undefined;
         const depts = new Set<string>();
-        if (member && "departmentIds" in member && Array.isArray((member as { departmentIds?: unknown }).departmentIds)) {
-          for (const d of (member as { departmentIds: string[] }).departmentIds) depts.add(d);
+        if (memberships?.departmentChain) {
+          const chain = await memberships.departmentChain(workspaceId, { user: context.actor.id }).catch(() => []);
+          for (const d of chain) {
+            if (typeof d === "string" && d.trim()) depts.add(d.trim());
+          }
+        }
+        if (memberships?.memberProfiles) {
+          const profiles = await memberships.memberProfiles(workspaceId, [context.actor.id]).catch(() => undefined);
+          const primary = profiles?.get(context.actor.id)?.primaryDepartmentId;
+          if (typeof primary === "string" && primary.trim()) depts.add(primary.trim());
         }
         callerDepartmentIds = depts;
         return depts;
@@ -1252,19 +1392,27 @@ export function createProcessStandardsService(options: ProcessStandardsServiceOp
           continue;
         }
         const meta = c.metadata ?? {};
-        // Enforce live read rights on linked workspace decision
-        const linkedDecisionId = typeof meta.decisionId === "string" && meta.decisionId.trim() ? meta.decisionId.trim() : undefined;
-        if (linkedDecisionId) {
+        // Enforce live read rights on EVERY referenced workspace decision (metadata, objects, and events).
+        const referencedDecisionIds = extractAllCaseDecisionIds(c);
+        if (referencedDecisionIds.length > 0) {
           if (!decisionsPort) {
             excludedUnauthorizedCount += 1;
             continue;
           }
-          const readable = await decisionsPort.getDecision(context, linkedDecisionId).catch(() => undefined);
-          if (!readable) {
+          let allReadable = true;
+          for (const dId of referencedDecisionIds) {
+            const readable = await decisionsPort.getDecision(context, dId).catch(() => undefined);
+            if (!readable) {
+              allReadable = false;
+              break;
+            }
+          }
+          if (!allReadable) {
             excludedUnauthorizedCount += 1;
             continue;
           }
         }
+        const linkedDecisionId = referencedDecisionIds[0];
         // Enforce explicit restricted metadata / allowedUserIds
         if (meta.restricted === true) {
           const allowed = Array.isArray(meta.allowedUserIds) ? (meta.allowedUserIds as unknown[]).map(String) : [];

@@ -18,12 +18,17 @@ import {
  *
  * Security invariants:
  *   - Explicitly rejects `<!DOCTYPE`, `<!ENTITY`, `<!ELEMENT`, `<!ATTLIST`, and non-predefined
- *     XML entity references (`&foo;`) with HTTP 400 (`WorkspaceError("invalid_input", ...)`)
- *     to completely prevent XXE and Billion Laughs entity-expansion attacks.
- *   - Enforces strict input byte size and trace/event count bounds.
+ *     XML entity references (`&foo;`) with HTTP 400 (`WorkspaceError("invalid_input", ...)`).
+ *   - Uses linear O(N) `indexOf` scanning for comment/PI stripping (zero quadratic `[\s\S]*?` regexes)
+ *     and rejects unclosed `<!--` or `<?` markers.
+ *   - Enforces `MAX_XML_DEPTH = 64`, forbids nested `<trace>`-in-`<trace>` and `<event>`-in-`<event>`,
+ *     and rejects prototype-pollution keys (`__proto__`, `constructor`, `prototype`) using null-prototype maps.
+ *   - Distinguishes IEEE 1849 `org:role` (process step role) from `org:resource` (individual actor),
+ *     never leaking personal full names into `step.role` or `typicalRoles`.
  */
 
 export const MAX_XML_BYTES = 10 * 1024 * 1024;
+export const MAX_XML_DEPTH = 64;
 export const MAX_XES_TRACES = 20_000;
 export const MAX_XES_EVENTS = 50_000;
 
@@ -31,6 +36,7 @@ const FORBIDDEN_DTD_RE = /<!\s*(?:DOCTYPE|ENTITY|ELEMENT|ATTLIST|NOTATION)\b/i;
 const ENTITY_REF_RE = /&([A-Za-z_][A-Za-z0-9._-]*|#\d+|#x[0-9a-fA-F]+);/g;
 const ALLOWED_NAMED_ENTITIES = new Set(["amp", "lt", "gt", "quot", "apos"]);
 const XML_INVALID_CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g;
+export const FORBIDDEN_XML_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 /** Rejects DTD / XXE / entity expansion payloads before any XML tokenization occurs. */
 export function assertSafeXmlInput(xml: string, formatLabel: string): void {
@@ -59,6 +65,48 @@ export function assertSafeXmlInput(xml: string, formatLabel: string): void {
       );
     }
   }
+}
+
+/**
+ * Strips XML comments (`<!-- ... -->`) and processing instructions (`<? ... ?>`) in strict linear O(N) time
+ * using `indexOf` scanning (preventing quadratic O(N²) ReDoS). Rejects unclosed `<!--` or `<?`.
+ */
+export function stripXmlCommentsAndPis(xml: string, formatLabel: string): string {
+  const out: string[] = [];
+  let i = 0;
+  const len = xml.length;
+  while (i < len) {
+    const nextComment = xml.indexOf("<!--", i);
+    const nextPi = xml.indexOf("<?", i);
+    let next = -1;
+    let isComment = false;
+    if (nextComment !== -1 && (nextPi === -1 || nextComment < nextPi)) {
+      next = nextComment;
+      isComment = true;
+    } else if (nextPi !== -1) {
+      next = nextPi;
+      isComment = false;
+    }
+    if (next === -1) {
+      out.push(xml.slice(i));
+      break;
+    }
+    if (next > i) out.push(xml.slice(i, next));
+    if (isComment) {
+      const end = xml.indexOf("-->", next + 4);
+      if (end === -1) {
+        throw new WorkspaceError("invalid_input", `${formatLabel} XML rejected: unclosed comment (<!--).`);
+      }
+      i = end + 3;
+    } else {
+      const end = xml.indexOf("?>", next + 2);
+      if (end === -1) {
+        throw new WorkspaceError("invalid_input", `${formatLabel} XML rejected: unclosed processing instruction (<?).`);
+      }
+      i = end + 2;
+    }
+  }
+  return out.join("");
 }
 
 export function escapeXmlAttr(value: string): string {
@@ -91,11 +139,14 @@ export function decodeXmlEntities(text: string): string {
 }
 
 export function parseXmlAttributes(attrSource: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
+  const attrs = Object.create(null) as Record<string, string>;
   const attrRe = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let match: RegExpExecArray | null;
   while ((match = attrRe.exec(attrSource)) !== null) {
     const key = match[1]!;
+    if (FORBIDDEN_XML_KEYS.has(key)) {
+      throw new WorkspaceError("invalid_input", `XML attribute name "${key}" is forbidden.`);
+    }
     const rawVal = match[2] ?? match[3] ?? "";
     attrs[key] = decodeXmlEntities(rawVal);
   }
@@ -113,6 +164,7 @@ export function exportOcel2ToXes(log: Ocel2Log, logName: string): { xml: string;
     activity: string;
     time: string;
     resource?: string;
+    role?: string;
     lifecycle: string;
     extra: Array<{ key: string; value: string }>;
   }>>();
@@ -127,14 +179,15 @@ export function exportOcel2ToXes(log: Ocel2Log, logName: string): { xml: string;
       ?? (ev.relationships ?? [])[0];
     const traceKey = attrMap.get("correlation_id") ?? caseRel?.objectId ?? "case:default";
 
-    const resource = attrMap.get("org:resource") ?? attrMap.get("actor") ?? attrMap.get("role");
+    const resource = attrMap.get("org:resource") ?? attrMap.get("actor");
+    const role = attrMap.get("org:role") ?? attrMap.get("role");
     const lifecycle = attrMap.get("lifecycle:transition") ?? "complete";
     const outcome = attrMap.get("outcome_status") ?? attrMap.get("graded_outcome") ?? attrMap.get("outcome");
     if (outcome) traceOutcomes.set(traceKey, outcome);
 
     const extra: Array<{ key: string; value: string }> = [];
     for (const [k, v] of attrMap.entries()) {
-      if (k === "org:resource" || k === "lifecycle:transition") continue;
+      if (k === "org:resource" || k === "org:role" || k === "lifecycle:transition") continue;
       extra.push({ key: k, value: v });
     }
 
@@ -144,13 +197,13 @@ export function exportOcel2ToXes(log: Ocel2Log, logName: string): { xml: string;
       activity: ev.type,
       time: ev.time,
       ...(resource ? { resource } : {}),
+      ...(role ? { role } : {}),
       lifecycle,
       extra,
     });
     traces.set(traceKey, list);
   }
 
-  // Also check Case/Decision object attributes for outcome_status
   for (const [traceKey] of traces) {
     if (traceOutcomes.has(traceKey)) continue;
     const obj = objById.get(traceKey);
@@ -185,6 +238,9 @@ export function exportOcel2ToXes(log: Ocel2Log, logName: string): { xml: string;
       if (ev.resource) {
         lines.push(`      <string key="org:resource" value="${escapeXmlAttr(ev.resource)}"/>`);
       }
+      if (ev.role) {
+        lines.push(`      <string key="org:role" value="${escapeXmlAttr(ev.role)}"/>`);
+      }
       lines.push(`      <string key="lifecycle:transition" value="${escapeXmlAttr(ev.lifecycle)}"/>`);
       lines.push(`      <string key="ow:event_id" value="${escapeXmlAttr(ev.id)}"/>`);
       for (const kv of ev.extra) {
@@ -200,7 +256,7 @@ export function exportOcel2ToXes(log: Ocel2Log, logName: string): { xml: string;
 }
 
 // ---------------------------------------------------------------------------
-// XES (IEEE 1849) Safe Pure-TS Parser
+// XES (IEEE 1849) Safe Linear Pure-TS Parser
 // ---------------------------------------------------------------------------
 
 export function parseXesXml(xml: string): {
@@ -212,7 +268,7 @@ export function parseXesXml(xml: string): {
 } {
   assertSafeXmlInput(xml, "XES");
 
-  const stripped = xml.replace(/<!--[\s\S]*?-->/g, "").replace(/<\?[\s\S]*?\?>/g, "");
+  const stripped = stripXmlCommentsAndPis(xml, "XES");
   if (!/<(?:[A-Za-z_][\w.-]*:)?log\b/i.test(stripped)) {
     throw new WorkspaceError("invalid_input", "XES XML must contain a <log> root element.");
   }
@@ -223,15 +279,17 @@ export function parseXesXml(xml: string): {
   const stepMap = new Map<string, { id: string; name: string; role?: string; transitions: Set<string>; durations: number[] }>();
   let totalEvents = 0;
 
-  // Stack-based streaming XML tag tokenizer (no external XML library, no regex backtracking).
   type Frame =
     | { kind: "log" }
     | { kind: "trace"; attrs: Record<string, string>; events: ProcessImportedCaseEvent[] }
-    | { kind: "event"; attrs: Record<string, string> };
+    | { kind: "event"; attrs: Record<string, string> }
+    | { kind: "other"; tag: string };
 
   const stack: Frame[] = [];
   const tagRe = /<(\/?)([A-Za-z_][\w:.-]*)((?:\s+[^<>]*?)?)(\/?)>/g;
   let match: RegExpExecArray | null;
+
+  const hasFrameKind = (kind: Frame["kind"]): boolean => stack.some((f) => f.kind === kind);
 
   while ((match = tagRe.exec(stripped)) !== null) {
     const isClose = match[1] === "/";
@@ -262,13 +320,17 @@ export function parseXesXml(xml: string): {
           if (totalEvents > MAX_XES_EVENTS) {
             throw new WorkspaceError("invalid_input", `XES XML exceeds maximum of ${MAX_XES_EVENTS} events.`);
           }
+          const cleanAttrs: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(top.attrs)) {
+            if (!FORBIDDEN_XML_KEYS.has(k)) cleanAttrs[k] = v;
+          }
           traceFrame.events.push({
             id: top.attrs["ow:event_id"] ?? `xes-ev-${totalEvents}`,
             activity,
             time: parsedTime,
             ...(resource ? { actor: resource, resource } : {}),
             ...(lifecycle ? { lifecycle } : {}),
-            attributes: { ...top.attrs },
+            attributes: cleanAttrs,
           });
         }
       } else if (localTag === "trace" && top.kind === "trace") {
@@ -278,22 +340,41 @@ export function parseXesXml(xml: string): {
         }
         const caseKey = top.attrs["concept:name"]?.trim() || `trace-${cases.length + 1}`;
         const sorted = [...top.events].sort((a, b) => Date.parse(a.time) - Date.parse(b.time));
-        const actors = [...new Set(sorted.map((e) => e.actor).filter((a): a is string => Boolean(a)))];
+        // Store IEEE 1849 `org:role` values (never personal `org:resource` names!) on `actors` for role summaries
+        // while keeping `org:resource` on each event.
+        const roles = [...new Set(
+          sorted
+            .map((e) => (typeof e.attributes?.["org:role"] === "string" ? e.attributes["org:role"].trim() : ""))
+            .filter(Boolean),
+        )];
         const timestamps = sorted.map((e) => Date.parse(e.time)).filter((t) => Number.isFinite(t));
         const explicitOutcome = top.attrs["ow:outcome_status"] ?? top.attrs["outcome_status"] ?? top.attrs["outcome"];
         const departmentId = top.attrs["ow:department_id"] ?? top.attrs["department_id"] ?? top.attrs["org:group"];
-        const outcomeStatus = inferOutcomeStatus(explicitOutcome, sorted.map((e) => e.activity));
+        const outcomeStatus = inferOutcomeStatus(explicitOutcome);
+
+        const decisionIds = new Set<string>();
+        const traceDec = top.attrs["ow:decision_id"] ?? top.attrs["decision_id"] ?? top.attrs["decisionId"];
+        if (traceDec?.trim()) decisionIds.add(traceDec.trim());
+        for (const ev of sorted) {
+          const evDec = ev.attributes?.["ow:decision_id"] ?? ev.attributes?.["decision_id"] ?? ev.attributes?.["decisionId"];
+          if (typeof evDec === "string" && evDec.trim()) decisionIds.add(evDec.trim());
+        }
 
         for (let i = 0; i < sorted.length; i++) {
           const ev = sorted[i]!;
           const stepId = slugifyProcessName(ev.activity);
+          // IEEE 1849: ONLY `org:role` populates `step.role`; NEVER leak `org:resource` personal names into `step.role`!
+          const stepRole = typeof ev.attributes?.["org:role"] === "string" && ev.attributes["org:role"].trim()
+            ? ev.attributes["org:role"].trim()
+            : undefined;
           const existing = stepMap.get(stepId) ?? {
             id: stepId,
             name: ev.activity,
-            ...(ev.actor ? { role: ev.actor } : {}),
+            ...(stepRole ? { role: stepRole } : {}),
             transitions: new Set<string>(),
             durations: [],
           };
+          if (!existing.role && stepRole) existing.role = stepRole;
           if (i + 1 < sorted.length) {
             const nextEv = sorted[i + 1]!;
             const nextId = slugifyProcessName(nextEv.activity);
@@ -304,32 +385,65 @@ export function parseXesXml(xml: string): {
           stepMap.set(stepId, existing);
         }
 
+        const cleanTraceAttrs: Record<string, string> = {};
+        for (const [k, v] of Object.entries(top.attrs)) {
+          if (!FORBIDDEN_XML_KEYS.has(k)) cleanTraceAttrs[k] = v;
+        }
+        const allDecisionIds = [...decisionIds];
+
         cases.push({
           caseKey,
           events: sorted,
           objects: [{ id: `case:${caseKey}`, type: "Case", ontologyType: "Case" }],
           outcomeStatus,
           ...(timestamps.length ? { startedAt: Math.min(...timestamps), endedAt: Math.max(...timestamps) } : {}),
-          actors,
+          actors: roles,
           ...(departmentId ? { departmentId } : {}),
-          metadata: { sourceFormat: "xes", traceAttributes: top.attrs },
+          metadata: {
+            sourceFormat: "xes",
+            traceAttributes: cleanTraceAttrs,
+            ...(allDecisionIds.length ? { decisionId: allDecisionIds[0], decisionIds: allDecisionIds } : {}),
+          },
         });
       } else if (localTag === "log" && top.kind === "log") {
+        stack.pop();
+      } else if (top.kind === "other" && top.tag === localTag) {
         stack.pop();
       }
       continue;
     }
 
-    if (localTag === "log" && !isSelfClose) {
-      stack.push({ kind: "log" });
+    if (localTag === "trace") {
+      if (hasFrameKind("trace")) {
+        throw new WorkspaceError("invalid_input", "XES XML rejected: nested <trace> inside <trace> is forbidden.");
+      }
+      if (!isSelfClose) {
+        if (stack.length + 1 > MAX_XML_DEPTH) {
+          throw new WorkspaceError("invalid_input", `XES XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+        }
+        stack.push({ kind: "trace", attrs: Object.create(null) as Record<string, string>, events: [] });
+      }
       continue;
     }
-    if (localTag === "trace" && !isSelfClose) {
-      stack.push({ kind: "trace", attrs: {}, events: [] });
+    if (localTag === "event") {
+      if (hasFrameKind("event")) {
+        throw new WorkspaceError("invalid_input", "XES XML rejected: nested <event> inside <event> is forbidden.");
+      }
+      if (!isSelfClose) {
+        if (stack.length + 1 > MAX_XML_DEPTH) {
+          throw new WorkspaceError("invalid_input", `XES XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+        }
+        stack.push({ kind: "event", attrs: Object.create(null) as Record<string, string> });
+      }
       continue;
     }
-    if (localTag === "event" && !isSelfClose) {
-      stack.push({ kind: "event", attrs: {} });
+    if (localTag === "log") {
+      if (!isSelfClose) {
+        if (stack.length + 1 > MAX_XML_DEPTH) {
+          throw new WorkspaceError("invalid_input", `XES XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+        }
+        stack.push({ kind: "log" });
+      }
       continue;
     }
 
@@ -345,14 +459,33 @@ export function parseXesXml(xml: string): {
       const attrs = parseXmlAttributes(attrText);
       const k = attrs.key;
       const v = attrs.value;
-      if (k === undefined || v === undefined) continue;
-      const top = stack[stack.length - 1];
-      if (!top) continue;
-      if (top.kind === "log" && k === "concept:name" && v.trim()) {
-        logName = v.trim();
-      } else if (top.kind === "trace" || top.kind === "event") {
-        top.attrs[k] = v;
+      if (k !== undefined && FORBIDDEN_XML_KEYS.has(k)) {
+        throw new WorkspaceError("invalid_input", `XES attribute key "${k}" is forbidden.`);
       }
+      if (k !== undefined && v !== undefined) {
+        const top = stack[stack.length - 1];
+        if (top) {
+          if (top.kind === "log" && k === "concept:name" && v.trim()) {
+            logName = v.trim();
+          } else if (top.kind === "trace" || top.kind === "event") {
+            top.attrs[k] = v;
+          }
+        }
+      }
+      if (!isSelfClose) {
+        if (stack.length + 1 > MAX_XML_DEPTH) {
+          throw new WorkspaceError("invalid_input", `XES XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+        }
+        stack.push({ kind: "other", tag: localTag });
+      }
+      continue;
+    }
+
+    if (!isSelfClose) {
+      if (stack.length + 1 > MAX_XML_DEPTH) {
+        throw new WorkspaceError("invalid_input", `XES XML exceeds maximum nesting depth of ${MAX_XML_DEPTH}.`);
+      }
+      stack.push({ kind: "other", tag: localTag });
     }
   }
 

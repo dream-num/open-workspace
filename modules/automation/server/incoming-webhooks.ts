@@ -1059,7 +1059,15 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       cloudEvent.kind === "cloudevent" ? cloudEvent.dataRawBuffer : rawBody,
       webhook.payloadSchema,
     );
-    if (!validated.ok && cloudEvent.kind === "cloudevent" && cloudEvent.structuredEnvelopeRaw) {
+    const schemaTargetsEnvelope = Boolean(
+      webhook.payloadSchema
+      && typeof webhook.payloadSchema === "object"
+      && (
+        (webhook.payloadSchema.properties && typeof webhook.payloadSchema.properties === "object" && Object.hasOwn(webhook.payloadSchema.properties, "specversion"))
+        || (Array.isArray(webhook.payloadSchema.required) && webhook.payloadSchema.required.includes("specversion"))
+      ),
+    );
+    if (!validated.ok && cloudEvent.kind === "cloudevent" && cloudEvent.structuredEnvelopeRaw && schemaTargetsEnvelope) {
       const envelopeValidated = validateWebhookPayload(cloudEvent.structuredEnvelopeRaw, webhook.payloadSchema);
       if (envelopeValidated.ok) validated = envelopeValidated;
     }

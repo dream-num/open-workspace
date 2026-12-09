@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 711,
-  "migrationCount": 292,
+  "lastMigrationId": 731,
+  "migrationCount": 294,
   "migrations": {
     "1": {
       "name": "files",
@@ -1170,9 +1170,17 @@
     "711": {
       "name": "member external calendar accounts and minimal busy-span cache (BP81)",
       "sha256": "12cbcbc8bd062333af6ec3c6cff6f42120bae4cab1d9faa90ff4d72a88f34b63"
+    },
+    "730": {
+      "name": "decisions_stance_proposals_and_stances",
+      "sha256": "de3b879b6d94f6cecaf819fd6be049b736263b111a999d69846256bfbfb0519b"
+    },
+    "731": {
+      "name": "decisions_stance_consulted_reminders",
+      "sha256": "e2d266f9df1e0e9b56aa2fe10d6429aeacfa078284b636e894726e77c40b9b2a"
     }
   },
-  "migrationsHash": "b8957eccfebbe300368d29da90e06f6e4305b3ad3b1e6a8f6a93214d73ca87e1",
+  "migrationsHash": "2bcddd8679431ded2548088be696efbb053328c2c6a3f1ce49d6787a1477bda3",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -16904,6 +16912,424 @@
           "source_id"
         ]
       ]
+    },
+    "decision_stance_consulted_reminders": {
+      "columns": {
+        "attention_item_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "proposal_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "TEXT"
+        },
+        "sent_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 4,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "decision_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decisions",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id",
+            "proposal_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decision_stance_proposals",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "decision_stance_reminders_user": {
+          "definition": "CREATE INDEX decision_stance_reminders_user ON decision_stance_consulted_reminders (workspace_id, user_id, sent_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "decision_id",
+        "proposal_id",
+        "user_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "decision_stance_proposals": {
+      "columns": {
+        "anchor_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "option_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "option_version": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "proposed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "proposed_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_platform": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "decision_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decisions",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "decision_stance_proposals_decision": {
+          "definition": "CREATE INDEX decision_stance_proposals_decision ON decision_stance_proposals (workspace_id, decision_id, proposed_at ASC)",
+          "unique": false
+        },
+        "decision_stance_proposals_source": {
+          "definition": "CREATE INDEX decision_stance_proposals_source ON decision_stance_proposals (workspace_id, source_kind, source_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "decision_id",
+          "option_id",
+          "option_version",
+          "source_kind",
+          "source_id"
+        ]
+      ]
+    },
+    "decision_stances": {
+      "columns": {
+        "anchor_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "assertion": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "condition_text": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "on_behalf_of_user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "option_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "option_version": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "proposal_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "question_text": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "recorded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "set_by_agent_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_platform": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "stance": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "superseded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "superseded_by_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "valid_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "decision_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decisions",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "decision_stances_active": {
+          "definition": "CREATE INDEX decision_stances_active ON decision_stances (workspace_id, decision_id, option_id, option_version, user_id)",
+          "unique": false
+        },
+        "decision_stances_decision_recorded": {
+          "definition": "CREATE INDEX decision_stances_decision_recorded ON decision_stances (workspace_id, decision_id, recorded_at ASC)",
+          "unique": false
+        },
+        "decision_stances_proposal": {
+          "definition": "CREATE INDEX decision_stances_proposal ON decision_stances (workspace_id, proposal_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
     },
     "decisions": {
       "columns": {

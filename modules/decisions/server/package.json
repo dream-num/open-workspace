@@ -7,7 +7,8 @@
   "description": "Decisions on the server: first-class decision records, versioned options, pinned materials, proposals, and unified sources",
   "exports": {
     ".": "./index.ts",
-    "./repository": "./repository.ts"
+    "./repository": "./repository.ts",
+    "./stance-repository": "./stance-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -46,6 +46,7 @@ import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
+import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -801,6 +802,24 @@ async function seeded() {
     materials: [{ kind: "minutes", title: "Meeting minutes", knownAt: decNowIso }],
     confirmAsDecided: true, createdBy: "u-ada", createdAt: now + 5, updatedAt: now + 5,
   });
+  // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
+  const decisionStances = sqliteDecisionStances(database);
+  await decisionStances.putProposal({
+    id: "dsp-move-1", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    sourceKind: "chat_message", sourceId: "studio:report",
+    anchor: { resource: { workspace: "default", type: "chat.message", id: "report" }, anchor: { kind: "message", conversation: "studio" }, revision: "1" },
+    proposedBy: "u-ada", proposedAt: now + 6, sourcePlatform: "workspace:chat",
+  });
+  await decisionStances.insertStance({
+    id: "dst-move-1", workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    userId: "u-grace", stance: "agree_with_conditions", conditionText: "only with prepayment",
+    anchor: { resource: { workspace: "default", type: "chat.message", id: "report" }, anchor: { kind: "message", conversation: "studio" }, revision: "1" },
+    assertion: "stated", sourcePlatform: "workspace:chat", validFrom: now + 7, recordedAt: now + 7,
+  });
+  await decisionStances.claimConsultedReminder({
+    workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
+    attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1365,6 +1384,9 @@ function expectedTables() {
     { table: "decision_actions", rows: 1 },
     { table: "decision_source_links", rows: 1 },
     { table: "decision_proposals", rows: 1 },
+    { table: "decision_stance_proposals", rows: 1 },
+    { table: "decision_stances", rows: 1 },
+    { table: "decision_stance_consulted_reminders", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1588,6 +1610,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await decisionsMoved.listActions("default", "dec-move-1"), await decisionsBefore.listActions("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listSourceLinksForDecision("default", "dec-move-1"), await decisionsBefore.listSourceLinksForDecision("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listProposals("default"), await decisionsBefore.listProposals("default"));
+  const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
+  assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
+  assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
+  assert.deepEqual(await stancesMoved.listConsultedReminders("default", "dec-move-1"), await stancesBefore.listConsultedReminders("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

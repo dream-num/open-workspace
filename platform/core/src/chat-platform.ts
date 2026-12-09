@@ -69,10 +69,165 @@ export interface PlatformFeedback {
   rawReaction?: string;
 }
 
+/** Explicit one-click stance kinds offered on chat platform proposal messages (Z.17 E.15, BP90). */
+export const platformStanceKinds = ["agree", "disagree", "agree_with_conditions", "question"] as const;
+export type PlatformStanceKind = (typeof platformStanceKinds)[number];
+
+/** Standard 4-button definition shared by every chat platform connector builder (Z.17 E.15, BP90). */
+export const PLATFORM_STANCE_BUTTONS: readonly { stance: PlatformStanceKind; actionId: string; label: string }[] = [
+  { stance: "agree", actionId: "ow_stance_agree", label: "Agree" },
+  { stance: "disagree", actionId: "ow_stance_disagree", label: "Disagree" },
+  { stance: "agree_with_conditions", actionId: "ow_stance_agree_with_conditions", label: "Agree with conditions" },
+  { stance: "question", actionId: "ow_stance_question", label: "Question" },
+];
+
+/** Input handed to a chat platform connector to render a proposal with four non-voting stance buttons. */
+export interface PlatformStanceProposalPrompt {
+  decisionId: string;
+  optionId: string;
+  optionVersion: number;
+  proposalId?: string;
+  question: string;
+  optionTitle: string;
+  optionSummary?: string;
+  /** Resolved decider name(s) shown in the mandatory non-voting footer. */
+  deciderName: string;
+  /** Optional HTTPS base URL for platforms whose ActionCard buttons open a callback URL. */
+  actionBaseUrl?: string;
+}
+
+/** Explicit non-voting footer shown on every chat platform proposal card (Z.17 E.15). */
+export function platformStanceFooter(deciderName: string): string {
+  const label = deciderName.trim() || "the designated decider";
+  return `Stances inform the decision; ${label} decides`;
+}
+
+/** Compact encoded stance action payload carried inside a button value / callback key. */
+export interface PlatformStancePayload {
+  decisionId: string;
+  optionId: string;
+  optionVersion: number;
+  proposalId?: string;
+  stance: PlatformStanceKind;
+  conditionText?: string;
+  questionText?: string;
+}
+
+export function encodePlatformStanceValue(payload: PlatformStancePayload): string {
+  return JSON.stringify({
+    k: "ow_stance",
+    d: payload.decisionId,
+    o: payload.optionId,
+    v: payload.optionVersion,
+    ...(payload.proposalId ? { p: payload.proposalId } : {}),
+    s: payload.stance,
+    ...(payload.conditionText ? { c: payload.conditionText } : {}),
+    ...(payload.questionText ? { q: payload.questionText } : {}),
+  });
+}
+
+/** Compact delimiter-encoded form for platforms with tight custom_id/event_key length limits (Discord 100 chars, WeCom 128 bytes). */
+export function encodeCompactStanceKey(payload: Pick<PlatformStancePayload, "decisionId" | "optionId" | "optionVersion" | "proposalId" | "stance">): string {
+  const parts = ["ow_stance", payload.stance, payload.decisionId, payload.optionId, String(payload.optionVersion)];
+  if (payload.proposalId) parts.push(payload.proposalId);
+  return parts.join("|");
+}
+
+export function decodePlatformStanceValue(raw: unknown): PlatformStancePayload | undefined {
+  let obj: Record<string, unknown> | undefined;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("ow_stance|")) {
+      const parts = trimmed.split("|");
+      if (parts.length >= 5) {
+        const [, stance, decisionId, optionId, verRaw, proposalId] = parts;
+        const optionVersion = Number(verRaw);
+        if (
+          stance &&
+          (platformStanceKinds as readonly string[]).includes(stance) &&
+          decisionId &&
+          optionId &&
+          Number.isInteger(optionVersion) &&
+          optionVersion >= 1
+        ) {
+          return {
+            decisionId,
+            optionId,
+            optionVersion,
+            ...(proposalId ? { proposalId } : {}),
+            stance: stance as PlatformStanceKind,
+          };
+        }
+      }
+      return undefined;
+    }
+    try {
+      const parsed: unknown = JSON.parse(trimmed);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        obj = parsed as Record<string, unknown>;
+      }
+    } catch {
+      return undefined;
+    }
+  } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    obj = raw as Record<string, unknown>;
+  }
+  if (!obj) return undefined;
+  const decisionId = typeof obj.d === "string" ? obj.d : typeof obj.decisionId === "string" ? obj.decisionId : "";
+  const optionId = typeof obj.o === "string" ? obj.o : typeof obj.optionId === "string" ? obj.optionId : "";
+  const verRaw = obj.v ?? obj.optionVersion;
+  const optionVersion = typeof verRaw === "number" ? verRaw : typeof verRaw === "string" ? Number(verRaw) : NaN;
+  const stanceRaw = typeof obj.s === "string" ? obj.s : typeof obj.stance === "string" ? obj.stance : "";
+  const proposalId = typeof obj.p === "string" ? obj.p : typeof obj.proposalId === "string" ? obj.proposalId : undefined;
+  const conditionText = typeof obj.c === "string" ? obj.c : typeof obj.conditionText === "string" ? obj.conditionText : undefined;
+  const questionText = typeof obj.q === "string" ? obj.q : typeof obj.questionText === "string" ? obj.questionText : undefined;
+  if (
+    !decisionId.trim() ||
+    !optionId.trim() ||
+    !Number.isInteger(optionVersion) ||
+    optionVersion < 1 ||
+    !(platformStanceKinds as readonly string[]).includes(stanceRaw)
+  ) {
+    return undefined;
+  }
+  return {
+    decisionId: decisionId.trim(),
+    optionId: optionId.trim(),
+    optionVersion,
+    ...(proposalId?.trim() ? { proposalId: proposalId.trim() } : {}),
+    stance: stanceRaw as PlatformStanceKind,
+    ...(conditionText?.trim() ? { conditionText: conditionText.trim() } : {}),
+    ...(questionText?.trim() ? { questionText: questionText.trim() } : {}),
+  };
+}
+
+/** Explicit one-click decision stance received from a chat platform interactive button (Z.17 E.15, BP90). */
+export interface PlatformStanceAction {
+  /** Platform installation identifier (e.g. Slack team_id). */
+  installation: string;
+  /** Platform delivery / deduplication identifier. */
+  deliveryId: string;
+  /** Platform conversation/channel identifier. */
+  conversation: string;
+  /** Platform message timestamp or message ID carrying the proposal buttons. */
+  platformMessageId: string;
+  /** Platform statement of who clicked — resolved strictly via confirmed PlatformLink (AGP-060). */
+  speaker: PlatformSpeaker;
+  decisionId: string;
+  optionId: string;
+  optionVersion: number;
+  proposalId?: string;
+  stance: PlatformStanceKind;
+  conditionText?: string;
+  questionText?: string;
+  rawActionId?: string;
+}
+
 export type PlatformEvent =
   | { kind: "challenge"; challenge: string }
   | { kind: "mention"; mention: PlatformMention }
   | { kind: "feedback"; feedback: PlatformFeedback }
+  | { kind: "stance"; stance: PlatformStanceAction }
   | { kind: "ignored"; reason: PlatformIgnoreReason };
 
 export interface PlatformSupport {

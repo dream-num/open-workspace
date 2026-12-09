@@ -34,16 +34,30 @@ import {
 } from "@open-workspace/core/decisions";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
+import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { DECISIONS_PORT, DECISION_SOURCE_PORT, type DecisionProposalOptionInput, type DecisionSourceKind } from "@open-workspace/server-core/decisions";
+import {
+  DECISIONS_PORT,
+  DECISION_EVIDENCE_PORT,
+  DECISION_RIGHTS_PORT,
+  DECISION_SOURCE_PORT,
+  type DecisionProposalOptionInput,
+  type DecisionSourceKind,
+} from "@open-workspace/server-core/decisions";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
 import { createDecisionsService, DECISION_RESOURCE, PROPOSAL_RESOURCE } from "./service.ts";
+import { createDecisionStanceCapabilities, decisionStanceEvents } from "./stance-capabilities.ts";
+import { DECISION_STANCES_REPOSITORY, memoryDecisionStancesRepository } from "./stance-repository.ts";
+import { registerDecisionStanceRoutes } from "./stance-routes.ts";
+import { createDecisionStanceService } from "./stance-service.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -55,10 +69,14 @@ const notificationTexts = {
   "en-US": {
     "decisions.notify.waiting": "Decision waiting for you: {question}",
     "decisions.notify.waitingBody": "Current state: {state}. Review options, materials, and record your decision.",
+    "decisions.notify.stanceRequested": "Stance requested as consulted: {question}",
+    "decisions.notify.stanceRequestedBody": "Share your stated stance on {option} (v{version}). Stances inform the decision and are not a vote.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
     "decisions.notify.waitingBody": "当前状态：{state}。请查看选项与依据材料并记录您的决定。",
+    "decisions.notify.stanceRequested": "请作为咨询对象表态：{question}",
+    "decisions.notify.stanceRequestedBody": "请就“{option}”（v{version}）表明您的立场。表态仅供决策参考，不构成投票。",
   },
 };
 
@@ -291,8 +309,20 @@ export const decisions: ServerModule = {
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
     provides: [DECISIONS_PORT, DECISION_SOURCE_PORT],
-    optional: [AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
-    events: decisionEvents,
+    optional: [
+      AUTHORIZATION,
+      NOTIFICATIONS,
+      MEMBERSHIPS,
+      PASSAGE_SOURCES,
+      CAPABILITIES,
+      DECISION_STANCES_REPOSITORY,
+      { ...DECISION_EVIDENCE_PORT, lookup: "on-use" },
+      { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+      { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
+      { ...AGENT_ACCOUNTS, lookup: "on-use" },
+      { ...AGENT_DELEGATIONS, lookup: "on-use" },
+    ],
+    events: [...decisionEvents, ...decisionStanceEvents],
     knowledge: {
       facts: [
         {
@@ -339,6 +369,14 @@ export const decisions: ServerModule = {
         p0Criteria: "Decision deadline or an option's closing time is within 24 hours.",
         description: "A working decision waiting for a named decider to review options and record a choice.",
       },
+      {
+        id: "decisions.stance.requested",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["decisions.stance.set"],
+        p0Criteria: "Stance requests never escalate to P0; only final decision deadlines within 24 hours qualify as P0.",
+        description: "A single consultation reminder sent strictly to consulted people asking for their stated stance on a linked proposal.",
+      },
     ],
   },
 
@@ -360,6 +398,27 @@ export const decisions: ServerModule = {
     services.provide(DECISIONS_PORT, service.decisionsPort);
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
+
+    const stanceService = createDecisionStanceService({
+      decisionsRepository: services.get(DECISIONS_REPOSITORY),
+      stancesRepository: services.find(DECISION_STANCES_REPOSITORY) ?? memoryDecisionStancesRepository(),
+      events: services.get(EVENTS),
+      authorization: services.find(AUTHORIZATION),
+      notifications,
+      memberships: services.find(MEMBERSHIPS),
+      capabilities: () => services.find(CAPABILITIES),
+      evidencePort: () => services.find(DECISION_EVIDENCE_PORT),
+      rightsPort: () => services.find(DECISION_RIGHTS_PORT),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      agentAccounts: () => services.find(AGENT_ACCOUNTS),
+      agentDelegations: () => services.find(AGENT_DELEGATIONS),
+      now: server.now,
+    });
+    registerDecisionStanceRoutes({
+      app: server.app,
+      allow: server.allow,
+      service: stanceService,
+    });
 
     const define = <Input,>(
       definition: CapabilityDefinition,
@@ -1046,6 +1105,7 @@ export const decisions: ServerModule = {
         },
         output: proposalViewSchema,
       }, (input, context) => service.declineProposal(context, input)),
+      ...createDecisionStanceCapabilities(stanceService, memberAvailability),
     ];
 
     return { capabilities };

@@ -1,16 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
+import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import { API } from "@open-workspace/core/api";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import type { DecisionRecord } from "@open-workspace/core/decisions";
 import { useRecordingResult } from "./recording-result";
 import { passageTarget, recordingTimeLabel, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
+
+const MINUTES_SUMMARY_RESOURCE = ["minutes", "summary"].join(".");
 
 export function RecordingTime({ segment, target, play }: {
   segment: TranscriptSegment; target?: ReplayTarget; play(object: string, seconds: number): void;
@@ -64,7 +70,49 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   const [nativeEditor, setNativeEditor] = useState(false), [showUncited, setShowUncited] = useState(false);
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string; assigneeId?: string | null; dueDate?: string | null }>();
+  const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
+  const [proposingItem, setProposingItem] = useState<number | null>(null);
+  const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
+  const [selectedDecisionId, setSelectedDecisionId] = useState("");
+  const [selectedOptionId, setSelectedOptionId] = useState("");
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
+  const loadMinutesProposals = useCallback(async (summaryId: string) => {
+    try {
+      const res = await fetch(
+        `${API}/decisions/stance-proposals?sourceKind=minutes_item&sourcePrefix=${encodeURIComponent(`${summaryId}:`)}`,
+        { credentials: "include", cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as {
+        proposals?: Array<{
+          id: string;
+          decisionId: string;
+          optionId: string;
+          optionVersion: number;
+          sourceId: string;
+          anchor: PinnedAnchor;
+        }>;
+      };
+      const next = new Map<string, DecisionStanceProposalTarget>();
+      for (const prop of body.proposals ?? []) {
+        if (!prop.sourceId || next.has(prop.sourceId)) continue;
+        next.set(prop.sourceId, {
+          decisionId: prop.decisionId,
+          optionId: prop.optionId,
+          optionVersion: prop.optionVersion,
+          proposalEvidenceId: prop.id,
+          anchor: prop.anchor,
+          sourceKind: "minutes",
+        });
+      }
+      if (mounted.current) setStanceTargets(next);
+    } catch {
+      // Decisions module unavailable; ordinary minutes items render nothing new.
+    }
+  }, []);
+  useEffect(() => {
+    if (id) void loadMinutesProposals(id);
+  }, [id, loadMinutesProposals]);
   useEffect(() => {
     let live = true;
     mounted.current = true;
@@ -126,6 +174,89 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     } catch (error) { if (mounted.current) setProblem(errorText(error)); }
     finally { if (mounted.current) setPending(false); }
   }
+  async function openProposePicker(index: number) {
+    setProposingItem(index);
+    setProblem(undefined);
+    try {
+      const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
+        states: ["open", "preparing", "ready"],
+        limit: 50,
+      });
+      if (!mounted.current) return;
+      const withOptions = res.decisions.filter((d) => d.options.length > 0);
+      setDecisions(withOptions);
+      if (withOptions[0]) {
+        setSelectedDecisionId(withOptions[0].id);
+        setSelectedOptionId(withOptions[0].options[0]?.id ?? "");
+      }
+    } catch (error) {
+      if (mounted.current) setProblem(errorText(error));
+    }
+  }
+  async function submitProposeItem(event: FormEvent, summary: MeetingSummary, index: number) {
+    event.preventDefault();
+    const dec = decisions.find((d) => d.id === selectedDecisionId);
+    const opt = dec?.options.find((o) => o.id === selectedOptionId);
+    if (!dec || !opt || pending) return;
+    setPending(true);
+    setProblem(undefined);
+    try {
+      const item = summary.structuredResult[index];
+      const firstCite = item?.evidence?.[0];
+      const sourceId = `${summary.id}:${index}`;
+      const workspace = summary.transcriptRef.workspace || "default";
+      const snippet = item?.text?.trim().slice(0, 240);
+      const anchor: PinnedAnchor = {
+        resource: { workspace, type: MINUTES_SUMMARY_RESOURCE, id: summary.id },
+        anchor: {
+          kind: "minutes",
+          item: index,
+          revision: summary.revision,
+          segmentId: firstCite?.segmentId ?? `item-${index}`,
+          startMs: firstCite?.startMs ?? 0,
+          endMs: firstCite?.endMs ?? 0,
+          href: `#/meet/minutes/${encodeURIComponent(summary.id)}`,
+          ...(snippet ? { quote: { exact: snippet } } : {}),
+        },
+        revision: String(summary.revision),
+      };
+      const result = await callCapability<{
+        proposal: {
+          id: string;
+          decisionId: string;
+          optionId: string;
+          optionVersion: number;
+          anchor: PinnedAnchor;
+        };
+      }>("decisions.stance.propose", {
+        decisionId: dec.id,
+        optionId: opt.id,
+        optionVersion: opt.currentVersion,
+        sourceKind: "minutes_item",
+        sourceId,
+        anchor,
+      });
+      if (mounted.current) {
+        setStanceTargets((prev) => {
+          const next = new Map(prev);
+          next.set(sourceId, {
+            decisionId: result.proposal.decisionId,
+            optionId: result.proposal.optionId,
+            optionVersion: result.proposal.optionVersion,
+            proposalEvidenceId: result.proposal.id,
+            anchor: result.proposal.anchor,
+            sourceKind: "minutes",
+          });
+          return next;
+        });
+        setProposingItem(null);
+      }
+    } catch (error) {
+      if (mounted.current) setProblem(errorText(error));
+    } finally {
+      if (mounted.current) setPending(false);
+    }
+  }
   if (!available) return null;
   const found = read.result;
   if (found && target?.revision !== undefined && target.revision !== found.revision) return <p role="alert">{t("meet.minutes.unavailable")}</p>;
@@ -169,6 +300,69 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
             <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
               tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>
               {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
+          {(() => {
+            const sourceId = `${minutes.id}:${index}`;
+            const stanceTarget = stanceTargets.get(sourceId);
+            if (stanceTarget) return <DecisionStanceSlot target={stanceTarget}/>;
+            if (!minutes.you?.edit) return null;
+            if (proposingItem === index) {
+              const dec = decisions.find((d) => d.id === selectedDecisionId);
+              return (
+                <form onSubmit={(e) => void submitProposeItem(e, minutes, index)} data-testid={`minutes-propose-form-${index}`}>
+                  <label>
+                    {t("meet.minutes.proposeDecision")}
+                    <select
+                      value={selectedDecisionId}
+                      disabled={pending}
+                      onChange={(e) => {
+                        setSelectedDecisionId(e.target.value);
+                        const found = decisions.find((d) => d.id === e.target.value);
+                        setSelectedOptionId(found?.options[0]?.id ?? "");
+                      }}
+                    >
+                      {decisions.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.question}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {dec && (
+                    <label>
+                      {t("meet.minutes.proposeOption")}
+                      <select
+                        value={selectedOptionId}
+                        disabled={pending}
+                        onChange={(e) => setSelectedOptionId(e.target.value)}
+                      >
+                        {dec.options.map((o) => (
+                          <option key={o.id} value={o.id}>
+                            {t("meet.minutes.proposeOptionVersion", { title: o.title, version: o.currentVersion })}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <button type="submit" disabled={pending || !dec || !selectedOptionId}>
+                    {t("meet.minutes.proposeSubmit")}
+                  </button>
+                  <button type="button" disabled={pending} onClick={() => setProposingItem(null)}>
+                    {t("meet.minutes.cancel")}
+                  </button>
+                </form>
+              );
+            }
+            return (
+              <button
+                type="button"
+                disabled={pending}
+                data-testid={`minutes-propose-item-${index}`}
+                onClick={() => void openProposePicker(index)}
+              >
+                {t("meet.minutes.proposeForDecision")}
+              </button>
+            );
+          })()}
         </li>)}</ol> : <p>{t("meet.minutes.empty")}</p>)}
       {!!passages?.uncited.length && <details onToggle={event => setShowUncited(event.currentTarget.open)}>
         <summary>{t("meet.minutes.uncited", { count: passages.uncited.length })}</summary>

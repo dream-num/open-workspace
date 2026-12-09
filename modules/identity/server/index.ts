@@ -379,6 +379,58 @@ export function accountModule(installation?: InstallationSessions): ServerModule
               level: 2,
             });
           },
+          async onStance({
+            row,
+            stance,
+            account,
+            requestId,
+          }: {
+            row: { id: string; workspace: string; platform: string; installation: string };
+            stance: {
+              decisionId: string;
+              optionId: string;
+              optionVersion: number;
+              proposalId?: string;
+              stance: "agree" | "disagree" | "agree_with_conditions" | "question";
+              conditionText?: string;
+              questionText?: string;
+            };
+            account: string;
+            requestId: string;
+          }) {
+            const registry = services.find(CAPABILITIES);
+            if (!registry?.definitions().some((def) => def.id === "decisions.stance.set")) return;
+            const memberships = services.find(MEMBERSHIPS);
+            let role: ExecutionContext["role"] = "member";
+            if (memberships) {
+              const places = await memberships.of(account).catch(() => []);
+              const found = places.find((p) => p.id === row.workspace);
+              if (!found || found.role === "guest") return;
+              role = found.role;
+            }
+            const as: ExecutionContext = {
+              workspace: row.workspace,
+              role,
+              actor: { kind: "person", id: account, name: account },
+              scopes: ["read", "write"],
+              channel: "http",
+              requestId,
+            };
+            await registry.execute(
+              "decisions.stance.set",
+              {
+                decisionId: stance.decisionId,
+                optionId: stance.optionId,
+                optionVersion: stance.optionVersion,
+                ...(stance.proposalId ? { proposalId: stance.proposalId } : {}),
+                stance: stance.stance,
+                ...(stance.conditionText ? { conditionText: stance.conditionText } : {}),
+                ...(stance.questionText ? { questionText: stance.questionText } : {}),
+                sourcePlatform: row.platform,
+              },
+              as,
+            );
+          },
         };
         const refreshPrivatePosts = privateRevisionWorker(chat, tasks, sender, reach.inbox);
         events.subscribe({ name: "identity.privateChannelDelivery", types: [chatPlatformEvents.privateMessage.type], async handle(event) {

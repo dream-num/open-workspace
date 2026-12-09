@@ -7,6 +7,7 @@ import { feishuAuthorized, feishuIdentified, feishuRequests, feishuSent } from "
 import { validFeishuDelivery } from "./signature.ts";
 
 export { feishuHosts, type FeishuPlatform } from "./hosts.ts";
+export { buildFeishuStanceCard, parseFeishuStanceAction } from "./stances.ts";
 
 /** Feishu sends files. This connector does not build them yet. */
 export const feishuSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true } as const;

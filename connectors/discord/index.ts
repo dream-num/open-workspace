@@ -5,6 +5,7 @@ import { discordIdentified, discordNext, discordRequests, discordSent } from "./
 
 export { discordGateway } from "./gateway.ts";
 export { discordInstallation, guildsOf, sealDelivery, type DeliveryScope } from "./receive.ts";
+export { buildDiscordStanceMessage, parseDiscordStanceAction } from "./stances.ts";
 
 /**
  * What this connector does on Discord. A private message is the bot's direct message to the speaker. An answer is a

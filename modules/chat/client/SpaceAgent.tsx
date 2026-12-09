@@ -3,6 +3,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { displayDate, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Lock, X } from "@open-workspace/client-core/ui/icons";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import { spaceAgentDuties, spaceSourceTypes, type SpaceAgentActRule, type SpaceAgentActView, type SpaceAgentContact, type SpaceAgentDuty, type SpaceAgentView } from "@open-workspace/core/space-agent";
 import { ROLE_INSTRUCTIONS_LIMIT } from "@open-workspace/core/skills";
@@ -36,6 +37,16 @@ export function useWhose() {
   return (agent: Pick<ConversationAgent, "kind" | "of">) => agent.kind === "organization" || !agent.of ? t("chat.spaceAgent.organization") : t("chat.spaceAgent.of", { person: agent.of.name });
 }
 
+/** Resolves the composite avatar owner badge for a space's appointed agent (AGV1). */
+function spaceAgentOwner(agent: Pick<ConversationAgent, "kind" | "of" | "owner">): AgentOwnerBadge {
+  if (agent.owner) return agent.owner;
+  if (agent.kind === "organization") return { kind: "organization" };
+  if (agent.of) {
+    return { kind: "person", id: agent.of.id, name: agent.of.name, ...(agent.of.picture ? { picture: agent.of.picture } : {}) };
+  }
+  return { kind: "person" };
+}
+
 /** The agent in the space's header, beside the member count: its face, name, the mark and its mode. */
 export function SpaceAgentEntry({ agent, onOpen }: { agent: ConversationAgent; onOpen(): void }) {
   const t = useT();
@@ -43,7 +54,7 @@ export function SpaceAgentEntry({ agent, onOpen }: { agent: ConversationAgent; o
   const mode = t(`chat.spaceAgent.mode.${agent.mode}`);
   return <button type="button" className="ch-space-agent" data-mode={agent.mode} onClick={onOpen}
     aria-label={t("chat.spaceAgent.open", { name: agent.name, whose: whose(agent), mode })} title={`${agent.name} · ${whose(agent)} · ${mode}`}>
-    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", ...(agent.face ? { face: agent.face } : {}) }} size={20}/>
+    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", owner: spaceAgentOwner(agent), ...(agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.face ? { face: agent.face } : {}) }} size={20}/>
     <span className="ch-space-agent-name">{agent.name}</span><AgentMark/>
     <span className="ch-space-agent-mode">{mode}</span>
   </button>;
@@ -54,7 +65,7 @@ export function SpaceAgentMember({ agent, onOpen }: { agent: ConversationAgent; 
   const t = useT();
   const whose = useWhose();
   return <li className="ch-agent-member">
-    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", ...(agent.face ? { face: agent.face } : {}) }} size={32}/>
+    <Avatar person={{ id: agent.id, name: agent.name, kind: "app", owner: spaceAgentOwner(agent), ...(agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.face ? { face: agent.face } : {}) }} size={32}/>
     <span className="ch-member-name"><strong>{agent.name} <AgentMark/></strong><small>{whose(agent)} · {t(`chat.spaceAgent.mode.${agent.mode}`)}</small></span>
     <button type="button" className="text-button" onClick={onOpen}>{t("chat.spaceAgent.about")}</button>
   </li>;
@@ -306,7 +317,7 @@ export function SpaceAgentDialog({ conversation, catalog, onClose, onChanged }: 
     {!read && !error && <p role="status">{t("chat.loading")}</p>}
     {agent && shown && <>
       <div className="ch-agent-card">
-        <Avatar person={{ id: agent.agent.id, name: agent.agent.name, kind: "app", ...(agent.agent.face ? { face: agent.agent.face } : {}) }} size={40}/>
+        <Avatar person={{ id: agent.agent.id, name: agent.agent.name, kind: "app", owner: agent.agent.owner ?? spaceAgentOwner(shown), ...(agent.agent.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(agent.agent.face ? { face: agent.agent.face } : {}) }} size={40}/>
         <span className="ch-member-name"><strong>{agent.agent.name} <AgentMark/></strong><small>{whose(shown)}</small></span>
       </div>
       {manages ? <label className="ch-check ch-agent-mode">

@@ -95,6 +95,7 @@ export const chatApi = {
   status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
   create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean }) =>

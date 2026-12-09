@@ -3,13 +3,13 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { GroupRole } from "@open-workspace/core/groups";
 import type { GroupMember } from "@open-workspace/core/organization";
 import { publicDestination } from "@open-workspace/organization-server/repository";
-import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
+import type { ActiveMemberRole, InvitationFor, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
-  invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
+  invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, memberSnapshotRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { starterPackRow, type StarterPackDbRow } from "../schema/onboarding.ts";
@@ -21,7 +21,7 @@ async function acceptedDestination(on: Queryable, workspace: string, userId: str
   return destinationOf(rows[0]?.invitation_destination ?? null);
 }
 
-const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes, memberships.departed_at, memberships.departed_by, memberships.erased_at, memberships.snapshot_name, memberships.snapshot_email, memberships.snapshot_picture, memberships.snapshot_title, memberships.snapshot_department_path
   FROM memberships JOIN users ON users.id = memberships.user_id`;
 const groupColumns = `workspace_groups.*, (SELECT COUNT(*)::integer FROM workspace_group_members WHERE group_id = workspace_groups.id) AS member_count,
   dgr.expression AS rule_expression, dgr.last_evaluated_at AS last_evaluated_at
@@ -90,6 +90,82 @@ export function postgresOrganization(database: PostgresDatabase): OrganizationRe
       await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
       await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND member_kind = 'user' AND member_id = $2", [workspace, userId]);
       await on.query("DELETE FROM memberships WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+    },
+    async offboardMember(on, workspace, userId, departedBy, departedAt, snapshot) {
+      const updated = await on.query(`
+        UPDATE memberships SET
+          state = 'departed', departed_at = $1, departed_by = $2, erased_at = NULL,
+          snapshot_name = $3, snapshot_email = $4, snapshot_picture = $5, snapshot_title = $6, snapshot_department_path = $7
+        WHERE workspace_id = $8 AND user_id = $9 AND state != 'departed'
+      `, [departedAt, departedBy, snapshot.name, snapshot.email ?? null, snapshot.picture ?? null, snapshot.title ?? null, snapshot.departmentPath ?? null, workspace, userId]);
+      if ((updated.rowCount ?? 0) === 0) return false;
+      await on.query("UPDATE memberships SET manager_id = NULL WHERE workspace_id = $1 AND manager_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_admin_scopes WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_admin_role_assignments WHERE workspace_id = $1 AND principal_kind = 'user' AND principal_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_group_members WHERE workspace_id = $1 AND member_kind = 'user' AND member_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_department_members WHERE workspace_id = $1 AND member_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_department_heads WHERE workspace_id = $1 AND member_id = $2", [workspace, userId]);
+      await on.query("DELETE FROM workspace_org_role_holders WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+      return true;
+    },
+    rehireMember: async (on, workspace, userId, role) => ((await on.query(`
+      UPDATE memberships SET
+        role = $1, state = 'active', departed_at = NULL, departed_by = NULL,
+        snapshot_name = NULL, snapshot_email = NULL, snapshot_picture = NULL, snapshot_title = NULL, snapshot_department_path = NULL
+      WHERE workspace_id = $2 AND user_id = $3 AND state = 'departed' AND erased_at IS NULL
+    `, [role, workspace, userId])).rowCount ?? 0) > 0,
+    async eraseDepartedMember(on, workspace, userId, erasedAt) {
+      const updated = await on.query(`
+        UPDATE memberships SET
+          erased_at = $1,
+          snapshot_name = NULL, snapshot_email = NULL, snapshot_picture = NULL, snapshot_title = NULL, snapshot_department_path = NULL,
+          reading = NULL, title = NULL, phone = NULL, location = NULL, employee_id = NULL, cost_center = NULL, custom_attributes = NULL
+        WHERE workspace_id = $2 AND user_id = $3 AND state = 'departed' AND erased_at IS NULL
+      `, [erasedAt, workspace, userId]);
+      if ((updated.rowCount ?? 0) === 0) return false;
+      await on.query("DELETE FROM workspace_member_custom_attributes WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
+      return true;
+    },
+    async formerMembers(on, workspace, options) {
+      const limit = Math.max(1, Math.min(options?.limit ?? 50, 200));
+      const offset = Math.max(0, options?.offset ?? 0);
+      const q = options?.query?.trim().toLowerCase();
+      if (q) {
+        const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+        const pattern = `%${escaped}%`;
+        const filter = `memberships.workspace_id = $1 AND memberships.state = 'departed' AND memberships.erased_at IS NULL AND (
+          lower(COALESCE(memberships.snapshot_name, users.name)) LIKE $2 ESCAPE '\\'
+          OR lower(COALESCE(memberships.snapshot_email, users.email, '')) LIKE $2 ESCAPE '\\'
+          OR lower(COALESCE(memberships.snapshot_title, '')) LIKE $2 ESCAPE '\\'
+          OR lower(COALESCE(memberships.snapshot_department_path, '')) LIKE $2 ESCAPE '\\'
+        )`;
+        const total = Number((await on.query<{ count: number }>(
+          `SELECT COUNT(*)::integer AS count FROM memberships JOIN users ON users.id = memberships.user_id WHERE ${filter}`,
+          [workspace, pattern],
+        )).rows[0].count);
+        const rows = (await on.query<MemberRow>(
+          `SELECT ${memberColumns} WHERE ${filter} ORDER BY COALESCE(memberships.departed_at, 0) DESC, memberships.user_id ASC LIMIT $3 OFFSET $4`,
+          [workspace, pattern, limit, offset],
+        )).rows;
+        return { members: rows.map(memberSnapshotRow) as MemberSnapshotRecord[], total };
+      }
+      const total = Number((await on.query<{ count: number }>(
+        "SELECT COUNT(*)::integer AS count FROM memberships WHERE workspace_id = $1 AND state = 'departed'",
+        [workspace],
+      )).rows[0].count);
+      const rows = (await on.query<MemberRow>(
+        `SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.state = 'departed' ORDER BY COALESCE(memberships.departed_at, 0) DESC, memberships.user_id ASC LIMIT $2 OFFSET $3`,
+        [workspace, limit, offset],
+      )).rows;
+      return { members: rows.map(memberSnapshotRow) as MemberSnapshotRecord[], total };
+    },
+    async memberSnapshots(on, workspace, userIds) {
+      if (!userIds.length) return [];
+      const result = await on.query<MemberRow>(
+        `SELECT ${memberColumns} WHERE memberships.workspace_id = $1 AND memberships.user_id = ANY($2::text[]) ORDER BY lower(users.name), users.id`,
+        [workspace, userIds],
+      );
+      return result.rows.map(memberSnapshotRow) as MemberSnapshotRecord[];
     },
     owners: async (on, workspace) => (await on.query<{ owners: number }>(
       "SELECT COUNT(*)::integer AS owners FROM memberships WHERE workspace_id = $1 AND role = 'owner' AND state = 'active'", [workspace])).rows[0].owners,

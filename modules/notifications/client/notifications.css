@@ -26,7 +26,7 @@
 .popover-items .nt-item > a, .nt-item > a { display: flex; align-items: flex-start; gap: 16px; width: 100%; box-sizing: border-box; min-height: 72px; padding: 12px 20px; color: var(--ow-color-on-surface); text-decoration: none; white-space: normal; }
 .popover-items .nt-item > a:hover, .nt-item > a:hover, .nt-item:focus-within > a { background: var(--ow-color-state-hover); }
 .nt-mark { flex: none; width: 40px; height: var(--ow-control-height-40); }
-.nt-mark img, .nt-initial { display: flex; align-items: center; justify-content: center; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); object-fit: cover; }
+.nt-mark > img, .nt-initial { display: flex; align-items: center; justify-content: center; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); object-fit: cover; }
 .nt-initial { background: var(--ow-color-primary); color: var(--ow-color-on-primary); font: var(--ow-font-weight-medium) var(--ow-font-size-16)/1 var(--ow-font-family-display); }
 .nt-text { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 2px; }
 .nt-title { font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); overflow-wrap: anywhere; }

@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appById } from "@open-workspace/client-core/apps";
+import { useBrand } from "@open-workspace/client-core/brand";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
-import { CirclePause, Play, StopCircle } from "@open-workspace/client-core/ui/icons";
+import { Building, CirclePause, Play, StopCircle, Users } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { AgentDelegation, DelegationLists, ListedRuling } from "@open-workspace/core/agent-delegation";
-import { firstFace, type AgentFace, type FaceState } from "@open-workspace/core/agent-face";
+import { firstFace, type AgentFace, type AgentOwnerBadge, type FaceState } from "@open-workspace/core/agent-face";
 import type { ListeningState, ParticipantView } from "@open-workspace/core/call";
 import type { AgentState, CallActPolicy, CallAgentAdmitRule, CallAgentFloor, CallAgentSettings, CallAgentSummary, CallHostActNotice, CallPendingConfirmation, MayAppoint } from "@open-workspace/core/call-agent";
 import { PLACE_MEMORY_TEXT_MAX, type PlaceMemoryCategory, type PlaceMemoryEntry } from "@open-workspace/core/place-memory";
@@ -89,9 +91,80 @@ function FaceByMeta({ id, name, face, size, state, still }: { id: string; name: 
     state={faceStates[state ?? "idle"]} still={still || state === "held" || state === "blocked"}/>;
 }
 
-/** The agent's face, drawn from its definition; its initial where the face component is not installed. */
+/** Resolves the owner badge for an agent participant in Meet (AGV1). */
+function ownerBadgeOf(person: ParticipantView): AgentOwnerBadge | undefined {
+  const agent = person.agent;
+  if (!agent) return undefined;
+  if (agent.organizationAgent) return { kind: "organization" };
+  return {
+    kind: "person",
+    id: agent.of,
+    ...(agent.forName ? { name: agent.forName } : {}),
+    ...(agent.ownerPicture ? { picture: agent.ownerPicture } : {}),
+    ...(agent.ownerState ? { state: agent.ownerState } : {}),
+  };
+}
+
+/** The agent's face, drawn from its definition; uses composite AgentAvatar at <= 40px and standalone face on large stage tiles. */
 export function AgentFaceOf({ person, size, state, still }: { person: ParticipantView; size: number; state?: AgentState; still?: boolean }) {
+  const owner = ownerBadgeOf(person);
+  if (size <= 40 && owner) {
+    return (
+      <AgentAvatar
+        agentId={person.user.id}
+        agentName={person.user.name}
+        face={person.agent?.face}
+        size={size}
+        state={faceStates[state ?? "idle"]}
+        still={Boolean(still || state === "held" || state === "blocked")}
+        owner={owner}
+      />
+    );
+  }
   return <FaceByMeta id={person.user.id} name={person.user.name} face={person.agent?.face} size={size} state={state} still={still}/>;
+}
+
+/** Circular owner/organization avatar badge overlaid on the corner of Meet's large 64px/96px stage tile face (AGV1). */
+function StageOwnerBadge({ person, phone }: { person: ParticipantView; phone: boolean }) {
+  const brand = useBrand();
+  const session = useSession();
+  const agent = person.agent;
+  if (!agent) return null;
+  const isOrg = Boolean(agent.organizationAgent);
+  const ownerState = agent.ownerState ?? "active";
+  const erased = !isOrg && ownerState === "erased";
+  const departed = !isOrg && (ownerState === "departed" || erased);
+  const ownerName = isOrg
+    ? (brand?.name?.trim() || session?.principal?.workspace?.name?.trim() || undefined)
+    : (erased ? undefined : (agent.forName?.trim() || undefined));
+  const ownerImage = isOrg ? (brand?.mark?.url || undefined) : (erased ? undefined : (agent.ownerPicture || undefined));
+  const initial = ownerName ? ([...ownerName][0] ?? "?").toUpperCase() : "?";
+  const badgeSize = phone ? 22 : 28;
+  const classes = [
+    "mc-agent-owner-badge",
+    isOrg ? "mc-agent-owner-org" : "",
+    departed ? "mc-agent-owner-departed" : "",
+  ].filter(Boolean).join(" ");
+  return (
+    <span
+      className={classes}
+      style={{ width: badgeSize, height: badgeSize, fontSize: Math.max(10, Math.round(badgeSize * 0.44)) }}
+      data-testid="agent-tile-owner-avatar"
+      data-owner-kind={isOrg ? "organization" : "person"}
+      data-owner-state={ownerState}
+      aria-hidden="true"
+    >
+      {ownerImage ? (
+        <img src={ownerImage} alt="" width={badgeSize} height={badgeSize} draggable={false}/>
+      ) : erased ? (
+        <Users size={Math.max(12, Math.round(badgeSize * 0.54))}/>
+      ) : isOrg && !ownerName ? (
+        <Building size={Math.max(12, Math.round(badgeSize * 0.54))}/>
+      ) : (
+        initial
+      )}
+    </span>
+  );
 }
 
 /** What the agent is doing, in words. */
@@ -108,7 +181,10 @@ export function AgentTile({ person, state, phone }: { person: ParticipantView; s
   const reconnecting = person.endpoints.some((endpoint) => endpoint.state === "reconnecting" || endpoint.state === "joining");
   const agentRole = person.agent?.role ?? (person.agent?.hosting ? "host" : "attending");
   return <div className="mc-tile mc-agent" data-participant={person.user.name} data-testid="tile" data-kind="agent" data-agent-role={agentRole}>
-    <div className="mc-agent-face"><AgentFaceOf person={person} size={phone ? 64 : 96} state={state} still={reconnecting}/></div>
+    <div className="mc-agent-face">
+      <AgentFaceOf person={person} size={phone ? 64 : 96} state={state} still={reconnecting}/>
+      <StageOwnerBadge person={person} phone={phone}/>
+    </div>
     <span className="mc-agent-state" role="status" aria-live="polite">{said(state, reconnecting)}</span>
     {agentRole === "attending" && person.agent?.forName && (
       <span className="mc-agent-for" data-testid="attending-badge">{t("meet.hosting.attendingFor", { name: person.agent.forName })}</span>
@@ -177,7 +253,9 @@ export function ListeningPill({ listening, participants }: { listening: readonly
       ? t(entry.notes ? "meet.hosting.listeningNotes" : "meet.hosting.listening", { name })
       : t(entry.notes ? "meet.hosting.listeningNotesDefault" : "meet.hosting.listeningDefault");
     return <div key={entry.participant} className="mc-listening-pill" data-testid="listening-notice" data-notes={entry.notes ? "true" : "false"} role="status" aria-live="polite">
-      <FaceByMeta id={person?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>
+      {person?.agent
+        ? <AgentFaceOf person={person} size={24} state="listening"/>
+        : <FaceByMeta id={person?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>}
       <AgentMark/>
       <span>{text}</span>
     </div>;
@@ -555,8 +633,11 @@ export function LobbyAgent({ meeting, host, listening, meetingView, refreshMeeti
     const text = name
       ? t(entry.notes ? "meet.hosting.listeningNotes" : "meet.hosting.listening", { name })
       : t(entry.notes ? "meet.hosting.listeningNotesDefault" : "meet.hosting.listeningDefault");
+    const participant = agent?.participant?.id === entry.participant ? agent.participant : undefined;
     return <div key={entry.participant} className="mg-listening" data-testid="lobby-listening-notice" data-notes={entry.notes ? "true" : "false"} role="status">
-      <FaceByMeta id={agent?.participant?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>
+      {participant?.agent
+        ? <AgentFaceOf person={participant} size={24} state="listening"/>
+        : <FaceByMeta id={agent?.participant?.user.id ?? entry.participant} name={name ?? t("meet.hosting.mark")} face={face} size={24} state="listening"/>}
       <AgentMark/>
       <span>{text}</span>
     </div>;

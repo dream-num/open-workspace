@@ -1,10 +1,13 @@
 import { useEffect, useState, type MouseEvent } from "react";
+import { useSession } from "@open-workspace/client-core/account";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
 import { openAttentionDetail } from "@open-workspace/client-core/attention";
 import { translate, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { Check, Mail, X } from "@open-workspace/client-core/ui/icons";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AttentionItemView } from "@open-workspace/core/attention";
 import { addressOf, dismissAttention, listAttention, mark, refresh, removeNotifications, setUnread, useVersion } from "./data";
 
@@ -51,6 +54,7 @@ export function NotificationList(props: ListProps) {
 function Rows({ unreadOnly = false, status, kind, limit, more = false, identity }: ListProps & { identity?: AppIdentity }) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
   const version = useVersion();
   const [entries, setEntries] = useState<AttentionItemView[]>();
   const [next, setNext] = useState<string>();
@@ -86,7 +90,10 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
   if (failure) return <p className="nt-empty" role="alert">{failure}</p>;
   if (!entries) return <p className="nt-empty" role="status">{t("notifications.loading")}</p>;
   if (!entries.length) return <p className="nt-empty">{t(unreadOnly || effectiveStatus === "todo" ? "notifications.noneUnread" : "notifications.none")}</p>;
-  const AgentMark = appFor("agent")?.Mark;
+  const sessionUser = session?.principal?.user;
+  const sessionOwner: AgentOwnerBadge | undefined = sessionUser
+    ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) }
+    : undefined;
   return <>
     <ul className="nt-list" aria-label={t("notifications.title")}>
       {entries.map((entry) => {
@@ -104,8 +111,16 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
             }}
           >
             <span className="nt-mark" aria-hidden>
-              {entry.personalAgent && entry.personalAgent.id === identity?.id && AgentMark ? <AgentMark size={40} state={entry.personalAgent.state}/>
-                : entry.actor?.picture ? <img src={entry.actor.picture} alt=""/>
+              {entry.personalAgent ? (
+                <AgentAvatar
+                  agentId={entry.personalAgent.id}
+                  agentName={entry.personalAgent.id === identity?.id && identity?.name ? identity.name : entry.personalAgent.name}
+                  face={entry.personalAgent.face}
+                  state={entry.personalAgent.state}
+                  size={40}
+                  owner={entry.personalAgent.owner ?? sessionOwner}
+                />
+              ) : entry.actor?.picture ? <img src={entry.actor.picture} alt=""/>
                 : entry.actor ? <span className="nt-initial">{[...entry.actor.name][0]?.toUpperCase()}</span> : <ProductIcon kind={entry.app} size={40}/>}
             </span>
             <span className="nt-text">

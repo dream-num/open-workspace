@@ -10,6 +10,7 @@
     "./cross-system-outcomes": "./src/cross-system-outcomes.ts",
     "./operations": "./src/operations.ts",
     "./decisions-evidence": "./src/decisions-evidence.ts",
+    "./decisions-stances": "./src/decisions-stances.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/approvals": "./src/postgres/approvals.ts",

@@ -916,4 +916,12 @@ export default {
   "chat.policy.takeBack.helpDefaults": "默认值参考常见办公习惯：24 小时（1,440 分钟）与飞书组织默认时限一致，最短 2 分钟撤回时限与 5 分钟重新编辑窗口与微信一致，最长可设为 7 天（10,080 分钟）。",
   "chat.policy.takeBack.helpGuide": "有关保留规则、法律保全与跨平台桥接撤回行为，请参阅聊天管理员指南。",
   "chat.makeDecision": "转为决策",
+  "chat.proposeForDecision": "提议作为决策方案…",
+  "chat.proposeForDecision.title": "将消息提议为决策方案",
+  "chat.proposeForDecision.loading": "正在加载进行中的决策…",
+  "chat.proposeForDecision.empty": "暂无包含选项的进行中决策可关联。",
+  "chat.proposeForDecision.decision": "决策",
+  "chat.proposeForDecision.option": "选项",
+  "chat.proposeForDecision.optionVersionLabel": "{title}（v{version}）",
+  "chat.proposeForDecision.submit": "提议作为决策方案",
 } satisfies Record<string, string>;

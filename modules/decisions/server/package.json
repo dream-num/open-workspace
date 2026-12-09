@@ -10,7 +10,8 @@
     "./repository": "./repository.ts",
     "./evidence-repository": "./evidence-repository.ts",
     "./evidence-service": "./evidence-service.ts",
-    "./knowledge-decision-anchor": "./knowledge-decision-anchor.ts"
+    "./knowledge-decision-anchor": "./knowledge-decision-anchor.ts",
+    "./stance-repository": "./stance-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

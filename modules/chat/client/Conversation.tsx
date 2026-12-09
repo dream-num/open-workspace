@@ -2,6 +2,9 @@ import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type Conversatio
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
+import { API } from "@open-workspace/core/api";
+import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/localization";
@@ -31,6 +34,10 @@ import { CreateSurveyDialog } from "./SpaceSurveys";
 import { StandupDialog } from "./SpaceStandup";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type MessageActions, type Translation } from "./Message";
+import { ProposeForDecisionDialog } from "./ProposeForDecisionDialog";
+
+const STANCE_PROPOSED_EVENT = ["decisions", "stance", "proposed"].join(".");
+const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
 
 /*
  * An open conversation as Google Chat shows one: its name and people at the top, the main timeline grouped by day, the
@@ -69,10 +76,11 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink, canReedit, onReedit }: {
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
   canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
+  stanceTargets: ReadonlyMap<string, DecisionStanceProposalTarget>;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -96,7 +104,8 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
     const compact = Boolean(previous?.sender.kind === "person" && message.sender.kind === "person" && !previous.notice && !message.notice && previous.sender.id === message.sender.id && message.sentAt - previous.sentAt < 5 * 60_000 && !message.removed);
     const replies = message.replies;
     shown.push(<MessageView key={message.id} message={message} time={formatTime(message.sentAt)} conversation={conversation} me={me} people={people} actions={actions}
-      compact={compact} highlighted={message.id === highlight} meetReady={meetReady} takeBack={conversation.takeBack} canReedit={canReedit(message)} onReedit={onReedit}>
+      compact={compact} highlighted={message.id === highlight} meetReady={meetReady} takeBack={conversation.takeBack} canReedit={canReedit(message)} onReedit={onReedit}
+      stanceTarget={stanceTargets.get(message.id)}>
       {conversation.kind === "space" && !message.removed && !replies?.replies && threadLink &&
         <a className="ch-thread-summary ch-first-reply" href={threadLink(message)}>{t("chat.replyPlaceholder")}</a>}
       {replies && replies.replies > 0 && threadLink && <a className={`ch-thread-summary ${replies.unread ? "unread" : ""}`} href={threadLink(message)}>
@@ -186,6 +195,58 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const reeditSeq = useRef(0);
   const [bridgeWarning, setBridgeWarning] = useState("");
   const [forwarding, setForwarding] = useState<ChatMessage>();
+  const [proposing, setProposing] = useState<ChatMessage>();
+  const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
+  const loadStanceProposals = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `${API}/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${id}:`)}`,
+        { credentials: "include", cache: "no-store" },
+      );
+      if (!res.ok) return;
+      const body = (await res.json()) as {
+        proposals?: Array<{
+          id: string;
+          decisionId: string;
+          optionId: string;
+          optionVersion: number;
+          sourceId: string;
+          anchor: PinnedAnchor;
+        }>;
+      };
+      const next = new Map<string, DecisionStanceProposalTarget>();
+      for (const prop of body.proposals ?? []) {
+        const msgId = prop.sourceId.startsWith(`${id}:`) ? prop.sourceId.slice(id.length + 1) : prop.anchor.resource.id;
+        if (!msgId || next.has(msgId)) continue;
+        next.set(msgId, {
+          decisionId: prop.decisionId,
+          optionId: prop.optionId,
+          optionVersion: prop.optionVersion,
+          proposalEvidenceId: prop.id,
+          anchor: prop.anchor,
+          sourceKind: "chat",
+        });
+      }
+      setStanceTargets(next);
+    } catch {
+      // Decisions module may be unavailable; ordinary messages show nothing new.
+    }
+  }, [id]);
+  useEffect(() => {
+    setStanceTargets(new Map());
+    void loadStanceProposals();
+  }, [loadStanceProposals]);
+  useLiveEvents(
+    STANCE_PROPOSED_EVENTS,
+    useCallback(
+      (event: EventEnvelope) => {
+        if (event.type === STANCE_PROPOSED_EVENT) {
+          void loadStanceProposals();
+        }
+      },
+      [loadStanceProposals],
+    ),
+  );
   const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
   const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
@@ -656,6 +717,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       if (participantIds.length) params.set("participants", participantIds.join(","));
       location.hash = `#/decisions?${params.toString()}`;
     },
+    proposeForDecision: (entry) => setProposing(entry),
     copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
   });
   const canReedit = (entry: ChatMessage) => Boolean(recalledDrafts[entry.id] && recalledDrafts[entry.id].expiresAt > Date.now());
@@ -774,7 +836,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
-            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
           reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
@@ -796,11 +858,11 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             onClick={() => void chatApi.follow(id, root.id, !root.replies!.following).then(() => refreshMessage(root.id, null))}>{root.replies.following ? t("chat.following") : t("chat.follow")}</button>}
         </header>
         <div ref={threadScroller} className="ch-timeline thread" role="log" aria-live="polite" aria-label={t("chat.threadReplies")}>
-          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit}/>
+          {root ? <MessageView message={root} time={formatTime(root.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(root)} onReedit={handleReedit} stanceTarget={stanceTargets.get(root.id)}/>
             : <p className="ch-notice">{t("chat.rootNotShared")}</p>}
           <div className="ch-reply-count">{t("chat.replies", { count: replies.length })}</div>
           {replies.map((reply) => <div key={reply.id} id={`reply-${reply.id}`}>
-            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit}/>
+            <MessageView message={reply} time={formatTime(reply.sentAt)} conversation={view} me={me} people={people} actions={actions(true)} highlighted={reply.id === message} meetReady={meetReady} takeBack={view.takeBack} canReedit={canReedit(reply)} onReedit={handleReedit} stanceTarget={stanceTargets.get(reply.id)}/>
           </div>)}
           {threadPending.pending.map((entry) => <article key={entry.id} className="ch-message pending" aria-label={entry.failed ? t("chat.notSent") : t("chat.sending")}>
             <div className="ch-gutter"/><div className="ch-body"><div className="ch-text"><p>{entry.text}</p></div>
@@ -818,6 +880,22 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       {side && side !== "tasks" && side !== "summary" && !openThread && <SidePanel kind={side} conversation={view} me={me} onClose={() => setSide(undefined)}/>}
     </div>
     {forwarding?.conversation === id && <ForwardDialog key={forwarding.id} message={forwarding} onClose={() => setForwarding(undefined)}/>}
+    {proposing?.conversation === id && (
+      <ProposeForDecisionDialog
+        key={proposing.id}
+        workspace={storage.workspace}
+        conversationId={id}
+        message={proposing}
+        onProposed={(msgId, target) => {
+          setStanceTargets((prev) => {
+            const next = new Map(prev);
+            next.set(msgId, target);
+            return next;
+          });
+        }}
+        onClose={() => setProposing(undefined)}
+      />
+    )}
     {view.mentionableOrganizationAgents?.filter(agent => agent.id === ask).map(agent =>
       <SpaceQuestion key={agent.id} conversation={id} agent={agent} includeMessages={view.settings.agentMessageAnswers === true} files={catalog} close={() => askRoute()}/>)}
     {ask && !view.mentionableOrganizationAgents?.some(agent => agent.id === ask) && <Dialog title={t("chat.spaceQuestion.unavailable")} onClose={() => askRoute()}>

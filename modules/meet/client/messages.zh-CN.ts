@@ -757,4 +757,11 @@ export default {
   "meet.network.candidates": "耗时 {durationMs} 毫秒，收集到 {host} 个本地、{srflx} 个 NAT、{relay} 个中继候选地址。",
   "meet.network.relayOnlyLabel": "仅通过中继连接（严格防火墙 / 443 端口）",
   "meet.network.relayOnlyDisabled": "管理员在“管理 › 应用 › 通话”中配置 TURN 中继后才可启用。",
+  "meet.minutes.proposeForDecision": "提议作为决策方案…",
+  "meet.minutes.proposeDecision": "决策",
+  "meet.minutes.proposeOption": "选项",
+  "meet.minutes.proposeOptionVersion": "{title}（v{version}）",
+  "meet.minutes.proposeSubmit": "提议作为决策方案",
+  "meet.minutes.proposeLoading": "正在加载决策…",
+  "meet.minutes.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
 } satisfies Record<string, string>;

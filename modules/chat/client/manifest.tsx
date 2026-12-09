@@ -79,6 +79,7 @@ export const chat: AppManifest = {
   color: "#188038",
   icon: MessagesSquare,
   description: "Direct messages, group conversations and spaces.",
+  startPage: true,
   Page: lazy(() => import("./Chat")),
   voiceRecorder: lazy(() => import("./VoiceRecorder")),
   companyHome: lazy(() => import("./CompanyAgents")),

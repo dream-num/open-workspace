@@ -31,6 +31,7 @@ export const calendar: AppManifest = {
   color: "#1967d2",
   icon: CalendarDays,
   description: "Calendars, events, availability and invitations.",
+  startPage: true,
   Page: lazy(() => import("./Calendar")),
   publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
   sidePanel: { label: "Tasks", icon: ListChecks, defaultPinned: false, route: "#/calendar/tasks", Panel: lazy(() => import("./TasksSidePanel")) },

@@ -86,7 +86,15 @@ export const organizationSettings: ServerConfigDefinition[] = translateSettings(
 }, {
   key: "workspace.servicesOff", version: 1, type: "list", label: "Services turned off",
   description: "The services the organization's people do not have, by module id, such as chat. Their capabilities are refused, their apps leave the launcher and their tasks stop. The services every other one stands on cannot be turned off; Admin's overview shows which.",
-  default: [], scopes: ["organization"], effect: "live",
+  default: [], scopes: ["organization", "group"], effect: "live",
+}, {
+  key: "workspace.startPage", version: 1, type: "string", label: "Start page",
+  description: "Where people land after signing in: an app id such as drive, chat, mail, calendar, tasks, meet or sites, or company for the company home. Unset keeps the default (company home when designated and published with sites.home.landing on, otherwise Drive).",
+  scopes: ["organization", "group", "user"], effect: "live",
+}, {
+  key: "workspace.startPage.personal", version: 1, type: "boolean", label: "Allow members to choose their own start page",
+  description: "Whether individuals can choose their own start page in Settings › General. When off, everyone follows the organization or group start page.",
+  default: true, scopes: ["organization"], effect: "live",
 }, {
   key: "workspace.mcpAdministration", version: 1, type: "boolean", label: "Administration over MCP",
   description: "Whether apps given administration over MCP may administer the organization: change its settings, its members and what apps may do. Off, administrative capabilities are not offered to MCP clients at all.",

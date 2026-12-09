@@ -222,6 +222,14 @@ export default {
     label: "已关闭的服务",
     description: "组织成员不能使用的服务，按模块 ID 填写，例如 chat。它们的功能会被拒绝，它们的应用会从应用启动器中移除，它们的任务会停止。其他所有服务都依赖的服务不能关闭；管理控制台的概览会标明是哪些。",
   },
+  "workspace.startPage": {
+    label: "起始页",
+    description: "成员登录后进入的页面：应用 ID（如 drive、chat、mail、calendar、tasks、meet 或 sites），或填写 company 表示公司主页。留空时保持默认（若已指定并发布公司主页且开启了 sites.home.landing，则进入公司主页，否则进入云盘）。",
+  },
+  "workspace.startPage.personal": {
+    label: "允许成员自行选择起始页",
+    description: "是否允许成员在“设置 › 通用”中自行选择起始页。关闭时，所有成员都遵循组织或群组的起始页设置。",
+  },
   "workspace.storage": {
     label: "文件存储",
     description: "文件内容存放在本机数据目录或多台服务器共享的 S3 兼容对象存储中。",

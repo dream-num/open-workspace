@@ -87,7 +87,6 @@ import { MODELS } from "@open-workspace/server-core/models";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { chatPosts } from "./app-posts.ts";

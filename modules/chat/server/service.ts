@@ -34,7 +34,6 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
-import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";

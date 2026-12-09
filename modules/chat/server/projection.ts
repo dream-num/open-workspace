@@ -175,20 +175,13 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         || (await store.editState(workspace, target.id))?.retaining) return undefined;
     } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
-<<<<<<< HEAD
-    const { links: _priorLinks, ...targetBase } = target;
+    const { links: _priorLinks, linkPreview: _oldPreview, ...targetBase } = target;
     const edited: StoredMessage = {
       ...targetBase, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
-      everyone: event.message.everyone, files: event.message.files, ...(event.message.links?.length ? { links: event.message.links } : {}),
-=======
-    const { linkPreview: _oldPreview, ...targetWithoutPreview } = target;
-    const edited: StoredMessage = {
-      ...targetWithoutPreview, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
-      ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
+      ...(event.message.links?.length ? { links: event.message.links } : {}),
       ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
->>>>>>> wp/lk4-chat-outside-link-previews
     };
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);

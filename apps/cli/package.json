@@ -6,7 +6,7 @@
   "type": "module",
   "description": "The workspace from a terminal: signs in with a device code and calls the capabilities over the HTTP API",
   "bin": {
-    "open-workspace": "./src/main.ts"
+    "openworkspace": "./src/main.ts"
   },
   "dependencies": {
     "@open-workspace/connector-storage": "workspace:*",

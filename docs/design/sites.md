@@ -31,7 +31,7 @@ A draft changes through one capability, whoever calls it: the Sites editor, Copi
 | `sites.proposal.create`, `accept`, `reject` | Branding, navigation or a binding an agent suggests | A proposal kept with the draft; accepting it applies it as the person accepting, checked as if they made it |
 | `sites.release.publish`, `restore` | A draft version, or an earlier release | The release now served at the Site's address |
 
-The organization is the one the token is for; a Site of another organization is "not found". The command line adds `open-workspace sites push <folder> --site <id>`, which reads a folder, sends it based on the last version it saw and prints the version and the preview link, and `sites publish`; both are thin wrappers over the capabilities, as every command of `apps/cli` is.
+The organization is the one the token is for; a Site of another organization is "not found". The command line adds `openworkspace sites push <folder> --site <id>`, which reads a folder, sends it based on the last version it saw and prints the version and the preview link, and `sites publish`; both are thin wrappers over the capabilities, as every command of `apps/cli` is.
 
 **Programs publish only where the organization allows it.** The setting `sites.programsPublish` (organization, off by default) decides whether a publish or a restore may come from an app's grant, which is what a call over MCP or from the command line carries (decision 0023). Off, such a call is refused with the reason; on, it still needs the person's publishing permission, and the audit names the app and the person (AG-03). Calls from the page, under the person's own session, are not affected.
 

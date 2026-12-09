@@ -21,7 +21,7 @@ Proves: AT-25.
 Needs: N2 and W14; server-core's N5.
 
 1. The roles of a process and what each refuses (`roles.ts`); its routes in the roster and the control listener's owner (`cluster.ts`); the clean stop (`server.ts`)
-2. The gateway's process (`gateway.ts`, `main.ts`) and `open-workspace lb nginx|haproxy` (`cluster-cli.ts`)
+2. The gateway's process (`gateway.ts`, `main.ts`) and `openworkspace lb nginx|haproxy` (`cluster-cli.ts`)
 
 Proves: CL-12, and CL-01's and CL-09's routing, in `src/roles.test.ts` (PostgreSQL with an object store; the roles' refusals on both databases); CL-10 in `src/worker-roles.test.ts` on both databases.
 
@@ -31,7 +31,7 @@ Needs: N2 to N6; server-core's settings `WORKSPACE_LOG`, `WORKSPACE_LOG_LEVEL`, 
 
 1. The log (`logs.ts`): lines as text or JSON, the request id kept for every line written while a request is handled, a line per request and per capability call, Fastify's own through it, the console through it with JSON, secrets masked
 2. Metrics (`metrics.ts`): counters, gauges and histograms in Prometheus' text format, the workspace's families, the listener with its token; wired in `server.ts`
-3. Upgrades one machine at a time (`upgrade.ts`, `cluster-cli.ts`): the turn, the wait until a machine is back, `open-workspace upgrade` and `upgrade check` (apps/server's entry calls `upgradeMember`)
+3. Upgrades one machine at a time (`upgrade.ts`, `cluster-cli.ts`): the turn, the wait until a machine is back, `openworkspace upgrade` and `upgrade check` (apps/server's entry calls `upgradeMember`)
 4. The operations guide (`docs/guides/operations.md`, sections 6 to 10)
 5. The collaboration rooms' metrics (rooms open, editors per room, changes per second by outcome, the persistence lag) and the gateway's on a listener of its own (`metrics.ts`, `gateway.ts`)
 6. The upgrade's turn as a lease of the cluster's (`holdUpgradeTurn`): one machine at a time, another waits and takes it over once it lapses

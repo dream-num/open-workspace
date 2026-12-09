@@ -81,6 +81,7 @@
     "./people": "./src/people.ts",
     "./pending-changes": "./src/pending-changes.ts",
     "./privacy": "./src/privacy.ts",
+    "./product-feedback": "./src/product-feedback.ts",
     "./process-ops": "./src/process-ops.ts",
     "./process-standards": "./src/process-standards.ts",
     "./protection": "./src/protection.ts",

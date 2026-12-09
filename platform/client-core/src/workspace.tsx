@@ -12,6 +12,7 @@ import { ancestry, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { errorText, filePath } from "./shell";
 import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
+import { FeedbackHost } from "./feedback/FeedbackHost";
 import { PanelHost } from "./panels";
 import { TooltipHost } from "./TooltipHost";
 import { provideSurface } from "./surface";
@@ -37,6 +38,8 @@ const Recover = lazy(() => import("./Join").then((module) => ({ default: module.
 const Setup = lazy(() => import("./setup/Setup"));
 // Track B Personal Onboarding 3-step wizard (`#/onboarding`), lazy-loaded to keep the initial bundle small.
 const PersonalOnboarding = lazy(() => import("./onboarding/PersonalOnboarding"));
+// Localized In-Product Help Centre & first-run guides (`#/help`, BP82; RD.4), lazy-loaded on demand.
+const HelpCentre = lazy(() => import("./help/HelpCentre"));
 // Shared left-navigation shell for personal configuration pages (`AppManifest.account`), lazy-loaded on demand.
 const AccountShell = lazy(() => import("./AccountShell"));
 const getRoute = () => window.location.hash.slice(1) || "/";
@@ -198,6 +201,11 @@ function WorkspacePage({ route }: { route: string }) {
       <PersonalOnboarding key={scope} scope={scope} workspace={joined} who={who!}/>
     </Suspense>;
   }
+  if (/^\/help(?:[/?]|$)/.test(route) && known) {
+    return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status"/>}>
+      <HelpCentre route={route}/>
+    </Suspense><FeedbackHost/><TooltipHost/></>;
+  }
   if (joined && scope && route === `/welcome/${encodeURIComponent(joined.id)}`) {
     return <Suspense fallback={<main className="message" role="status"/>}>
       <MemberWelcome key={scope} scope={scope} workspace={joined} who={who!}/>
@@ -240,7 +248,7 @@ function WorkspacePage({ route }: { route: string }) {
     const View = viewFor(kind, form) ?? EditorShell;
     return <><EmergencyStopBanner/><Suspense fallback={<main className="message" role="status">{kind.editor && t("workspace.loadingEditor")}</main>}>
       <View key={`${file.id}:${form}`} file={file} files={all} back={back} {...(returnTo ? { returnTo } : {})}/>
-    </Suspense><PanelHost/><AttentionHost/><TooltipHost/></>;
+    </Suspense><PanelHost/><AttentionHost/><FeedbackHost/><TooltipHost/></>;
   }
   const shown = app ?? homeApp();
   const refused = off(shown);
@@ -256,6 +264,6 @@ function WorkspacePage({ route }: { route: string }) {
     }</PageIdentity>}
     <Suspense fallback={<main className="message" role="status"/>}>
       {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
-    </Suspense><PanelHost/><AttentionHost/><TooltipHost/>
+    </Suspense><PanelHost/><AttentionHost/><FeedbackHost/><TooltipHost/>
   </>;
 }

@@ -55,6 +55,7 @@ import { postgresDecisionTime, sqliteDecisionTime } from "../decisions-time.ts";
 import { postgresDecisionsPolicies, sqliteDecisionsPolicies } from "../decisions-policies.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
+import { postgresProductFeedback, sqliteProductFeedback } from "../product-feedback.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresOutsideHealthTelemetry, sqliteOutsideHealthTelemetry } from "../outside-health-telemetry.ts";
@@ -1157,6 +1158,25 @@ async function seeded() {
     { suiteId: "decisions.governance", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
     { suiteId: "ai.extraction", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
   ]);
+  // BP82 product feedback issues (migration 825).
+  const productFeedback = sqliteProductFeedback(database);
+  await productFeedback.create("default", {
+    id: "fb-move-1",
+    workspaceId: "default",
+    category: "usability",
+    labels: ["feedback", "usability"],
+    summary: "Decisions filter spacing",
+    description: "Tighten spacing on the decision list filter bar.",
+    pagePath: "#/decisions",
+    hasScreenshot: false,
+    screenshotEdited: false,
+    reporterIncluded: false,
+    reporterUserId: null,
+    reporterName: null,
+    clientInfo: { viewport: "1440x900", locale: "en-US", theme: "light" },
+    externalIssueUrl: null,
+    createdAt: now + 14,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1743,6 +1763,7 @@ function expectedTables() {
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
     { table: "workspace_feature_suites", rows: 2 },
+    { table: "product_feedback_issues", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -2019,6 +2040,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
   const [suitesBefore, suitesMoved] = [sqliteFeatureSuites(source), postgresFeatureSuites(target)];
   assert.deepEqual(await suitesMoved.list("default"), await suitesBefore.list("default"));
+  const [feedbackBefore, feedbackMoved] = [sqliteProductFeedback(source), postgresProductFeedback(target)];
+  assert.deepEqual(await feedbackMoved.list("default"), await feedbackBefore.list("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

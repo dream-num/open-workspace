@@ -1,0 +1,429 @@
+/* GM3 In-Product Help Centre & First-Run Onboarding Guides (BP82; RD.4) */
+
+.ow-help-page {
+  min-height: 100vh;
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  display: flex;
+  flex-direction: column;
+}
+
+.ow-help-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 24px;
+  border-bottom: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+}
+
+.ow-help-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ow-help-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  color: var(--ow-color-on-surface-variant);
+  text-decoration: none;
+  font-size: var(--ow-font-size-14, 14px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-back:hover {
+  background: var(--ow-color-state-hover-variant);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-help-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ow-font-size-18, 18px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ow-help-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  font: inherit;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  cursor: pointer;
+}
+
+.ow-help-action-btn:hover {
+  background: var(--ow-color-state-hover-variant);
+}
+
+.ow-help-main {
+  width: min(1120px, 100%);
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+.ow-help-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 28px;
+  border-radius: var(--ow-radius-24, 24px);
+  background: var(--ow-color-surface-container-low);
+  border: 1px solid var(--ow-color-outline-variant);
+}
+
+.ow-help-hero h1 {
+  margin: 0;
+  font-size: var(--ow-font-size-28, 28px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  line-height: 1.25;
+}
+
+.ow-help-hero p {
+  margin: 0;
+  max-width: 72ch;
+  font-size: var(--ow-font-size-14, 14px);
+  color: var(--ow-color-on-surface-variant);
+  line-height: 1.55;
+}
+
+.ow-help-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ow-help-search {
+  flex: 1 1 320px;
+  max-width: 480px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  border: 1px solid var(--ow-color-outline);
+  background: var(--ow-color-surface);
+}
+
+.ow-help-search:focus-within {
+  outline: 2px solid var(--ow-color-focus-ring);
+  outline-offset: 1px;
+  border-color: var(--ow-color-primary);
+}
+
+.ow-help-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  font: inherit;
+  font-size: var(--ow-font-size-14, 14px);
+  outline: none;
+}
+
+.ow-help-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ow-help-chip {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface-variant);
+  font: inherit;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  cursor: pointer;
+}
+
+.ow-help-chip:hover {
+  background: var(--ow-color-state-hover-variant);
+  color: var(--ow-color-on-surface);
+}
+
+.ow-help-chip.active {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
+}
+
+.ow-help-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.ow-help-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ow-help-section-head h2 {
+  margin: 0;
+  font-size: var(--ow-font-size-20, 20px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-section-head p {
+  margin: 4px 0 0;
+  font-size: var(--ow-font-size-13, 13px);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.ow-help-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 16px;
+}
+
+.ow-help-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px;
+  border-radius: var(--ow-radius-20, 20px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  transition: box-shadow 150ms ease, border-color 150ms ease;
+}
+
+.ow-help-card:hover {
+  border-color: var(--ow-color-outline);
+  box-shadow: var(--ow-elevation-card, 0 2px 10px rgba(0, 0, 0, 0.08));
+}
+
+.ow-help-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ow-help-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--ow-radius-12, 12px);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+  flex-shrink: 0;
+}
+
+.ow-help-audience-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  background: var(--ow-color-surface-container);
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12, 12px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-card h3 {
+  margin: 0;
+  font-size: var(--ow-font-size-16, 16px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-card p {
+  margin: 0;
+  font-size: var(--ow-font-size-13, 13px);
+  color: var(--ow-color-on-surface-variant);
+  line-height: 1.5;
+}
+
+.ow-help-bullets {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: var(--ow-font-size-13, 13px);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.ow-help-card-link {
+  margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ow-color-primary);
+  text-decoration: none;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-card-link:hover {
+  text-decoration: underline;
+}
+
+.ow-help-guides-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 18px;
+}
+
+.ow-help-guide-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: var(--ow-radius-20, 20px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+}
+
+.ow-help-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ow-help-guide-head h3 {
+  margin: 0;
+  font-size: var(--ow-font-size-18, 18px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-progress {
+  font-size: var(--ow-font-size-12, 12px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  padding: 4px 10px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
+}
+
+.ow-help-checklist {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ow-help-step {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--ow-radius-12, 12px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+}
+
+.ow-help-step.done {
+  background: var(--ow-color-surface-container-lowest, var(--ow-color-surface));
+  opacity: 0.85;
+}
+
+.ow-help-step-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.ow-help-step-check input {
+  margin-top: 2px;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--ow-color-primary);
+  flex-shrink: 0;
+}
+
+.ow-help-step-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ow-help-step-text strong {
+  font-size: var(--ow-font-size-14, 14px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ow-help-step.done .ow-help-step-text strong {
+  text-decoration: line-through;
+}
+
+.ow-help-step-text span {
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
+  line-height: 1.45;
+}
+
+.ow-help-step-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  padding: 6px 12px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: transparent;
+  color: var(--ow-color-primary);
+  text-decoration: none;
+  font: inherit;
+  font-size: var(--ow-font-size-12, 12px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.ow-help-step-action:hover {
+  background: var(--ow-color-state-hover-variant);
+}
+
+.ow-help-empty {
+  padding: 28px;
+  text-align: center;
+  border-radius: var(--ow-radius-16, 16px);
+  border: 1px dashed var(--ow-color-outline-variant);
+  color: var(--ow-color-on-surface-variant);
+}

@@ -228,9 +228,9 @@ test("DS1: Drive's search query filters by type, owner, place, star, Trash, days
   assert.deepEqual(names({ q: "type:spreadsheet", type: "slide" }), ["Budget deck"]);
   assert.deepEqual(names({ q: "is:starred", starred: false }), ["Plans", "Budget plan", "Budget.xlsx", "Budget deck"]);
   // A filter written wrong is refused by name; a word that only looks like a filter is searched for.
-  assert.equal(refusal(() => names({ modifiedAfter: "2026-03-03", timeZone: "Mars/Olympus" })).toBody().detail?.field, "timeZone");
-  assert.equal(refusal(() => names({ timeZone: "Mars/Olympus" })).toBody().detail?.field, "timeZone");
-  assert.equal(refusal(() => names({ modifiedAfter: "2026-02-30" })).toBody().detail?.field, "modifiedAfter");
+  assert.deepEqual(refusal(() => names({ modifiedAfter: "2026-03-03", timeZone: "Mars/Olympus" })).toBody().detail, { field: "timeZone" });
+  assert.deepEqual(refusal(() => names({ timeZone: "Mars/Olympus" })).toBody().detail, { field: "timeZone" });
+  assert.deepEqual(refusal(() => names({ modifiedAfter: "2026-02-30" })).toBody().detail, { field: "modifiedAfter" });
   assert.equal(refusal(() => names({ location: "nowhere" as never })).code, "invalid_input");
   assert.deepEqual(names({ q: "after:yesterday" }), []);
   // A cursor is bound to the filters it was made under, regardless of operator order or field spelling.

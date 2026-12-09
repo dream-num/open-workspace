@@ -52,6 +52,7 @@ import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-sta
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
+import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresSites } from "../postgres/sites.ts";
@@ -1046,6 +1047,12 @@ async function seeded() {
     attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
     windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
   });
+  // BP93 workspace Feature Suites overrides (migration 800).
+  const featureSuites = sqliteFeatureSuites(database);
+  await featureSuites.putMany("default", [
+    { suiteId: "decisions.governance", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
+    { suiteId: "ai.extraction", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
+  ]);
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1627,6 +1634,7 @@ function expectedTables() {
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
+    { table: "workspace_feature_suites", rows: 2 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -1883,6 +1891,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
   assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));
   assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
+  const [suitesBefore, suitesMoved] = [sqliteFeatureSuites(source), postgresFeatureSuites(target)];
+  assert.deepEqual(await suitesMoved.list("default"), await suitesBefore.list("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

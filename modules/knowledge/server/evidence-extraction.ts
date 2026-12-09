@@ -15,6 +15,8 @@ import {
   type StanceKind,
 } from "@open-workspace/core/decisions";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { suiteDisabledReason } from "@open-workspace/core/feature-suites";
+import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 import type { EventDefinition } from "@open-workspace/core/event";
 import {
   EVIDENCE_EXTRACTION_CAPABILITIES,
@@ -149,6 +151,7 @@ export interface EvidenceExtractionServiceOptions {
   authorization?: Authorization;
   adminPrivileges?: AdminPrivilegeService;
   capabilities?: () => CapabilityRegistry | undefined;
+  featureSuites?: () => FeatureSuitesService | undefined;
   isOn: (workspace: string) => Promise<boolean>;
   now?: () => number;
 }
@@ -1327,6 +1330,10 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
     if (!(await isOn(context.workspace))) {
       throw new WorkspaceError("not_enabled", "Knowledge is not enabled for this workspace.");
     }
+    const suites = options.featureSuites?.();
+    if (suites && !(await suites.isEnabled(context.workspace, "ai.extraction"))) {
+      throw new WorkspaceError("not_enabled", suiteDisabledReason("ai.extraction"));
+    }
     const placeKey = validatePlaceKeyForSource(input.placeKey, input.sourceKind);
     await requireConfigurePermission(context, placeKey, input.sourceKind);
 
@@ -2092,6 +2099,10 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
     }
     if (!(await isOn(context.workspace))) {
       throw new WorkspaceError("not_enabled", "Knowledge is not enabled for this workspace.");
+    }
+    const suites = options.featureSuites?.();
+    if (suites && !(await suites.isEnabled(context.workspace, "ai.extraction"))) {
+      throw new WorkspaceError("not_enabled", suiteDisabledReason("ai.extraction"));
     }
 
     const startedAt = now();

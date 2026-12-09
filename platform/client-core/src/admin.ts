@@ -1,6 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import type { AdminRoleAssignment } from "@open-workspace/core/admin-roles";
 import type { AdminScope } from "@open-workspace/core/departments";
+import type { FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import type { SetupStepView } from "@open-workspace/core/setup";
 import { callCapability } from "./capabilities";
 
@@ -57,6 +58,8 @@ export interface AdminPage {
   deployment?: boolean;
   /** Hidden from Admin navigation when the organization has no configured AI model (BP70 / Part P.3). */
   requiresModel?: boolean;
+  /** Hidden from Admin navigation and routes when this workspace Feature Suite is disabled (BP93). */
+  requiresSuite?: FeatureSuiteId;
   /** Setting keys this page draws itself, omitted from its automatically generated module form. */
   managedSettings?: readonly string[];
   /** For routes with their own task bar. The title is a message id; backRoute is relative to this Admin page. */

@@ -704,6 +704,8 @@ export default {
   "models.disclosure.noModelNotice": "No AI model is configured. Nothing is generated or marked by this workspace; the provenance inspector below still reads C2PA and GB 45438 marks on incoming files.",
   "models.noModelTab.body": "Configure an AI model connection first to use Roles, Learning, and Releases.",
   "models.noModelTab.action": "Open Connections",
+  "models.suiteDisabledTab.body": "Enable the AI Operations & Datasets feature suite in Admin › Account › Feature suites to use Learning and Releases.",
+  "models.suiteDisabledTab.action": "Open Feature suites",
   "models.mine.noModelTitle": "No AI model configured",
   "models.mine.noModelBody": "This workspace has no configured AI model, so learning data collection, proposals, and feedback controls are inactive.",
   "models.feedback.statsTitle": "AI output feedback quality & reasons",

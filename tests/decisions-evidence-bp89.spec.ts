@@ -29,6 +29,9 @@ test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
 });
 test.afterAll(async () => {
+  if (accounts?.[0]) {
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  }
   await closeAccounts(accounts ?? []);
 });
 
@@ -66,6 +69,10 @@ test("BP89: Evidence panel, Same source grouping, Explain lineage, Confirm/Rejec
   await workIn(hedy, "default");
   await workIn(ada, "default");
   await workIn(grace, "default");
+  // BP93: Enable `decisions.governance` (default OFF) before testing PROV-O Explain lineage, Same source & My inferred positions UI.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  await ada.reload({ waitUntil: "networkidle" });
+  await grace.reload({ waitUntil: "networkidle" });
 
   const adaSession = (await (await ada.request.get(api("session"))).json()) as {
     modelsConfigured?: boolean;

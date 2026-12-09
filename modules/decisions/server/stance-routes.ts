@@ -3,8 +3,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { pinnedAnchorSchema, type PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { QUICK_STANCE_KINDS, type QuickStanceKind } from "@open-workspace/core/decisions";
-import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { suiteDisabledReason } from "@open-workspace/core/feature-suites";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import { DECISION_STANCE_CAPABILITIES } from "./stance-capabilities.ts";
 import { STANCE_PROPOSAL_SOURCE_KINDS, type StanceProposalSourceKind } from "./stance-repository.ts";
@@ -50,8 +52,9 @@ export function registerDecisionStanceRoutes(options: {
   allow: ServerContext["allow"];
   service: DecisionStanceService;
   capabilities: () => CapabilityRegistry | undefined;
+  featureSuites?: () => FeatureSuitesService | undefined;
 }) {
-  const { app, allow, service, capabilities } = options;
+  const { app, allow, service, capabilities, featureSuites } = options;
 
   app.get<{
     Querystring: {
@@ -109,6 +112,10 @@ export function registerDecisionStanceRoutes(options: {
             )) as { proposals: unknown[] };
             return { proposals: listed.proposals };
           }
+        }
+        const suites = featureSuites?.();
+        if (suites && !(await suites.isEnabled(context.workspace, "decisions.governance"))) {
+          throw new WorkspaceError("not_enabled", suiteDisabledReason("decisions.governance"));
         }
         const proposals = await service.listProposalsForContainer(context, {
           sourceKind: sourceKind ?? "chat_message",

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -26,6 +26,7 @@ import {
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   DECISION_ACTION_KINDS,
   DECISION_MATERIAL_KINDS,
@@ -132,6 +133,9 @@ export default function Decisions({ app, route }: AppPageProps) {
   const locale = useLocale();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const extractionEnabled = useFeatureSuite(FEATURE_SUITES.aiExtraction);
+  const showInferredTab = governanceEnabled || extractionEnabled;
   const workspaceId = session?.principal?.workspace?.id ?? "default";
   const currentUserId = session?.principal?.user?.id;
 
@@ -159,8 +163,16 @@ export default function Decisions({ app, route }: AppPageProps) {
   const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
 
   useEffect(() => {
-    if (parsed.section) setSection(parsed.section);
-  }, [parsed.section]);
+    if (parsed.section) {
+      setSection(parsed.section === "my-inferred" && !showInferredTab ? "all" : parsed.section);
+    }
+  }, [parsed.section, showInferredTab]);
+
+  useEffect(() => {
+    if (section === "my-inferred" && !showInferredTab) {
+      setSection("all");
+    }
+  }, [section, showInferredTab]);
 
   useEffect(() => {
     if (parsed.openNew) {
@@ -175,7 +187,9 @@ export default function Decisions({ app, route }: AppPageProps) {
     try {
       const [pendingRes, inferredRes] = await Promise.all([
         decisionsApi.listProposals({ status: "pending", limit: 100 }),
-        decisionsApi.myInferredEvidence(100),
+        showInferredTab
+          ? decisionsApi.myInferredEvidence(100)
+          : Promise.resolve({ items: [] as MyInferredEvidenceEntry[] }),
       ]);
       setPendingProposalCount(pendingRes.proposals.length);
       setMyInferredCount(inferredRes.items.length);
@@ -186,7 +200,7 @@ export default function Decisions({ app, route }: AppPageProps) {
           const allProps = await decisionsApi.listProposals({ limit: 100 });
           setProposals(allProps.proposals);
         }
-      } else if (section === "my-inferred") {
+      } else if (section === "my-inferred" && showInferredTab) {
         setMyInferred(inferredRes.items);
       } else if (section === "precedents") {
         // PrecedentSearchPanel manages its own search query and results.
@@ -208,7 +222,7 @@ export default function Decisions({ app, route }: AppPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter]);
+  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter, showInferredTab]);
 
   useEffect(() => {
     if (!parsed.decisionId) {
@@ -311,19 +325,21 @@ export default function Decisions({ app, route }: AppPageProps) {
             <span>{t("decisions.nav.proposals")}</span>
             {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
           </button>
-          <button
-            type="button"
-            className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
-            data-testid="decisions-my-inferred-tab"
-            onClick={() => {
-              setSection("my-inferred");
-              if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
-            }}
-          >
-            <ShieldCheck size={18} aria-hidden />
-            <span>{t("decisions.nav.myInferred")}</span>
-            {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
-          </button>
+          {showInferredTab && (
+            <button
+              type="button"
+              className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
+              data-testid="decisions-my-inferred-tab"
+              onClick={() => {
+                setSection("my-inferred");
+                if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
+              }}
+            >
+              <ShieldCheck size={18} aria-hidden />
+              <span>{t("decisions.nav.myInferred")}</span>
+              {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
+            </button>
+          )}
           <button
             type="button"
             className={!parsed.decisionId && section === "precedents" ? "dc-active" : undefined}
@@ -363,7 +379,7 @@ export default function Decisions({ app, route }: AppPageProps) {
             />
           ) : section === "precedents" ? (
             <PrecedentSearchPanel locale={locale} />
-          ) : section === "my-inferred" ? (
+          ) : section === "my-inferred" && showInferredTab ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
               <div className="dc-panel-head">
                 <h1 id="dc-inferred-heading">{t("decisions.heading.myInferred")}</h1>
@@ -898,6 +914,7 @@ function DecisionDetailView({
   const t = useT();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [detailTab, setDetailTab] = useState<"overview" | "brief" | "precedents">("overview");
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
@@ -2099,10 +2116,12 @@ function DecisionDetailView({
             onReviewed={() => void reload()}
           />
 
-          <ContextCompletenessCard
-            decisionId={decision.id}
-            refreshKey={decision.version}
-          />
+          {governanceEnabled && (
+            <ContextCompletenessCard
+              decisionId={decision.id}
+              refreshKey={decision.version}
+            />
+          )}
 
           <section className="dc-section-box">
             <h3>{t("decisions.detail.meta")}</h3>

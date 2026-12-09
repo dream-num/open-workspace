@@ -1,5 +1,7 @@
 import { Suspense, lazy } from "react";
+import { useFeatureSuite } from "@open-workspace/client-core/account";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { registerDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import {
   registerDecisionStanceRenderer,
@@ -16,6 +18,8 @@ registerMessages("decisions", {
 const LazyDecisionStanceBar = lazy(() => import("./DecisionStanceBar"));
 
 function LazyDecisionStanceSlotRenderer({ target }: { target: DecisionStanceProposalTarget }) {
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  if (!governanceEnabled) return null;
   return (
     <Suspense fallback={null}>
       <LazyDecisionStanceBar target={target} />
@@ -41,6 +45,7 @@ export const decisions: AppManifest = {
   name: "Decisions",
   color: "#1a73e8",
   icon: ListChecks,
+  requiresSuite: FEATURE_SUITES.decisionsCore,
   description: "Track working decisions, versioned options, pinned materials, recommendations, rationale, and proposed decisions.",
   Page: lazy(() => import("./Decisions")),
   count: async () => {

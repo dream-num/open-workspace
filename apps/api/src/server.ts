@@ -37,6 +37,7 @@ import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/st
 import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/decisions-server/brief-repository";
 import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
+import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY } from "@open-workspace/server-core/trace-propagation";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
@@ -354,6 +355,12 @@ export async function compose(config: Config, available: ServerModule[] = instal
     },
   });
   const modulesOff = (workspace: string, options?: { fresh: true }) => options?.fresh ? currentServicesOff(workspace) : servicesOff.get(workspace);
+  let featureSuitesModelsConfigured: ((workspace: string) => Promise<boolean>) | undefined;
+  const featureSuites = createFeatureSuitesService({
+    repository: database.featureSuites,
+    now: machine.clock,
+    modelsConfigured: async (workspace) => Boolean(featureSuitesModelsConfigured && await featureSuitesModelsConfigured(workspace)),
+  });
   const localize: LocalizationResolver = async (subject) => await started?.find(LOCALIZATION)?.resolve(subject) ?? productLocalization;
   // Tasks, events and the audit log (decision 0021). A task runs as the one who asked for it, and only while they
   // still belong to its organization: their membership is looked up again before each attempt. One an app asked for
@@ -461,7 +468,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
   const registry = createRegistry({
     requests,
     mentionTask: async (workspace, id) => started?.find(MENTION_TASK_RECORD)?.(workspace, id),
-    checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff, localize,
+    checkOutputs: config.testing, idempotency: database.work.idempotency, modulesOff,
+    enabledFeatureSuites: (workspace) => featureSuites.configuredEnabled(workspace),
+    localize,
     // Each call counted, and written to the log with its request id, which its audit record keeps too (N7).
     onExecuted(record) {
       gauges.capabilities.inc({ capability: record.capability, channel: record.channel, outcome: record.outcome });
@@ -578,6 +587,8 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISION_BRIEFS_REPOSITORY, database.decisionBriefs)
     .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
+    .bind(FEATURE_SUITES_REPOSITORY, database.featureSuites)
+    .bind(FEATURE_SUITES, featureSuites)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(CROSS_SYSTEM_TRACES_REPOSITORY, database.crossSystemTraces)
     .bind(AUTOMATION_REPOSITORY, database.automation)
@@ -1013,6 +1024,11 @@ export async function compose(config: Config, available: ServerModule[] = instal
   });
   identity = heldIdentity(host.find(IDENTITY)!, hold);
   started = host;
+  featureSuitesModelsConfigured = async (workspace: string) => {
+    const off = await modulesOff(workspace);
+    if (off.has("models")) return false;
+    return (await host.find(MODELS)?.configured?.(workspace).catch(() => false)) ?? false;
+  };
   // A request and its events reach whoever asked it and whoever may decide it now, and nobody else.
   host.find(AUTHORIZATION)?.register(requestResourceResolver(requests));
 
@@ -1192,9 +1208,13 @@ export async function compose(config: Config, available: ServerModule[] = instal
     const modelsConfigured = workspace && !off.includes("models")
       ? (await host.find(MODELS)?.configured?.(workspace).catch(() => false)) ?? false
       : undefined;
+    const enabledSuites = workspace
+      ? await featureSuites.visibleSuites(workspace, { modelsConfigured: Boolean(modelsConfigured) })
+      : undefined;
     return reply.header("Cache-Control", "no-store").send({
       ...session,
       ...(off.length ? { servicesOff: off } : {}),
+      ...(enabledSuites ? { enabledSuites } : {}),
       ...(visible.length ? { extensions: visible } : {}),
       ...(modelsConfigured !== undefined ? { modelsConfigured } : {}),
     });

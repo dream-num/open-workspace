@@ -229,6 +229,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // 2. Parts L, M, R, Learning Dashboard & Requirement X gated when no model
     // -------------------------------------------------------------------------
     await t.test("Parts L, M, R & X: model-dependent capabilities are not_configured and absent from MCP while management & disclosure stay ready", async () => {
+      // BP93: Enable `ai.operations` (default OFF) so model-free Part P.3 `not_configured` gating is exercised on all L/M/X capabilities.
+      await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
       const catalog = (await api.call("GET", routes.capabilities, undefined, ada)).body as CatalogEntry[];
       const byId = new Map(catalog.map((entry) => [entry.id, entry]));
 

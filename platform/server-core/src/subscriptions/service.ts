@@ -313,14 +313,22 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
   }
   async function post(record: SubscriptionRecord, event: EventEnvelope, context?: ExecutionContext): Promise<{ answer: Answer; at: number; delivered: boolean; error?: string }> {
     const at = now();
-    const trace = createChildTraceparent({
+    const deliveryTrace = createChildTraceparent({
       ...(event.traceparent ? { traceparent: event.traceparent } : {}),
       ...(context?.traceparent && !event.traceparent ? { traceparent: context.traceparent } : {}),
       correlationId: event.correlationid,
+      spanSeed: `ce:${record.id}:${event.id}`,
+    });
+    // Keep the serialized CloudEvents JSON payload byte-for-byte identical across retry attempts (AGT-04).
+    const payloadEvent: EventEnvelope = event.traceparent
+      ? event
+      : { ...event, traceparent: deliveryTrace.traceparent };
+    const body = JSON.stringify(payloadEvent);
+    const trace = createChildTraceparent({
+      traceparent: payloadEvent.traceparent ?? deliveryTrace.traceparent,
+      correlationId: event.correlationid,
       spanSeed: `ce:${record.id}:${event.id}:${at}`,
     });
-    const payloadEvent: EventEnvelope = { ...event, traceparent: trace.traceparent };
-    const body = JSON.stringify(payloadEvent);
     const headers = {
       ...signedHeaders(secretsOf(record, at), event.id, Math.floor(at / 1000), body),
       ...webhookAgentHeaders(payloadEvent, context),

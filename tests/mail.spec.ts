@@ -213,9 +213,23 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await expect(ada.getByRole("dialog", { name: "Draft for support" }).locator("output")).toHaveText(`Support <${SUPPORT}>`);
     await ada.getByRole("button", { name: "Discard draft" }).click();
 
-    // On a phone's width Web Mail stays inside it, and the menu of mailboxes still opens.
+    // On a phone, the search field and each neighboring action remain usable.
     await ada.setViewportSize({ width: 390, height: 844 });
     expect(await ada.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await search.fill("Help please");
+    expect((await search.boundingBox())!.width).toBeGreaterThan(150);
+    await search.press("Enter");
+    await expect(ada.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Help please/ }).first()).toBeVisible();
+    await ada.getByRole("button", { name: "Show search options" }).click();
+    await expect(ada.getByRole("dialog", { name: "Show search options" })).toBeInViewport();
+    await ada.getByRole("button", { name: "Cancel", exact: true }).click();
+    const assistant = ada.getByRole("banner").getByRole("button", { name: "Mail AI panel" });
+    await assistant.click();
+    await expect(assistant).toHaveAttribute("aria-pressed", "true");
+    await assistant.click();
+    await ada.getByRole("button", { name: "Mail settings" }).click();
+    await expect(ada.getByRole("dialog", { name: "Mail settings" })).toBeInViewport();
+    await ada.keyboard.press("Escape");
     await ada.getByRole("button", { name: `Mailbox: ${SUPPORT}` }).click();
     await expect(ada.getByRole("menu", { name: "Mailboxes" })).toBeInViewport();
     await ada.keyboard.press("Escape");

@@ -187,15 +187,22 @@
 .ml-card-warning { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; color: var(--ow-color-warning); font-size: 12px; }
 .ml-card-warning svg { flex: none; margin-top: 2px; }
 
-/* A phone: the navigation over the list when opened, the search narrower, the composer the screen's width. */
+/* Give search its own row when the mailbox actions would squeeze its input. */
+@media (max-width: 960px) {
+  .ml-page { --ml-compact-bar: 108px; }
+  .ph-bar.ml-bar { z-index: 30; flex: none; height: var(--ml-compact-bar); grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; gap: 4px; padding: 0 8px 8px; }
+  .ml-bar .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
+  .ml-search-place { grid-column: 1 / -1; grid-row: 2; }
+  .ml-options { max-height: calc(100dvh - var(--ml-compact-bar)); overflow-y: auto; }
+}
+
+/* On phones the navigation opens over the list and the composer takes the screen's width. */
 @media (max-width: 720px) {
-  /* Above the navigation laid over the list, so that the mailboxes' menu opened from the bar is not under it. */
-  .ph-bar.ml-bar { z-index: 30; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; }
   .ml-bar .ph-logo span { display: none; }
   .ml-bar .ph-bar-end > :not(.ml-mailboxes):not(.account):not(.popover):not(.ml-ai-toggle) { display: none; }
   .ml-mailbox-address { display: none; }
   .ml-mailbox-menu { width: min(340px, calc(100vw - 16px)); }
-  .ml-nav { position: absolute; z-index: 25; top: 64px; bottom: 0; inset-inline-start: 0; background: var(--ow-color-page); box-shadow: var(--ow-elevation-drawer); }
+  .ml-nav { position: absolute; z-index: 25; top: var(--ml-compact-bar); bottom: 0; inset-inline-start: 0; background: var(--ow-color-page); box-shadow: var(--ow-elevation-drawer); }
   .ml-panel { margin: 0; border-radius: 0; }
   .ml-row-who { flex-basis: 120px; padding-inline-end: 8px; }
   .ml-subject, .ml-answers, .ml-thread > .ml-why, .ml-anchor-banner { margin-inline-start: 16px; }
@@ -203,7 +210,7 @@
   .ml-invite-head { flex-wrap: wrap; }
   .ml-merge-row { grid-template-columns: 1fr; }
   .ml-dialog { border-radius: 16px; }
-  .ml-composer { inset-inline: 0; width: auto; max-height: calc(100dvh - 64px); border-radius: 20px 20px 0 0; }
+  .ml-composer { inset-inline: 0; width: auto; max-height: calc(100dvh - var(--ml-compact-bar)); border-radius: 20px 20px 0 0; }
   .ml-option { grid-template-columns: 96px 1fr; }
   .ml-option-dates { grid-template-columns: 1fr; gap: 0; }
 }
@@ -362,7 +369,7 @@
 
 @media (max-width: 720px) {
   .ml-ai-zone { margin-inline: 16px; }
-  .ml-ai-panel { position: fixed; inset-block: 64px 0; inset-inline: 0; z-index: 35; width: 100%; margin: 0; border-radius: 0; border: 0; }
+  .ml-ai-panel { position: fixed; inset-block: var(--ml-compact-bar) 0; inset-inline: 0; z-index: 35; width: 100%; margin: 0; border-radius: 0; border: 0; }
 }
 
 /* BP40: unified inbox account badge and external account sync controls using GM3 tokens and logical properties. */

@@ -133,16 +133,25 @@ test("a monthly AI budget has its own employee-facing notice in English and Chin
   }
 });
 
-test("with proactive mode on, the launcher has an Agent entry under the agent's name and face, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
+test("with proactive mode on, the account menu has an Agent entry under the agent's name and face without duplicating Ask Copilot in the launcher, and its page shows its state, work, proposals, activity, outputs, budget and settings; off, the entry goes (WAT-19)", async ({ page, request }) => {
   const agent = await agentOf(request);
   await ownRule(request, "copilot.agentProactive", true);
+  // The 9-dot launcher shows Ask <Agent> once without a duplicate <Agent> tile beside it.
   const launcher = await openLauncher(page);
-  const entry = launcher.getByRole("link", { name: agent.name, exact: true });
+  await expect(launcher.getByRole("link", { name: `Ask ${agent.name}`, exact: true })).toBeVisible();
+  await expect(launcher.getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // The person's autonomous workspace agent lives in the personal Account menu alongside My agents.
+  await page.locator(".popover.account > .popover-trigger").click();
+  const accountPanel = page.locator(".account-panel");
+  const entry = accountPanel.getByRole("link", { name: agent.name, exact: true });
   await expect(entry).toBeVisible();
   await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
   await entry.click();
   await expect(page).toHaveURL(/#\/agent$/);
   await expect(page).toHaveTitle(`${agent.name} - Open Agent`);
+  await expect(page.getByRole("navigation", { name: "Account settings" })).toBeVisible();
   const main = agentPage(page);
   await expect(main.getByRole("heading", { level: 1, name: agent.label })).toBeVisible();
   for (const section of ["Now", "Waiting for you", "Activity", "Made by your agent", "Today's budget", "Settings"]) {
@@ -151,10 +160,14 @@ test("with proactive mode on, the launcher has an Agent entry under the agent's 
   await expect(main.getByRole("meter", { name: "Today's budget" })).toHaveAttribute("aria-valuemax", "250");
   await expect(main.getByText("Proactive mode is on: your agent works on its own within its rules.")).toBeVisible();
 
-  // Turned off, the page says so and the launcher no longer has the entry.
+  // Turned off, the page says so and the account menu no longer has the entry.
   await ownRule(request, "copilot.agentProactive", false);
   await page.reload();
   await expect(main.getByText("Proactive mode off", { exact: true })).toBeVisible();
+  await page.locator(".popover.account > .popover-trigger").click();
+  await expect(page.locator(".account-panel").getByRole("link", { name: agent.name, exact: true })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
   const again = await openLauncher(page);
   const chat = again.getByRole("link", { name: `Ask ${agent.name}`, exact: true });
   await expect(chat.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);

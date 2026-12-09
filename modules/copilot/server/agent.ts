@@ -55,6 +55,8 @@ export interface AgentTask {
   /** The conversation so far, as text. */
   history: { prompt: string; answer: string }[];
   prompt: string;
+  /** Optional inline raster images attached to this turn for vision-capable chat models. */
+  images?: { type: "image"; data: string; mimeType: string }[];
   /** The use of a model the run asks for. */
   use: string;
   /** Reopen the sources of earlier tool results before the model receives them again. */

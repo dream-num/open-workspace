@@ -58,6 +58,8 @@ export interface Documents {
   capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
   entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean }) | undefined>;
+  /** Direct non-trashed children of `parentId` (or personal root when `null`) in `workspace`, for background maintenance. */
+  children?(workspace: string, parentId: string | null): Promise<(WorkspaceFile & { owner?: string; sharedDriveId?: string })[]>;
   /** Moves a file to Trash through the Drive catalog as `caller`, checking trash/edit permission. */
   trash?(caller: Caller, id: string): Promise<void>;
   /** Current bytes of an uploaded file that the caller may read and export. The storage key stays inside the server. */

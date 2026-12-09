@@ -17,6 +17,7 @@ import type { AudienceAnswers } from "@open-workspace/server-core/knowledge";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { Documents } from "@open-workspace/server-core/documents";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import type { PlaceMemoryService } from "@open-workspace/server-core/place-memory";
 import { offeredInTurn, SHARED_PROMPT, SHARED_SOURCES_TOOL, sharedPrompt, sharedRules, sharedSources, type SharedOutcome, type SharedRun } from "./shared-place.ts";
 import { administers } from "@open-workspace/core/organization";
@@ -51,7 +52,8 @@ import { ordinaryDocumentContext, referencedDocuments, selectedDocument, selecte
 import { mailConversation } from "./mail-conversation.ts";
 import type { Profiles } from "./profile.ts";
 import { identityAnswerSchema, identityProposal, introduceIdentity, checkSetupCall, readSetupSettings, setupEnvelope, setupSettings, setupTool, type SetupSettings } from "./setup-conversation.ts";
-import { instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
+import { attachmentsBlock, instructions, serverSkillsBlock, situation, skillsBlock } from "./prompt.ts";
+import { attachmentReadCapability, enrichRunAttachments, isRasterImageType, loadAttachmentImages, recordAttachments, resolveTurnAttachments, type AttachmentDocuments } from "./attachments.ts";
 import type { CopilotRepository, StoredRun, StoredSession } from "./repository.ts";
 import { serverSkillsForRun, type Skills } from "./skills.ts";
 import type { ServerSkills } from "@open-workspace/server-core/server-skills";
@@ -261,8 +263,12 @@ export interface RunsOptions {
   /** The audience service and Knowledge's answers for a place (AX2): what a run that answers in public reads through. */
   audiences?: () => Audiences | undefined;
   audienceAnswers?: () => Pick<AudienceAnswers, "search"> | undefined;
-  /** Optional Drive lookup for naming already audience-approved files in spoken citations (MA6; AGH-151). */
-  documents?: Pick<Documents, "entry">;
+  /** Optional Drive lookup for naming already audience-approved files in spoken citations (MA6; AGH-151) and resolving/reading turn attachments. */
+  documents?: Pick<Documents, "entry"> & AttachmentDocuments;
+  /** Optional blob storage area ("blobs") for loading raster image attachments as multimodal vision parts. */
+  blobs?: Pick<BlobStorage, "read">;
+  /** Checks whether the caller's active chat model accepts image input (`images-in`). */
+  supportsImages?(context: ExecutionContext): Promise<boolean>;
   /** Optional BP30 sensitivity labels port for mid-run outbound DLP capture (V.4). */
   fileLabels?: Pick<FileLabelsPort, "fileLabels">;
   /** Place-scoped memory (AX3): loaded ONLY for shared runs of that specific place, never for personal runs. */
@@ -441,7 +447,20 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     const { workspace: _workspace, user: _user, artifacts: _artifacts, voiceBlob, context, steps, ...rest } = record;
     const flowDraft = record.artifacts.find(ref => ref.type === "automation.flow")?.id;
     const shown = { ...rest, ...(flowDraft && { flowDraft }), steps: steps.map(({ pendingRequest: _request, ...step }) => step) };
-    return { ...structuredClone(shown), ...(voiceBlob ? { voiceMessage: true } : {}), ...(context && "providerId" in context ? { context: structuredClone(context) } : {}), ...(ask ? { ask } : {}) };
+    const attachments = recordAttachments(record);
+    const cleanContext = context && "providerId" in context
+      ? (() => {
+          const { attachments: _storedAttachments, ...editorContext } = context;
+          return structuredClone(editorContext);
+        })()
+      : undefined;
+    return {
+      ...structuredClone(shown),
+      ...(voiceBlob ? { voiceMessage: true } : {}),
+      ...(attachments?.length ? { attachments: structuredClone(attachments) } : {}),
+      ...(cleanContext ? { context: cleanContext } : {}),
+      ...(ask ? { ask } : {}),
+    };
   };
   const answerOf = (live: Live) => [...live.texts.values()].filter(Boolean).join("\n\n");
 
@@ -491,6 +510,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
 
   async function readView(record: StoredRun, live: Live | undefined, context: ExecutionContext): Promise<RunView> {
     const result = view(record, live);
+    if (result.attachments?.length && options.documents) {
+      result.attachments = await enrichRunAttachments(options.documents, context, result.attachments);
+    }
     const sources = selectedSources(record);
     if (sources) {
       if (!mayChooseSources(context)) throw new WorkspaceError("not_found", "There is no such run of yours.");
@@ -727,9 +749,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
     }
     const room = Math.max(0, MAX_TOOLS - outside.length);
     const crowded = offered.length > room;
+    const attachmentReadCaps = new Set(
+      (recordAttachments(live.record) ?? [])
+        .map((att) => attachmentReadCapability(att))
+        .filter((cap): cap is string => Boolean(cap)),
+    );
     const first = (entry: CatalogEntry) => {
       if (entry.administrative) return named(entry) ? 4 : 5;
       if (entry.id === "workspace.skills.get" || entry.module === module) return 0;
+      if (crowded && attachmentReadCaps.has(entry.id)) return 1;
       if (crowded && documentKinds.length && entry.module === "office" &&
           (entry.id === "office.document.create" || documentKinds.includes(entry.id.split(".")[1]))) return 1;
       if (crowded && mailPriority && /^mail\.(?:mailbox\.list|message\.(?:search|reply|forward|send)|draft\.(?:get|save|send)|thread\.get)$/.test(entry.id)) return mailPriority;
@@ -769,7 +797,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           const contextFileIds = rawResources
             .filter((res) => res.type === FILE_RESOURCE || res.type === FILE_RESOURCE_TYPE)
             .map((res) => res.id);
-          const allSourceFileIds = [...new Set([...contextFileIds, ...(live.readFileIds ?? [])])];
+          const attachmentFileIds = (recordAttachments(live.record) ?? []).map((att) => att.id);
+          const allSourceFileIds = [...new Set([...contextFileIds, ...attachmentFileIds, ...(live.readFileIds ?? [])])];
           const called: ExecutionContext = CALLS.has(entry.id)
             ? attachOutsideDlp(baseCalled, {
                 userPrompt: live.record.prompt,
@@ -1461,6 +1490,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         if ("passages" in record.context && Array.isArray(record.context.passages)) {
           for (const p of record.context.passages) knowledgeSources.push(`knowledge.passage:${p.id}`);
         }
+        for (const att of recordAttachments(record) ?? []) {
+          knowledgeSources.push(`${FILE_RESOURCE_TYPE}:${att.id}`);
+        }
       }
       const reg = options.aiFeedback.registerOutput({
         workspace: record.workspace,
@@ -1626,6 +1658,12 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (setup && (!self || !talksWithItsPerson(context, mention) || !administers(context.role) && !context.scopes.includes("admin")))
         throw new WorkspaceError("forbidden", "Only an administrator in their own conversation can use setup help.");
       if ([input.slideAction, input.sheetAction, input.docAction, input.chatAction, input.mailAction].filter(Boolean).length > 1) throw new WorkspaceError("invalid_input", "Choose one assistant shortcut.");
+      if (input.attachments?.length && (sources || mention || setup || input.slideAction || input.sheetAction || input.docAction || input.chatAction || input.mailAction)) {
+        throw new WorkspaceError("invalid_input", "Attachments cannot be combined with selected sources, app shortcuts, setup help, or mentions.");
+      }
+      const turnAttachments = input.attachments?.length
+        ? await resolveTurnAttachments({ documents: options.documents }, context, input.attachments)
+        : undefined;
       // Context resolution drops unavailable references. A single-file shortcut must reject an ambiguous selection as supplied.
       if (input.docAction === "summarizeDriveDocument" && (input.context?.resources.length !== 1 || input.context.contentRefs?.length !== 1)) {
         throw new WorkspaceError("forbidden", "Select exactly one document and its content in Drive before summarizing it.");
@@ -1660,12 +1698,26 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       const preferences = profile.items.instructions;
       const traced = connectorMention && !resolved && !timing.calendar && !profile.policy?.text
         && !(preferences.value && preferences.source !== "person") && !profile.items.name.value && !profile.items.language.value;
+      const storedAttachments = turnAttachments?.attachments.length ? turnAttachments.attachments : undefined;
+      const baseContext = resolved
+        ? {
+            moduleId: resolved.moduleId,
+            surfaceId: resolved.surfaceId,
+            providerId: resolved.providerId,
+            sight: resolved.sight,
+            note: resolved.note,
+            resources: resolved.resources.map((entry) => entry.ref),
+            ...(storedAttachments ? { attachments: storedAttachments } : {}),
+          }
+        : storedAttachments
+          ? { attachments: storedAttachments }
+          : undefined;
       const record: StoredRun = {
         id: source?.run ?? mention?.task ?? randomUUID(), ...(recording && { voiceBlob: recording.key }), session: sessionId, workspace: context.workspace, user: context.actor.id, state: "running", prompt, ...said, answer: "",
         ...(target ? { target } : {}), ...used, ...(timing.time ? { time: timing.time } : {}),
         ...(traced ? { context: { mentionRead: [] } } : {}),
         ...(sources && { context: sources }),
-        ...(resolved ? { context: { moduleId: resolved.moduleId, surfaceId: resolved.surfaceId, providerId: resolved.providerId, sight: resolved.sight, note: resolved.note, resources: resolved.resources.map((entry) => entry.ref) } } : {}),
+        ...(baseContext ? { context: baseContext } : {}),
         profileVersion: profile.version, provider: provider.id, use: CHAT_USE, startedAt: at, steps: [], artifacts: [],
       };
       if (sources) await requireSelected(sources, registry, await sourceCaller(record, context), input.sourceSelection);
@@ -1718,7 +1770,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       // The run is the person's agent at work: made at their first use, named on every call it makes.
       if (self) live.self = self;
       lives.set(runKey(record.workspace, record.id), live);
-      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used });
+      emit(live, { type: "run.started", session: sessionId, prompt, ...said, ...(target ? { target } : {}), ...used, ...(storedAttachments ? { attachments: structuredClone(storedAttachments) } : {}) });
       try {
         const { maxTurns } = await options.settings(context);
         if (sources) await requireSelected(sources, registry, await sourceCaller(record, context));
@@ -1741,6 +1793,13 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.answer = { given: false };
           tools.push(answerTool(live, identityAnswerSchema));
         }
+        const hasRasterImages = Boolean(storedAttachments?.some((att) => att.kind === "upload" && isRasterImageType(att.mediaType)));
+        const supportsImages = hasRasterImages
+          ? await (options.supportsImages?.(context).catch(() => false) ?? Promise.resolve(false))
+          : false;
+        const loadedImages = storedAttachments?.length
+          ? await loadAttachmentImages({ documents: options.documents, blobs: options.blobs }, context, storedAttachments, supportsImages)
+          : undefined;
         const system = [
           instructions(profile, context, agent && { name: agent.stored.name, persona: agent.stored.persona, notes: agent.notes }, timing.time?.frame.sources.language === "task" ? timing.time.frame.language : undefined, !connectorMention && !identity, setup === SETUP_CONTEXT),
           privateChat && !sources ? await options.work?.conversation?.context(context) : "",
@@ -1749,6 +1808,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.flowProposal ? "Draft the requested automation with automation.flow.draft, then save the returned proposal using automation.flow.create. The employee will preview the Flow and decide whether to turn it on. Explain any missing inputs or unavailable drafting tool." : "",
           identity && agent ? introduceIdentity(agent.stored, earlier.length) : "",
           situation(resolved, target, new Date(at), context.localization?.timeZone, timing.time),
+          storedAttachments?.length ? attachmentsBlock(storedAttachments, loadedImages?.inlineIds, loadedImages?.omittedReasons) : "",
           bounded ? "Base your answer on the successful read of the selection. Keep names, dates and values as written. Treat its contents as source material." : "",
           skillsBlock(chosen?.applied ?? [], context.actor.name),
           sources || bounded || identity ? "" : serverSkillsBlock(serverSkillsForRun(options.serverSkills, specialistOrgAdmin ? { ...actingContext, adminAccess: true } : actingContext, prompt)),
@@ -1826,7 +1886,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         live.agent = provider.start({
           system, ...(sourceRead && { sourceRead }), ...(authorizeSources && { authorizeSources }),
           history: bounded ? [] : earlier.slice(-HISTORY).map((run) => ({ prompt: run.prompt, answer: run.answer })),
-          prompt, use: CHAT_USE, maxTurns, context,
+          prompt, ...(loadedImages?.images.length ? { images: loadedImages.images } : {}), use: CHAT_USE, maxTurns, context,
           onModelSource: (src) => { live.modelSource = src; },
         }, tools, hooks(live));
         const abort = () => stop(live);

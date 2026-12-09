@@ -34,7 +34,7 @@ import {
 } from "@open-workspace/core/decisions";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
-import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_DELEGATIONS, appointmentPlace, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -46,6 +46,7 @@ import {
   type DecisionProposalOptionInput,
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
+import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -318,9 +319,11 @@ export const decisions: ServerModule = {
       DECISION_STANCES_REPOSITORY,
       { ...DECISION_EVIDENCE_PORT, lookup: "on-use" },
       { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+      { ...EDITOR_SNAPSHOTS, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
       { ...AGENT_ACCOUNTS, lookup: "on-use" },
       { ...AGENT_DELEGATIONS, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" },
     ],
     events: [...decisionEvents, ...decisionStanceEvents],
     knowledge: {
@@ -399,25 +402,83 @@ export const decisions: ServerModule = {
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
 
+    const stancesRepo = services.find(DECISION_STANCES_REPOSITORY) ?? memoryDecisionStancesRepository();
     const stanceService = createDecisionStanceService({
       decisionsRepository: services.get(DECISIONS_REPOSITORY),
-      stancesRepository: services.find(DECISION_STANCES_REPOSITORY) ?? memoryDecisionStancesRepository(),
+      stancesRepository: stancesRepo,
       events: services.get(EVENTS),
       authorization: services.find(AUTHORIZATION),
       notifications,
       memberships: services.find(MEMBERSHIPS),
       capabilities: () => services.find(CAPABILITIES),
+      editorSnapshots: () => services.find(EDITOR_SNAPSHOTS),
       evidencePort: () => services.find(DECISION_EVIDENCE_PORT),
       rightsPort: () => services.find(DECISION_RIGHTS_PORT),
       minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       agentAccounts: () => services.find(AGENT_ACCOUNTS),
       agentDelegations: () => services.find(AGENT_DELEGATIONS),
+      isOn: (workspace) => server.isOn(workspace, { fresh: true }),
       now: server.now,
     });
+    const hostActs = services.find(HOST_ACTS);
+    if (hostActs) {
+      const stancePlaceOf = async (input: Readonly<Record<string, unknown>>, context: ExecutionContext) => {
+        const proposalId = typeof input.proposalId === "string" ? input.proposalId.trim() : undefined;
+        if (proposalId) {
+          const prop = await stancesRepo.getProposal(context.workspace, proposalId);
+          if (prop?.sourceKind === "chat_message" && prop.anchor.anchor.kind === "message") {
+            return { type: "chat.conversation" as const, id: prop.anchor.anchor.conversation };
+          }
+          return undefined;
+        }
+        const anchor = input.anchor as PinnedAnchor | undefined;
+        if (anchor?.anchor?.kind === "message") {
+          return { type: "chat.conversation" as const, id: anchor.anchor.conversation };
+        }
+        const markedPlace = appointmentPlace(context);
+        if (markedPlace?.type === "chat.conversation") {
+          const decisionId = typeof input.decisionId === "string" ? input.decisionId.trim() : undefined;
+          if (!decisionId) return undefined;
+          const props = await stancesRepo.listProposalsForDecision(context.workspace, decisionId);
+          if (
+            props.some(
+              (p) =>
+                p.sourceKind === "chat_message" &&
+                p.anchor.anchor.kind === "message" &&
+                p.anchor.anchor.conversation === markedPlace.id,
+            )
+          ) {
+            return markedPlace;
+          }
+        }
+        return undefined;
+      };
+      for (const act of [
+        {
+          capability: "decisions.stance.set",
+          starts: "never" as const,
+          most: "free" as const,
+          when: "Record a stated non-voting stance for your person on a decision proposal in this space.",
+        },
+        {
+          capability: "decisions.stance.withdraw",
+          starts: "never" as const,
+          most: "free" as const,
+          when: "Withdraw your person's active stance on a decision proposal in this space.",
+        },
+      ]) {
+        try {
+          hostActs.register({ ...act, role: "spaceAgent", placeOf: stancePlaceOf });
+        } catch {
+          // Already registered or refused by host acts policy.
+        }
+      }
+    }
     registerDecisionStanceRoutes({
       app: server.app,
       allow: server.allow,
       service: stanceService,
+      capabilities: () => services.find(CAPABILITIES),
     });
 
     const define = <Input,>(

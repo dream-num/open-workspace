@@ -45,7 +45,11 @@ export function buildDiscordStanceMessage(prompt: PlatformStanceProposalPrompt):
   };
 }
 
-export function parseDiscordStanceAction(payload: unknown): PlatformStanceAction | undefined {
+export function parseDiscordStanceAction(
+  payload: unknown,
+  botUserId?: string,
+  installationOverride?: string,
+): PlatformStanceAction | undefined {
   if (!isRecord(payload)) return undefined;
   // Discord Interaction Type 3 = MESSAGE_COMPONENT
   if (payload.type !== undefined && payload.type !== 3) return undefined;
@@ -58,38 +62,50 @@ export function parseDiscordStanceAction(payload: unknown): PlatformStanceAction
   const member = isRecord(payload.member) ? payload.member : undefined;
   const memberUser = isRecord(member?.user) ? member.user : undefined;
   const directUser = isRecord(payload.user) ? payload.user : undefined;
-  const userId =
-    (nonEmpty(memberUser?.id) ? memberUser.id : undefined) ??
-    (nonEmpty(directUser?.id) ? directUser.id : undefined);
+  const actorUser = memberUser ?? directUser;
+  if (!actorUser || actorUser.bot === true) return undefined;
+  const userId = nonEmpty(actorUser.id) ? actorUser.id : undefined;
+  if (!userId || (botUserId && userId === botUserId)) return undefined;
 
   const channelId = nonEmpty(payload.channel_id) ? payload.channel_id : undefined;
   const message = isRecord(payload.message) ? payload.message : undefined;
   const messageId = nonEmpty(message?.id) ? message.id : undefined;
   const guildId = nonEmpty(payload.guild_id) ? payload.guild_id : undefined;
   const applicationId = nonEmpty(payload.application_id) ? payload.application_id : undefined;
-  const installation = guildId ?? applicationId;
-  const workspace = guildId ?? installation;
+  const installation = installationOverride ?? applicationId ?? guildId;
 
-  if (!userId || !channelId || !messageId || !installation || !workspace) return undefined;
+  if (!channelId || !messageId || !installation) return undefined;
 
   const actionId = `ow_stance_${decoded.stance}`;
+  const eventStamp =
+    (nonEmpty(payload.token) ? payload.token : undefined) ??
+    (nonEmpty(payload.timestamp) ? payload.timestamp : undefined) ??
+    "";
   const deliveryId = nonEmpty(payload.id)
     ? `discord_component:${payload.id}`
-    : `discord_component:${installation}:${channelId}:${messageId}:${userId}:${actionId}`;
+    : `discord_component:${installation}:${channelId}:${messageId}:${userId}:${actionId}:${eventStamp}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation,
     deliveryId,
     conversation: channelId,
     platformMessageId: messageId,
-    speaker: { platform: "discord", workspace, user: userId },
+    // Discord accounts are global across Discord, matching `readDiscord`.
+    speaker: { platform: "discord", workspace: "discord", user: userId },
     decisionId: decoded.decisionId,
     optionId: decoded.optionId,
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: actionId,
   };
 }

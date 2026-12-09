@@ -757,4 +757,6 @@ export default {
   "meet.minutes.proposeOption": "Option",
   "meet.minutes.proposeOptionVersion": "{title} (v{version})",
   "meet.minutes.proposeSubmit": "Propose for decision",
+  "meet.minutes.proposeLoading": "Loading decisions…",
+  "meet.minutes.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
 } satisfies Record<string, string>;

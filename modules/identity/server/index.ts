@@ -408,12 +408,15 @@ export function accountModule(installation?: InstallationSessions): ServerModule
               if (!found || found.role === "guest") return;
               role = found.role;
             }
+            // Invoke via SYSTEM_ACTOR with verified human `onBehalfOfUserId` so `decisions.stance.set`
+            // trusts the verified external `sourcePlatform` (impossible to spoof over HTTP/MCP) while
+            // still enforcing every live decision & proposal-source read check as `account`.
             const as: ExecutionContext = {
               workspace: row.workspace,
               role,
-              actor: { kind: "person", id: account, name: account },
+              actor: SYSTEM_ACTOR,
               scopes: ["read", "write"],
-              channel: "http",
+              channel: "automation",
               requestId,
             };
             await registry.execute(
@@ -426,6 +429,7 @@ export function accountModule(installation?: InstallationSessions): ServerModule
                 stance: stance.stance,
                 ...(stance.conditionText ? { conditionText: stance.conditionText } : {}),
                 ...(stance.questionText ? { questionText: stance.questionText } : {}),
+                onBehalfOfUserId: account,
                 sourcePlatform: row.platform,
               },
               as,

@@ -81,9 +81,20 @@ export function parseTeamsStanceAction(payload: unknown): PlatformStanceAction |
   if (!userId || !convId || !installation || !workspace || !messageId) return undefined;
 
   const actionId = nonEmpty(value.actionId) ? value.actionId : `ow_stance_${decoded.stance}`;
+  const eventTime =
+    (nonEmpty(payload.timestamp) ? payload.timestamp : undefined) ??
+    (nonEmpty(payload.localTimestamp) ? payload.localTimestamp : undefined) ??
+    "";
   const deliveryId = nonEmpty(payload.id)
     ? payload.id
-    : `teams_card:${installation}:${convId}:${messageId}:${userId}:${actionId}`;
+    : `teams_card:${installation}:${convId}:${messageId}:${userId}:${actionId}:${eventTime}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation,
@@ -96,8 +107,8 @@ export function parseTeamsStanceAction(payload: unknown): PlatformStanceAction |
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: actionId,
   };
 }

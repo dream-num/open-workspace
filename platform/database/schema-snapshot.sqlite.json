@@ -1173,14 +1173,14 @@
     },
     "730": {
       "name": "decisions_stance_proposals_and_stances",
-      "sha256": "de3b879b6d94f6cecaf819fd6be049b736263b111a999d69846256bfbfb0519b"
+      "sha256": "c9c0f834f3f91868319a31c98befeb92b848a0d37a3e97e52cd8972527298c03"
     },
     "731": {
       "name": "decisions_stance_consulted_reminders",
       "sha256": "e2d266f9df1e0e9b56aa2fe10d6429aeacfa078284b636e894726e77c40b9b2a"
     }
   },
-  "migrationsHash": "2bcddd8679431ded2548088be696efbb053328c2c6a3f1ce49d6787a1477bda3",
+  "migrationsHash": "129f19e867eef5ebc1a9db5c32c78529117fe2a3cda5756b6c5477d0efd240cf",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -17313,8 +17313,8 @@
       ],
       "indexes": {
         "decision_stances_active": {
-          "definition": "CREATE INDEX decision_stances_active ON decision_stances (workspace_id, decision_id, option_id, option_version, user_id)",
-          "unique": false
+          "definition": "CREATE UNIQUE INDEX decision_stances_active ON decision_stances (workspace_id, decision_id, option_id, option_version, user_id) WHERE valid_to IS NULL AND superseded_at IS NULL",
+          "unique": true
         },
         "decision_stances_decision_recorded": {
           "definition": "CREATE INDEX decision_stances_decision_recorded ON decision_stances (workspace_id, decision_id, recorded_at ASC)",

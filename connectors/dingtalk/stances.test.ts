@@ -50,5 +50,19 @@ describe("DingTalk 4-stance ActionCard builder & callback parser (BP90)", () => 
     }
 
     assert.equal(parseDingtalkStanceAction({ robotCode: "ding_bot", content: "{}" }), undefined);
+    // Reject non-HTTPS actionBaseUrl
+    assert.throws(() => buildDingtalkStanceActionCard({ ...prompt, actionBaseUrl: "javascript:alert(1)" }));
+    assert.throws(() => buildDingtalkStanceActionCard({ ...prompt, actionBaseUrl: "http://insecure.example/stance" }));
+    // Distinct fallback deliveryId when switching agree -> disagree -> agree
+    const btn0 = ac.btns[0]!;
+    const click1 = parseDingtalkStanceAction({
+      robotCode: "ding_bot", corpId: "corp_1", userId: "staff_fin", openConversationId: "cid_room", outTrackId: "track_1",
+      timestamp: "1700000001", content: JSON.stringify({ cardPrivateData: { params: { actionId: btn0.actionId, payload: btn0.value } } }),
+    });
+    const click2 = parseDingtalkStanceAction({
+      robotCode: "ding_bot", corpId: "corp_1", userId: "staff_fin", openConversationId: "cid_room", outTrackId: "track_1",
+      timestamp: "1700000009", content: JSON.stringify({ cardPrivateData: { params: { actionId: btn0.actionId, payload: btn0.value } } }),
+    });
+    assert.notEqual(click1?.deliveryId, click2?.deliveryId);
   });
 });

@@ -159,12 +159,37 @@ export function memoryDecisionStancesRepository(): DecisionStancesRepository {
   const rKey = (ws: string, decId: string, propId: string, userId: string) =>
     `${ws}\u0000${decId}\u0000${propId}\u0000${userId}`;
 
+  let lock: Promise<void> = Promise.resolve();
+
   const repo: DecisionStancesRepository = {
     async atomically<T>(work: (r: DecisionStancesRepository) => Promise<T>): Promise<T> {
-      return work(repo);
+      const prior = lock;
+      let release!: () => void;
+      lock = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await prior;
+      try {
+        return await work(repo);
+      } finally {
+        release();
+      }
     },
 
     async putProposal(proposal) {
+      for (const existing of proposals.values()) {
+        if (
+          existing.workspaceId === proposal.workspaceId &&
+          existing.decisionId === proposal.decisionId &&
+          existing.optionId === proposal.optionId &&
+          existing.optionVersion === proposal.optionVersion &&
+          existing.sourceKind === proposal.sourceKind &&
+          existing.sourceId === proposal.sourceId &&
+          existing.id !== proposal.id
+        ) {
+          throw new Error("UNIQUE constraint failed: decision_stance_proposals");
+        }
+      }
       proposals.set(pKey(proposal.workspaceId, proposal.id), structuredClone(proposal));
     },
 
@@ -221,6 +246,22 @@ export function memoryDecisionStancesRepository(): DecisionStancesRepository {
     },
 
     async insertStance(stance) {
+      if (stance.validTo === undefined && stance.supersededAt === undefined) {
+        for (const existing of stances.values()) {
+          if (
+            existing.workspaceId === stance.workspaceId &&
+            existing.decisionId === stance.decisionId &&
+            existing.optionId === stance.optionId &&
+            existing.optionVersion === stance.optionVersion &&
+            existing.userId === stance.userId &&
+            existing.validTo === undefined &&
+            existing.supersededAt === undefined &&
+            existing.id !== stance.id
+          ) {
+            throw new Error("UNIQUE constraint failed: decision_stances_active");
+          }
+        }
+      }
       stances.set(pKey(stance.workspaceId, stance.id), structuredClone(stance));
     },
 

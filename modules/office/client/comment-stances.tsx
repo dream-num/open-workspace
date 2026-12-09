@@ -4,12 +4,16 @@ import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useT } from "@open-workspace/client-core/i18n";
+import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
+import type { EventEnvelope } from "@open-workspace/core/event";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { EditorSession } from "./session";
+
+const STANCE_PROPOSED_EVENT = [["decisions", "stance", "proposed"].join(".")];
 
 export interface ActiveOfficeComment {
   unitId: string;
@@ -43,6 +47,7 @@ export function OfficeCommentStanceOverlay({
     () => new Map(initialTargets ?? []),
   );
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [loadingDecisions, setLoadingDecisions] = useState(false);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [decisionId, setDecisionId] = useState("");
   const [optionId, setOptionId] = useState("");
@@ -88,6 +93,22 @@ export function OfficeCommentStanceOverlay({
     if (!initialTargets) void loadProposals();
   }, [initialTargets, loadProposals]);
 
+  useLiveEvents(
+    STANCE_PROPOSED_EVENT,
+    useCallback(
+      (event: EventEnvelope) => {
+        if (initialTargets) return;
+        const data = event.data as { sourceKind?: string; sourceId?: string } | undefined;
+        if (!data?.sourceKind || data.sourceKind === "office_comment") {
+          if (!data?.sourceId || data.sourceId.startsWith(`${fileId}:`)) {
+            void loadProposals();
+          }
+        }
+      },
+      [fileId, initialTargets, loadProposals],
+    ),
+  );
+
   useEffect(() => {
     setPickerOpen(false);
     setError("");
@@ -100,6 +121,7 @@ export function OfficeCommentStanceOverlay({
 
   async function openPicker() {
     setPickerOpen(true);
+    setLoadingDecisions(true);
     setError("");
     try {
       const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
@@ -111,9 +133,14 @@ export function OfficeCommentStanceOverlay({
       if (withOptions[0]) {
         setDecisionId(withOptions[0].id);
         setOptionId(withOptions[0].options[0]?.id ?? "");
+      } else {
+        setDecisionId("");
+        setOptionId("");
       }
     } catch (failure) {
       setError(errorText(failure));
+    } finally {
+      setLoadingDecisions(false);
     }
   }
 
@@ -198,42 +225,50 @@ export function OfficeCommentStanceOverlay({
       ) : pickerOpen ? (
         <form onSubmit={(e) => void submitProposal(e)} data-testid="office-comment-propose-form">
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <label>
-              <span>{t("office.comment.proposeDecision")}</span>
-              <select
-                value={decisionId}
-                disabled={busy}
-                onChange={(e) => {
-                  setDecisionId(e.target.value);
-                  const found = decisions.find((d) => d.id === e.target.value);
-                  setOptionId(found?.options[0]?.id ?? "");
-                }}
-              >
-                {decisions.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.question}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {selectedDecision && (
-              <label>
-                <span>{t("office.comment.proposeOption")}</span>
-                <select value={optionId} disabled={busy} onChange={(e) => setOptionId(e.target.value)}>
-                  {selectedDecision.options.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {t("office.comment.proposeOptionVersion", { title: opt.title, version: opt.currentVersion })}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {loadingDecisions ? (
+              <p role="status">{t("office.comment.proposeLoading")}</p>
+            ) : decisions.length === 0 ? (
+              <p data-testid="office-comment-propose-empty">{t("office.comment.proposeEmpty")}</p>
+            ) : (
+              <>
+                <label>
+                  <span>{t("office.comment.proposeDecision")}</span>
+                  <select
+                    value={decisionId}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setDecisionId(e.target.value);
+                      const found = decisions.find((d) => d.id === e.target.value);
+                      setOptionId(found?.options[0]?.id ?? "");
+                    }}
+                  >
+                    {decisions.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.question}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {selectedDecision && (
+                  <label>
+                    <span>{t("office.comment.proposeOption")}</span>
+                    <select value={optionId} disabled={busy} onChange={(e) => setOptionId(e.target.value)}>
+                      {selectedDecision.options.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {t("office.comment.proposeOptionVersion", { title: opt.title, version: opt.currentVersion })}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </>
             )}
             {error && <p role="alert">{error}</p>}
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
               <button type="button" disabled={busy} onClick={() => setPickerOpen(false)}>
                 {t("office.comment.proposeCancel")}
               </button>
-              <button type="submit" disabled={busy || !selectedDecision || !selectedOption}>
+              <button type="submit" disabled={busy || loadingDecisions || !selectedDecision || !selectedOption}>
                 {t("office.comment.proposeSubmit")}
               </button>
             </div>

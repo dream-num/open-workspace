@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { feishuDeliveryId, feishuInstallation, readFeishu } from "./receive.ts";
 import { buildFeishuStanceCard, parseFeishuStanceAction } from "./stances.ts";
 
 const prompt = {
@@ -13,7 +14,7 @@ const prompt = {
 };
 
 describe("Feishu / Lark 4-stance card builder & callback parser (BP90)", () => {
-  it("builds 4 stance buttons with the non-voting decider footer and parses callbacks", () => {
+  it("builds 4 stance buttons with the non-voting decider footer and parses callbacks & readFeishu card.action.trigger", () => {
     const card = buildFeishuStanceCard(prompt);
     const elements = card.elements as Array<Record<string, unknown>>;
     const actionRow = elements.find((el) => el.tag === "action") as {
@@ -30,14 +31,16 @@ describe("Feishu / Lark 4-stance card builder & callback parser (BP90)", () => {
 
     for (const [idx, expected] of (["agree", "disagree", "agree_with_conditions", "question"] as const).entries()) {
       const btn = actionRow.actions[idx]!;
-      const parsed = parseFeishuStanceAction({
-        header: { event_id: `ev-${expected}`, app_id: "cli_app", tenant_key: "tenant_1" },
+      const payload = {
+        schema: "2.0",
+        header: { event_id: `ev-${expected}`, event_type: "card.action.trigger", app_id: "cli_app", tenant_key: "tenant_1", create_time: "1700000000" },
         event: {
-          operator: { open_id: "ou_finance" },
+          operator: { open_id: "ou_finance", tenant_key: "tenant_1" },
           context: { open_chat_id: "oc_room", open_message_id: "om_msg1" },
           action: { value: btn.value },
         },
-      });
+      };
+      const parsed = parseFeishuStanceAction(payload);
       assert.ok(parsed);
       assert.equal(parsed.decisionId, "dec-feishu");
       assert.equal(parsed.optionId, "opt-1");
@@ -45,8 +48,27 @@ describe("Feishu / Lark 4-stance card builder & callback parser (BP90)", () => {
       assert.equal(parsed.proposalId, "prop-f1");
       assert.equal(parsed.stance, expected);
       assert.deepEqual(parsed.speaker, { platform: "feishu", workspace: "tenant_1", user: "ou_finance" });
+
+      const delivery = { headers: {}, rawBody: JSON.stringify(payload) };
+      assert.equal(feishuInstallation(delivery), "cli_app");
+      assert.equal(feishuDeliveryId(delivery), `ev-${expected}`);
+      const ev = readFeishu(delivery, "ou_bot");
+      assert.equal(ev.kind, "stance");
     }
 
+    // Cross-tenant operator refused
+    assert.equal(
+      parseFeishuStanceAction({
+        schema: "2.0",
+        header: { event_id: "ev-x", event_type: "card.action.trigger", app_id: "cli_app", tenant_key: "tenant_1" },
+        event: {
+          operator: { open_id: "ou_foreign", tenant_key: "tenant_other" },
+          context: { open_chat_id: "oc_room", open_message_id: "om_msg1" },
+          action: { value: actionRow.actions[0]!.value },
+        },
+      }),
+      undefined,
+    );
     assert.equal(parseFeishuStanceAction({ event: { action: { value: "not-a-stance" } } }), undefined);
   });
 });

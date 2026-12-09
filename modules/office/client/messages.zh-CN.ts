@@ -440,4 +440,6 @@ export default {
   "office.comment.proposeOptionVersion": "{title}（v{version}）",
   "office.comment.proposeSubmit": "提议作为决策方案",
   "office.comment.proposeCancel": "取消",
+  "office.comment.proposeLoading": "正在加载决策…",
+  "office.comment.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
 } satisfies Record<string, string>;

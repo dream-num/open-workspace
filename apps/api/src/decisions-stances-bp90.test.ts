@@ -11,12 +11,15 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { DecisionOption, DecisionRecord, EvidenceItem } from "@open-workspace/core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
+import { AGENT_DELEGATIONS, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import {
   DECISION_EVIDENCE_PORT,
   DECISION_RIGHTS_PORT,
   type DecisionEvidencePort,
   type DecisionRightsPort,
+  type DecisionRightsQuery,
   type SetDecisionStanceInput,
 } from "@open-workspace/server-core/decisions";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -148,6 +151,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     let currentNow = Date.now() - 2 * HOUR_MS;
     const observedEvents: EventEnvelope[] = [];
     let capabilityRegistry: CapabilityRegistry | undefined;
+    let agentDelegationsSvc: AgentDelegations | undefined;
+    let agentAccountsSvc: AgentAccounts | undefined;
 
     const observer: ServerModule = {
       manifest: {
@@ -156,11 +161,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
         version: "1.0.0",
         testing: true,
         requires: [EVENTS],
-        optional: [{ ...CAPABILITIES, lookup: "on-use" }],
+        optional: [
+          { ...CAPABILITIES, lookup: "on-use" },
+          { ...AGENT_DELEGATIONS, lookup: "on-use" },
+          { ...AGENT_ACCOUNTS, lookup: "on-use" },
+        ],
       },
       start(_ctx, services) {
         queueMicrotask(() => {
           capabilityRegistry = services.find(CAPABILITIES);
+          agentDelegationsSvc = services.find(AGENT_DELEGATIONS);
+          agentAccountsSvc = services.find(AGENT_ACCOUNTS);
         });
         const stop = services.get(EVENTS).listen((ev) => {
           observedEvents.push(ev);
@@ -1020,14 +1031,334 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const usage = await okHttp<{ entries?: unknown[]; items?: unknown[] } | unknown[]>("models.usage.list", {}, ada);
     const usageCount = Array.isArray(usage) ? usage.length : (usage.entries?.length ?? usage.items?.length ?? 0);
     assert.equal(usageCount, 0, "Zero model calls may occur for stance workflows");
+
+    // =========================================================================
+    // 8. Adversarial Security & Hardening Regressions (Findings #1–#10)
+    // =========================================================================
+
+    // Finding #2: sourceId MUST match anchor exactly (400 invalid_input on mismatch)
+    const mismatchedSource = await ws.capability(
+      "decisions.stance.propose",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 2,
+        sourceKind: "chat_message",
+        sourceId: `${chatRoom.id}:wrong-message-id`,
+        anchor: proposalAnchor,
+      },
+      ada,
+    );
+    assert.equal(mismatchedSource.status, 400, "Mismatched sourceId vs anchor must be rejected with 400");
+
+    // Finding #3 & #8: Guest rejection, strict REST body schema, single-container sourcePrefix & container read gate
+    const guestHeaders = await ws.person("guest-user", "guest", "default", longSession);
+    const guestStanceGet = await ws.call(
+      "GET",
+      `/workspace-api/decisions/${encodeURIComponent(decision.id)}/stances`,
+      undefined,
+      guestHeaders,
+    );
+    assert.equal(guestStanceGet.status, 501, "Guest must be refused via CapabilityRegistry memberAvailability on REST stance GET");
+    assert.equal((guestStanceGet.body as { code?: string }).code, "unsupported");
+    const guestPropGet = await ws.call(
+      "GET",
+      `/workspace-api/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${chatRoom.id}:`)}`,
+      undefined,
+      guestHeaders,
+    );
+    assert.equal(guestPropGet.status, 403, "Guest must be refused on REST stance-proposals GET");
+
+    const invalidRestBody = await ws.call(
+      "POST",
+      `/workspace-api/decisions/${encodeURIComponent(decision.id)}/stances`,
+      { optionId: optV2.option.id, optionVersion: 2, stance: "agree", injectedExtra: true },
+      salesDirector,
+    );
+    assert.equal(invalidRestBody.status, 400, "REST POST must enforce additionalProperties: false");
+
+    const badPrefix = await ws.call(
+      "GET",
+      `/workspace-api/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=no-trailing-colon`,
+      undefined,
+      ada,
+    );
+    assert.equal(badPrefix.status, 400, "sourcePrefix without trailing ':' must be refused");
+
+    const unreadableContainerPrefix = await ws.call(
+      "GET",
+      `/workspace-api/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${chatRoom.id}:`)}`,
+      undefined,
+      decisionOnlyMember,
+    );
+    assert.equal(unreadableContainerPrefix.status, 200);
+    assert.deepEqual((unreadableContainerPrefix.body as { proposals: unknown[] }).proposals, []);
+
+    // Finding #4: proposalId option/version mismatch refused (400), private-file standalone anchor masked fail-closed!
+    const versionMismatch = await ws.capability(
+      "decisions.stance.set",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 1,
+        proposalId: proposed.proposal.id,
+        stance: "agree",
+      },
+      financeLead,
+    );
+    assert.equal(versionMismatch.status, 400, "Setting stance on v1 with a v2 proposalId must be refused");
+
+    const privateFileAnchor = {
+      resource: { workspace: "default", type: "drive.file", id: officeFile.id },
+      anchor: { kind: "file" as const },
+    };
+    const finPrivateAnchorAttempt = await ws.capability(
+      "decisions.stance.set",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 2,
+        stance: "agree",
+        anchor: privateFileAnchor,
+      },
+      financeLead,
+    );
+    assert.equal(finPrivateAnchorAttempt.status, 403, "Cannot attach stance to an unreadable private file anchor");
+
+    // Ada attaches a standalone stance anchored to her private file; financeLead MUST NOT see it!
+    await okHttp(
+      "decisions.stance.set",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 2,
+        stance: "disagree",
+        anchor: privateFileAnchor,
+      },
+      ada,
+    );
+    const finAfterPrivate = await okHttp<StanceListResponse>(
+      "decisions.stance.list",
+      { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2 },
+      financeLead,
+    );
+    assert.ok(
+      !finAfterPrivate.stances.some((s) => s.userId === adaInfo.id),
+      "Standalone stance anchored to Ada's private doc MUST be hidden from financeLead (fail-closed)",
+    );
+
+    // Finding #5: Non-owner CANNOT propose an office_comment they did not author (fail-closed!)
+    const nonOwnerOfficeAttempt = await ws.capability(
+      "decisions.stance.propose",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 2,
+        sourceKind: "office_comment",
+        sourceId: `${officeFile.id}:sheet-1:thread-99`,
+        anchor: {
+          resource: { workspace: "default", type: "drive.file", id: officeFile.id },
+          anchor: {
+            kind: "comment",
+            subUnitId: "sheet-1",
+            threadId: "thread-99",
+            commentId: "comment-99",
+          },
+        },
+      },
+      financeLead,
+    );
+    assert.equal(nonOwnerOfficeAttempt.status, 403, "Non-owner cannot propose an unverified/unauthored office comment");
+
+    // Finding #10: Untrusted HTTP/MCP caller CANNOT spoof external sourcePlatform: "slack" (403),
+    // while signed Slack one-click `agree_with_conditions` without modal state SUCCEEDS cleanly!
+    const spoofPlatformHttp = await ws.capability(
+      "decisions.stance.set",
+      {
+        decisionId: decision.id,
+        optionId: optV2.option.id,
+        optionVersion: 2,
+        stance: "agree",
+        sourcePlatform: "slack",
+      },
+      financeLead,
+    );
+    assert.equal(spoofPlatformHttp.status, 403, "Untrusted HTTP caller must NOT spoof sourcePlatform: slack");
+
+    const condBtn = slackButtons.find((b) => b.action_id === "ow_stance_agree_with_conditions")!;
+    assert.ok(condBtn);
+    const slackCondPayload = JSON.stringify({
+      type: "block_actions",
+      trigger_id: "trig-bp90-slack-cond-nomodal",
+      team: { id: mention.team_id },
+      user: { id: "UFINANCE", team_id: mention.team_id },
+      channel: { id: mention.event.channel },
+      message: { ts: "1800000001.0001" },
+      actions: [{ block_id: "ow_stance", action_id: condBtn.action_id, value: condBtn.value, action_ts: "1800000009.0001" }],
+    });
+    const slackCondForm = new URLSearchParams({ payload: slackCondPayload }).toString();
+    assert.equal(
+      (
+        await ws.call("POST", slackPath, slackCondForm, {
+          "content-type": "application/x-www-form-urlencoded",
+          ...(signed(slackCondForm, slackTs()).headers as Headers),
+        })
+      ).status,
+      200,
+    );
+    const afterSlackCond = await until(async () => {
+      const list = await okHttp<StanceListResponse>(
+        "decisions.stance.list",
+        { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2 },
+        salesDirector,
+      );
+      const st = list.stances.find((s) => s.userId === financeInfo.id);
+      return st?.stance === "agree_with_conditions" ? st : false;
+    }, "Slack one-click agree_with_conditions without modal to record cleanly");
+    assert.equal(afterSlackCond.sourcePlatform, "slack");
+    assert.ok(afterSlackCond.conditionText && afterSlackCond.conditionText.length > 0);
+
+    // Finding #9: Concurrent proposeStance calls resolve cleanly to the SAME proposal id!
+    const [pRace1, pRace2] = await Promise.all([
+      okHttp<{ proposal: { id: string } }>(
+        "decisions.stance.propose",
+        {
+          decisionId: decision.id,
+          optionId: optV2.option.id,
+          optionVersion: 2,
+          sourceKind: "chat_platform",
+          sourceId: `slack:${mention.event.channel}:race-1`,
+          anchor: {
+            resource: { workspace: "default", type: "decisions.decision", id: decision.id },
+            anchor: { kind: "decision", decisionId: decision.id, optionId: optV2.option.id, version: 2 },
+          },
+        },
+        ada,
+      ),
+      okHttp<{ proposal: { id: string } }>(
+        "decisions.stance.propose",
+        {
+          decisionId: decision.id,
+          optionId: optV2.option.id,
+          optionVersion: 2,
+          sourceKind: "chat_platform",
+          sourceId: `slack:${mention.event.channel}:race-1`,
+          anchor: {
+            resource: { workspace: "default", type: "decisions.decision", id: decision.id },
+            anchor: { kind: "decision", decisionId: decision.id, optionId: optV2.option.id, version: 2 },
+          },
+        },
+        ada,
+      ),
+    ]);
+    assert.equal(pRace1.proposal.id, pRace2.proposal.id, "Concurrent proposeStance must be idempotent");
+
+    // Finding #7: S.1 measures strictly filters stances by departmentId (zero cross-department cohort leak)
+    const emptyDeptMeasures = await okHttp<MeasuresResponse>(
+      "decisions.stance.measures",
+      { departmentId: "dept-empty-nonexistent" },
+      ada,
+    );
+    assert.equal(emptyDeptMeasures.suppressed, true);
+    assert.equal(emptyDeptMeasures.headcount, 0, "Filtered department must not leak cohort headcount from other departments");
+
+    // Finding #1: AX1 positive `free` allowlist + run-bound `appointmentMark` + withdraw check + bare agent explicit onBehalfOfUserId!
+    assert.ok(agentDelegationsSvc && agentAccountsSvc && capabilityRegistry);
+    const finCtx: ExecutionContext = {
+      workspace: "default",
+      role: "member",
+      actor: { kind: "person", id: financeInfo.id, name: financeInfo.name },
+      scopes: ["read", "write"],
+      channel: "page",
+      requestId: randomUUID(),
+    };
+    const finAgent = await agentAccountsSvc!.open("default", { id: financeInfo.id, name: financeInfo.name }, "Finance Personal Agent");
+    // Appointment permitting ONLY `decisions.stance.set` (NOT `decisions.stance.withdraw`)
+    const setOnlyDelegation = await agentDelegationsSvc!.appoint(finCtx, {
+      place: { type: "chat.conversation", id: chatRoom.id },
+      role: "spaceAgent",
+      appointedBy: financeInfo.id,
+      source: "consent",
+      agent: { kind: "personal", id: finAgent.id, name: finAgent.name, person: finAgent.person },
+      free: ["decisions.stance.set"],
+      ask: [],
+      never: [],
+    });
+
+    const unmarkedPersonalAgentCtx: ExecutionContext = {
+      workspace: "default",
+      role: "member",
+      actor: { kind: "person", id: financeInfo.id, name: financeInfo.name, agent: { id: finAgent.id, name: finAgent.name } },
+      scopes: ["read", "write"],
+      channel: "mcp",
+      requestId: randomUUID(),
+    };
+    // Without run-bound appointmentMark -> REFUSED (403), even though an active appointment exists!
+    await assert.rejects(
+      () =>
+        capabilityRegistry!.execute(
+          "decisions.stance.set",
+          { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2, stance: "agree" },
+          unmarkedPersonalAgentCtx,
+        ),
+      (err: unknown) => (err as { code?: string })?.code === "forbidden",
+      "Personal agent without run-bound appointmentMark must be refused",
+    );
+
+    const markedPersonalAgentCtx = withAppointment(unmarkedPersonalAgentCtx, setOnlyDelegation);
+    // With run-bound appointmentMark where `free` includes `decisions.stance.set` -> SUCCEEDS!
+    const ax1SetRes = (await capabilityRegistry!.execute(
+      "decisions.stance.set",
+      { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2, stance: "agree" },
+      markedPersonalAgentCtx,
+    )) as { stance: StanceView };
+    assert.equal(ax1SetRes.stance.setByAgentId, finAgent.id);
+    assert.equal(ax1SetRes.stance.onBehalfOfUserId, financeInfo.id);
+
+    // Same run-bound appointment does NOT include `decisions.stance.withdraw` in `free` -> REFUSED (403)!
+    await assert.rejects(
+      () =>
+        capabilityRegistry!.execute(
+          "decisions.stance.withdraw",
+          { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2 },
+          markedPersonalAgentCtx,
+        ),
+      (err: unknown) => (err as { code?: string })?.code === "forbidden",
+      "Personal agent cannot withdraw stance when decisions.stance.withdraw is absent from delegation.free",
+    );
+
+    // Bare `actor.kind === "agent"` WITHOUT explicit `onBehalfOfUserId` -> REFUSED (403) even with appointmentMark!
+    const bareMarkedCtx = withAppointment(
+      {
+        workspace: "default",
+        role: "member",
+        actor: { kind: "agent", id: finAgent.id, name: finAgent.name },
+        scopes: ["read", "write"],
+        channel: "mcp",
+        requestId: randomUUID(),
+      },
+      setOnlyDelegation,
+    );
+    await assert.rejects(
+      () =>
+        capabilityRegistry!.execute(
+          "decisions.stance.set",
+          { decisionId: decision.id, optionId: optV2.option.id, optionVersion: 2, stance: "disagree" },
+          bareMarkedCtx,
+        ),
+      (err: unknown) => (err as { code?: string })?.code === "forbidden",
+      "Bare agent actor without explicit onBehalfOfUserId must be refused",
+    );
   });
 }
 
 test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_PORT (BP89) and resolves deciders/consulted via DECISION_RIGHTS_PORT (BP74)", { timeout: 60_000 }, async (t) => {
-  const mirroredSets: SetDecisionStanceInput[] = [];
+  const mirroredSets: Array<{ ctx: ExecutionContext; input: SetDecisionStanceInput }> = [];
   const mirroredWithdraws: Array<{ decisionId: string; optionId: string; optionVersion?: number }> = [];
+  const observedRightsQueries: DecisionRightsQuery[] = [];
   let dynamicConsultedId = "";
   let dynamicDeciderId = "";
+  let dynamicDriverId = "";
 
   const fakeEvidencePort: DecisionEvidencePort = {
     async addEvidence() {
@@ -1043,7 +1374,7 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
       return [];
     },
     async setStance(ctx, input) {
-      mirroredSets.push(input);
+      mirroredSets.push({ ctx, input });
       const iso = new Date().toISOString();
       const item: EvidenceItem = {
         id: `ev-${mirroredSets.length}`,
@@ -1055,7 +1386,7 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
         optionVersion: input.optionVersion,
         anchor: input.anchor,
         authorId: ctx.actor.id,
-        authorKind: "person",
+        authorKind: ctx.delegation || ctx.actor.kind === "agent" || ctx.actor.agent ? "agent" : "person",
         validFrom: iso,
         recordedAt: iso,
         assertion: "stated",
@@ -1079,13 +1410,14 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
 
   const fakeRightsPort: DecisionRightsPort = {
     async whoDecides(_ctx, query) {
+      observedRightsQueries.push(query);
       return {
         decisionTypeId: query.decisionTypeId,
         matchedRuleIds: ["rule-discount"],
         deciders: [{ userId: dynamicDeciderId, name: "VP Commercial", sourceRuleId: "rule-discount" }],
         consulted: [{ userId: dynamicConsultedId, name: "Dynamic Finance Reviewer", sourceRuleId: "rule-discount" }],
         informed: [],
-        drivers: [],
+        drivers: dynamicDriverId ? [{ userId: dynamicDriverId, name: "Deal Driver", sourceRuleId: "rule-discount" }] : [],
         agentDecision: "with_review",
         callerMayDecide: false,
         explanation: "VP Commercial decides discounts > 10%; Finance is consulted.",
@@ -1119,15 +1451,22 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
   const ada = await ws.person("ada", "owner");
   const vp = await ws.person("vp-commercial", "member");
   const dynFin = await ws.person("dyn-finance", "member");
+  const dynDriver = await ws.person("dyn-driver", "member");
 
   const vpSession = (await ws.call("GET", "/workspace-api/session", undefined, vp)).body as Session;
   const finSession = (await ws.call("GET", "/workspace-api/session", undefined, dynFin)).body as Session;
+  const driverSession = (await ws.call("GET", "/workspace-api/session", undefined, dynDriver)).body as Session;
   dynamicDeciderId = vpSession.principal!.user.id;
   dynamicConsultedId = finSession.principal!.user.id;
+  dynamicDriverId = driverSession.principal!.user.id;
 
   const decRes = await ws.capability(
     "decisions.decision.create",
-    { question: "Discount exception > 10%?", typeId: "discount-exception" },
+    {
+      question: "Discount exception > 10%?",
+      typeId: "discount-exception",
+      fields: { amount: 25000, currency: "USD" },
+    },
     ada,
   );
   assert.equal(decRes.status, 200);
@@ -1141,7 +1480,7 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
   assert.equal(optRes.status, 200);
   const option = (optRes.body as { option: DecisionOption }).option;
 
-  // Propose -> DECISION_RIGHTS_PORT supplies VP Commercial as decider AND notifies Dynamic Finance Reviewer!
+  // Propose -> DECISION_RIGHTS_PORT receives forwarded amount & currency, supplies VP Commercial, notifies Dynamic Finance Reviewer!
   const docRes = await ws.capability("office.document.create", { name: "Discount Memo", kind: "doc" }, ada);
   assert.equal(docRes.status, 200);
   const doc = docRes.body as { id: string };
@@ -1168,11 +1507,25 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
     ada,
   );
   assert.equal(propRes.status, 200, JSON.stringify(propRes.body));
-  const propBody = propRes.body as { proposal: { remindedConsultedIds?: string[] }; deciderNotice: string };
+  const propBody = propRes.body as { proposal: { id: string; remindedConsultedIds?: string[] }; deciderNotice: string };
   assert.equal(propBody.deciderNotice, "Stances inform the decision; VP Commercial decides");
   assert.deepEqual(propBody.proposal.remindedConsultedIds, [dynamicConsultedId]);
+  assert.ok(
+    observedRightsQueries.some((q) => q.amount === 25000 && q.currency === "USD"),
+    "whoDecides must receive forwarded amount & currency from decision.fields",
+  );
 
-  // Dynamically consulted user sets stance -> succeeds (via canReadDecisionWithRights) AND mirrors to DECISION_EVIDENCE_PORT!
+  // Dynamically resolved driver can read & set stance (Finding #11: resolved.drivers included)
+  const driverSet = await ws.capability(
+    "decisions.stance.set",
+    { decisionId: decision.id, optionId: option.id, optionVersion: 1, stance: "agree" },
+    dynDriver,
+  );
+  assert.equal(driverSet.status, 200, "Resolved driver from DECISION_RIGHTS_PORT must be allowed to set a stance");
+
+  // Delegated agent for dynFin sets stance -> mirrors to DECISION_EVIDENCE_PORT preserving delegation provenance
+  // and NEVER passing `sp-<uuid>` as `proposalEvidenceId`!
+  const dynFinAgent = (await ws.app("DynFin Agent", dynFin, "read write")).headers;
   const setRes = await ws.capability(
     "decisions.stance.set",
     {
@@ -1182,13 +1535,15 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
       stance: "agree_with_conditions",
       conditionText: "requires annual upfront invoice",
     },
-    dynFin,
+    dynFinAgent,
   );
   assert.equal(setRes.status, 200, JSON.stringify(setRes.body));
-  assert.equal(mirroredSets.length, 1);
-  assert.equal(mirroredSets[0]!.decisionId, decision.id);
-  assert.equal(mirroredSets[0]!.stance, "agree_with_conditions");
-  assert.deepEqual(mirroredSets[0]!.conditions, ["requires annual upfront invoice"]);
+  const mirroredFin = mirroredSets.at(-1)!;
+  assert.equal(mirroredFin.input.decisionId, decision.id);
+  assert.equal(mirroredFin.input.stance, "agree_with_conditions");
+  assert.deepEqual(mirroredFin.input.conditions, ["requires annual upfront invoice"]);
+  assert.equal(mirroredFin.input.proposalEvidenceId, undefined, "Never pass foreign sp-<uuid> as BP89 proposalEvidenceId");
+  assert.ok(mirroredFin.ctx.delegation, "Agent delegation provenance must be preserved when mirroring to DECISION_EVIDENCE_PORT");
 
   // Withdraw -> mirrors cleanly to DECISION_EVIDENCE_PORT.withdrawStance!
   const withdrawRes = await ws.capability(

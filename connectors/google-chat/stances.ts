@@ -100,9 +100,19 @@ export function parseGoogleChatStanceAction(payload: unknown): PlatformStanceAct
     : nonEmpty(action?.function)
       ? action.function
       : `ow_stance_${decoded.stance}`;
-  const deliveryId = nonEmpty(payload.eventTime)
-    ? `gchat_card:${messageId}:${userId}:${actionId}:${payload.eventTime}`
-    : `gchat_card:${messageId}:${userId}:${actionId}`;
+  const interactionId = nonEmpty(action?.interactionId) ? action.interactionId : undefined;
+  const deliveryId = interactionId
+    ? `gchat_card:${interactionId}`
+    : nonEmpty(payload.eventTime)
+      ? `gchat_card:${messageId}:${userId}:${actionId}:${payload.eventTime}`
+      : `gchat_card:${messageId}:${userId}:${actionId}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation,
@@ -115,8 +125,8 @@ export function parseGoogleChatStanceAction(payload: unknown): PlatformStanceAct
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: actionId,
   };
 }

@@ -112,6 +112,8 @@ export function parseSlackStanceAction(payload: unknown, botUserId?: string): Pl
     : `block_actions:${installation}:${channel.id}:${msg.ts}:${user.id}:${actionId}:${actionTs}`;
 
   // Optional inline condition/question text supplied from Slack modal/state input when present.
+  // When a person clicks the one-action button directly without a modal input, attach a clean default note
+  // so `decisions.stance.set` records the stance rather than dropping the click with 400.
   let conditionText = decoded.conditionText;
   let questionText = decoded.questionText;
   if (isRecord(payload.state) && isRecord(payload.state.values)) {
@@ -123,6 +125,12 @@ export function parseSlackStanceAction(payload: unknown, botUserId?: string): Pl
     if (isRecord(qBlock) && isRecord(qBlock.ow_stance_question_input) && nonEmpty(qBlock.ow_stance_question_input.value)) {
       questionText = qBlock.ow_stance_question_input.value.trim();
     }
+  }
+  if (decoded.stance === "agree_with_conditions" && !conditionText) {
+    conditionText = "Condition to be added in thread";
+  }
+  if (decoded.stance === "question" && !questionText) {
+    questionText = "Question to be added in thread";
   }
 
   return {

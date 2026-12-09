@@ -9,7 +9,8 @@ import { appointmentMark, type AgentDelegations } from "@open-workspace/server-c
 import type { AgentAccounts } from "@open-workspace/server-core/agents";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { DecisionEvidencePort, DecisionRightsPort } from "@open-workspace/server-core/decisions";
+import type { DecisionEvidencePort, DecisionRightsPort, DecisionRightsQuery } from "@open-workspace/server-core/decisions";
+import type { EditorSnapshots } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
@@ -31,14 +32,17 @@ import type {
  *   - Offered STRICTLY on explicitly proposed items (`decision_stance_proposals`).
  *   - Every stance records `assertion: "stated"` on an exact `(optionId, optionVersion)`.
  *   - Strictly bitemporal: changing or withdrawing closes `validTo` & `supersededAt` on the prior
- *     row without overwriting history.
+ *     row without overwriting history; a partial unique index guarantees at most one active stance.
  *   - NEVER a vote: NEVER changes `decision.state` to `"decided"` regardless of stance counts.
  *   - Consulted-only reminders: each `consulted` person receives AT MOST ONE Part K attention item
  *     per proposal (enforced via unique `(workspace_id, decision_id, proposal_id, user_id)`), and
  *     NOBODY else is reminded.
  *   - Privacy (E.14 / S.1): stances are readable ONLY by people who can read BOTH the proposal
- *     source AND the decision; aggregate measures respect `S.1` minimum group size and NEVER expose
- *     per-person history or scoring.
+ *     source AND the decision (strictly fail-closed on every anchor); aggregate measures respect
+ *     `S.1` minimum group size and NEVER expose per-person history or scoring.
+ *   - AX1 agent delegation: personal/bare agents require an active run-bound `appointmentMark`
+ *     whose positive `free` allowlist permits the exact stance capability, plus explicit
+ *     `onBehalfOfUserId` for bare agent actors.
  *   - 100% model-free (P.3 / DEC-AT-115).
  */
 
@@ -47,6 +51,9 @@ export const STANCE_EVENTS = {
   set: "decisions.stance.set",
   withdrawn: "decisions.stance.withdrawn",
 } as const;
+
+const ALLOWED_WORKSPACE_SOURCE_PLATFORMS = new Set(["workspace", "ow:chat", "ow:comment", "ow:minutes"]);
+const SINGLE_CONTAINER_PREFIX_RE = /^[^:\s\u0000-\u001f]+:$/;
 
 export interface DecisionStanceProposalView {
   id: string;
@@ -167,11 +174,13 @@ export interface DecisionStanceServiceOptions {
   notifications?: Notifications;
   memberships?: Memberships;
   capabilities?: () => CapabilityRegistry | undefined;
+  editorSnapshots?: () => EditorSnapshots | undefined;
   evidencePort?: () => DecisionEvidencePort | undefined;
   rightsPort?: () => DecisionRightsPort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   agentAccounts?: () => AgentAccounts | undefined;
   agentDelegations?: () => AgentDelegations | undefined;
+  isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
 }
 
@@ -194,40 +203,115 @@ function canReadDecision(context: ExecutionContext, d: StoredDecision): boolean 
   return isParticipant(context.actor.id, d);
 }
 
-function parseChatSource(sourceId: string, anchor: PinnedAnchor): { conversation?: string; message?: string } {
-  let conversation: string | undefined;
-  let message: string | undefined;
-  if (anchor.anchor.kind === "message") {
-    conversation = anchor.anchor.conversation;
-  }
-  if (anchor.resource.type === "chat.message") {
-    message = anchor.resource.id;
-  }
-  if ((!conversation || !message) && sourceId.includes(":")) {
-    const idx = sourceId.indexOf(":");
-    const left = sourceId.slice(0, idx).trim();
-    const right = sourceId.slice(idx + 1).trim();
-    if (!conversation && left) conversation = left;
-    if (!message && right) message = right;
-  }
-  if (!message && sourceId.trim()) message = sourceId.trim();
-  return { conversation, message };
+function buildRightsQuery(d: StoredDecision): DecisionRightsQuery {
+  const fields = d.fields;
+  const amount = fields && typeof fields.amount === "number" && Number.isFinite(fields.amount) ? fields.amount : undefined;
+  const currency = fields && typeof fields.currency === "string" && fields.currency.trim() ? fields.currency.trim() : undefined;
+  return {
+    decisionTypeId: d.typeId!,
+    departmentId: d.departmentId,
+    reversibility: d.reversibility,
+    sensitivityLabelId: d.sensitivityLabelId ?? undefined,
+    ...(amount !== undefined ? { amount } : {}),
+    ...(currency ? { currency } : {}),
+    ...(fields ? { fields } : {}),
+  };
 }
 
-function parseOfficeFileId(sourceId: string, anchor: PinnedAnchor): string | undefined {
-  if (anchor.resource.type === "drive.file" || anchor.resource.type === "file") {
-    return anchor.resource.id;
+/**
+ * Strictly validates that `sourceKind`, `sourceId`, and `anchor` refer to the exact same
+ * underlying resource and sub-location (prevents sourceId/anchor spoofing).
+ */
+function sourceMatchesAnchor(
+  sourceKind: StanceProposalSourceKind,
+  sourceId: string,
+  anchor: PinnedAnchor,
+  expectedDecisionId?: string,
+): boolean {
+  const trimmed = sourceId.trim();
+  if (!trimmed || /[\r\n\0]/.test(trimmed)) return false;
+
+  switch (sourceKind) {
+    case "chat_message": {
+      if (anchor.resource.type !== "chat.message" || anchor.anchor.kind !== "message") return false;
+      return trimmed === `${anchor.anchor.conversation}:${anchor.resource.id}`;
+    }
+    case "office_comment": {
+      if (anchor.resource.type !== "drive.file" || anchor.anchor.kind !== "comment") return false;
+      const fullId = `${anchor.resource.id}:${anchor.anchor.subUnitId}:${anchor.anchor.threadId}`;
+      const shortId = `${anchor.resource.id}:${anchor.anchor.threadId}`;
+      return trimmed === fullId || trimmed === shortId;
+    }
+    case "minutes_item": {
+      if (anchor.resource.type !== "minutes.summary" || anchor.anchor.kind !== "minutes") return false;
+      const numericId = `${anchor.resource.id}:${anchor.anchor.item}`;
+      const prefixedId = `${anchor.resource.id}:item-${anchor.anchor.item}`;
+      return trimmed === numericId || trimmed === prefixedId;
+    }
+    case "chat_platform": {
+      if (anchor.resource.type !== DECISION_RESOURCE || anchor.anchor.kind !== "decision") return false;
+      if (anchor.resource.id !== anchor.anchor.decisionId) return false;
+      if (expectedDecisionId && anchor.resource.id !== expectedDecisionId) return false;
+      return true;
+    }
   }
-  const first = sourceId.split(":")[0]?.trim();
-  return first || undefined;
 }
 
-function parseMinutesSummaryId(sourceId: string, anchor: PinnedAnchor): string | undefined {
-  if (anchor.resource.type === "minutes.summary") {
-    return anchor.resource.id;
+function assertSourceMatchesAnchor(
+  sourceKind: StanceProposalSourceKind,
+  sourceId: string,
+  anchor: PinnedAnchor,
+  expectedDecisionId?: string,
+): void {
+  if (!sourceMatchesAnchor(sourceKind, sourceId, anchor, expectedDecisionId)) {
+    throw new WorkspaceError(
+      "invalid_input",
+      `Proposal sourceId (${sourceId}) does not match sourceKind (${sourceKind}) and anchor (${anchor.resource.type}/${anchor.anchor.kind}).`,
+    );
   }
-  const first = sourceId.split(":")[0]?.trim();
-  return first || undefined;
+}
+
+function sameAnchorTarget(a: PinnedAnchor, b: PinnedAnchor): boolean {
+  if (
+    a.resource.workspace !== b.resource.workspace ||
+    a.resource.type !== b.resource.type ||
+    a.resource.id !== b.resource.id ||
+    a.anchor.kind !== b.anchor.kind
+  ) {
+    return false;
+  }
+  switch (a.anchor.kind) {
+    case "message":
+      return b.anchor.kind === "message" && a.anchor.conversation === b.anchor.conversation;
+    case "comment":
+      return (
+        b.anchor.kind === "comment" &&
+        a.anchor.subUnitId === b.anchor.subUnitId &&
+        a.anchor.threadId === b.anchor.threadId &&
+        a.anchor.commentId === b.anchor.commentId
+      );
+    case "minutes":
+      return b.anchor.kind === "minutes" && a.anchor.item === b.anchor.item;
+    case "decision":
+      return (
+        b.anchor.kind === "decision" &&
+        a.anchor.decisionId === b.anchor.decisionId &&
+        a.anchor.optionId === b.anchor.optionId &&
+        a.anchor.version === b.anchor.version
+      );
+    default:
+      return true;
+  }
+}
+
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = (error as { code?: unknown }).code;
+  if (code === "23505" || code === "SQLITE_CONSTRAINT_UNIQUE" || code === "SQLITE_CONSTRAINT_PRIMARYKEY") {
+    return true;
+  }
+  const message = (error as { message?: unknown }).message;
+  return typeof message === "string" && /unique constraint|duplicate key/i.test(message);
 }
 
 export function formatDeciderNotice(deciders: readonly ResolvedDeciderInfo[]): string {
@@ -255,6 +339,19 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
   } = options;
   const now = options.now ?? Date.now;
 
+  async function assertActiveMember(context: ExecutionContext): Promise<void> {
+    if (options.isOn && !(await options.isOn(context.workspace))) {
+      throw new WorkspaceError("not_enabled", "Decisions is turned off for this organization.");
+    }
+    if (context.actor.kind === "system") return;
+    if (context.role === "guest") {
+      throw new WorkspaceError("forbidden", "Guests cannot access workspace decision stances.");
+    }
+    if (context.actor.kind === "service") {
+      throw new WorkspaceError("forbidden", "Service accounts cannot access member decision stance workflows.");
+    }
+  }
+
   async function resolveNames(workspaceId: string, userIds: readonly string[]): Promise<Map<string, string>> {
     const unique = [...new Set(userIds.filter(Boolean))];
     const map = new Map<string, string>();
@@ -276,18 +373,13 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     const rightsPort = options.rightsPort?.();
     if (!rightsPort || !d.typeId) return false;
     try {
-      const resolved = await rightsPort.whoDecides(context, {
-        decisionTypeId: d.typeId,
-        departmentId: d.departmentId,
-        reversibility: d.reversibility,
-        sensitivityLabelId: d.sensitivityLabelId ?? undefined,
-        ...(d.fields ? { fields: d.fields } : {}),
-      });
+      const resolved = await rightsPort.whoDecides(context, buildRightsQuery(d));
       const uid = context.actor.id;
       return (
         resolved.deciders.some((p) => p.userId === uid) ||
         resolved.consulted.some((p) => p.userId === uid) ||
-        resolved.informed.some((p) => p.userId === uid)
+        resolved.informed.some((p) => p.userId === uid) ||
+        resolved.drivers.some((p) => p.userId === uid)
       );
     } catch {
       return false;
@@ -304,13 +396,7 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     const rightsPort = options.rightsPort?.();
     if (rightsPort && decision.typeId) {
       try {
-        const resolved = await rightsPort.whoDecides(context, {
-          decisionTypeId: decision.typeId,
-          departmentId: decision.departmentId,
-          reversibility: decision.reversibility,
-          sensitivityLabelId: decision.sensitivityLabelId ?? undefined,
-          ...(decision.fields ? { fields: decision.fields } : {}),
-        });
+        const resolved = await rightsPort.whoDecides(context, buildRightsQuery(decision));
         if (resolved.deciders.length > 0) {
           resolvedDeciders = resolved.deciders.map((p) => ({
             userId: p.userId,
@@ -346,7 +432,69 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     Boolean(registry?.definitions().some((def) => def.id === id));
 
   /**
-   * Checks live caller read access to the source referenced by a stance proposal (FAIL CLOSED).
+   * Checks live caller read access to ANY pinned anchor (STRICTLY FAIL CLOSED).
+   */
+  async function canReadAnchor(context: ExecutionContext, anchor: PinnedAnchor): Promise<boolean> {
+    if (anchor.resource.workspace !== context.workspace) return false;
+    if (context.actor.kind === "system") return true;
+
+    const registry = options.capabilities?.();
+    switch (anchor.resource.type) {
+      case DECISION_RESOURCE: {
+        const dec = await decisionsRepository.getDecision(context.workspace, anchor.resource.id);
+        return dec ? canReadDecisionWithRights(context, dec) : false;
+      }
+      case "chat.message": {
+        if (anchor.anchor.kind !== "message") return false;
+        if (!hasCapability(registry, "chat.message.get")) return false;
+        try {
+          await registry!.execute(
+            "chat.message.get",
+            { conversation: anchor.anchor.conversation, message: anchor.resource.id },
+            context,
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      case "drive.file":
+      case "file": {
+        if (!authorization) return false;
+        try {
+          await authorization.check(
+            context,
+            { workspace: context.workspace, type: "drive.file", id: anchor.resource.id },
+            "read",
+          );
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      case "minutes.summary": {
+        if (!hasCapability(registry, "minutes.summary.get")) return false;
+        try {
+          await registry!.execute("minutes.summary.get", { summary: anchor.resource.id }, context);
+          return true;
+        } catch {
+          return false;
+        }
+      }
+      default: {
+        if (!authorization) return false;
+        try {
+          await authorization.check(context, anchor.resource, "read");
+          return true;
+        } catch {
+          return false;
+        }
+      }
+    }
+  }
+
+  /**
+   * Checks live caller read access to a proposal source (STRICTLY FAIL CLOSED).
    */
   async function canReadSource(
     context: ExecutionContext,
@@ -354,61 +502,59 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     sourceId: string,
     anchor: PinnedAnchor,
   ): Promise<boolean> {
-    if (anchor.resource.workspace !== context.workspace) return false;
-    if (context.actor.kind === "system") return true;
+    if (!sourceMatchesAnchor(sourceKind, sourceId, anchor)) return false;
+    return canReadAnchor(context, anchor);
+  }
 
+  /**
+   * Checks live caller read access to a single UI container prefix (`<containerId>:`) before scanning.
+   */
+  async function canReadContainer(
+    context: ExecutionContext,
+    sourceKind: StanceProposalSourceKind,
+    containerId: string,
+  ): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
     const registry = options.capabilities?.();
     switch (sourceKind) {
       case "chat_message": {
-        const { conversation, message } = parseChatSource(sourceId, anchor);
-        if (!conversation || !message) return false;
-        if (hasCapability(registry, "chat.message.get")) {
-          try {
-            await registry!.execute("chat.message.get", { conversation, message }, context);
-            return true;
-          } catch {
-            return false;
-          }
+        if (!hasCapability(registry, "chat.conversation.get")) return false;
+        try {
+          await registry!.execute("chat.conversation.get", { conversation: containerId }, context);
+          return true;
+        } catch {
+          return false;
         }
-        return !registry;
       }
       case "office_comment": {
-        const fileId = parseOfficeFileId(sourceId, anchor);
-        if (!fileId) return false;
-        if (authorization) {
-          try {
-            await authorization.check(
-              context,
-              { workspace: context.workspace, type: "drive.file", id: fileId },
-              "read",
-            );
-            return true;
-          } catch {
-            return false;
-          }
+        if (!authorization) return false;
+        try {
+          await authorization.check(
+            context,
+            { workspace: context.workspace, type: "drive.file", id: containerId },
+            "read",
+          );
+          return true;
+        } catch {
+          return false;
         }
-        return true;
       }
       case "minutes_item": {
-        const summaryId = parseMinutesSummaryId(sourceId, anchor);
-        if (!summaryId) return false;
-        if (hasCapability(registry, "minutes.summary.get")) {
-          try {
-            await registry!.execute("minutes.summary.get", { summary: summaryId }, context);
-            return true;
-          } catch {
-            return false;
-          }
+        if (!hasCapability(registry, "minutes.summary.get")) return false;
+        try {
+          await registry!.execute("minutes.summary.get", { summary: containerId }, context);
+          return true;
+        } catch {
+          return false;
         }
-        return !registry;
       }
       case "chat_platform":
-        return true;
+        return false;
     }
   }
 
   /**
-   * Verifies that the caller is either the decision owner or the author of the source item
+   * Verifies that the caller is either the decision owner or the verified author of the source item
    * (DEC-BP-115: ONLY message/comment author or decision owner may mark "Propose for decision …").
    */
   async function assertMayProposeSource(
@@ -421,6 +567,8 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     if (anchor.resource.workspace !== context.workspace) {
       throw new WorkspaceError("forbidden", "Proposal anchor must belong to the active workspace.");
     }
+    assertSourceMatchesAnchor(sourceKind, sourceId, anchor, decision.id);
+
     const readable = await canReadSource(context, sourceKind, sourceId, anchor);
     if (!readable) {
       throw new WorkspaceError("forbidden", "You do not have read access to the referenced proposal source.");
@@ -430,15 +578,13 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     }
 
     const registry = options.capabilities?.();
-    if (sourceKind === "chat_message") {
-      const { conversation, message } = parseChatSource(sourceId, anchor);
-      if (!conversation || !message) {
-        throw new WorkspaceError("invalid_input", "Chat message proposal requires conversation and message identifiers.");
-      }
+    if (sourceKind === "chat_message" && anchor.anchor.kind === "message") {
       if (hasCapability(registry, "chat.message.get")) {
-        const msg = (await registry!.execute("chat.message.get", { conversation, message }, context)) as {
-          sender?: { kind?: string; id?: string };
-        };
+        const msg = (await registry!.execute(
+          "chat.message.get",
+          { conversation: anchor.anchor.conversation, message: anchor.resource.id },
+          context,
+        )) as { sender?: { kind?: string; id?: string } };
         if (msg?.sender?.kind === "person" && msg.sender.id === context.actor.id) {
           return;
         }
@@ -449,18 +595,19 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       );
     }
 
-    if (sourceKind === "office_comment") {
-      const fileId = parseOfficeFileId(sourceId, anchor);
-      if (fileId && authorization) {
-        try {
-          await authorization.check(
-            context,
-            { workspace: context.workspace, type: "drive.file", id: fileId },
-            "comment",
-          );
+    if (sourceKind === "office_comment" && anchor.anchor.kind === "comment") {
+      const snapshots = options.editorSnapshots?.();
+      if (snapshots?.readComment) {
+        const comment = await snapshots
+          .readComment(
+            { workspace: context.workspace, user: context.actor.id, context },
+            anchor.resource.id,
+            anchor.anchor.threadId,
+            anchor.anchor.commentId,
+          )
+          .catch(() => undefined);
+        if (comment && comment.authorUserId === context.actor.id) {
           return;
-        } catch {
-          // Not a commenter/editor on the document.
         }
       }
       throw new WorkspaceError(
@@ -469,10 +616,9 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       );
     }
 
-    if (sourceKind === "minutes_item") {
-      const summaryId = parseMinutesSummaryId(sourceId, anchor);
-      if (summaryId && hasCapability(registry, "minutes.summary.get")) {
-        const summary = (await registry!.execute("minutes.summary.get", { summary: summaryId }, context)) as {
+    if (sourceKind === "minutes_item" && anchor.anchor.kind === "minutes") {
+      if (hasCapability(registry, "minutes.summary.get")) {
+        const summary = (await registry!.execute("minutes.summary.get", { summary: anchor.resource.id }, context)) as {
           you?: { edit?: boolean };
         };
         if (summary?.you?.edit) return;
@@ -491,10 +637,12 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
 
   /**
    * Resolves the human user and optional agent attribution for setting/withdrawing a stance.
-   * Refuses any undelegated agent or spoofing attempt (`403 forbidden`).
+   * Enforces AX1 positive allowlist (`dlg.free.includes(requiredCapability)`), run-bound
+   * `appointmentMark(context)`, and explicit `onBehalfOfUserId` for bare agent actors.
    */
   async function resolveStanceActor(
     context: ExecutionContext,
+    requiredCapability: "decisions.stance.set" | "decisions.stance.withdraw",
     requestedOnBehalfOf?: string,
   ): Promise<{ userId: string; setByAgentId?: string; onBehalfOfUserId?: string }> {
     const requested = requestedOnBehalfOf?.trim() || undefined;
@@ -514,10 +662,10 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       return { userId: context.actor.id };
     }
 
-    // 1. OAuth delegated external agent (`context.delegation` verified live by identity middleware).
+    // 1. OAuth delegated external agent (`context.delegation` verified live by identity middleware + GrantStore).
     if (context.actor.kind === "person" && context.delegation) {
       if (!context.delegation.grant || !context.scopes.includes("write")) {
-        throw new WorkspaceError("forbidden", "An active write-scoped delegation is required for an agent to set a stance.");
+        throw new WorkspaceError("forbidden", "An active write-scoped delegation is required for an agent to change a stance.");
       }
       if (requested && requested !== context.actor.id) {
         throw new WorkspaceError("forbidden", "A delegated agent may only act for the person who granted its delegation.");
@@ -532,8 +680,10 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
 
     const currentMs = now();
     const delegations = options.agentDelegations?.();
+    const markId = appointmentMark(context);
 
-    // 2. Personal Workspace Agent (`context.actor.agent` without OAuth delegation): requires active delegation.
+    // 2. Personal Workspace Agent (`context.actor.agent` without OAuth delegation):
+    //    MUST carry a run-bound `appointmentMark` with positive AX1 `free` allowlist for `requiredCapability`.
     if (context.actor.kind === "person" && context.actor.agent) {
       if (requested && requested !== context.actor.id) {
         throw new WorkspaceError("forbidden", "A personal agent may only act on behalf of its own person.");
@@ -542,36 +692,23 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       if (agentAccounts) {
         const account = await agentAccounts.of(context.workspace, context.actor.agent.id).catch(() => undefined);
         if (!account || !account.active || account.pausedAt !== undefined || account.person !== context.actor.id) {
-          throw new WorkspaceError("forbidden", "This Workspace Agent is paused or inactive and cannot set a stance.");
+          throw new WorkspaceError("forbidden", "This Workspace Agent is paused or inactive and cannot change a stance.");
         }
       }
-      if (!delegations) {
-        throw new WorkspaceError("forbidden", "An agent requires an active delegation from the person to set a stance.");
+      if (!delegations || !markId) {
+        throw new WorkspaceError("forbidden", "An agent requires an active run-bound delegation to change a stance.");
       }
-      const markId = appointmentMark(context);
-      let permitted = false;
-      if (markId) {
-        const dlg = await delegations.get(context.workspace, markId);
-        if (
-          dlg &&
+      const dlg = await delegations.get(context.workspace, markId);
+      const permitted = Boolean(
+        dlg &&
           delegationInForce(dlg, currentMs) &&
           dlg.agent.id === context.actor.agent.id &&
           dlg.appointedBy === context.actor.id &&
-          !dlg.never.includes("decisions.stance.set")
-        ) {
-          permitted = true;
-        }
-      } else {
-        const active = await delegations.of(context.workspace, context.actor.agent.id);
-        permitted = active.some(
-          (dlg) =>
-            delegationInForce(dlg, currentMs) &&
-            dlg.appointedBy === context.actor.id &&
-            !dlg.never.includes("decisions.stance.set"),
-        );
-      }
+          dlg.free.includes(requiredCapability) &&
+          !dlg.never.includes(requiredCapability),
+      );
       if (!permitted) {
-        throw new WorkspaceError("forbidden", "An agent may only set a stance when an active delegation permits it.");
+        throw new WorkspaceError("forbidden", `Active delegation does not allow ${requiredCapability} without asking.`);
       }
       return {
         userId: context.actor.id,
@@ -580,25 +717,31 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       };
     }
 
-    // 3. Bare `actor.kind === "agent"` actor: requires an active delegation appointed by the target person.
-    if (context.actor.kind === "agent" && delegations) {
-      const active = await delegations.of(context.workspace, context.actor.id);
-      const matching = active.find(
-        (dlg) =>
-          delegationInForce(dlg, currentMs) &&
-          (!requested || dlg.appointedBy === requested) &&
-          !dlg.never.includes("decisions.stance.set"),
-      );
-      if (matching) {
+    // 3. Bare `actor.kind === "agent"` actor:
+    //    MUST specify explicit `onBehalfOfUserId` AND carry a run-bound `appointmentMark`
+    //    appointed by that exact person whose positive `free` allowlist includes `requiredCapability`.
+    if (context.actor.kind === "agent" && delegations && markId && requested) {
+      const dlg = await delegations.get(context.workspace, markId);
+      if (
+        dlg &&
+        delegationInForce(dlg, currentMs) &&
+        dlg.agent.id === context.actor.id &&
+        dlg.appointedBy === requested &&
+        dlg.free.includes(requiredCapability) &&
+        !dlg.never.includes(requiredCapability)
+      ) {
         return {
-          userId: matching.appointedBy,
+          userId: dlg.appointedBy,
           setByAgentId: context.actor.id,
-          onBehalfOfUserId: matching.appointedBy,
+          onBehalfOfUserId: dlg.appointedBy,
         };
       }
     }
 
-    throw new WorkspaceError("forbidden", "An agent may only set a stance when an active delegation from the person permits it.");
+    throw new WorkspaceError(
+      "forbidden",
+      "An agent may only change a stance under an active run-bound delegation that explicitly permits it.",
+    );
   }
 
   function formatProposalView(
@@ -755,6 +898,8 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     context: ExecutionContext,
     input: ProposeStanceInput,
   ): Promise<{ proposal: DecisionStanceProposalView; deciders: ResolvedDeciderInfo[]; deciderNotice: string }> {
+    await assertActiveMember(context);
+
     const decision = await decisionsRepository.getDecision(context.workspace, input.decisionId);
     if (!decision || !(await canReadDecisionWithRights(context, decision))) {
       throw new WorkspaceError("not_found", `Decision ${input.decisionId} was not found.`);
@@ -781,40 +926,58 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
 
     await assertMayProposeSource(context, decision, input.sourceKind, sourceId, input.anchor);
 
-    const existing = await stancesRepository.findProposal(context.workspace, {
-      sourceKind: input.sourceKind,
-      sourceId,
-      decisionId: decision.id,
-      optionId: option.id,
-      optionVersion: targetVersion,
-    });
-
     const { deciders, consultedIds } = await resolveDecisionRights(context, decision);
     const deciderNotice = formatDeciderNotice(deciders);
 
     let proposal: StoredDecisionStanceProposal;
-    if (existing) {
-      proposal = existing;
-    } else {
-      proposal = {
-        id: `sp-${randomUUID()}`,
-        workspaceId: context.workspace,
+    let created = false;
+    try {
+      const outcome = await stancesRepository.atomically(async (repo) => {
+        const existing = await repo.findProposal(context.workspace, {
+          sourceKind: input.sourceKind,
+          sourceId,
+          decisionId: decision.id,
+          optionId: option.id,
+          optionVersion: targetVersion,
+        });
+        if (existing) {
+          return { proposal: existing, created: false };
+        }
+        const fresh: StoredDecisionStanceProposal = {
+          id: `sp-${randomUUID()}`,
+          workspaceId: context.workspace,
+          decisionId: decision.id,
+          optionId: option.id,
+          optionVersion: targetVersion,
+          sourceKind: input.sourceKind,
+          sourceId,
+          anchor: input.anchor,
+          proposedBy: context.actor.id,
+          proposedAt: now(),
+          ...(input.sourcePlatform?.trim() ? { sourcePlatform: input.sourcePlatform.trim() } : {}),
+        };
+        await repo.putProposal(fresh);
+        return { proposal: fresh, created: true };
+      });
+      proposal = outcome.proposal;
+      created = outcome.created;
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error;
+      const raced = await stancesRepository.findProposal(context.workspace, {
+        sourceKind: input.sourceKind,
+        sourceId,
         decisionId: decision.id,
         optionId: option.id,
         optionVersion: targetVersion,
-        sourceKind: input.sourceKind,
-        sourceId,
-        anchor: input.anchor,
-        proposedBy: context.actor.id,
-        proposedAt: now(),
-        ...(input.sourcePlatform?.trim() ? { sourcePlatform: input.sourcePlatform.trim() } : {}),
-      };
-      await stancesRepository.putProposal(proposal);
+      });
+      if (!raced) throw error;
+      proposal = raced;
+      created = false;
     }
 
     const remindedConsultedIds = await sendConsultedReminders(context, decision, option.title, proposal, consultedIds);
 
-    if (!existing) {
+    if (created) {
       await events.publish(
         context,
         STANCE_EVENTS.proposed,
@@ -854,6 +1017,8 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     deciders: ResolvedDeciderInfo[];
     deciderNotice: string;
   }> {
+    await assertActiveMember(context);
+
     if (!isQuickStanceKind(input.stance)) {
       throw new WorkspaceError("invalid_input", `Unsupported stance kind: ${String(input.stance)}.`);
     }
@@ -866,7 +1031,16 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       throw new WorkspaceError("invalid_input", "questionText is required when stance is question.");
     }
 
-    const actorInfo = await resolveStanceActor(context, input.onBehalfOfUserId);
+    // Prevent spoofing external sourcePlatform values (e.g. "slack") from untrusted HTTP/MCP callers.
+    const rawPlatform = input.sourcePlatform?.trim() || undefined;
+    if (rawPlatform && context.actor.kind !== "system" && !ALLOWED_WORKSPACE_SOURCE_PLATFORMS.has(rawPlatform)) {
+      throw new WorkspaceError(
+        "forbidden",
+        `External sourcePlatform "${rawPlatform}" may only be recorded by a verified chat platform callback.`,
+      );
+    }
+
+    const actorInfo = await resolveStanceActor(context, "decisions.stance.set", input.onBehalfOfUserId);
 
     const decision = await decisionsRepository.getDecision(context.workspace, input.decisionId);
     if (!decision) {
@@ -883,11 +1057,29 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       throw new WorkspaceError("conflict", "Cannot record a stance on a withdrawn decision.");
     }
 
+    const option = await decisionsRepository.getOption(context.workspace, input.optionId);
+    if (!option || option.decisionId !== decision.id) {
+      throw new WorkspaceError("not_found", `Option ${input.optionId} was not found on decision ${decision.id}.`);
+    }
+    const versions = await decisionsRepository.listOptionVersions(context.workspace, decision.id);
+
     let proposal: StoredDecisionStanceProposal | undefined;
     if (input.proposalId) {
       proposal = await stancesRepository.getProposal(context.workspace, input.proposalId);
       if (!proposal || proposal.decisionId !== decision.id) {
         throw new WorkspaceError("not_found", `Proposal ${input.proposalId} was not found on decision ${decision.id}.`);
+      }
+      if (proposal.optionId !== option.id) {
+        throw new WorkspaceError(
+          "invalid_input",
+          `Proposal ${input.proposalId} belongs to option ${proposal.optionId}, not ${option.id}.`,
+        );
+      }
+      if (input.optionVersion !== undefined && input.optionVersion !== proposal.optionVersion) {
+        throw new WorkspaceError(
+          "invalid_input",
+          `Proposal ${input.proposalId} is pinned to option version v${proposal.optionVersion}, not v${input.optionVersion}.`,
+        );
       }
       const readableSource = await canReadSource(effectiveContext, proposal.sourceKind, proposal.sourceId, proposal.anchor);
       if (!readableSource) {
@@ -895,29 +1087,34 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       }
     }
 
-    const option = await decisionsRepository.getOption(context.workspace, input.optionId);
-    if (!option || option.decisionId !== decision.id) {
-      throw new WorkspaceError("not_found", `Option ${input.optionId} was not found on decision ${decision.id}.`);
-    }
-    const versions = await decisionsRepository.listOptionVersions(context.workspace, decision.id);
     const optionVersion = input.optionVersion ?? proposal?.optionVersion ?? option.currentVersion;
     if (!versions.some((v) => v.optionId === option.id && v.version === optionVersion)) {
       throw new WorkspaceError("not_found", `Option version v${optionVersion} was not found for option ${option.id}.`);
     }
 
+    if (input.anchor) {
+      if (input.anchor.resource.workspace !== context.workspace) {
+        throw new WorkspaceError("forbidden", "Stance anchor must belong to the active workspace.");
+      }
+      if (proposal && !sameAnchorTarget(input.anchor, proposal.anchor)) {
+        throw new WorkspaceError("invalid_input", "Provided stance anchor must match the linked proposal's anchor.");
+      }
+      if (!(await canReadAnchor(effectiveContext, input.anchor))) {
+        throw new WorkspaceError("forbidden", "You do not have read access to the referenced stance anchor.");
+      }
+    }
+
     const resolvedAnchor: PinnedAnchor =
-      input.anchor ??
-      proposal?.anchor ?? {
+      proposal?.anchor ??
+      input.anchor ?? {
         resource: { workspace: context.workspace, type: DECISION_RESOURCE, id: decision.id },
         anchor: { kind: "decision", decisionId: decision.id, optionId: option.id, version: optionVersion },
         revision: String(decision.version),
       };
-    if (resolvedAnchor.resource.workspace !== context.workspace) {
-      throw new WorkspaceError("forbidden", "Stance anchor must belong to the active workspace.");
-    }
 
     const ts = now();
     const stanceId = `st-${randomUUID()}`;
+    const resolvedPlatform = rawPlatform ?? (context.actor.kind === "system" ? proposal?.sourcePlatform : undefined);
     const stored: StoredDecisionStance = {
       id: stanceId,
       workspaceId: context.workspace,
@@ -933,17 +1130,13 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       assertion: "stated",
       ...(actorInfo.setByAgentId ? { setByAgentId: actorInfo.setByAgentId } : {}),
       ...(actorInfo.onBehalfOfUserId ? { onBehalfOfUserId: actorInfo.onBehalfOfUserId } : {}),
-      ...(input.sourcePlatform?.trim()
-        ? { sourcePlatform: input.sourcePlatform.trim() }
-        : proposal?.sourcePlatform
-          ? { sourcePlatform: proposal.sourcePlatform }
-          : {}),
+      ...(resolvedPlatform ? { sourcePlatform: resolvedPlatform } : {}),
       validFrom: ts,
       recordedAt: ts,
     };
 
     // Strictly bitemporal: close prior active stance(s) on this exact (optionId, optionVersion)
-    // and insert the new row, keeping full history. NEVER alters decision.state!
+    // and insert the new row under the partial unique index. NEVER alters decision.state!
     const superseded = await stancesRepository.atomically(async (repo) => {
       const closed = await repo.closeActiveStances(context.workspace, {
         decisionId: decision.id,
@@ -957,11 +1150,14 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       return closed;
     });
 
-    // Optional integration with BP89 DECISION_EVIDENCE_PORT (on-use): sync seamlessly into decisions.evidence.list!
+    // Optional integration with BP89 DECISION_EVIDENCE_PORT (on-use):
+    //   - Preserve real agent provenance (do NOT strip actor.kind === "agent" / delegation into plain person!)
+    //   - Do NOT pass `sp-<uuid>` as `proposalEvidenceId` (which expects a real EvidenceItem id in BP89).
     const evidencePort = options.evidencePort?.();
     if (evidencePort) {
+      const mirrorContext = context.actor.kind === "system" ? effectiveContext : context;
       try {
-        await evidencePort.setStance(effectiveContext, {
+        await evidencePort.setStance(mirrorContext, {
           decisionId: decision.id,
           optionId: option.id,
           optionVersion,
@@ -973,7 +1169,6 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
             : stored.conditionText
               ? { summary: stored.conditionText }
               : {}),
-          ...(proposal ? { proposalEvidenceId: proposal.id } : {}),
           ...(stored.sourcePlatform ? { sourcePlatform: stored.sourcePlatform } : {}),
         });
       } catch {
@@ -1019,7 +1214,9 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     context: ExecutionContext,
     input: WithdrawStanceInput,
   ): Promise<{ withdrawn: boolean; withdrawnStanceIds: string[] }> {
-    const actorInfo = await resolveStanceActor(context, input.onBehalfOfUserId);
+    await assertActiveMember(context);
+
+    const actorInfo = await resolveStanceActor(context, "decisions.stance.withdraw", input.onBehalfOfUserId);
 
     const decision = await decisionsRepository.getDecision(context.workspace, input.decisionId);
     if (!decision) {
@@ -1034,19 +1231,22 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     }
 
     const closedAt = now();
-    const closed = await stancesRepository.closeActiveStances(context.workspace, {
-      decisionId: decision.id,
-      optionId: input.optionId,
-      ...(input.optionVersion !== undefined ? { optionVersion: input.optionVersion } : {}),
-      userId: actorInfo.userId,
-      closedAt,
-    });
+    const closed = await stancesRepository.atomically((repo) =>
+      repo.closeActiveStances(context.workspace, {
+        decisionId: decision.id,
+        optionId: input.optionId,
+        ...(input.optionVersion !== undefined ? { optionVersion: input.optionVersion } : {}),
+        userId: actorInfo.userId,
+        closedAt,
+      }),
+    );
 
     if (closed.length > 0) {
       const evidencePort = options.evidencePort?.();
       if (evidencePort) {
+        const mirrorContext = context.actor.kind === "system" ? effectiveContext : context;
         try {
-          await evidencePort.withdrawStance(effectiveContext, {
+          await evidencePort.withdrawStance(mirrorContext, {
             decisionId: decision.id,
             optionId: input.optionId,
             ...(input.optionVersion !== undefined ? { optionVersion: input.optionVersion } : {}),
@@ -1079,12 +1279,14 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
   /**
    * Lists stances strictly scoped to ONE `decisionId` OR ONE `(sourceKind, sourceId)` proposal.
    * Enforces dual-read privacy (DEC-BP-114 / E.14): caller MUST be able to read BOTH the decision
-   * AND the proposal's source. NEVER lists a person's stances across decisions!
+   * AND every proposal source or standalone anchor. NEVER lists a person's stances across decisions!
    */
   async function listStances(
     context: ExecutionContext,
     input: ListStancesInput,
   ): Promise<DecisionStanceListResult> {
+    await assertActiveMember(context);
+
     const hasDecision = Boolean(input.decisionId?.trim());
     const hasSource = Boolean(input.sourceKind && input.sourceId?.trim());
     if (!hasDecision && !hasSource) {
@@ -1103,6 +1305,7 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       }
 
       const visibleProposals: StoredDecisionStanceProposal[] = [];
+      const visibleProposalIds = new Set<string>();
       const decisionMap = new Map<string, StoredDecision>();
       const optionTitleMap = new Map<string, string>();
       for (const prop of rawProposals) {
@@ -1111,6 +1314,7 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
         const readableSource = await canReadSource(context, prop.sourceKind, prop.sourceId, prop.anchor);
         if (!readableSource) continue;
         visibleProposals.push(prop);
+        visibleProposalIds.add(prop.id);
         decisionMap.set(decision.id, decision);
         const opt = await decisionsRepository.getOption(context.workspace, prop.optionId);
         if (opt) optionTitleMap.set(opt.id, opt.title);
@@ -1131,11 +1335,15 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
           includeHistory: Boolean(input.includeHistory),
         });
         for (const r of rows) {
-          if (r.proposalId && r.proposalId !== prop.id) continue;
-          if (!seenStanceIds.has(r.id)) {
-            seenStanceIds.add(r.id);
-            allStancesRaw.push(r);
+          if (seenStanceIds.has(r.id)) continue;
+          if (r.proposalId) {
+            if (!visibleProposalIds.has(r.proposalId) || r.proposalId !== prop.id) continue;
+          } else {
+            // Standalone stance without proposalId: MUST pass fail-closed anchor read check!
+            if (!(await canReadAnchor(context, r.anchor))) continue;
           }
+          seenStanceIds.add(r.id);
+          allStancesRaw.push(r);
         }
       }
 
@@ -1196,24 +1404,15 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       visibleProposals.push(prop);
     }
 
-    // Dual-read privacy check on every stance tied to a proposal or workspace source anchor.
+    // Strict fail-closed dual-read privacy check on EVERY stance (never defaults to true!).
     const visibleAll: StoredDecisionStance[] = [];
     for (const st of rawStances) {
       if (st.proposalId) {
         if (!readableProposalIds.has(st.proposalId)) continue;
       } else if (hasSource) {
         continue;
-      } else if (st.anchor.resource.type !== DECISION_RESOURCE) {
-        const inferredKind: StanceProposalSourceKind =
-          st.anchor.anchor.kind === "message"
-            ? "chat_message"
-            : st.anchor.anchor.kind === "comment"
-              ? "office_comment"
-              : st.anchor.anchor.kind === "minutes"
-                ? "minutes_item"
-                : "chat_platform";
-        const ok = await canReadSource(context, inferredKind, st.anchor.resource.id, st.anchor);
-        if (!ok) continue;
+      } else {
+        if (!(await canReadAnchor(context, st.anchor))) continue;
       }
       visibleAll.push(st);
     }
@@ -1247,13 +1446,15 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
 
   /**
    * Lists visible linked proposals for a single UI container (one Chat conversation, one Office file,
-   * or one Minutes summary) so ordinary items render NOTHING new without N+1 requests.
-   * Strictly checks live dual-read permissions for every proposal returned.
+   * one Minutes summary, or one Decision) so ordinary items render NOTHING new without N+1 requests.
+   * Validates single-container `sourcePrefix` and enforces live container + dual-read permissions.
    */
   async function listProposalsForContainer(
     context: ExecutionContext,
     input: { sourceKind: StanceProposalSourceKind; sourcePrefix?: string; sourceId?: string; decisionId?: string },
   ): Promise<DecisionStanceProposalView[]> {
+    await assertActiveMember(context);
+
     let raw: StoredDecisionStanceProposal[];
     if (input.decisionId) {
       const dec = await decisionsRepository.getDecision(context.workspace, input.decisionId);
@@ -1262,6 +1463,16 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
     } else if (input.sourceId) {
       raw = await stancesRepository.listProposalsBySource(context.workspace, input.sourceKind, input.sourceId);
     } else if (input.sourcePrefix) {
+      if (!SINGLE_CONTAINER_PREFIX_RE.test(input.sourcePrefix)) {
+        throw new WorkspaceError(
+          "invalid_input",
+          "sourcePrefix must identify a single container and end with ':'.",
+        );
+      }
+      const containerId = input.sourcePrefix.slice(0, -1);
+      if (!(await canReadContainer(context, input.sourceKind, containerId))) {
+        return [];
+      }
       raw = await stancesRepository.listProposalsBySourcePrefix(context.workspace, input.sourceKind, input.sourcePrefix);
     } else {
       return [];
@@ -1287,12 +1498,15 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
   /**
    * Aggregate stance measures under S.1 minimum group size (DEC-BP-115, DEC-AT-113):
    * computes `proposalsWithStancesRate` and `medianHoursFromProposalToDecision`.
-   * STRICTLY NEVER returns per-person counts, user IDs, or individual stance history.
+   * STRICTLY NEVER returns per-person counts, user IDs, or individual stance history,
+   * and strictly filters both proposals and stances by `decisionTypeId` and `departmentId`.
    */
   async function getMeasures(
     context: ExecutionContext,
     input: StanceMeasuresInput = {},
   ): Promise<DecisionStanceMeasuresResult> {
+    await assertActiveMember(context);
+
     const fromMs = input.from ? Date.parse(input.from) : undefined;
     const toMs = input.to ? Date.parse(input.to) : undefined;
     if (input.from && !Number.isFinite(fromMs)) {
@@ -1322,27 +1536,28 @@ export function createDecisionStanceService(options: DecisionStanceServiceOption
       return decisionCache.get(id);
     };
 
+    const matchesFilters = (dec: StoredDecision | undefined): dec is StoredDecision => {
+      if (!dec) return false;
+      if (input.decisionTypeId && dec.typeId !== input.decisionTypeId) return false;
+      if (input.departmentId && dec.departmentId !== input.departmentId) return false;
+      return true;
+    };
+
     const matchingProposals: StoredDecisionStanceProposal[] = [];
-    const matchingDecisionIds = new Set<string>();
     const cohortPeople = new Set<string>();
 
     for (const prop of allProposals) {
       const dec = await loadDecision(prop.decisionId);
-      if (!dec) continue;
-      if (input.decisionTypeId && dec.typeId !== input.decisionTypeId) continue;
-      if (input.departmentId && dec.departmentId !== input.departmentId) continue;
+      if (!matchesFilters(dec)) continue;
       matchingProposals.push(prop);
-      matchingDecisionIds.add(dec.id);
       if (prop.proposedBy) cohortPeople.add(prop.proposedBy);
     }
 
     const stancesByProposal = new Set<string>();
     const stancesByOptionKey = new Set<string>();
     for (const st of allStances) {
-      if (!matchingDecisionIds.has(st.decisionId)) {
-        // Also check standalone stances on matching decisions if filter matches.
-        if (allProposals.length > 0) continue;
-      }
+      const dec = await loadDecision(st.decisionId);
+      if (!matchesFilters(dec)) continue;
       if (st.userId) cohortPeople.add(st.userId);
       if (st.proposalId) stancesByProposal.add(st.proposalId);
       stancesByOptionKey.add(`${st.decisionId}:${st.optionId}:${st.optionVersion}`);

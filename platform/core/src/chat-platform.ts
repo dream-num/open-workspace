@@ -126,10 +126,127 @@ export function encodePlatformStanceValue(payload: PlatformStancePayload): strin
   });
 }
 
-/** Compact delimiter-encoded form for platforms with tight custom_id/event_key length limits (Discord 100 chars, WeCom 128 bytes). */
-export function encodeCompactStanceKey(payload: Pick<PlatformStancePayload, "decisionId" | "optionId" | "optionVersion" | "proposalId" | "stance">): string {
-  const parts = ["ow_stance", payload.stance, payload.decisionId, payload.optionId, String(payload.optionVersion)];
-  if (payload.proposalId) parts.push(payload.proposalId);
+const COMPACT_STANCE_ENCODE: Readonly<Record<PlatformStanceKind, string>> = {
+  agree: "a",
+  disagree: "d",
+  agree_with_conditions: "c",
+  question: "q",
+};
+const COMPACT_STANCE_DECODE: Readonly<Record<string, PlatformStanceKind>> = {
+  a: "agree",
+  d: "disagree",
+  c: "agree_with_conditions",
+  q: "question",
+  agree: "agree",
+  disagree: "disagree",
+  agree_with_conditions: "agree_with_conditions",
+  question: "question",
+};
+const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+const BASE64URL_INDEX: Readonly<Record<string, number>> = Object.fromEntries(
+  [...BASE64URL_ALPHABET].map((ch, idx) => [ch, idx]),
+);
+const UUID_RE = /^([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]{12})$/i;
+const COMPACT_PREFIX_TAGS: readonly [prefix: string, tag: string][] = [
+  ["dec-", "!d"],
+  ["opt-", "!o"],
+  ["sp-", "!p"],
+];
+
+function encodeUuidBase64Url(uuid: string): string | undefined {
+  const match = UUID_RE.exec(uuid);
+  if (!match) return undefined;
+  const hex = match[1]! + match[2]! + match[3]! + match[4]! + match[5]!;
+  const bytes = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  let out = "";
+  for (let i = 0; i < 16; i += 3) {
+    const b0 = bytes[i]!;
+    const b1 = i + 1 < 16 ? bytes[i + 1]! : 0;
+    const b2 = i + 2 < 16 ? bytes[i + 2]! : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out += BASE64URL_ALPHABET[(triple >> 18) & 0x3f];
+    out += BASE64URL_ALPHABET[(triple >> 12) & 0x3f];
+    if (i + 1 < 16) out += BASE64URL_ALPHABET[(triple >> 6) & 0x3f];
+    if (i + 2 < 16) out += BASE64URL_ALPHABET[triple & 0x3f];
+  }
+  return out;
+}
+
+function decodeUuidBase64Url(encoded: string): string | undefined {
+  if (encoded.length !== 22) return undefined;
+  const bytes = new Uint8Array(16);
+  let byteIdx = 0;
+  for (let i = 0; i < 22; i += 4) {
+    const c0 = BASE64URL_INDEX[encoded[i]!];
+    const c1 = BASE64URL_INDEX[encoded[i + 1]!];
+    const c2 = i + 2 < 22 ? BASE64URL_INDEX[encoded[i + 2]!] : 0;
+    const c3 = i + 3 < 22 ? BASE64URL_INDEX[encoded[i + 3]!] : 0;
+    if (c0 === undefined || c1 === undefined || c2 === undefined || c3 === undefined) return undefined;
+    const triple = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3;
+    if (byteIdx < 16) bytes[byteIdx++] = (triple >> 16) & 0xff;
+    if (byteIdx < 16 && i + 2 < 22) bytes[byteIdx++] = (triple >> 8) & 0xff;
+    if (byteIdx < 16 && i + 3 < 22) bytes[byteIdx++] = triple & 0xff;
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function compactStanceId(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes("|") || /[\r\n\0]/.test(trimmed)) {
+    throw new Error("Invalid stance identifier for compact key encoding.");
+  }
+  const direct = encodeUuidBase64Url(trimmed);
+  if (direct) return `!${direct}`;
+  for (const [prefix, tag] of COMPACT_PREFIX_TAGS) {
+    if (trimmed.startsWith(prefix)) {
+      const rest = encodeUuidBase64Url(trimmed.slice(prefix.length));
+      if (rest) return `${tag}${rest}`;
+    }
+  }
+  if (trimmed.startsWith("!")) {
+    throw new Error("Invalid stance identifier prefix.");
+  }
+  return trimmed;
+}
+
+function expandStanceId(token: string): string | undefined {
+  if (!token || token.includes("|") || /[\r\n\0]/.test(token)) return undefined;
+  if (!token.startsWith("!")) return token;
+  if (token.length === 23) return decodeUuidBase64Url(token.slice(1));
+  for (const [prefix, tag] of COMPACT_PREFIX_TAGS) {
+    if (token.startsWith(tag) && token.length === tag.length + 22) {
+      const decoded = decodeUuidBase64Url(token.slice(tag.length));
+      return decoded ? `${prefix}${decoded}` : undefined;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Compact delimiter-encoded form for platforms with tight custom_id/event_key length limits
+ * (Discord 100 chars, WeCom 128 bytes). Encodes UUIDs as 22-char base64url + 1-char stance code
+ * so even full `dec-<uuid>` + `opt-<uuid>` + `sp-<uuid>` payloads fit cleanly under 90 chars.
+ */
+export function encodeCompactStanceKey(
+  payload: Pick<PlatformStancePayload, "decisionId" | "optionId" | "optionVersion" | "proposalId" | "stance">,
+): string {
+  if (!Number.isInteger(payload.optionVersion) || payload.optionVersion < 1) {
+    throw new Error("Invalid optionVersion for compact stance key.");
+  }
+  const stanceCode = COMPACT_STANCE_ENCODE[payload.stance];
+  if (!stanceCode) throw new Error(`Unsupported stance kind: ${String(payload.stance)}`);
+  const parts = [
+    "ow_s",
+    stanceCode,
+    compactStanceId(payload.decisionId),
+    compactStanceId(payload.optionId),
+    String(payload.optionVersion),
+  ];
+  if (payload.proposalId !== undefined) parts.push(compactStanceId(payload.proposalId));
   return parts.join("|");
 }
 
@@ -137,27 +254,30 @@ export function decodePlatformStanceValue(raw: unknown): PlatformStancePayload |
   let obj: Record<string, unknown> | undefined;
   if (typeof raw === "string") {
     const trimmed = raw.trim();
-    if (trimmed.startsWith("ow_stance|")) {
+    if (trimmed.startsWith("ow_s|") || trimmed.startsWith("ow_stance|")) {
       const parts = trimmed.split("|");
-      if (parts.length >= 5) {
-        const [, stance, decisionId, optionId, verRaw, proposalId] = parts;
-        const optionVersion = Number(verRaw);
-        if (
-          stance &&
-          (platformStanceKinds as readonly string[]).includes(stance) &&
-          decisionId &&
-          optionId &&
-          Number.isInteger(optionVersion) &&
-          optionVersion >= 1
-        ) {
-          return {
-            decisionId,
-            optionId,
-            optionVersion,
-            ...(proposalId ? { proposalId } : {}),
-            stance: stance as PlatformStanceKind,
-          };
-        }
+      if (parts.length !== 5 && parts.length !== 6) return undefined;
+      const [, stanceToken, rawDec, rawOpt, verRaw, rawProp] = parts;
+      const stance = stanceToken ? COMPACT_STANCE_DECODE[stanceToken] : undefined;
+      const decisionId = rawDec ? expandStanceId(rawDec) : undefined;
+      const optionId = rawOpt ? expandStanceId(rawOpt) : undefined;
+      const proposalId = rawProp !== undefined ? expandStanceId(rawProp) : undefined;
+      const optionVersion = /^\d+$/.test(verRaw ?? "") ? Number(verRaw) : NaN;
+      if (
+        stance &&
+        decisionId &&
+        optionId &&
+        Number.isInteger(optionVersion) &&
+        optionVersion >= 1 &&
+        (rawProp === undefined || proposalId !== undefined)
+      ) {
+        return {
+          decisionId,
+          optionId,
+          optionVersion,
+          ...(proposalId ? { proposalId } : {}),
+          stance,
+        };
       }
       return undefined;
     }
@@ -172,7 +292,8 @@ export function decodePlatformStanceValue(raw: unknown): PlatformStancePayload |
   } else if (raw && typeof raw === "object" && !Array.isArray(raw)) {
     obj = raw as Record<string, unknown>;
   }
-  if (!obj) return undefined;
+  // Strictly require the explicit `k: "ow_stance"` marker so unrelated card payloads can never spoof stances.
+  if (!obj || obj.k !== "ow_stance") return undefined;
   const decisionId = typeof obj.d === "string" ? obj.d : typeof obj.decisionId === "string" ? obj.decisionId : "";
   const optionId = typeof obj.o === "string" ? obj.o : typeof obj.optionId === "string" ? obj.optionId : "";
   const verRaw = obj.v ?? obj.optionVersion;

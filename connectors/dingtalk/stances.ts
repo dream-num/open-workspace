@@ -19,6 +19,15 @@ export function buildDingtalkStanceActionCard(prompt: PlatformStanceProposalProm
   const footer = platformStanceFooter(prompt.deciderName);
   const summaryLine = prompt.optionSummary?.trim() ? `\n\n${prompt.optionSummary.trim()}` : "";
   const baseUrl = prompt.actionBaseUrl?.trim() || "https://open-workspace.local/stance";
+  let parsedBase: URL;
+  try {
+    parsedBase = new URL(baseUrl);
+  } catch {
+    throw new Error("DingTalk actionBaseUrl must be a valid https: URL.");
+  }
+  if (parsedBase.protocol !== "https:") {
+    throw new Error("DingTalk actionBaseUrl must use https:.");
+  }
 
   const btns = PLATFORM_STANCE_BUTTONS.map((btn) => {
     const encoded = encodePlatformStanceValue({
@@ -28,7 +37,7 @@ export function buildDingtalkStanceActionCard(prompt: PlatformStanceProposalProm
       ...(prompt.proposalId ? { proposalId: prompt.proposalId } : {}),
       stance: btn.stance,
     });
-    const url = new URL(baseUrl);
+    const url = new URL(parsedBase.toString());
     url.searchParams.set("actionId", btn.actionId);
     url.searchParams.set("payload", encoded);
     return {
@@ -99,9 +108,22 @@ export function parseDingtalkStanceAction(payload: unknown): PlatformStanceActio
   if (!installation || !workspace || !userId || !conversation || !messageId) return undefined;
 
   const resolvedActionId = actionId ?? `ow_stance_${decoded.stance}`;
+  const eventTime =
+    (nonEmpty(payload.timestamp) ? payload.timestamp : undefined) ??
+    (typeof payload.timestamp === "number" ? String(payload.timestamp) : undefined) ??
+    (nonEmpty(payload.createTime) ? payload.createTime : undefined) ??
+    (typeof payload.createTime === "number" ? String(payload.createTime) : undefined) ??
+    "";
   const deliveryId = nonEmpty(payload.eventId)
     ? payload.eventId
-    : `dingtalk_card:${installation}:${conversation}:${messageId}:${userId}:${resolvedActionId}`;
+    : `dingtalk_card:${installation}:${conversation}:${messageId}:${userId}:${resolvedActionId}:${eventTime}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation,
@@ -114,8 +136,8 @@ export function parseDingtalkStanceAction(payload: unknown): PlatformStanceActio
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: resolvedActionId,
   };
 }

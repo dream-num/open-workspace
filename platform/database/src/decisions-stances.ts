@@ -64,7 +64,9 @@ const migration730 = (big: string) => `
     PRIMARY KEY (workspace_id, id),
     FOREIGN KEY (workspace_id, decision_id) REFERENCES decisions (workspace_id, id) ON DELETE CASCADE
   );
-  CREATE INDEX decision_stances_active ON decision_stances (workspace_id, decision_id, option_id, option_version, user_id);
+  CREATE UNIQUE INDEX decision_stances_active
+    ON decision_stances (workspace_id, decision_id, option_id, option_version, user_id)
+    WHERE valid_to IS NULL AND superseded_at IS NULL;
   CREATE INDEX decision_stances_decision_recorded ON decision_stances (workspace_id, decision_id, recorded_at ASC);
   CREATE INDEX decision_stances_proposal ON decision_stances (workspace_id, proposal_id);
 `;

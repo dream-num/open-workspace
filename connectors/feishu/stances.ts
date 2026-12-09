@@ -60,6 +60,7 @@ export function buildFeishuStanceCard(prompt: PlatformStanceProposalPrompt): Rec
 export function parseFeishuStanceAction(
   payload: unknown,
   platform: "feishu" | "lark" = "feishu",
+  botUserId?: string,
 ): PlatformStanceAction | undefined {
   if (!isRecord(payload)) return undefined;
   const event = isRecord(payload.event) ? payload.event : payload;
@@ -76,6 +77,7 @@ export function parseFeishuStanceAction(
   const userId =
     (nonEmpty(operator?.open_id) ? operator.open_id : undefined) ??
     (nonEmpty(event.open_id) ? event.open_id : undefined);
+  if (!userId || (botUserId && userId === botUserId)) return undefined;
   const installation =
     (nonEmpty(header?.app_id) ? header.app_id : undefined) ??
     (nonEmpty(payload.app_id) ? payload.app_id : undefined) ??
@@ -84,22 +86,32 @@ export function parseFeishuStanceAction(
     (nonEmpty(header?.tenant_key) ? header.tenant_key : undefined) ??
     (nonEmpty(event.tenant_key) ? event.tenant_key : undefined) ??
     installation;
+  const operatorTenant = nonEmpty(operator?.tenant_key) ? operator.tenant_key : tenant;
+  if (operatorTenant !== tenant) return undefined;
   const conversation =
     (nonEmpty(context?.open_chat_id) ? context.open_chat_id : undefined) ??
     (nonEmpty(event.open_chat_id) ? event.open_chat_id : undefined);
   const messageId =
     (nonEmpty(context?.open_message_id) ? context.open_message_id : undefined) ??
     (nonEmpty(event.open_message_id) ? event.open_message_id : undefined);
-  if (!userId || !installation || !tenant || !conversation || !messageId) return undefined;
+  if (!installation || !tenant || !conversation || !messageId) return undefined;
 
   const actionId =
     isRecord(action.value) && nonEmpty(action.value.actionId)
       ? action.value.actionId
       : `ow_stance_${decoded.stance}`;
+  const eventTime = nonEmpty(header?.create_time) ? header.create_time : "";
   const deliveryId =
     (nonEmpty(header?.event_id) ? header.event_id : undefined) ??
     (nonEmpty(payload.token) ? `feishu_card:${payload.token}` : undefined) ??
-    `feishu_card:${installation}:${conversation}:${messageId}:${userId}:${actionId}`;
+    `feishu_card:${installation}:${conversation}:${messageId}:${userId}:${actionId}:${eventTime}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation,
@@ -112,8 +124,8 @@ export function parseFeishuStanceAction(
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: actionId,
   };
 }

@@ -139,5 +139,21 @@ describe("Slack 4-stance Block Kit builder & parser (BP90 DEC-AT-114)", () => {
       "UBOT",
     );
     assert.equal(botClick, undefined);
+
+    // One-click agree_with_conditions without modal state supplies a clean default note
+    const condBtn = (blocks[1] as { elements: Array<{ action_id: string; value: string }> }).elements[2]!;
+    const condClick = parseSlackStanceAction(
+      {
+        type: "block_actions",
+        trigger_id: "trig-cond-nomodal",
+        team: { id: "T123" },
+        user: { id: "UFINANCE", team_id: "T123" },
+        channel: { id: "C123" },
+        message: { ts: "1700.1" },
+        actions: [{ block_id: "ow_stance", action_id: condBtn.action_id, value: condBtn.value }],
+      },
+      "UBOT",
+    );
+    assert.ok(condClick?.conditionText && condClick.conditionText.length > 0);
   });
 });

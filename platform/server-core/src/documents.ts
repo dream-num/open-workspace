@@ -97,6 +97,13 @@ export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for
 export interface EditorSnapshots extends Pick<Documents, "read"> {
   /** The editor's own download of an authorized native file. Unavailable when its format or export is not allowed. */
   download?(caller: Caller, id: string): Promise<{ name: string; content: Uint8Array } | undefined>;
+  /** Reads authoritative server-side existence and authorship for a comment thread on an authorized native file (BP90). */
+  readComment?(
+    caller: Caller,
+    fileId: string,
+    threadId: string,
+    commentId?: string,
+  ): Promise<{ threadId: string; commentId: string; authorUserId: string } | undefined>;
 }
 export const EDITOR_SNAPSHOTS = token<EditorSnapshots>("office.snapshots", "current editor snapshots for authorized readers");
 

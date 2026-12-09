@@ -46,7 +46,7 @@ export function buildWecomStanceTemplateCard(
   };
 }
 
-export function parseWecomStanceAction(payload: unknown): PlatformStanceAction | undefined {
+export function parseWecomStanceAction(payload: unknown, botUserId?: string): PlatformStanceAction | undefined {
   if (!isRecord(payload)) return undefined;
   const eventType = payload.Event ?? payload.event;
   if (eventType !== undefined && eventType !== "template_card_event") return undefined;
@@ -62,6 +62,7 @@ export function parseWecomStanceAction(payload: unknown): PlatformStanceAction |
   const userId =
     (nonEmpty(payload.FromUserName) ? payload.FromUserName : undefined) ??
     (nonEmpty(payload.userId) ? payload.userId : undefined);
+  if (!userId || userId === "sys" || (botUserId && userId === botUserId)) return undefined;
   const taskId =
     (nonEmpty(payload.TaskId) ? payload.TaskId : undefined) ??
     (nonEmpty(payload.taskId) ? payload.taskId : undefined) ??
@@ -69,14 +70,25 @@ export function parseWecomStanceAction(payload: unknown): PlatformStanceAction |
   const conversation =
     (nonEmpty(payload.ChatId) ? payload.ChatId : undefined) ??
     (nonEmpty(payload.conversation) ? payload.conversation : undefined) ??
-    (userId ? `user:${userId}` : undefined);
+    `user:${userId}`;
 
-  if (!corpId || !userId || !taskId || !conversation) return undefined;
+  if (!corpId || !taskId || !conversation) return undefined;
 
   const actionId = `ow_stance_${decoded.stance}`;
+  const createTime =
+    (nonEmpty(payload.CreateTime) ? payload.CreateTime : undefined) ??
+    (typeof payload.CreateTime === "number" ? String(payload.CreateTime) : undefined) ??
+    "";
   const deliveryId = nonEmpty(payload.MsgId)
     ? payload.MsgId
-    : `wecom_card:${corpId}:${taskId}:${userId}:${actionId}`;
+    : `wecom_card:${corpId}:${taskId}:${userId}:${actionId}:${createTime}`;
+
+  const conditionText =
+    decoded.conditionText ??
+    (decoded.stance === "agree_with_conditions" ? "Condition to be added in thread" : undefined);
+  const questionText =
+    decoded.questionText ??
+    (decoded.stance === "question" ? "Question to be added in thread" : undefined);
 
   return {
     installation: corpId,
@@ -89,8 +101,8 @@ export function parseWecomStanceAction(payload: unknown): PlatformStanceAction |
     optionVersion: decoded.optionVersion,
     ...(decoded.proposalId ? { proposalId: decoded.proposalId } : {}),
     stance: decoded.stance,
-    ...(decoded.conditionText ? { conditionText: decoded.conditionText } : {}),
-    ...(decoded.questionText ? { questionText: decoded.questionText } : {}),
+    ...(conditionText ? { conditionText } : {}),
+    ...(questionText ? { questionText } : {}),
     rawActionId: actionId,
   };
 }

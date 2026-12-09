@@ -72,6 +72,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   const [draft, setDraft] = useState<{ item: number; revision: number; text: string; assigneeId?: string | null; dueDate?: string | null }>();
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const [proposingItem, setProposingItem] = useState<number | null>(null);
+  const [loadingDecisions, setLoadingDecisions] = useState(false);
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [selectedDecisionId, setSelectedDecisionId] = useState("");
   const [selectedOptionId, setSelectedOptionId] = useState("");
@@ -176,6 +177,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   }
   async function openProposePicker(index: number) {
     setProposingItem(index);
+    setLoadingDecisions(true);
     setProblem(undefined);
     try {
       const res = await callCapability<{ decisions: DecisionRecord[] }>("decisions.decision.list", {
@@ -188,9 +190,14 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
       if (withOptions[0]) {
         setSelectedDecisionId(withOptions[0].id);
         setSelectedOptionId(withOptions[0].options[0]?.id ?? "");
+      } else {
+        setSelectedDecisionId("");
+        setSelectedOptionId("");
       }
     } catch (error) {
       if (mounted.current) setProblem(errorText(error));
+    } finally {
+      if (mounted.current) setLoadingDecisions(false);
     }
   }
   async function submitProposeItem(event: FormEvent, summary: MeetingSummary, index: number) {
@@ -309,41 +316,49 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
               const dec = decisions.find((d) => d.id === selectedDecisionId);
               return (
                 <form onSubmit={(e) => void submitProposeItem(e, minutes, index)} data-testid={`minutes-propose-form-${index}`}>
-                  <label>
-                    {t("meet.minutes.proposeDecision")}
-                    <select
-                      value={selectedDecisionId}
-                      disabled={pending}
-                      onChange={(e) => {
-                        setSelectedDecisionId(e.target.value);
-                        const found = decisions.find((d) => d.id === e.target.value);
-                        setSelectedOptionId(found?.options[0]?.id ?? "");
-                      }}
-                    >
-                      {decisions.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          {d.question}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  {dec && (
-                    <label>
-                      {t("meet.minutes.proposeOption")}
-                      <select
-                        value={selectedOptionId}
-                        disabled={pending}
-                        onChange={(e) => setSelectedOptionId(e.target.value)}
-                      >
-                        {dec.options.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {t("meet.minutes.proposeOptionVersion", { title: o.title, version: o.currentVersion })}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                  {loadingDecisions ? (
+                    <p role="status">{t("meet.minutes.proposeLoading")}</p>
+                  ) : decisions.length === 0 ? (
+                    <p data-testid={`minutes-propose-empty-${index}`}>{t("meet.minutes.proposeEmpty")}</p>
+                  ) : (
+                    <>
+                      <label>
+                        {t("meet.minutes.proposeDecision")}
+                        <select
+                          value={selectedDecisionId}
+                          disabled={pending}
+                          onChange={(e) => {
+                            setSelectedDecisionId(e.target.value);
+                            const found = decisions.find((d) => d.id === e.target.value);
+                            setSelectedOptionId(found?.options[0]?.id ?? "");
+                          }}
+                        >
+                          {decisions.map((d) => (
+                            <option key={d.id} value={d.id}>
+                              {d.question}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {dec && (
+                        <label>
+                          {t("meet.minutes.proposeOption")}
+                          <select
+                            value={selectedOptionId}
+                            disabled={pending}
+                            onChange={(e) => setSelectedOptionId(e.target.value)}
+                          >
+                            {dec.options.map((o) => (
+                              <option key={o.id} value={o.id}>
+                                {t("meet.minutes.proposeOptionVersion", { title: o.title, version: o.currentVersion })}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                    </>
                   )}
-                  <button type="submit" disabled={pending || !dec || !selectedOptionId}>
+                  <button type="submit" disabled={pending || loadingDecisions || !dec || !selectedOptionId}>
                     {t("meet.minutes.proposeSubmit")}
                   </button>
                   <button type="button" disabled={pending} onClick={() => setProposingItem(null)}>

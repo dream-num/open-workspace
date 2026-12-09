@@ -762,4 +762,6 @@ export default {
   "meet.minutes.proposeOption": "选项",
   "meet.minutes.proposeOptionVersion": "{title}（v{version}）",
   "meet.minutes.proposeSubmit": "提议作为决策方案",
+  "meet.minutes.proposeLoading": "正在加载决策…",
+  "meet.minutes.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
 } satisfies Record<string, string>;

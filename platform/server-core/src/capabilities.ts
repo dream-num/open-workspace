@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { actConditionKey, actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityAct, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
+import { disabledSuiteForCapability, suiteDisabledReason, type FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
@@ -258,6 +259,11 @@ export interface RegistryOptions {
    * `not_enabled`, out of MCP's list, and refused. Asked once per catalog and once per call.
    */
   modulesOff?(workspace: string): Promise<ReadonlySet<string>>;
+  /**
+   * The workspace Feature Suites currently enabled (BP93). A capability gated by a disabled suite is omitted from
+   * HTTP `/workspace-api/capabilities`, MCP `tools/list`, and Copilot tool budgets, and refused with `403 not_enabled`.
+   */
+  enabledFeatureSuites?(workspace: string): Promise<ReadonlySet<FeatureSuiteId>>;
   /** Whether the organization opened administration to outside MCP clients (ADM-06). Off when absent. */
   administrationOverMcp?(workspace: string): Promise<boolean>;
   /**
@@ -671,8 +677,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
 
   const nothingOff: ReadonlySet<string> = new Set();
-  async function availabilityOf(capability: Capability, off: ReadonlySet<string>, context: ExecutionContext): Promise<Availability> {
+  async function availabilityOf(
+    capability: Capability,
+    off: ReadonlySet<string>,
+    suitesEnabled: ReadonlySet<FeatureSuiteId> | undefined,
+    context: ExecutionContext,
+  ): Promise<Availability> {
     if (off.has(capability.definition.module)) return { state: "not_enabled", reason: turnedOffReason(capability.definition.module) };
+    if (suitesEnabled) {
+      const blockedSuite = disabledSuiteForCapability(capability.definition.id, suitesEnabled, capability.definition.suite);
+      if (blockedSuite) {
+        return { state: "not_enabled", reason: suiteDisabledReason(blockedSuite) };
+      }
+    }
     try {
       return (await capability.availability?.(context)) ?? { state: "ready" };
     } catch (error) {
@@ -693,6 +710,7 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
   }
   const opened = async (context: ExecutionContext) => await isOwnAdminAgent(context) || (await options.administrationOverMcp?.(context.workspace) ?? false);
   const offFor = async (context: ExecutionContext) => await options.modulesOff?.(context.workspace) ?? nothingOff;
+  const suitesFor = async (context: ExecutionContext) => options.enabledFeatureSuites ? await options.enabledFeatureSuites(context.workspace) : undefined;
 
   return {
     async recheckTask(caller, reach) {
@@ -783,13 +801,17 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         && (!context.setup || setupSessionCapabilities.includes(definition.id))
         && (!clientRules?.readOnly || (definition.kind === "query" && definition.effect === "none"))
         && (!clientRules?.allowedToolsets?.length || matchesAllowedToolsets(definition, clientRules.allowedToolsets)));
-      const [off, administration] = await Promise.all([offFor(context), opened(context)]);
-      return Promise.all(allowed.map(async ({ capability, definition }) => {
+      const [off, suitesEnabled, administration] = await Promise.all([offFor(context), suitesFor(context), opened(context)]);
+      const visible = suitesEnabled
+        ? allowed.filter(({ definition }) =>
+          disabledSuiteForCapability(definition.id, suitesEnabled, definition.suite) === undefined)
+        : allowed;
+      return Promise.all(visible.map(async ({ capability, definition }) => {
         const channels = channelsFor(definition, administration);
         const { leftOut } = definition;
         // A channel the caller is served on has no reason to be left out: administration opened to apps is on MCP.
         const reasons = leftOut && Object.fromEntries(Object.entries(leftOut).filter(([channel]) => !channels.includes(channel as Channel)));
-        return { ...definition, channels, ...(reasons ? { leftOut: reasons } : {}), availability: await availabilityOf(capability, off, context) };
+        return { ...definition, channels, ...(reasons ? { leftOut: reasons } : {}), availability: await availabilityOf(capability, off, suitesEnabled, context) };
       }));
     },
 
@@ -1055,7 +1077,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     }
     const missing = definition.requires.scopes.filter((scope) => !context.scopes.includes(scope));
     if (missing.length) throw new WorkspaceError("forbidden", `${id} needs permission to ${missing.join(" and ")}.`, { detail: { scopes: missing, resolution: context.actor.kind === "service" || definition.administrative || missing.includes("admin") ? "ask_admin" : "approve_yourself" }, hint: "Reconnect with the permissions required by this action." });
-    const availability = await availabilityOf(capability, await offFor(context), context);
+    const [off, suitesEnabled] = await Promise.all([offFor(context), suitesFor(context)]);
+    const availability = await availabilityOf(capability, off, suitesEnabled, context);
     if (availability.state !== "ready") throw new WorkspaceError(known(availability.state), availability.reason ?? `${id} cannot run now.`);
     await options.gate?.(id, definition, context);
     let effective = context;

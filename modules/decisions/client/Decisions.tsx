@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -26,6 +26,7 @@ import {
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   DECISION_ACTION_KINDS,
   DECISION_MATERIAL_KINDS,
@@ -53,8 +54,11 @@ import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
 import { ExtractionProposalsBanner } from "./ExtractionProposalsBanner";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import { PrecedentSearchPanel } from "./PrecedentSearchPanel";
+import { DecisionTimeBar } from "./DecisionTimeBar";
 import { ContextCompletenessCard } from "./ContextCompletenessCard";
 import { DecisionReviewPanel } from "./DecisionReviewPanel";
+import { MyPoliciesView } from "./MyPoliciesView";
+import { PolicyPinSection } from "./PolicyPinSection";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import { decisionBriefApi, type DecisionRationaleVersionView } from "./brief-api";
 import {
@@ -65,7 +69,7 @@ import {
 } from "./knowledge-navigation";
 import "./decisions.css";
 
-type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents";
+type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents" | "policies";
 
 interface ChatDraftPrefill {
   sourceKind: string;
@@ -79,6 +83,7 @@ interface ChatDraftPrefill {
 
 function parseRoute(route: string): {
   decisionId?: string;
+  policyId?: string;
   anchorTarget?: DecisionAnchorTarget;
   section?: NavSection;
   openNew: boolean;
@@ -113,6 +118,9 @@ function parseRoute(route: string): {
   if (parts[1] === "precedents") {
     return { section: "precedents", openNew: false };
   }
+  if (parts[1] === "policies") {
+    return { section: "policies", policyId: params.get("policy") || undefined, openNew: false };
+  }
   const anchorTarget = parseDecisionAnchorRoute(route);
   if (anchorTarget) {
     return { decisionId: anchorTarget.decisionId, anchorTarget, openNew: false };
@@ -132,6 +140,10 @@ export default function Decisions({ app, route }: AppPageProps) {
   const locale = useLocale();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const extractionEnabled = useFeatureSuite(FEATURE_SUITES.aiExtraction);
+  const policiesEnabled = useFeatureSuite(FEATURE_SUITES.policies);
+  const showInferredTab = governanceEnabled || extractionEnabled;
   const workspaceId = session?.principal?.workspace?.id ?? "default";
   const currentUserId = session?.principal?.user?.id;
 
@@ -159,8 +171,22 @@ export default function Decisions({ app, route }: AppPageProps) {
   const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
 
   useEffect(() => {
-    if (parsed.section) setSection(parsed.section);
-  }, [parsed.section]);
+    if (parsed.section) {
+      if (parsed.section === "my-inferred" && !showInferredTab) {
+        setSection("all");
+      } else if (parsed.section === "policies" && !policiesEnabled) {
+        setSection("all");
+      } else {
+        setSection(parsed.section);
+      }
+    }
+  }, [parsed.section, showInferredTab, policiesEnabled]);
+
+  useEffect(() => {
+    if ((section === "my-inferred" && !showInferredTab) || (section === "policies" && !policiesEnabled)) {
+      setSection("all");
+    }
+  }, [section, showInferredTab, policiesEnabled]);
 
   useEffect(() => {
     if (parsed.openNew) {
@@ -175,7 +201,9 @@ export default function Decisions({ app, route }: AppPageProps) {
     try {
       const [pendingRes, inferredRes] = await Promise.all([
         decisionsApi.listProposals({ status: "pending", limit: 100 }),
-        decisionsApi.myInferredEvidence(100),
+        showInferredTab
+          ? decisionsApi.myInferredEvidence(100)
+          : Promise.resolve({ items: [] as MyInferredEvidenceEntry[] }),
       ]);
       setPendingProposalCount(pendingRes.proposals.length);
       setMyInferredCount(inferredRes.items.length);
@@ -186,10 +214,10 @@ export default function Decisions({ app, route }: AppPageProps) {
           const allProps = await decisionsApi.listProposals({ limit: 100 });
           setProposals(allProps.proposals);
         }
-      } else if (section === "my-inferred") {
+      } else if (section === "my-inferred" && showInferredTab) {
         setMyInferred(inferredRes.items);
-      } else if (section === "precedents") {
-        // PrecedentSearchPanel manages its own search query and results.
+      } else if (section === "precedents" || section === "policies") {
+        // Dedicated panels manage their own queries and state.
       } else {
         const listRes = await decisionsApi.list({
           ...(section === "waiting" ? { role: "decider", states: ["open", "preparing", "ready"] } : {}),
@@ -208,7 +236,7 @@ export default function Decisions({ app, route }: AppPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter]);
+  }, [section, proposalFilter, stateFilter, sourceFilter, typeFilter, deadlineFilter, searchFilter, showInferredTab]);
 
   useEffect(() => {
     if (!parsed.decisionId) {
@@ -311,19 +339,21 @@ export default function Decisions({ app, route }: AppPageProps) {
             <span>{t("decisions.nav.proposals")}</span>
             {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
           </button>
-          <button
-            type="button"
-            className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
-            data-testid="decisions-my-inferred-tab"
-            onClick={() => {
-              setSection("my-inferred");
-              if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
-            }}
-          >
-            <ShieldCheck size={18} aria-hidden />
-            <span>{t("decisions.nav.myInferred")}</span>
-            {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
-          </button>
+          {showInferredTab && (
+            <button
+              type="button"
+              className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
+              data-testid="decisions-my-inferred-tab"
+              onClick={() => {
+                setSection("my-inferred");
+                if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
+              }}
+            >
+              <ShieldCheck size={18} aria-hidden />
+              <span>{t("decisions.nav.myInferred")}</span>
+              {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
+            </button>
+          )}
           <button
             type="button"
             className={!parsed.decisionId && section === "precedents" ? "dc-active" : undefined}
@@ -336,6 +366,20 @@ export default function Decisions({ app, route }: AppPageProps) {
             <BookOpen size={18} aria-hidden />
             <span>{t("decisions.nav.precedents")}</span>
           </button>
+          {policiesEnabled && (
+            <button
+              type="button"
+              className={!parsed.decisionId && section === "policies" ? "dc-active" : undefined}
+              data-testid="decisions-policies-tab"
+              onClick={() => {
+                setSection("policies");
+                if (parsed.decisionId) location.hash = "#/decisions/policies";
+              }}
+            >
+              <Lock size={18} aria-hidden />
+              <span>{t("decisions.nav.myPolicies")}</span>
+            </button>
+          )}
         </nav>
 
         <main className="dc-panel">
@@ -363,7 +407,9 @@ export default function Decisions({ app, route }: AppPageProps) {
             />
           ) : section === "precedents" ? (
             <PrecedentSearchPanel locale={locale} />
-          ) : section === "my-inferred" ? (
+          ) : section === "policies" && policiesEnabled ? (
+            <MyPoliciesView locale={locale} initialPolicyId={parsed.policyId} />
+          ) : section === "my-inferred" && showInferredTab ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
               <div className="dc-panel-head">
                 <h1 id="dc-inferred-heading">{t("decisions.heading.myInferred")}</h1>
@@ -898,6 +944,8 @@ function DecisionDetailView({
   const t = useT();
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const policiesEnabled = useFeatureSuite(FEATURE_SUITES.policies);
   const [detailTab, setDetailTab] = useState<"overview" | "brief" | "precedents">("overview");
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
@@ -1153,6 +1201,17 @@ function DecisionDetailView({
             <span className="dc-pill">{t("decisions.list.reopenedCount", { count: decision.reopenCount })}</span>
           )}
         </div>
+        <DecisionTimeBar
+          decision={decision}
+          locale={locale}
+          canEdit={
+            decision.state !== "withdrawn" &&
+            (isClosed
+              ? Boolean(effectiveUserId && (decision.ownerId === effectiveUserId || decision.deciderIds.includes(effectiveUserId)))
+              : canEditDecision)
+          }
+          onUpdated={reload}
+        />
       </header>
 
       {notice && <p className="dc-status" role="status">{notice}</p>}
@@ -2092,6 +2151,15 @@ function DecisionDetailView({
             </section>
           )}
 
+          {policiesEnabled && (
+            <PolicyPinSection
+              decisionId={decision.id}
+              canEdit={canEditDecision && decision.state !== "withdrawn"}
+              locale={locale}
+              onChanged={() => void reload()}
+            />
+          )}
+
           <DecisionReviewPanel
             decisionId={decision.id}
             decisionState={decision.state}
@@ -2099,10 +2167,12 @@ function DecisionDetailView({
             onReviewed={() => void reload()}
           />
 
-          <ContextCompletenessCard
-            decisionId={decision.id}
-            refreshKey={decision.version}
-          />
+          {governanceEnabled && (
+            <ContextCompletenessCard
+              decisionId={decision.id}
+              refreshKey={decision.version}
+            />
+          )}
 
           <section className="dc-section-box">
             <h3>{t("decisions.detail.meta")}</h3>

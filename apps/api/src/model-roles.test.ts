@@ -609,6 +609,7 @@ scenario("Findings #3 & #4: role preview/update enforce connection/model enabled
   // Finding #4: Part R/M release_role must take precedence over BP54 learning gradual rollouts.
   const summaries = (await app.ok<{ features: FeatureView[] }>("models.feature.list")).features.find((f) => f.id === "modelsfixture.summaries")!;
   await app.ok("models.feature.enable", { feature: "modelsfixture.summaries", expectedVersion: summaries.version });
+  await app.ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
   await app.ok("models.learning.rollout.create", {
     useId: "modelsfixture.summary",
     candidateModel: { connection: c1, model: "gpt-4.1-mini" },

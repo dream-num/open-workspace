@@ -20,6 +20,7 @@ import {
   STAGE_METRICS_PORT,
 } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY, memoryCrossSystemTraces } from "@open-workspace/server-core/trace-propagation";
+import { OUTSIDE_HEALTH_TELEMETRY_REPOSITORY } from "@open-workspace/server-core/outside-health-telemetry";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { createStageMetricsService, stageMetricsEvents } from "./stage-metrics.ts";
@@ -28,6 +29,8 @@ import { createExternalReferencesService, externalReferenceEvents } from "./exte
 import { createOutsideRecordPassageSource, OUTSIDE_RECORD_ANCHOR_RESOURCE } from "./knowledge-outside-record-anchor.ts";
 import { createProcessDriversService, processDriverEvents } from "./process-drivers.ts";
 import { createTraceTimelineService, traceSpanEvents } from "./trace-timeline.ts";
+import { createOutsideHealthService, outsideHealthEvents, type OutsideHealthService } from "./outside-health.ts";
+import { createOutsideAgentTelemetryService } from "./outside-agent-telemetry.ts";
 import { APPROVAL_FLOW_STEP, createApprovalFlowEngine } from "./approval-flows.ts";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
@@ -298,8 +301,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, PASSAGE_SOURCES, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, ...traceSpanEvents, ...externalReferenceEvents, ...processDriverEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, OUTSIDE_HEALTH_TELEMETRY_REPOSITORY, PASSAGE_SOURCES, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, ...traceSpanEvents, ...externalReferenceEvents, ...processDriverEvents, ...outsideHealthEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
@@ -389,8 +392,10 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // Outside connections (X6) need the sealed secrets for their proofs and flows kept as files for their steps.
     const traces = services.find(CROSS_SYSTEM_TRACES_REPOSITORY) ?? memoryCrossSystemTraces();
     const secrets = services.find(SECRETS);
+    let outsideHealth: OutsideHealthService | undefined;
     const connections: Connections | undefined = secrets && documents ? startConnections({
       repository, secrets, events, tasks, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), traces,
+      outsideHealth: () => outsideHealth,
       settings: {
         callbackSeconds: (workspace) => value<number>("automation.callbackSeconds", workspace),
         privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
@@ -405,7 +410,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     notifications?.catalog("automation", notificationTexts);
     // Connectors to outside MCP/HTTP/Code services and the connections through them (X8, V.1-V.6), for flows, Copilot, Mail AI, and the agent.
     const connectors: Connectors | undefined = secrets ? startConnectors({
-      repository, secrets, events, transport, traces, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
+      repository, secrets, events, transport, traces, outsideHealth: () => outsideHealth, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
       fileLabels: services.find(FILE_LABELS), configuration,
       memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
@@ -806,6 +811,45 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       decisions: () => services.find(DECISIONS_PORT),
       flowsVisible: flowsVisibleCheck,
     });
+    const outsideHealthRepo = services.find(OUTSIDE_HEALTH_TELEMETRY_REPOSITORY);
+    outsideHealth = createOutsideHealthService({
+      repository: outsideHealthRepo,
+      automationRepository: repository,
+      events,
+      notifications,
+      aiopsSignals: () => services.find(AIOPS_SIGNAL_INGESTION_PORT),
+      adminPrivileges,
+      memberships: services.find(MEMBERSHIPS),
+      runner: () => runner,
+      canProbeConnection: async (workspaceId, connectionId) => {
+        const flowCheck = await connections?.canProbe(workspaceId, connectionId);
+        if (flowCheck) return flowCheck;
+        const connector = await repository.connector(workspaceId, connectionId).catch(() => undefined);
+        if (connector && !connector.enabled) {
+          return {
+            probeable: false,
+            code: "not_enabled",
+            reason: `The connector ${connector.name} is turned off and cannot be probed.`,
+          };
+        }
+        return {
+          probeable: false,
+          code: "not_configured",
+          reason: `Connection ${connectionId} has no live probeable endpoint configured.`,
+        };
+      },
+      probeConnection: (workspaceId, connectionId, ctx) => connections?.probe(workspaceId, connectionId, ctx) ?? Promise.resolve(undefined),
+      testing: context.config.testing,
+      now,
+    });
+    const outsideAgentTelemetry = createOutsideAgentTelemetryService({
+      repository: outsideHealthRepo,
+      adminPrivileges,
+      decisions: () => services.find(DECISIONS_PORT),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      memberships: services.find(MEMBERSHIPS),
+      now,
+    });
     services.find(PASSAGE_SOURCES)?.register(
       OUTSIDE_RECORD_ANCHOR_RESOURCE,
       createOutsideRecordPassageSource({
@@ -826,6 +870,8 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
         ...traceTimeline.capabilities,
         ...externalRefs.capabilities,
         ...processDrivers.capabilities,
+        ...outsideHealth.capabilities,
+        ...outsideAgentTelemetry.capabilities,
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
         ...(connectors?.capabilities ?? []),

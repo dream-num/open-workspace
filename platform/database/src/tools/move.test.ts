@@ -51,9 +51,14 @@ import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-e
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
+import { postgresDecisionTime, sqliteDecisionTime } from "../decisions-time.ts";
+import { postgresDecisionsPolicies, sqliteDecisionsPolicies } from "../decisions-policies.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
+import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
+import { postgresOutsideHealthTelemetry, sqliteOutsideHealthTelemetry } from "../outside-health-telemetry.ts";
+import { postgresProcessStandards, sqliteProcessStandards } from "../process-standards.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -944,6 +949,67 @@ async function seeded() {
     handoverState: "completed_reported", completedAt: now + 500, completionReceipt: { purchaseOrderId: "PO-99" },
     createdAt: now, updatedAt: now + 500,
   });
+  // BP79 outside connection health, breaker held runs, and optional OTel GenAI telemetry (migrations 805-806).
+  const outsideHealth = sqliteOutsideHealthTelemetry(database);
+  await outsideHealth.upsertHealth({
+    workspaceId: "default", connectionId: "crm-conn-1", breakerState: "open", failureThreshold: 3, openDurationMs: 60_000,
+    consecutiveFailures: 3, rollingSuccessCount: 12, rollingErrorCount: 3, rollingLatencySumMs: 4200, rollingLatencyCount: 15,
+    credentialIssueKind: "oauth_refresh_error", credentialIssueAt: now + 100, overdueCallbackCount: 2, syncLagMs: 1500,
+    stewardUserIds: ["u-ada"], stewardGroupIds: ["sales"],
+    outsideContact: { name: "Vendor NOC", email: "noc@vendor.example", note: "Manual escalation only" },
+    activeIncidentId: "inc-move-1", openedAt: now + 200, nextProbeAt: now + 60_200, lastError: "503 upstream",
+    lastCheckedAt: now + 200, updatedAt: now + 200,
+  });
+  await outsideHealth.addHeldRun({
+    id: "held-move-1", workspaceId: "default", connectionId: "crm-conn-1", flowRunId: "run-move-1",
+    taskId: "task-move-1", reason: "Circuit breaker open for CRM", heldAt: now + 250,
+  });
+  await outsideHealth.putAgentTelemetry({
+    id: "oat-move-1", workspaceId: "default", agentId: "outside-agent-1", grantId: "grant", actorUserId: "u-ada",
+    decisionId: "dec-move-1", correlationId: "corr-move-1", channel: "mcp", operationName: "drive.file.list",
+    status: "ok", gradedOutcome: "completed_in_business_terms", feedbackVerdict: "positive",
+    telemetryPresent: true, telemetryLabel: "otel_genai", genAiSystem: "openai", genAiRequestModel: "gpt-4o",
+    genAiInputTokens: 320, genAiOutputTokens: 140, genAiCostUsd: 0.0042, durationMs: 410, recordedAt: now + 300,
+    metadata: { source: "move-test" },
+  });
+  await outsideHealth.putAgentTelemetry({
+    id: "oat-move-2", workspaceId: "default", agentId: "outside-agent-2", channel: "a2a", operationName: "crm.sync",
+    status: "ok", gradedOutcome: "unknown", telemetryPresent: false, telemetryLabel: "no internal telemetry",
+    recordedAt: now + 310,
+  });
+  // BP80 process standards imports & imported cases (migrations 810-811).
+  const procStandards = sqliteProcessStandards(database);
+  await procStandards.putImport({
+    id: "psimp-move-1",
+    workspaceId: "default",
+    format: "ocel2_json",
+    sourceName: "erp-order-to-cash.json",
+    processId: "proc-move-1",
+    eventCount: 2,
+    objectCount: 1,
+    caseCount: 1,
+    warnings: ["Mapped external object type Order to ontology Order"],
+    importedBy: "u-ada",
+    importedAt: now + 600,
+  });
+  await procStandards.putImportedCase({
+    id: "pscase-move-1",
+    workspaceId: "default",
+    importId: "psimp-move-1",
+    processId: "proc-move-1",
+    caseKey: "order-1001",
+    events: [
+      { id: "ev-1", activity: "Receive Order", time: decNowIso, actor: "actor_1" },
+      { id: "ev-2", activity: "Confirm Shipment", time: decNowIso, actor: "actor_2" },
+    ],
+    objects: [{ id: "obj-order-1001", type: "Order", ontologyType: "Order" }],
+    outcomeStatus: "completed_in_business_terms",
+    startedAt: now + 100,
+    endedAt: now + 500,
+    actors: ["actor_1", "actor_2"],
+    departmentId: "dept-eng",
+    metadata: { source: "ocel2_json" },
+  });
   // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
   const decisionStances = sqliteDecisionStances(database);
   await decisionStances.putProposal({
@@ -1028,6 +1094,45 @@ async function seeded() {
     reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
     releasedAt: null, releasedBy: null,
   });
+  // BP83-Lite decision time metadata (migration 815): deadline, option closing, validity window, supersession.
+  const decisionTime = sqliteDecisionTime(database);
+  await decisionTime.upsert({
+    workspaceId: "default",
+    decisionId: "dec-move-1",
+    deadlineAt: now + 5 * 86_400_000,
+    earliestOptionClosesAt: now + 2 * 86_400_000,
+    elevateToP0Hours: 12,
+    effectiveFrom: now,
+    effectiveUntil: now + 90 * 86_400_000,
+    renewalLeadDays: 14,
+    supersedesDecisionId: null,
+    supersededByDecisionId: null,
+    deadlineAlertSentAt: null,
+    renewalAlertSentAt: null,
+    updatedAt: now + 10,
+    updatedBy: "u-ada",
+  });
+  // BP84-Lite workspace policies in force, decision policy pins/exceptions, and user views (migrations 820-821).
+  const decisionsPolicies = sqliteDecisionsPolicies(database);
+  await decisionsPolicies.putPolicy({
+    id: "pol-move-1", workspaceId: "default", slug: "travel-policy", title: "Travel Policy", category: "finance",
+    driveFileId: "doc", pinnedFileVersion: "1", versionNumber: 1,
+    summary: "Standard travel reimbursement limits.", rulesText: "Hotel limit is $200/night.",
+    policyLimits: { hotel_per_night: "$200/night" }, status: "approved_locked",
+    effectiveFrom: now - 86_400_000, effectiveUntil: null, supersedesPolicyId: null,
+    ownerUserId: "u-ada", departmentIds: [], decisionTypeIds: ["dtype-move-1"],
+    approvedBy: "u-ada", approvedAt: now - 86_400_000, approvalRequestId: null,
+    createdAt: now - 86_400_000, updatedAt: now - 86_400_000,
+  });
+  await decisionsPolicies.putDecisionPin({
+    id: "ppin-move-1", workspaceId: "default", decisionId: "dec-move-1", policyId: "pol-move-1",
+    policyVersionNumber: 1, policyTitle: "Travel Policy", policyEffectiveFrom: now - 86_400_000,
+    pinnedFileVersion: "1", isException: true, exceptionReason: "Client summit overflow rate",
+    exceptionScope: "this_case_only", approvedByUserId: "u-ada", pinnedBy: "u-ada", pinnedAt: now + 11,
+  });
+  await decisionsPolicies.upsertUserView({
+    workspaceId: "default", policySlug: "travel-policy", userId: "u-ada", lastSeenVersion: 1, lastSeenAt: now + 12,
+  });
   // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
   const evidenceExtraction = sqliteEvidenceExtraction(database);
   await evidenceExtraction.upsertPlace({
@@ -1046,6 +1151,12 @@ async function seeded() {
     attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
     windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
   });
+  // BP93 workspace Feature Suites overrides (migration 800).
+  const featureSuites = sqliteFeatureSuites(database);
+  await featureSuites.putMany("default", [
+    { suiteId: "decisions.governance", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
+    { suiteId: "ai.extraction", enabled: true, updatedBy: "u-ada", updatedAt: now + 13 },
+  ]);
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1624,15 +1735,25 @@ function expectedTables() {
     { table: "decision_types", rows: 1 },
     { table: "decision_reviews", rows: 1 },
     { table: "decision_retention_holds", rows: 1 },
+    { table: "decision_time_metadata", rows: 1 },
+    { table: "workspace_policies", rows: 1 },
+    { table: "decision_policy_pins", rows: 1 },
+    { table: "policy_user_views", rows: 1 },
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
+    { table: "workspace_feature_suites", rows: 2 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
     { table: "cross_system_trace_spans", rows: 1 },
     { table: "external_record_references", rows: 1 },
     { table: "declared_process_drivers", rows: 1 },
+    { table: "outside_connection_health", rows: 1 },
+    { table: "outside_breaker_held_runs", rows: 1 },
+    { table: "outside_agent_telemetry", rows: 2 },
+    { table: "process_standards_imports", rows: 1 },
+    { table: "process_imported_cases", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1867,6 +1988,13 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await tracesMoved.listSpans("default"), await tracesBefore.listSpans("default"));
   assert.deepEqual(await tracesMoved.listExternalReferences("default"), await tracesBefore.listExternalReferences("default"));
   assert.deepEqual(await tracesMoved.listDrivers("default"), await tracesBefore.listDrivers("default"));
+  const [ohtBefore, ohtMoved] = [sqliteOutsideHealthTelemetry(source), postgresOutsideHealthTelemetry(target)];
+  assert.deepEqual(await ohtMoved.listHealth("default"), await ohtBefore.listHealth("default"));
+  assert.deepEqual(await ohtMoved.listHeldRuns("default"), await ohtBefore.listHeldRuns("default"));
+  assert.deepEqual(await ohtMoved.listAgentTelemetry("default"), await ohtBefore.listAgentTelemetry("default"));
+  const [psBefore, psMoved] = [sqliteProcessStandards(source), postgresProcessStandards(target)];
+  assert.deepEqual(await psMoved.listImports("default"), await psBefore.listImports("default"));
+  assert.deepEqual(await psMoved.listImportedCases("default"), await psBefore.listImportedCases("default"));
   const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
@@ -1879,10 +2007,18 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
   assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
   assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
+  const [timeBefore, timeMoved] = [sqliteDecisionTime(source), postgresDecisionTime(target)];
+  assert.deepEqual(await timeMoved.get("default", "dec-move-1"), await timeBefore.get("default", "dec-move-1"));
+  const [policiesBefore, policiesMoved] = [sqliteDecisionsPolicies(source), postgresDecisionsPolicies(target)];
+  assert.deepEqual(await policiesMoved.listPolicies("default"), await policiesBefore.listPolicies("default"));
+  assert.deepEqual(await policiesMoved.listDecisionPins("default", "dec-move-1"), await policiesBefore.listDecisionPins("default", "dec-move-1"));
+  assert.deepEqual(await policiesMoved.listUserViews("default", "u-ada"), await policiesBefore.listUserViews("default", "u-ada"));
   const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
   assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
   assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));
   assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
+  const [suitesBefore, suitesMoved] = [sqliteFeatureSuites(source), postgresFeatureSuites(target)];
+  assert.deepEqual(await suitesMoved.list("default"), await suitesBefore.list("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

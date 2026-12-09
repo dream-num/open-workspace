@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
-import { useSession } from "@open-workspace/client-core/account";
+import { useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
@@ -17,6 +17,7 @@ import { serverStatus } from "@open-workspace/client-core/server";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
@@ -73,6 +74,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
 }) {
   const t = useT(), mounted = useRef(false);
   const who = useSession();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const evidencePickerReady = useSyncExternalStore(
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
@@ -91,6 +93,10 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   const [selectedOptionId, setSelectedOptionId] = useState("");
   const read = useRecordingResult<MeetingSummary>("minutes.summary.get", "summary", id);
   const loadMinutesProposals = useCallback(async (summaryId: string) => {
+    if (!governanceEnabled) {
+      if (mounted.current) setStanceTargets(new Map());
+      return;
+    }
     try {
       const res = await fetch(
         `${API}/decisions/stance-proposals?sourceKind=minutes_item&sourcePrefix=${encodeURIComponent(`${summaryId}:`)}`,
@@ -123,7 +129,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
     } catch {
       // Decisions module unavailable; ordinary minutes items render nothing new.
     }
-  }, []);
+  }, [governanceEnabled]);
   useEffect(() => {
     if (id) void loadMinutesProposals(id);
   }, [id, loadMinutesProposals]);
@@ -338,7 +344,7 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
               {t("meet.evidence.useAsEvidence")}
             </button>
           )}
-          {(() => {
+          {governanceEnabled && (() => {
             const sourceId = `${minutes.id}:${index}`;
             const stanceTarget = stanceTargets.get(sourceId);
             if (stanceTarget) return <DecisionStanceSlot target={stanceTarget}/>;

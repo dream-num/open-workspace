@@ -21,6 +21,9 @@ test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
 });
 test.afterAll(async () => {
+  if (accounts?.[0]) {
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  }
   await closeAccounts(accounts ?? []);
 });
 
@@ -32,6 +35,10 @@ test("BP90: Chat Propose for decision, 4 stances on proposal only, Agree with co
   await workIn(hedy, "default");
   await workIn(ada, "default");
   await workIn(grace, "default");
+  // BP93: Enable `decisions.governance` (default OFF) before testing BP90 Propose for decision & stance controls.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  await hedy.reload({ waitUntil: "networkidle" });
+  await grace.reload({ waitUntil: "networkidle" });
 
   const adaSession = (await (await ada.request.get(api("session"))).json()) as {
     modelsConfigured?: boolean;

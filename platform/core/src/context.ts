@@ -2,6 +2,7 @@ import type { Delegation, Scope } from "./api.ts";
 import type { Channel } from "./capability.ts";
 import type { LocalizationContext } from "./localization.ts";
 import type { WorkspaceRole } from "./organization.ts";
+import type { ExtractedOtelGenAiTelemetry } from "./outside-health-telemetry.ts";
 import type { BrowserProof } from "./protection.ts";
 
 /*
@@ -66,6 +67,8 @@ export interface ExecutionContext {
   correlationId?: string;
   /** Validated W3C Trace Context `traceparent` (`00-<32hex>-<16hex>-<2hex>`) carried across workspace and outside hops (BP78, Y.1). */
   traceparent?: string;
+  /** Optional validated OpenTelemetry GenAI semantic conventions extracted from inbound MCP `_meta` or `x-otel-genai-*` headers (BP79, Y.7). */
+  otelGenAi?: ExtractedOtelGenAiTelemetry;
   /** The event or request that caused this directly. */
   causationId?: string;
   /**

@@ -1,7 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AgentPersona } from "@open-workspace/core/agent-face";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import type { BitemporalFact, IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeConflict, KnowledgeFollowThrough, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
+import type { BitemporalFact, FactRecordInput, FactRecordResult, IndexingModule, IndexingState, IndexingTarget, KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeConflict, KnowledgeFollowThrough, KnowledgePassage, KnowledgeSearchInput, KnowledgeSearchPage, KnowledgeSource, PassageAnchor, PassageSnapshot, PassageSource, SourcePassage } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
@@ -193,6 +193,8 @@ export interface BitemporalKnowledgePort {
       feedbackId: string;
     },
   ): Promise<{ checked: number; conflictsFound: number; notified: number }>;
+  /** Records or supersedes a bitemporal fact backed by a source resource (BP68 / BP84). */
+  recordFact?(context: ExecutionContext, input: FactRecordInput): Promise<FactRecordResult>;
 }
 
 export const BITEMPORAL_KNOWLEDGE_PORT = token<BitemporalKnowledgePort>(

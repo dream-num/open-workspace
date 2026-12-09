@@ -307,21 +307,34 @@ export interface Calls {
   resting(model: ModelEntry): number | undefined;
 }
 
+const configuredModelInflight = new WeakMap<object, Promise<boolean>>();
+
 /**
  * Whether the workspace has at least one enabled model connection with at least one enabled model.
  * Makes zero provider calls and never throws when empty (BP70 / Part P.3).
+ * Coalesces concurrent in-flight checks on the same repository (e.g. during a full capability
+ * catalog sweep) without retaining any cached result once settled.
  */
-export async function hasConfiguredModel(
+export function hasConfiguredModel(
   repository: Pick<ModelsRepository, "connections" | "models">,
   _workspace?: string,
 ): Promise<boolean> {
-  const [connections, models] = await Promise.all([
+  const existing = configuredModelInflight.get(repository);
+  if (existing) return existing;
+  const pending = Promise.all([
     repository.connections(),
     repository.models(),
-  ]);
-  const enabledConnections = new Set(connections.filter((entry) => entry.enabled).map((entry) => entry.id));
-  if (enabledConnections.size === 0) return false;
-  return models.some((entry) => entry.enabled && enabledConnections.has(entry.connection));
+  ]).then(([connections, models]) => {
+    const enabledConnections = new Set(connections.filter((entry) => entry.enabled).map((entry) => entry.id));
+    if (enabledConnections.size === 0) return false;
+    return models.some((entry) => entry.enabled && enabledConnections.has(entry.connection));
+  }).finally(() => {
+    if (configuredModelInflight.get(repository) === pending) {
+      configuredModelInflight.delete(repository);
+    }
+  });
+  configuredModelInflight.set(repository, pending);
+  return pending;
 }
 
 export function createCalls(options: CallsOptions): Calls {

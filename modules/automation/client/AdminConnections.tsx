@@ -6,6 +6,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, KeyRound, Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { ConnectionHealthPanel } from "./ConnectionHealthPanel";
 import "./flows.css";
 
 /*
@@ -146,6 +147,8 @@ export default function AdminConnections() {
           </td>
         </tr>)}</tbody>
       </table>}
+
+    <ConnectionHealthPanel onMutated={reload} />
 
     {adding && <ConnectionForm onClose={() => setAdding(false)} onDone={(made) => { if (made && "signingSecret" in made) setSecret(made as ConnectionWithSecret); reload(); }}/>}
     {editing && <ConnectionForm key={`${editing.id}:${editing.version}`} connection={editing} onClose={() => setEditing(undefined)} onDone={reload}/>}

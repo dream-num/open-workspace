@@ -6,6 +6,7 @@ import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } fro
 import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { withInboundTrace } from "@open-workspace/server-core/trace-propagation";
+import { withInboundOtelGenAi } from "@open-workspace/server-core/outside-health-telemetry";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
 import { skillText, type ServerSkills, type SkillReader } from "@open-workspace/server-core/server-skills";
@@ -217,7 +218,11 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         const key = command && !own && typeof given === "string" ? given : undefined;
         let completed = false;
         try {
-          const output = await registry.execute(entry.id, call, { ...context, ...(key ? { idempotencyKey: key } : {}) });
+          const callContext = withInboundOtelGenAi(
+            { ...context, ...(key ? { idempotencyKey: key } : {}) },
+            { headers: request.headers as Record<string, unknown>, meta: (params as { _meta?: unknown })._meta },
+          );
+          const output = await registry.execute(entry.id, call, callContext);
           completed = true;
           if (output instanceof Picture) {
             if (output.bytes.byteLength <= PICTURE_LIMIT) return { content: contentOf(output) };

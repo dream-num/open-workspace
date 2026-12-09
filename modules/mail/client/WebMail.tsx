@@ -1,18 +1,23 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { GENERAL_CONTEXT } from "@open-workspace/core/surface";
-import { MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
+import { extractMailMessageParagraphs, MAILBOX_RESOURCE } from "@open-workspace/mail-contracts";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
+  ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
   Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
@@ -25,6 +30,7 @@ import { parseMailPartAnchorQuery, resolveMailPartTarget } from "./knowledge-nav
 import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
 import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
+import { buildMailParagraphEvidenceTarget } from "./evidence-anchor";
 import { addressList, draftsOf, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
@@ -361,6 +367,114 @@ function MessageTimes({ message, locale }: { message: MailMessage; locale: strin
   </span>;
 }
 
+function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; message: MailMessage }) {
+  const t = useT();
+  const who = useSession();
+  const workspace = who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
+  const paragraphs = useMemo(() => extractMailMessageParagraphs(message).paragraphs, [message]);
+  const pendingSelectionRef = useRef("");
+  const [capturedSelection, setCapturedSelection] = useState("");
+  if (!evidencePickerReady) return null;
+
+  const readSelection = () => (typeof window !== "undefined" ? window.getSelection()?.toString()?.trim() ?? "" : "");
+
+  const openParagraph = (index?: number) => {
+    const selectedText = index === undefined ? (pendingSelectionRef.current || readSelection()) : "";
+    pendingSelectionRef.current = "";
+    const paragraph = index !== undefined ? paragraphs[index] : paragraphs[0];
+    openDecisionEvidencePicker(
+      buildMailParagraphEvidenceTarget({
+        workspace,
+        mailboxId,
+        message,
+        ...(index !== undefined ? { paragraph } : selectedText ? { selectedText } : { paragraph }),
+      }),
+    );
+  };
+
+  const openSelected = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    openDecisionEvidencePicker(
+      buildMailParagraphEvidenceTarget({
+        workspace,
+        mailboxId,
+        message,
+        selectedText: trimmed,
+      }),
+    );
+  };
+
+  if (paragraphs.length <= 1) {
+    return (
+      <button
+        type="button"
+        className="ml-round small"
+        data-testid={`mail-use-as-evidence-${message.id}`}
+        onMouseDown={() => {
+          pendingSelectionRef.current = readSelection();
+        }}
+        onClick={() => openParagraph()}
+        aria-label={t("mail.evidence.useAsEvidence")}
+        title={t("mail.evidence.useAsEvidence")}
+      >
+        <Bookmark size={18} />
+      </button>
+    );
+  }
+
+  return (
+    <div
+      className="ml-evidence-wrap"
+      onMouseDownCapture={(event) => {
+        if ((event.target as HTMLElement | null)?.closest(".popover-trigger")) {
+          setCapturedSelection(readSelection());
+        }
+      }}
+      onKeyDownCapture={(event) => {
+        if ((event.target as HTMLElement | null)?.closest(".popover-trigger")) {
+          setCapturedSelection(readSelection());
+        }
+      }}
+    >
+      <Popover
+        className="ml-evidence-menu"
+        label={t("mail.evidence.useAsEvidence")}
+        icon={<Bookmark size={18} />}
+      >
+        <div className="ml-evidence-heading" role="presentation">{t("mail.evidence.pickParagraph")}</div>
+        {capturedSelection && (
+          <button
+            type="button"
+            className="ml-evidence-option"
+            data-testid="mail-use-as-evidence-selection"
+            onClick={() => openSelected(capturedSelection)}
+          >
+            <span className="ml-evidence-index">{t("mail.evidence.useSelectedText")}</span>
+            <span className="ml-evidence-excerpt">{capturedSelection.slice(0, 90)}</span>
+          </button>
+        )}
+        {paragraphs.slice(0, 20).map((paragraph, idx) => (
+          <button
+            key={`${paragraph.mimePart}:${paragraph.startOffset}:${idx}`}
+            type="button"
+            className="ml-evidence-option"
+            data-testid={`mail-use-as-evidence-paragraph-${idx}`}
+            onClick={() => openParagraph(idx)}
+          >
+            <span className="ml-evidence-index">{t("mail.evidence.paragraphNumber", { index: idx + 1 })}</span>
+            <span className="ml-evidence-excerpt">{paragraph.text.slice(0, 90)}</span>
+          </button>
+        ))}
+      </Popover>
+    </div>
+  );
+}
+
 function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpen, onToggleAiPanel, onReply, onReplyWithText, onDraftSaved, onForward, onForwardAttached, onDownload, onDownloadMessage, onUnread, onBlockSender, back, labels, onMove, onLabel, onCreateLabel, changeStar, anchorHighlight, anchorBanner }: {
   thread: ThreadAnswer; mailbox: Mailbox; locale: string; back: string; changeStar?: ChangeStar;
   assistant?: Availability; timeZone: string; aiPanelOpen: boolean; onToggleAiPanel: () => void;
@@ -418,6 +532,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
         <MessageTimes message={message} locale={locale}/>
         <div className="ml-message-actions">
           <MessageStar message={message} change={changeStar}/>
+          <MailUseAsEvidenceButton mailboxId={mailbox.address} message={message}/>
           {message.from.toLowerCase() !== mailbox.address.toLowerCase() && <button type="button" className="ml-round small" onClick={() => onBlockSender(message.from)} aria-label={t("mail.blocked.blockSender", { sender: message.from })} title={t("mail.blocked.blockSender", { sender: message.from })}><UserMinus size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownloadMessage(message)} aria-label={t("mail.read.downloadMessage")} title={t("mail.read.downloadMessage")}><Download size={18}/></button>
           <button type="button" className="ml-round small" onClick={() => setOriginal(message.id)} aria-label={t("mail.read.showOriginal")} title={t("mail.read.showOriginal")}><FileCode size={18}/></button>

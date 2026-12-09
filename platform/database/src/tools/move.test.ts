@@ -49,7 +49,11 @@ import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
+import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
+import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
+import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
+import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -914,6 +918,32 @@ async function seeded() {
     validFrom: now + 3000, recordedAt: now + 3000, actorId: "u-ada", actorKind: "person",
     metadata: { source: "crm" },
   });
+  // BP78 cross-system trace spans, external record references, and declared process drivers (migrations 745-746).
+  const crossTraces = sqliteCrossSystemTraces(database);
+  await crossTraces.putSpan({
+    id: "span-move-1", workspaceId: "default",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7",
+    correlationId: "corr-move-1", traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    direction: "outbound", channel: "http", operationName: "crm.opportunity.get",
+    connectionId: "crm-conn-1", decisionId: "dec-move-1", flowRunId: "run-move-1",
+    stageTimeClass: "outside_call", status: "ok", startedAt: now, endedAt: now + 320, durationMs: 320,
+    externalRecord: { label: "Opp 101", recordId: "opp-101", connectionId: "crm-conn-1", systemName: "CRM", lastSeenStatus: "Negotiation", lastSeenAt: decNowIso },
+    metadata: { httpStatus: 200 },
+  });
+  await crossTraces.upsertExternalReference({
+    id: "extref-move-1", workspaceId: "default", connectionId: "crm-conn-1", systemName: "CRM",
+    recordType: "opportunity", recordId: "opp-101", displayLabel: "Acme Q4 Renewal", field: "discount_pct",
+    href: "https://crm.example/opps/opp-101", lastSeenStatus: "Negotiation", lastSeenAt: decNowIso,
+    decisionId: "dec-move-1", correlationId: "corr-move-1", createdAt: now, updatedAt: now + 100, createdBy: "u-ada",
+  });
+  await crossTraces.upsertDriver({
+    id: "drv-move-1", workspaceId: "default", targetKind: "flow", targetId: "flow-erp-1",
+    driverKind: "outside_system", driverSystemName: "SAP ERP", connectionId: "erp-conn-1",
+    startHandover: { kind: "webhook", name: "erp.purchase.review" },
+    endHandover: { kind: "cloudevent", name: "automation.driver.handoverCompleted", eventType: "automation.driver.handoverCompleted" },
+    handoverState: "completed_reported", completedAt: now + 500, completionReceipt: { purchaseOrderId: "PO-99" },
+    createdAt: now, updatedAt: now + 500,
+  });
   // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
   const decisionStances = sqliteDecisionStances(database);
   await decisionStances.putProposal({
@@ -931,6 +961,90 @@ async function seeded() {
   await decisionStances.claimConsultedReminder({
     workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
     attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
+  });
+  // BP75 decision briefs, bitemporal rationale versions, and structured conditions (migrations 735-736).
+  const decisionBriefs = sqliteDecisionBriefs(database);
+  await decisionBriefs.putBrief({
+    id: "dbrief-move-1", workspaceId: "default", decisionId: "dec-move-1", version: 1,
+    generatedForUserId: "u-ada", generatedByKind: "model", modelUse: "decisions.brief", modelId: "gpt-4.1",
+    outputId: "out-brief-move-1", aiLabeled: true, knownAt: now + 8, templateKey: "default",
+    brief: {
+      question: "Approve Acme Q4 renewal discount?",
+      optionsAndTradeoffs: [],
+      citedPrecedents: [],
+      applicablePoliciesInForce: [],
+      sourcesWithKnownAtAndConflicts: [],
+      knowledgeConflicts: [],
+      unknowns: [],
+      contextCompletenessGaps: [],
+      partialOutsideWorkspace: false,
+      redactedMaterialCount: 0,
+      explicitConditions: [],
+    },
+    sourceAccessFingerprint: "fp-move-1", createdAt: now + 8, createdBy: "u-ada",
+  });
+  await decisionBriefs.insertRationaleVersion({
+    id: "drat-move-1", workspaceId: "default", decisionId: "dec-move-1", version: 1,
+    rationaleText: "Approved with full-year prepayment.", draftedByModel: true, outputId: "out-rat-move-1",
+    editedByUser: true, authorId: "u-ada", validFrom: now + 9, validTo: null, recordedAt: now + 9, supersededAt: null,
+  });
+  await decisionBriefs.putCondition({
+    id: "dcond-move-1", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    conditionText: "Full year paid in advance", watchable: true, watchStatus: "watching",
+    sourceEvidenceId: null, scope: "this_case_only", effectiveUntil: null, policyId: "pol-discount",
+    createdAt: now + 10, createdBy: "u-ada", supersededAt: null,
+  });
+  // BP76 decision governance tables (migrations 740-742): decision types, post-decision reviews, retention legal holds.
+  const decisionsGovernance = sqliteDecisionsGovernance(database);
+  await decisionsGovernance.upsertType({
+    id: "dtype-move-1", workspaceId: "default", slug: "customer_discount", name: "Customer discount",
+    description: "Standard customer discount approval type", examples: ["15% enterprise renewal discount"],
+    requiredMaterials: ["Quote sheet"], formTemplateId: "form-move-1", briefTemplate: "## Summary",
+    rationaleRequired: true, reviewPeriodDays: 30, defaultSensitivityLabelId: null, retentionRuleId: "ret-move-1",
+    executionTargetKind: "approval_template", executionTargetId: "tmpl-move-1",
+    outcomeSteps: [{ key: "approved", label: "Approved", order: 1 }, { key: "paid", label: "Paid", order: 2 }],
+    approvalTemplateId: "tmpl-move-1", starterKey: "customer_discount", enabled: true,
+    createdAt: now + 8, updatedAt: now + 8, updatedBy: "u-ada",
+  });
+  await decisionsGovernance.putReview({
+    id: "drev-move-1", workspaceId: "default", decisionId: "dec-move-1", dueAt: now + 30 * 86_400_000,
+    broughtForwardReason: null, status: "due", verdict: null, expectedSummary: "Expected Q1 revenue uplift",
+    actualSummary: "Quote accepted by customer", outcomeSnapshot: {
+      completedSteps: [{ stepKey: "approved", label: "Approved", gradedOutcome: "completed_in_business_terms" }],
+      failedSteps: [], pendingSteps: [], unknownSteps: [],
+      actionsSummary: { total: 1, businessCompleted: 1, inProgress: 0, failed: 0, unknown: 0 },
+      compiledAt: new Date(now + 9).toISOString(),
+    },
+    materialChanges: [], lessonsLearned: null, attentionItemId: "decisions.review.due:drev-move-1",
+    reviewedBy: null, reviewedAt: null, createdAt: now + 8, updatedAt: now + 9,
+  });
+  await decisionsGovernance.putRetentionHold({
+    id: "dhold-move-1", workspaceId: "default", decisionId: "dec-move-1", projectId: "project",
+    holdId: "hold-move-1", retentionRuleId: "ret-move-1",
+    pinnedMaterialVersions: [{
+      decisionId: "dec-move-1", materialId: "dmat-move-1", kind: "sheet", title: "Budget",
+      resourceType: "drive.file", resourceId: "sheet", revision: "1", knownAt: new Date(now + 5).toISOString(),
+    }],
+    reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
+    releasedAt: null, releasedBy: null,
+  });
+  // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
+  const evidenceExtraction = sqliteEvidenceExtraction(database);
+  await evidenceExtraction.upsertPlace({
+    workspaceId: "default", placeKey: "channel:studio", sourceKind: "chat_message",
+    enabled: true, enabledAt: now + 10, disabledAt: null, updatedBy: "u-ada", updatedAt: now + 10,
+  });
+  await evidenceExtraction.insertRun({
+    id: "erun-move-1", workspaceId: "default", placeKey: "channel:studio",
+    modelUse: "knowledge.evidence_extract", modelId: "gpt-4.1-mini", releaseId: "rel-1",
+    status: "completed", scannedCount: 4, skippedHistoricalCount: 1, proposedEvidenceCount: 2,
+    proposedDecisionCount: 0, batchedAttentionIds: ["decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10"],
+    startedAt: now + 11, endedAt: now + 12,
+  });
+  await evidenceExtraction.upsertBatch({
+    id: "ebatch-move-1", workspaceId: "default", decisionId: "dec-move-1", ownerUserId: "u-ada",
+    attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
+    windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
   });
   const chat = sqliteChat(database);
   await chat.putConversation({
@@ -1504,9 +1618,21 @@ function expectedTables() {
     { table: "decision_stance_proposals", rows: 1 },
     { table: "decision_stances", rows: 1 },
     { table: "decision_stance_consulted_reminders", rows: 1 },
+    { table: "decision_briefs", rows: 1 },
+    { table: "decision_rationale_versions", rows: 1 },
+    { table: "decision_conditions", rows: 1 },
+    { table: "decision_types", rows: 1 },
+    { table: "decision_reviews", rows: 1 },
+    { table: "decision_retention_holds", rows: 1 },
+    { table: "evidence_extraction_places", rows: 1 },
+    { table: "evidence_extraction_runs", rows: 1 },
+    { table: "evidence_extraction_batches", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
+    { table: "cross_system_trace_spans", rows: 1 },
+    { table: "external_record_references", rows: 1 },
+    { table: "declared_process_drivers", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1737,10 +1863,26 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await outcomesMoved.listStageTimings("default"), await outcomesBefore.listStageTimings("default"));
   assert.deepEqual(await outcomesMoved.listGradedOutcomes("default", { includeSuperseded: true }), await outcomesBefore.listGradedOutcomes("default", { includeSuperseded: true }));
   assert.deepEqual(await outcomesMoved.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }), await outcomesBefore.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }));
+  const [tracesBefore, tracesMoved] = [sqliteCrossSystemTraces(source), postgresCrossSystemTraces(target)];
+  assert.deepEqual(await tracesMoved.listSpans("default"), await tracesBefore.listSpans("default"));
+  assert.deepEqual(await tracesMoved.listExternalReferences("default"), await tracesBefore.listExternalReferences("default"));
+  assert.deepEqual(await tracesMoved.listDrivers("default"), await tracesBefore.listDrivers("default"));
   const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
   assert.deepEqual(await stancesMoved.listConsultedReminders("default", "dec-move-1"), await stancesBefore.listConsultedReminders("default", "dec-move-1"));
+  const [briefsBefore, briefsMoved] = [sqliteDecisionBriefs(source), postgresDecisionBriefs(target)];
+  assert.deepEqual(await briefsMoved.listBriefsForUser("default", "dec-move-1", "u-ada"), await briefsBefore.listBriefsForUser("default", "dec-move-1", "u-ada"));
+  assert.deepEqual(await briefsMoved.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }));
+  assert.deepEqual(await briefsMoved.listConditions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listConditions("default", "dec-move-1", { includeSuperseded: true }));
+  const [govBefore, govMoved] = [sqliteDecisionsGovernance(source), postgresDecisionsGovernance(target)];
+  assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
+  assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
+  assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
+  const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
+  assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
+  assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));
+  assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

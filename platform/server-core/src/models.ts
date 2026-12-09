@@ -203,7 +203,7 @@ export interface ModelUseDeclaration {
 }
 
 /** The form of a use's id. */
-export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9]*$/;
+export const MODEL_USE_ID = /^[a-z][a-z0-9]*\.[a-z][A-Za-z0-9_]*$/;
 
 /*
  * AI features (decision 0054; docs/design/models.md, section 2). A feature is what an administrator decides about:

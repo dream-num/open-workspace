@@ -115,6 +115,7 @@ export function TranscriptSource({ target }: { target: TranscriptAnchorRouteTarg
           play={() => {}}
           refresh={() => {}}
           highlightedSegmentId={resolved.segment.segmentId}
+          callId={resolved.recording?.callId ?? resolved.transcript.liveSource?.call ?? target.callId}
         />
       </section>
     </main>

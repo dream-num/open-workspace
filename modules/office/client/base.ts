@@ -5,7 +5,7 @@ import { getBasesEmptySnapshot } from "@univerjs/core";
 import { UniverBasesPlugin } from "@univerjs-pro/bases";
 import { UniverBaseDashboardUIPlugin } from "@univerjs-pro/bases-dashboard-ui";
 import { UniverBasesThreadCommentUIPlugin } from "@univerjs-pro/bases-thread-comment-ui";
-import { UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
+import { IBaseUIStateService, UniverBasesUIPlugin } from "@univerjs-pro/bases-ui";
 import { IAttachmentIoService } from "@univerjs-pro/resources";
 import { UniverProFormulaEnginePlugin } from "@univerjs-pro/engine-formula";
 import { UniverRPCMainThreadPlugin } from "@univerjs/rpc";
@@ -23,7 +23,15 @@ import { createProUniver } from "./pro";
 import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
+import { session as readAccountSession } from "@open-workspace/client-core/account";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { contentRevision } from "@open-workspace/core/files";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import { buildBaseRecordEvidenceTarget, formatBaseRecordSummary } from "./evidence-anchor";
 import { phoneFor } from "./phone";
 
 const localePacks = {
@@ -79,7 +87,16 @@ const localePacks = {
   ]),
 };
 
-export type BaseSession = EditorSession;
+export interface ActiveBaseRecord {
+  tableId: string;
+  tableName: string;
+  recordId: string;
+  summary: string;
+}
+
+export interface BaseSession extends EditorSession {
+  activeRecord: () => ActiveBaseRecord | undefined;
+}
 
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
 export const phone = true;
@@ -142,6 +159,47 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
         if (window.location.search) window.history.replaceState(null, "", window.location.pathname + window.location.hash);
       },
       preview: () => base.getTables().map((table) => table.getName()).join("\n").slice(0, 300),
+      activeRecord: () => {
+        const ui = api.getBaseUI();
+        const selection = ui.getSelection();
+        let detailRecordId: string | undefined;
+        let detailTableId: string | undefined;
+        try {
+          const uiState = univer.__getInjector().get(IBaseUIStateService).getState();
+          const detail = uiState.openPanels.recordDetail;
+          if (detail && detail.mode === "existing") {
+            detailRecordId = detail.recordId;
+            detailTableId = detail.tableId;
+          }
+        } catch {
+          // Optional detail panel state unavailable.
+        }
+        const selectionRecordId = selection && "recordId" in selection && selection.recordId
+          ? selection.recordId
+          : selection?.type === "grid-cell"
+            ? selection.selectedRecordIds?.[0]
+            : undefined;
+        const tableId = detailTableId
+          ?? selection?.tableId
+          ?? ui.getActiveTableId()
+          ?? base.getTables()[0]?.getId();
+        if (!tableId) return undefined;
+        const table = base.getTableById(tableId);
+        if (!table) return undefined;
+        const recordId = detailRecordId ?? selectionRecordId ?? table.getRecords()[0]?.getId();
+        if (!recordId) return undefined;
+        const record = table.getRecordById(recordId);
+        if (!record) return undefined;
+        const fields = table.getFields().map((f) => ({ id: f.getId(), name: f.getName() }));
+        const values = record.getValues() as Record<string, unknown>;
+        const summary = formatBaseRecordSummary(fields, values, table.getPrimaryFieldId());
+        return {
+          tableId,
+          tableName: table.getName(),
+          recordId,
+          summary,
+        };
+      },
       zoom: () => undefined,
       watermark: watermarkControl(api),
     };
@@ -164,6 +222,34 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
       "separator",
       fullScreen<BaseSession>(),
     ] },
+    ...(hasDecisionEvidencePicker() ? [{
+      id: "tools",
+      label: "Tools",
+      entries: [{
+        id: "tools.use-as-evidence.record",
+        label: "Use record as evidence…",
+        phone: true,
+        blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
+        run: async ({ session: currentSession, file }: Context) => {
+          const active = currentSession.activeRecord();
+          if (!active) return false;
+          const account = await readAccountSession().catch(() => undefined);
+          const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+          return openDecisionEvidencePicker(
+            buildBaseRecordEvidenceTarget({
+              workspace,
+              fileId: file.id,
+              fileName: file.name,
+              tableId: active.tableId,
+              tableName: active.tableName,
+              recordId: active.recordId,
+              summary: active.summary,
+              revision: String(contentRevision(file)),
+            }),
+          );
+        },
+      }],
+    }] : []),
     helpMenu(session),
   ];
 }

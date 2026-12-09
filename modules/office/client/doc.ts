@@ -12,6 +12,7 @@ import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { documentSurface } from "./doc-surface";
+import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
 import { findHeadingOffset } from "./link-target";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
@@ -26,6 +27,8 @@ export interface DocSession extends EditorSession {
   document: Document;
   /** Whether the document flows without page boundaries. Page features such as footnotes and breaks need pages. */
   pageless: () => boolean;
+  /** Reads the selected span or enclosing non-empty paragraph for "Use as evidence" (BP91). */
+  activeParagraph: () => (ExtractedDocParagraph & { segmentId?: string }) | undefined;
 }
 
 /**
@@ -174,6 +177,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
       watermark: watermarkControl(univerAPI),
       pageless,
+      activeParagraph: () => {
+        const range = selections.getActiveTextRange();
+        const snapshot = document.save();
+        const segmentId = range?.segmentId?.trim() || undefined;
+        const body = segmentId
+          ? (snapshot.headers?.[segmentId] ?? snapshot.footers?.[segmentId])?.body
+          : snapshot.body;
+        const stream = body?.dataStream ?? "";
+        const extracted = extractDocParagraphFromStream(
+          stream,
+          range?.startOffset ?? 0,
+          range?.endOffset ?? range?.startOffset ?? 0,
+        );
+        if (!extracted) return undefined;
+        return segmentId ? { ...extracted, segmentId } : extracted;
+      },
       // A stored document may be in the other format, from the time one product offered both.
       belongsTo: pageless() === (flavor === DocumentFlavor.MODERN) ? undefined : pageless() ? "smartdoc" : "doc",
     };

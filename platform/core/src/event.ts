@@ -34,8 +34,8 @@ export interface EventDefinition {
   data: JsonSchema & { type: "object" };
 }
 
-/** The form of an event's type: the same as a capability's id (plus spec-defined copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
-export const EVENT_TYPE = /^(?:copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** The form of an event's type: the same as a capability's id (plus spec-defined copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, automation.trace.spanRecorded, automation.externalRef.observed, automation.driver.handoverCompleted, and decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
+export const EVENT_TYPE = /^(?:copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|automation\.(?:trace\.spanRecorded|externalRef\.observed|driver\.handoverCompleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /**
  * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case
@@ -73,6 +73,8 @@ export interface EventEnvelope<Data = unknown> {
   correlationid: string;
   /** The event or request that caused it directly. */
   causationid?: string;
+  /** W3C Trace Context distributed-tracing extension attribute (`00-<32hex>-<16hex>-<2hex>`, BP78 Y.1). */
+  traceparent?: string;
 }
 
 /** Personal event metadata follows the same audience through subscriptions, event reports and browser replay. */

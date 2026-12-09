@@ -433,3 +433,55 @@
 .ml-panel > .ml-anchor-banner {
   margin-inline: 16px;
 }
+/* BP91: "Use as evidence" paragraph picker popover in Web Mail message actions. */
+.ml-evidence-menu .popover-trigger {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--ow-radius-circle);
+  display: inline-grid;
+  place-items: center;
+  color: var(--ow-color-on-surface-variant);
+}
+.ml-evidence-menu .popover-trigger:hover {
+  background: var(--ow-color-state-hover);
+}
+.ml-evidence-menu .popover-items {
+  min-width: 260px;
+  max-width: 360px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding: 6px;
+}
+.ml-evidence-heading {
+  padding: 6px 10px 4px;
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-on-surface-variant);
+}
+.ml-evidence-option {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  text-align: start;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: var(--ow-radius-8, 8px);
+  background: transparent;
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+}
+.ml-evidence-option:hover {
+  background: var(--ow-color-state-hover);
+}
+.ml-evidence-index {
+  font-size: var(--ow-font-size-12);
+  font-weight: var(--ow-font-weight-medium);
+  color: var(--ow-color-primary);
+}
+.ml-evidence-excerpt {
+  font-size: var(--ow-font-size-13);
+  color: var(--ow-color-on-surface);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

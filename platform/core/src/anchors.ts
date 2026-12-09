@@ -1021,6 +1021,16 @@ export function passageAnchorHref(
   if (anchor.kind === "decision") {
     return `#/decisions/${encodeURIComponent(anchor.decisionId)}`;
   }
+  if (anchor.kind === "outsideRecord") {
+    const params = new URLSearchParams();
+    params.set("connection", anchor.connectionId);
+    params.set("record", anchor.recordId);
+    if (anchor.field) params.set("field", anchor.field);
+    if (passageId) params.set("passage", passageId);
+    if (revision) params.set("revision", revision);
+    params.set("anchor", "1");
+    return `#/flows/external-ref?${params.toString()}`;
+  }
   if (resource.type === FILE_RESOURCE_TYPE) {
     const params = new URLSearchParams();
     if (passageId && revision) {

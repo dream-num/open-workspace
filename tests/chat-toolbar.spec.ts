@@ -101,6 +101,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
         "Copy message link",
         "Mark as a decision",
         "Propose for decision…",
+        "Use as evidence…",
         "Delete",
       ]);
 

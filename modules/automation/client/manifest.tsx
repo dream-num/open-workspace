@@ -18,7 +18,7 @@ export const flows: AppManifest = {
   service: "automation",
   Page: lazy(() => import("./Flows")),
   panel: lazy(() => import("./Panel")),
-  title: (route, _files, t) => route.startsWith("/flows/mine") ? t("flows.nav.mine") : route.startsWith("/flows/activity") ? t("flows.nav.activity") : undefined,
+  title: (route, _files, t) => route.startsWith("/flows/mine") ? t("flows.nav.mine") : route.startsWith("/flows/activity") ? t("flows.nav.activity") : route.startsWith("/flows/traces") ? t("flows.nav.traces") : route.startsWith("/flows/external-ref") ? t("flows.extref.title") : undefined,
   kinds: [{
     id: "flow", label: "Flow", plural: "Flows", title: "Untitled flow", color: "#8430ce", icon: Workflow, creatable: false,
     View: lazy(() => import("./FlowFile")),

@@ -64,6 +64,7 @@ import { securityAlertService } from "./alerts.ts";
 import { securityPostureCapabilities } from "./posture.ts";
 import { monitoringCapabilities } from "./monitoring.ts";
 import { adminRoleServiceCapabilities } from "./roles.ts";
+import { startPageCapabilities, startPagePolicyChanged } from "./start-page.ts";
 import { aiopsService } from "./aiops.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
@@ -570,6 +571,7 @@ export const admin: ServerModule = {
         description: "Reads, previews, and updates organization, department, and group policy settings and group exception precedence.",
         acts: ["read", "change"],
         resourceKinds: ["admin.setting", "workspace.setting"],
+        capabilities: ["workspace.startpage.set"],
         settingPrefixes: ["*"],
         departmentScopable: false,
       },
@@ -737,7 +739,7 @@ export const admin: ServerModule = {
       { resourceKind: "admin.patrol", label: "Operational patrol run", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "admin.emergencystop", label: "Organization emergency stop", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
-    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, brandChanged, setupStepChanged, ...Object.values(adminRoleEvents), ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents), ...Object.values(aiopsEvents)],
+    events: [departmentSettingChanged, groupSettingChanged, groupExceptionOrderChanged, startPagePolicyChanged, brandChanged, setupStepChanged, ...Object.values(adminRoleEvents), ...Object.values(dataExportEvents), ...Object.values(exportImportEvents), ...Object.values(securityAlertEvents), ...Object.values(retentionEvents), ...Object.values(storageEvents), ...Object.values(aiopsEvents)],
   },
   start(context, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -867,8 +869,16 @@ export const admin: ServerModule = {
       retention: services.find(RETENTION_PORT),
       now: context.now,
     });
+    const startPage = startPageCapabilities({
+      configuration,
+      memberships: services.find(MEMBERSHIPS),
+      adminPrivileges,
+      events: services.find(EVENTS),
+      capabilities: () => services.find(CAPABILITIES),
+      modules: context.modules,
+    });
     return {
-      capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...monitoring,
+      capabilities: [...setup.capabilities, ...adminCapabilities(services.get(CONFIGURATION), services.find(LOCALIZATION), services.find(MEMBERSHIPS), services.find(EVENTS), labels, adminPrivileges), ...adminRoles, ...work, ...reports, ...alerts.capabilities, ...aiops.capabilities, ...posture, ...dataExport.capabilities, ...exportImport.capabilities, ...retentionServiceCapabilities(services.find(RETENTION_PORT)), ...storageAdminCapabilities(services.find(STORAGE_QUOTA_PORT)), ...indexingCapabilities(services.find(INDEXING_CONTROLS), labels), ...brand.capabilities, ...startPage, ...monitoring,
         ...accessCapabilities({ authorization: () => services.find(AUTHORIZATION), memberships: services.find(MEMBERSHIPS), audit: services.find(AUDIT_LOG), events: services.find(EVENTS), reasons: services.find(ACCESS_REASONS) })],
       close() {
         if (dailyPatrolTimer) {

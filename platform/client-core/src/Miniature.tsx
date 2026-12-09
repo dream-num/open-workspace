@@ -8,7 +8,7 @@ export function PlainMiniature({ kind, children }: { kind: Kind; children?: Reac
   const known = kindById(kind);
   const Icon = known?.icon ?? File;
   return <span className="ph-thumb" style={{ "--product": known?.color } as CSSProperties} aria-hidden>
-    <span className="ph-thumb-plain"><Icon strokeWidth={1.2}/>{children}</span>
+    <span className="ph-thumb-plain"><Icon size={48} filled/>{children}</span>
   </span>;
 }
 

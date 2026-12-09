@@ -520,7 +520,7 @@ export function TemplateDesigner({ templates, starters, canManage, initialStarte
                       onChange={(e) => updateSection(sec.id, { title: e.target.value })}
                     />
                     <label className="ap-row" style={{ gap: 6 }}>
-                      <GitBranch size={13} />
+                      <GitBranch size={14} />
                       <select
                         value={encodeBranch(sec.nextAction)}
                         onChange={(e) => updateSection(sec.id, { nextAction: decodeBranch(e.target.value) })}

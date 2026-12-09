@@ -102,7 +102,7 @@ export function LobbyNetworkCheck({ relayOnly, onRelayOnlyChange }: LobbyNetwork
           disabled={busy}
           onClick={() => void runCheck(relayOnly)}
         >
-          <RefreshCw size={15}/>
+          <RefreshCw size={16}/>
           <span>{busy ? t("meet.network.running") : t("meet.network.rerun")}</span>
         </button>
       </div>

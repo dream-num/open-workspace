@@ -82,8 +82,14 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     const adaStage = ada.getByTestId("presentation-stage");
     await expect(adaStage).toBeVisible({ timeout: 30_000 });
     await expect(adaStage).toHaveAttribute("data-role", "follower");
+    await expect(adaStage).toHaveAttribute("data-access", "temporary");
+    await expect(adaStage).toHaveAttribute("data-can-edit", "false");
+    await expect(adaStage).toHaveAttribute("data-view-only-reason", "temporary");
     await expect(adaStage).toHaveAttribute("data-following", "true");
     await expect(ada.getByTestId("presentation-following")).toHaveText("Following presenter");
+    await expect(ada.getByTestId("presentation-rights-banner")).toContainText("You can see this file only during the presentation");
+    await expect(ada.getByTestId("presentation-open-editor")).toBeDisabled();
+    await expect(ada.getByTestId("presentation-open-editor")).toHaveAttribute("title", "You can see this file only during the presentation");
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "0", { timeout: 30_000 });
     await expect(ada.getByTestId("presentation-deck-controls")).toHaveCount(0);
     await expect(ada.getByTestId("presentation-notes")).toHaveCount(0);
@@ -96,18 +102,20 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     await expect(hedy.getByTestId("presentation-notes")).toContainText("Budget notes only Hedy sees");
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "1", { timeout: 15_000 });
 
-    // Ada navigates manually to slide 1 inside her own Univer slide filmstrip -> detaches from following.
+    // Ada navigates manually to slide 1 inside her own Univer slide filmstrip -> detaches and shows presenter's live slide position.
     const adaThumbs = ada.locator('[data-testid="presentation-editor"] [data-u-comp="slide-thumbnail-item"]');
     await expect(adaThumbs).toHaveCount(3, { timeout: 15_000 });
     await adaThumbs.first().click();
     await expect(adaStage).toHaveAttribute("data-active-slide-index", "0", { timeout: 10_000 });
     await expect(adaStage).toHaveAttribute("data-following", "false", { timeout: 10_000 });
     await expect(ada.getByTestId("presentation-follow")).toBeVisible();
+    await expect(ada.getByTestId("presentation-presenter-position")).toContainText("is on slide 2");
 
-    // Hedy moves to slide 3; detached Ada stays on her own view until clicking "Follow the presenter".
+    // Hedy moves to slide 3; detached Ada stays on her own view and sees the bar update live to "is on slide 3".
     await hedy.getByTestId("presentation-next").click();
     await expect(hedy.getByTestId("presentation-slide-counter")).toHaveText("3 / 3");
     await expect(adaStage).toHaveAttribute("data-following", "false");
+    await expect(ada.getByTestId("presentation-presenter-position")).toContainText("is on slide 3", { timeout: 15_000 });
 
     await ada.getByTestId("presentation-follow").click();
     await expect(adaStage).toHaveAttribute("data-following", "true", { timeout: 10_000 });
@@ -131,6 +139,95 @@ test("presenting a slide deck in a call syncs followers via Univer operations, d
     expect((await ada.request.get(api(`files/${deckId}`))).status()).toBe(404);
     expect((await ada.request.post(api(`files/${deckId}/unit`), { data: {} })).status()).toBe(404);
     expect((await grace.request.post(api(`files/${deckId}/unit`), { data: {} })).status()).toBe(404);
+  } finally {
+    await closeAccounts(pages);
+  }
+});
+
+test("MP1 (AGH-136, AGH-137, AGH-138): follower with own Drive editor rights opens in Slides and respects View only for this presentation", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [hedy, ada] = pages;
+  try {
+    const adaMeRes = await ada.request.get(api("session"));
+    expect(adaMeRes.ok(), await adaMeRes.text()).toBe(true);
+    const adaMe = (await adaMeRes.json()) as { principal?: { user: { id: string } } };
+    const adaId = adaMe.principal!.user.id;
+
+    // Hedy creates a 2-slide deck and grants Ada editor access in Drive.
+    const created = await hedy.request.post(api("files"), {
+      data: { kind: "slide", name: "Shared Strategy Deck", parentId: null },
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    const { id: deckId } = (await created.json()) as { id: string };
+    await call(hedy, "office.slide.add", {
+      id: deckId,
+      slides: [
+        { title: "Strategy One", body: "Overview" },
+        { title: "Strategy Two", body: "Execution" },
+      ],
+    });
+    await call(hedy, "drive.access.grant", { id: deckId, subject: { kind: "user", id: adaId }, role: "editor" });
+
+    // Both join a trusted meeting.
+    const { meeting } = await call<{ meeting: { code: string } }>(hedy, "meet.meeting.create", { title: "Strategy Sync", access: "trusted" });
+    await visit(hedy, `#/meet/${meeting.code}`);
+    await hedy.getByRole("button", { name: "Join now" }).click();
+    await expect(hedy.getByTestId("tile")).toHaveCount(1);
+
+    await visit(ada, `#/meet/${meeting.code}`);
+    await ada.getByRole("button", { name: "Join now" }).click();
+    await expect(ada.getByTestId("tile")).toHaveCount(2);
+
+    // Hedy presents normally (own rights enabled).
+    await hedy.getByTestId("present-file-button").click();
+    await expect(hedy.getByTestId("present-file-dialog")).toBeVisible();
+    await expect(hedy.getByTestId("present-view-only-checkbox")).not.toBeChecked();
+    await hedy.locator(`[data-file-id="${deckId}"]`).click();
+
+    const adaStage = ada.getByTestId("presentation-stage");
+    await expect(adaStage).toBeVisible({ timeout: 30_000 });
+    await expect(adaStage).toHaveAttribute("data-access", "own", { timeout: 15_000 });
+    await expect(adaStage).toHaveAttribute("data-can-edit", "true");
+    await expect(adaStage).toHaveAttribute("data-view-only-reason", "");
+    await expect(ada.getByTestId("presentation-rights-banner")).toHaveCount(0);
+
+    // "Open in Slides" is enabled and links directly to #/file/<deckId>?slide=...
+    const openBtn = ada.getByTestId("presentation-open-editor");
+    await expect(openBtn).toBeEnabled();
+    await expect(openBtn).toContainText("Open in Slides");
+    await expect(openBtn).toHaveAttribute("data-href", new RegExp(`^#/file/${deckId}`));
+    await assertNoHorizontalOverflow(ada);
+
+    // Clicking "Open in Slides" opens the file in a new tab under Ada's own Drive access.
+    const [popup] = await Promise.all([
+      ada.context().waitForEvent("page"),
+      openBtn.click(),
+    ]);
+    await expect(popup).toHaveURL(new RegExp(`#/file/${deckId}`), { timeout: 15_000 });
+    await popup.close();
+
+    // Hedy stops presenting -> Ada retains normal Drive access.
+    await hedy.getByTestId("presentation-stop").click();
+    await expect(adaStage).toHaveCount(0, { timeout: 15_000 });
+    expect((await ada.request.get(api(`files/${deckId}`))).status()).toBe(200);
+
+    // Hedy presents again with "View only for this presentation" checked -> Ada mounts view-only with reason shown.
+    await hedy.getByTestId("present-file-button").click();
+    await expect(hedy.getByTestId("present-file-dialog")).toBeVisible();
+    await hedy.getByTestId("present-view-only-checkbox").check();
+    await hedy.locator(`[data-file-id="${deckId}"]`).click();
+
+    await expect(adaStage).toBeVisible({ timeout: 30_000 });
+    await expect(adaStage).toHaveAttribute("data-access", "own", { timeout: 15_000 });
+    await expect(adaStage).toHaveAttribute("data-can-edit", "false");
+    await expect(adaStage).toHaveAttribute("data-view-only-reason", "presenter");
+    await expect(ada.getByTestId("presentation-rights-banner")).toContainText("View only");
+    await expect(ada.getByTestId("presentation-open-editor")).toBeEnabled();
+    await assertNoHorizontalOverflow(ada);
+
+    await hedy.getByTestId("presentation-stop").click();
+    await expect(adaStage).toHaveCount(0, { timeout: 15_000 });
   } finally {
     await closeAccounts(pages);
   }

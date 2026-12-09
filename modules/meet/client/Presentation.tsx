@@ -5,14 +5,17 @@ import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { EditorSession, PresentationBridge, PresentationDeckState } from "@open-workspace/client-core/editor/session";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
-import { ChevronLeft, ChevronRight, Eye, FileSpreadsheet, FileText, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ChevronLeft, ChevronRight, ExternalLink, Eye, FileSpreadsheet, FileText, Lock, Presentation, StickyNote, StopCircle, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { routes } from "@open-workspace/core/api";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 import {
-  isPresentableKind, orderedPresentationOperations, PRESENTATION_DEFAULTS,
-  type CallPresentation, type PresentableKind, type PresentationViewState,
+  applyPresentationOperation, isPresentableKind, orderedPresentationOperations, PRESENTATION_DEFAULTS,
+  type CallPresentation, type PresentableKind, type PresentationEffectiveRights, type PresentationViewState,
 } from "@open-workspace/core/call-presentation";
-import type { WorkspaceFile } from "@open-workspace/core/files";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import {
+  intersectFollowerCapabilities, openInEditorHash, presenterSheetPosition, presenterSlideNumber,
+} from "./presentation-helpers";
 
 const capability = (id: string) => id;
 const PRESENT_NARRATE = capability("meet.present.narrate");
@@ -56,9 +59,20 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [problem, setProblem] = useState<string>();
   const [starting, setStarting] = useState<string>();
+  const [orgViewOnly, setOrgViewOnly] = useState(false);
+  const [viewOnly, setViewOnly] = useState(false);
 
   useEffect(() => {
     let active = true;
+    void callCapability<{ followerRightsPolicy?: "own" | "view_only" }>("meet.present.get", { call })
+      .then((state) => {
+        if (!active) return;
+        if (state.followerRightsPolicy === "view_only") {
+          setOrgViewOnly(true);
+          setViewOnly(true);
+        }
+      })
+      .catch(() => undefined);
     void fetch(routes.files, { credentials: "same-origin" })
       .then(async (res) => {
         if (!res.ok) throw new Error(res.statusText);
@@ -71,7 +85,7 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
       })
       .catch((error) => { if (active) setProblem(errorText(error)); });
     return () => { active = false; };
-  }, []);
+  }, [call]);
 
   const choose = async (file: WorkspaceFile) => {
     setStarting(file.id);
@@ -81,6 +95,7 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
         call,
         file: file.id,
         ...(presenting && host ? { takeover: true } : {}),
+        ...(orgViewOnly || viewOnly ? { viewOnly: true } : {}),
       });
       onStarted();
       onClose();
@@ -97,6 +112,17 @@ export function PresentFileDialog({ call, presenting, host, onStarted, onClose }
       <button type="button" onClick={onClose} aria-label={t("meet.close")}><X size={20}/></button>
     </header>
     {presenting && host && <p className="mc-present-dialog-note">{t("meet.present.takeoverNote", { name: presenting.presenter.name })}</p>}
+    <label className="mc-present-viewonly" data-testid="present-view-only-option">
+      <input
+        type="checkbox"
+        checked={orgViewOnly || viewOnly}
+        disabled={orgViewOnly || !!starting}
+        data-testid="present-view-only-checkbox"
+        onChange={(event) => setViewOnly(event.target.checked)}
+      />
+      <span>{t("meet.present.viewOnlyChoice")}</span>
+      {orgViewOnly && <small className="mc-present-viewonly-hint">{t("meet.present.viewOnlyByOrg")}</small>}
+    </label>
     {problem && <p className="mc-present-dialog-error" role="alert">{problem}</p>}
     {!files && !problem && <p className="mc-present-dialog-empty">{t("meet.present.loadingFiles")}</p>}
     {files && files.length === 0 && <p className="mc-present-dialog-empty">{t("meet.present.noFiles")}</p>}
@@ -147,6 +173,8 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
   const [busy, setBusy] = useState(false);
   const [narratingLocal, setNarratingLocal] = useState(false);
   const [narrateWhy, setNarrateWhy] = useState<string>();
+  const [effectiveRights, setEffectiveRights] = useState<PresentationEffectiveRights>();
+  const [presenterView, setPresenterView] = useState<PresentationViewState | undefined>(presenting.view);
   const lastRevisionRef = useRef(0);
 
   const canTriggerNarration = Boolean(
@@ -195,26 +223,38 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
 
         const [editorModule, presentState] = await Promise.all([
           loadModule(),
-          callCapability<{ presentation?: CallPresentation; throttleMs: number }>("meet.present.get", { call })
-            .catch(() => ({ presentation: presenting, throttleMs: PRESENTATION_DEFAULTS.throttleMs })),
+          callCapability<{
+            presentation?: CallPresentation;
+            throttleMs: number;
+            effectiveRights?: PresentationEffectiveRights;
+          }>("meet.present.get", { call })
+            .catch(() => ({ presentation: presenting, throttleMs: PRESENTATION_DEFAULTS.throttleMs, effectiveRights: undefined })),
         ]);
         if (disposed) return;
+
+        const rights = presentState.effectiveRights;
+        setEffectiveRights(rights);
+
+        // AGH-136 / AGH-137: followers with their own Drive access load real Drive capabilities intersected with
+        // effectiveRights; temporary viewers stay strictly view-only with copy/print/download/history disabled.
+        let driveFile: WorkspaceFile | undefined;
+        if (!isPresenter && rights?.access === "own") {
+          driveFile = await fetch(routes.file(fileId), { credentials: "same-origin" })
+            .then(async (res) => (res.ok ? (await res.json()) as WorkspaceFile : undefined))
+            .catch(() => undefined);
+          if (disposed) return;
+        }
 
         const syntheticFile: WorkspaceFile = {
           id: fileId,
           name: fileName,
           kind: fileKind,
-          parentId: null,
-          createdAt: presenting.since,
-          modifiedAt: presenting.since,
+          parentId: driveFile?.parentId ?? null,
+          createdAt: driveFile?.createdAt ?? presenting.since,
+          modifiedAt: driveFile?.modifiedAt ?? presenting.since,
+          ...(driveFile?.protected ? { protected: true } : {}),
           ...(isPresenter ? {} : {
-            capabilities: {
-              canRead: true, canComment: false, canEdit: false, canCreateChild: false,
-              canMove: false, canTrash: false, canDelete: false,
-              canSeeAccess: false, canShare: false, canManageAccess: false,
-              canCopy: false, canDuplicate: false, canPrint: false, canDownload: false, canExport: false,
-              canReadHistory: false,
-            },
+            capabilities: intersectFollowerCapabilities(rights, driveFile?.capabilities),
           }),
         };
 
@@ -238,6 +278,7 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
         }
 
         const initialView = presentState.presentation?.view ?? latestViewRef.current;
+        if (initialView && !disposed) setPresenterView(initialView);
 
         if (bridge && isPresenter) {
           // If taking over an ongoing presentation, land on its latest view first; otherwise publish initial view.
@@ -271,13 +312,16 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
             if (bridge.deck && !disposed) setDeck(bridge.deck.state());
           }
           // Listen for live trusted `liveshare.operation` broadcasts over the collaboration room.
+          // Always update `presenterView` so detached followers see the presenter's live slide/cell position (AGH-136).
           cleanups.push(bridge.listen((ops) => {
-            if (disposed || !followingRef.current) return;
+            if (disposed) return;
+            setPresenterView((prev) => ops.reduce((acc, op) => applyPresentationOperation(acc, op, Date.now()), prev));
+            if (!followingRef.current) return;
             void bridge.apply(ops).then(() => {
               if (bridge.deck && !disposed) setDeck(bridge.deck.state());
             });
           }));
-          // Manual local scroll or slide/sheet navigation detaches following and reveals "Follow the presenter".
+          // Local edit, comment, selection, scroll or slide/sheet navigation detaches following and reveals "Follow the presenter".
           cleanups.push(bridge.onLocalNavigation(() => {
             if (!disposed) setFollowing(false);
           }));
@@ -300,13 +344,15 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     };
   }, [call, fileId, fileKind, fileName, isPresenter, locale, phone, userId, userName, userPicture]);
 
-  // Fallback catch-up if CallSnapshot brings a newer view revision while following (e.g. during WS connect).
+  // Fallback catch-up if CallSnapshot brings a newer view revision (updates presenter position even when detached).
   const snapshotRevision = presenting.view?.revision ?? 0;
   useEffect(() => {
-    if (isPresenter || !following || !presenting.view || snapshotRevision <= lastRevisionRef.current) return;
+    if (!presenting.view || snapshotRevision <= lastRevisionRef.current) return;
+    lastRevisionRef.current = snapshotRevision;
+    setPresenterView(presenting.view);
+    if (isPresenter || !following) return;
     const bridge = bridgeRef.current;
     if (!bridge) return;
-    lastRevisionRef.current = snapshotRevision;
     void bridge.apply(orderedPresentationOperations(presenting.view)).then(() => {
       if (bridge.deck) setDeck(bridge.deck.state());
     });
@@ -364,8 +410,10 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
   const followPresenter = useCallback(async () => {
     setBusy(true);
     try {
-      const latest = await callCapability<{ presentation?: CallPresentation }>("meet.present.get", { call });
+      const latest = await callCapability<{ presentation?: CallPresentation; effectiveRights?: PresentationEffectiveRights }>("meet.present.get", { call });
+      if (latest.effectiveRights) setEffectiveRights(latest.effectiveRights);
       const view = latest.presentation?.view ?? latestViewRef.current;
+      if (view) setPresenterView(view);
       const bridge = bridgeRef.current;
       setFollowing(true);
       followingRef.current = true;
@@ -388,12 +436,45 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
     ? t("meet.present.narratingPage", { current: presenting.narration.pageNumber, total: presenting.narration.totalPages })
     : t("meet.present.narrating");
 
+  const effectiveView = presenterView ?? presenting.view;
+  const slidePos = fileKind === "slide" ? presenterSlideNumber(effectiveView, deck) : undefined;
+  const sheetPos = fileKind === "sheet" ? presenterSheetPosition(effectiveView) : undefined;
+  const detachedLabel = slidePos !== undefined
+    ? t("meet.present.presenterOnSlide", { name: presenting.presenter.name, n: slidePos })
+    : sheetPos !== undefined
+      ? t("meet.present.presenterAtCell", { name: presenting.presenter.name, cell: sheetPos.cell })
+      : t("meet.present.browsingOwn", { name: presenting.presenter.name });
+
+  const openEditorLabel = fileKind === "sheet"
+    ? t("meet.present.openInSheets")
+    : fileKind === "slide"
+      ? t("meet.present.openInSlides")
+      : fileKind === "pdf"
+        ? t("meet.present.openInPdf")
+        : t("meet.present.openInDocs");
+  const openEditorHash = openInEditorHash(fileId, fileKind, effectiveView);
+  const canOpenInEditor = isPresenter || effectiveRights?.access === "own";
+  const openDisabledReason = !canOpenInEditor ? t("meet.present.temporaryAccessOnly") : undefined;
+
+  const rightsBannerReason = !isPresenter ? effectiveRights?.viewOnlyReason : undefined;
+  const rightsBannerText = rightsBannerReason === "temporary"
+    ? t("meet.present.temporaryAccessOnly")
+    : rightsBannerReason === "organization"
+      ? t("meet.present.viewOnlyOrgBanner")
+      : rightsBannerReason === "presenter"
+        ? t("meet.present.viewOnlyPresenterBanner", { name: presenting.presenter.name })
+        : undefined;
+
   return <div
     className="mc-file-stage"
     data-testid="presentation-stage"
     data-file-id={fileId}
     data-role={isPresenter ? "presenter" : "follower"}
     data-following={String(isPresenter || following)}
+    data-access={isPresenter ? "own" : (effectiveRights?.access ?? "")}
+    data-can-edit={String(Boolean(isPresenter || effectiveRights?.canEdit))}
+    data-can-comment={String(Boolean(isPresenter || effectiveRights?.canComment))}
+    data-view-only-reason={rightsBannerReason ?? ""}
     data-narrating={String(isNarrating)}
     data-active-slide={deck?.activeId ?? ""}
     data-active-slide-index={deck ? String(deck.activeIndex) : ""}
@@ -402,12 +483,12 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
       <div className="mc-file-bar-title">
         {iconForKind(fileKind)}
         <span className="mc-file-name">{fileName}</span>
-        <span className="mc-file-who">
+        <span className="mc-file-who" data-testid="presentation-presenter-position">
           {isPresenter
             ? t("meet.present.youArePresenting")
             : following
               ? t("meet.present.following", { name: presenting.presenter.name })
-              : t("meet.present.browsingOwn", { name: presenting.presenter.name })}
+              : detachedLabel}
         </span>
       </div>
       <div className="mc-file-bar-actions">
@@ -440,6 +521,20 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
         {!isPresenter && following && (
           <span className="mc-file-pill" data-testid="presentation-following">{t("meet.present.followingBadge")}</span>
         )}
+        <button
+          type="button"
+          className="mc-file-btn"
+          disabled={!canOpenInEditor}
+          title={openDisabledReason ?? openEditorLabel}
+          data-testid="presentation-open-editor"
+          data-href={openEditorHash}
+          onClick={() => {
+            if (!canOpenInEditor) return;
+            window.open(`${window.location.origin}${window.location.pathname}${openEditorHash}`, "_blank", "noopener,noreferrer");
+          }}
+        >
+          <ExternalLink size={16}/>{openEditorLabel}
+        </button>
         {!isPresenter && host && (
           <button type="button" className="mc-file-btn" disabled={busy} data-testid="presentation-takeover" onClick={() => void takeOver()}>
             {t("meet.present.takeOver")}
@@ -452,6 +547,11 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
         )}
       </div>
     </div>
+    {rightsBannerText && (
+      <div className="mc-file-rights-banner" role="status" data-testid="presentation-rights-banner" data-reason={rightsBannerReason}>
+        <Lock size={14}/><span>{rightsBannerText}</span>
+      </div>
+    )}
 
     <div className="mc-file-workspace">
       <div className="mc-file-canvas-wrap">
@@ -532,7 +632,7 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
           data-testid="presentation-toggle-notes"
           onClick={() => setShowNotes((v) => !v)}
         >
-          <StickyNote size={16}/>{t("meet.present.speakerNotes")}
+          <StickyNote size={16} filled={showNotes}/>{t("meet.present.speakerNotes")}
         </button>
       </div>
     )}

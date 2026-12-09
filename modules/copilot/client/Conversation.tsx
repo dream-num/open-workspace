@@ -185,7 +185,7 @@ function ReadAloud({ run, owner }: { run: RunView; owner: symbol }) {
   return <p className="cp-read" data-reading={active ? reading.phase : undefined} data-engine={active ? reading.engine : undefined}>
     <button type="button" className="cp-icon cp-read-button" aria-label={label} aria-pressed={active} aria-disabled={!active && Boolean(unavailable)} title={!active && unavailable ? unavailable : label}
       onClick={() => { if (active) stopReading(); else if (!unavailable) void read(run, owner); }}>
-      {active ? <Stop size={20} aria-hidden="true"/> : <Volume2 size={20} aria-hidden="true"/>}
+      {active ? <Stop size={20} filled aria-hidden="true"/> : <Volume2 size={20} aria-hidden="true"/>}
     </button>
     <span className="cp-read-status" role="status">{status}</span>
   </p>;

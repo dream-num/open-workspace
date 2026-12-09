@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import type { IconComponent } from "./ui/symbol";
 import { fileKinds } from "./apps";
 import type { Kind, WorkspaceFile } from "./model";
 import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Presentation, FileType } from "./ui/icons";
@@ -46,7 +46,7 @@ export const editorsFor = (file: Named): Kind[] =>
 export const convertsOnUpload = (name: string): Kind | undefined =>
   fileKinds().find((kind) => kind.convertsOnUpload?.includes(extension(name)))?.id;
 
-export function uploadIcon(file: Named): LucideIcon {
+export function uploadIcon(file: Named): IconComponent {
   const suffix = extension(file.name);
   if (["xlsx", "xls", "csv", "tsv", "ods"].includes(suffix)) return FileSpreadsheet;
   if (["pptx", "ppt", "odp", "key"].includes(suffix)) return Presentation;

@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.ts",
     "./repository": "./repository.ts",
+    "./link-preview": "./link-preview.ts",
     "./testing": "./testing.ts",
     "./space-agent-testing": "./space-agent.testing.ts"
   },

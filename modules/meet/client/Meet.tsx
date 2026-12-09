@@ -93,7 +93,7 @@ function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; 
     <div className="mh-body">
       <nav className="mh-rail" aria-label={t("meet.home.rail")}>
         <a href="#/meet" className={tab === "meetings" ? "current" : ""} aria-current={tab === "meetings" ? "page" : undefined}>
-          <span className="mh-rail-pill" aria-hidden="true"><CalendarDays size={22}/></span>
+          <span className="mh-rail-pill" aria-hidden="true"><CalendarDays size={22} filled={tab === "meetings"}/></span>
           <span>{t("meet.home.meetings")}</span>
         </a>
         <a href="#/meet/calls" className={tab === "calls" ? "current" : ""} aria-current={tab === "calls" ? "page" : undefined}>

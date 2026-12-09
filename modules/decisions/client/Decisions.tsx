@@ -273,7 +273,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               if (parsed.decisionId) location.hash = "#/decisions";
             }}
           >
-            <ListChecks size={18} aria-hidden />
+            <ListChecks size={18} filled={!parsed.decisionId && section === "all"} aria-hidden />
             <span>{t("decisions.nav.all")}</span>
           </button>
           <button
@@ -284,7 +284,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               if (parsed.decisionId) location.hash = "#/decisions";
             }}
           >
-            <CircleCheckBig size={18} aria-hidden />
+            <CircleCheckBig size={18} filled={!parsed.decisionId && section === "waiting"} aria-hidden />
             <span>{t("decisions.nav.waiting")}</span>
           </button>
           <button
@@ -307,7 +307,7 @@ export default function Decisions({ app, route }: AppPageProps) {
               if (parsed.decisionId) location.hash = "#/decisions/proposals";
             }}
           >
-            <FileText size={18} aria-hidden />
+            <FileText size={18} filled={!parsed.decisionId && section === "proposals"} aria-hidden />
             <span>{t("decisions.nav.proposals")}</span>
             {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
           </button>
@@ -1865,7 +1865,7 @@ function DecisionDetailView({
                   >
                     <div className="dc-card-top">
                       <div className="dc-chip-row">
-                        {restricted ? <Lock size={15} aria-hidden /> : <LinkIcon size={15} aria-hidden />}
+                        {restricted ? <Lock size={16} aria-hidden /> : <LinkIcon size={16} aria-hidden />}
                         <strong>{restricted ? t("decisions.detail.materialRestricted") : mat.title}</strong>
                         <span className="dc-pill">{t(`decisions.detail.materialKind.${mat.kind}`)}</span>
                         {mat.stale && <span className="dc-pill dc-state-carrying_out">{t("decisions.detail.materialStale")}</span>}

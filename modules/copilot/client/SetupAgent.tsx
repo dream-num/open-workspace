@@ -134,7 +134,7 @@ function AgentIdentityEditor({
               title={t("copilot.setup.agent.shuffleName")}
               onClick={shuffleName}
             >
-              <RefreshCw size={15} aria-hidden="true"/>
+              <RefreshCw size={16} aria-hidden="true"/>
             </button>
           </div>
         </div>

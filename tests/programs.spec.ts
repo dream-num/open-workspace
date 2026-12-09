@@ -184,17 +184,18 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_forwardrule_create", "chat_forwardrule_customize", "chat_forwardrule_list", "chat_forwardrule_members",
     "chat_forwardrule_pause", "chat_forwardrule_preview", "chat_forwardrule_remove", "chat_forwardrule_resume",
     "chat_inactive_decide", "chat_inactive_list", "chat_inactive_scan", "chat_invitation_list", "chat_invitation_respond",
-    "chat_join_request", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
+    "chat_join_request", "chat_link_preview", "chat_link_resolve", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
     "chat_meeting_propose", "chat_meeting_vote", "chat_member_add", "chat_member_list", "chat_member_remove",
     "chat_member_update", "chat_mention_list", "chat_message_edit", "chat_message_forward", "chat_message_get",
     "chat_message_list", "chat_message_locate", "chat_message_pin", "chat_message_remove", "chat_message_search",
-    "chat_message_send", "chat_message_unpin", "chat_notification_get", "chat_notification_list", "chat_pin_list",
+    "chat_message_send", "chat_message_star", "chat_message_to_inbox", "chat_message_to_task", "chat_message_unpin", "chat_message_unstar",
+    "chat_notification_get", "chat_notification_list", "chat_pin_list",
     "chat_poll_close", "chat_poll_create", "chat_poll_get", "chat_poll_list", "chat_poll_remind", "chat_poll_vote",
     "chat_preference_update", "chat_reaction_add", "chat_reaction_remove", "chat_read_mark", "chat_recipient_search",
     "chat_standup_compile", "chat_standup_get", "chat_standup_run", "chat_standup_set", "chat_standup_submit",
-    "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
+    "chat_starred_list", "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
     "chat_survey_list", "chat_thread_follow", "chat_thread_list", "chat_thread_resolve", "chat_todos_board",
-    "chat_todos_preferences_set", "chat_unread_get", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
+    "chat_todos_preferences_set", "chat_unread_get", "chat_unread_mark", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
@@ -371,8 +372,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
-    // The skills, and the rest of an answer cut for its length, are the host's too (X7).
-    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue"].sort());
+    // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
+    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };

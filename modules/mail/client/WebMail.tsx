@@ -325,7 +325,7 @@ function MessageStar({ message, change }: { message: MailSummary; change?: Chang
       if (!change) return;
       setPending(true);
       try { await change(message); } finally { setPending(false); }
-    }}><Star size={20} fill={message.starred ? "currentColor" : "none"} aria-hidden="true"/></button>;
+    }}><Star size={20} filled={Boolean(message.starred)} aria-hidden="true"/></button>;
 }
 
 function Row({ message, href, view, locale, labels, accountBadge, changeStar, onOpen }: { message: MailSummary; href: string; view: View; locale: string; labels?: MailLabel[]; accountBadge?: string; changeStar?: ChangeStar; onOpen?: () => void }) {
@@ -1012,7 +1012,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     </div>
     <div className="ph-bar-end">
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
-        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20}/></button>}
+        aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20} filled={aiPanel}/></button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
         {current.personalSettings && <>
           <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
@@ -1070,7 +1070,7 @@ export default function WebMail({ app, route }: AppPageProps) {
           const numbers = count(folder);
           const shown = folder === "inbox" ? numbers?.unread : folder === "drafts" ? numbers?.total : folder === "spam" ? numbers?.total : undefined;
           return <a key={folder} href={routeOf({ mailbox: address, view: folder, query: "" })} className={`${chosen ? "chosen" : ""} ${folder === "inbox" && shown ? "has-unread" : ""}`} aria-current={chosen ? "page" : undefined}>
-            <Icon size={20} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
+            <Icon size={20} filled={chosen} aria-hidden="true"/><span>{t(`mail.folder.${folder}`)}</span>
             {shown ? <span className="ml-count" aria-label={t(folder === "inbox" ? "mail.web.unreadCount" : folder === "spam" ? "mail.web.spamCount" : "mail.web.draftCount", { count: shown })}>{shown}</span> : null}
           </a>;
         })}
@@ -1084,7 +1084,7 @@ export default function WebMail({ app, route }: AppPageProps) {
               const chosen = place.view === "label" && place.label === label.id;
               return <div key={label.id} className={`ml-nav-label ${chosen ? "chosen" : ""}`}>
                 <a href={routeOf({ mailbox: address, view: "label", query: "", label: label.id })} aria-current={chosen ? "page" : undefined} className={label.unread ? "has-unread" : ""}>
-                  <Tag size={18} aria-hidden="true"/><span>{label.name}</span>
+                  <Tag size={18} filled={chosen} aria-hidden="true"/><span>{label.name}</span>
                   {label.unread ? <span className="ml-count" aria-label={t("mail.web.unreadCount", { count: label.unread })}>{label.unread}</span> : null}
                 </a>
                 <button type="button" className="ml-round small" disabled={Boolean(labelsWhy)} onClick={() => setNaming({ label })} aria-label={t("mail.label.rename", { name: label.name })} title={t("mail.label.rename", { name: label.name })}><Pencil size={16}/></button>

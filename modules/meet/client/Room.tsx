@@ -305,7 +305,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     const why = whyNot(source === "microphone" ? "media.publishAudio" : "media.publishVideo");
     const label = t(source === "microphone" ? (on ? "meet.control.micOff" : "meet.control.micOn") : (on ? "meet.control.cameraOff" : "meet.control.cameraOn"));
     return <button type="button" className={`mc-button ${on ? "" : "off"}`} aria-label={label} aria-pressed={!on} disabled={!!why || own.busy.includes(source)} title={why ?? label} onClick={() => void local.toggle(source)}>
-      {source === "microphone" ? (on ? <Mic size={22}/> : <MicOff size={22}/>) : (on ? <Video size={22}/> : <VideoOff size={22}/>)}
+      {source === "microphone" ? (on ? <Mic size={22}/> : <MicOff size={22} filled/>) : (on ? <Video size={22}/> : <VideoOff size={22} filled/>)}
     </button>;
   };
   const sharing = own.screen === "on";
@@ -344,10 +344,10 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     return <div key={person.id} className="mc-tile" data-participant={person.user.name} data-testid="tile" data-lighting={mine && mediaPrefs.prefs.lightingAdjustment ? "on" : undefined} data-appearance={mine && mediaPrefs.prefs.appearanceTouchUp !== "off" ? mediaPrefs.prefs.appearanceTouchUp : undefined}>
       {shown ? <Track kind="video" track={shown} mirror={mine && own.facing !== "environment"} filter={selfFilter}/> : <Avatar name={person.user.name} picture={person.user.picture} size={phone ? 64 : 96}/>}
       {camera?.problem === "unsupported_codec" && <span className="mc-badge" role="status">{t("meet.call.trackUnsupported")}</span>}
-      {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16}/></span>}
+      {known && !speaks(person.id) && <span className="mc-muted" role="img" aria-label={t("meet.call.micOff")}><MicOff size={16} filled/></span>}
       {away && <span className="mc-reconnecting" role="status">{t("meet.call.personReconnecting")}</span>}
       <span className="mc-name">{person.user.name}{mine ? ` · ${t("meet.call.you")}` : ""}</span>
-      {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20}/></span>}
+      {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20} filled/></span>}
     </div>;
   });
   return <div className="mc">
@@ -373,7 +373,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} volume={captions.interpretation ? LIVE_TRANSLATION_BOUNDS.duckedRemoteVolume : 1} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
       {presenting && <PresentationStage
-        key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}`}
+        key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}:${presenting.viewOnly ? "ro" : "rw"}`}
         call={snapshot.call.id}
         presenting={presenting}
         isPresenter={isPresentingFile}
@@ -446,12 +446,12 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
           title={whyNoFilePresent ?? presentFileLabel} data-testid="present-file-button" onClick={() => {
             if (isPresentingFile) void callCapability("meet.present.stop", { call }).then(refresh, (error) => setProblem(errorText(error)));
             else setPresentDialog(true);
-          }}><PresentationIcon size={22}/></button>
+          }}><PresentationIcon size={22} filled={isPresentingFile}/></button>
         <ReactionsButton reactions={reactions}/>
         <CaptionsButton captions={captions}/>
         <CaptionTranslationControl captions={captions} open={translationOpen} onOpenChange={setTranslationOpen}/>
         <button type="button" className="mc-button" aria-label={self?.hand ? t("meet.control.lowerHand") : t("meet.control.raiseHand")} aria-pressed={!!self?.hand}
-          onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22}/></button>
+          onClick={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}><Hand size={22} filled={Boolean(self?.hand)}/></button>
         <button type="button" className="mc-leave" aria-label={t("meet.control.leave")} onClick={() => void leave()}><PhoneOff size={22}/></button>
         {may("call.end") && <button type="button" className="mc-end" onClick={() => void leave(true)}>{t("meet.more.endForAll")}</button>}
       </div>
@@ -704,11 +704,11 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
           <div className="mg-toggles">
             <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
               aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
-              {audio ? <Mic size={24}/> : <MicOff size={24}/>}
+              {audio ? <Mic size={24}/> : <MicOff size={24} filled/>}
             </button>
             <button type="button" className={`mg-round ${video ? "" : "off"}`} onClick={() => setVideo(!video)}
               aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(cameraPreview.problem) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
-              {video ? <Video size={24}/> : <VideoOff size={24}/>}
+              {video ? <Video size={24}/> : <VideoOff size={24} filled/>}
             </button>
             {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
           </div>

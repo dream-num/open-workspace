@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfigDefinition } from "@open-workspace/core/configuration";
+import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { PERSONAL_TASK_RULES, PERSONAL_TODO_AGENT } from "@open-workspace/server-core/agent-runs";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
@@ -18,6 +19,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { APPROVAL_TODOS_PORT } from "@open-workspace/server-core/approvals";
 import { primaryList, PRIMARY_TITLE } from "./repository.ts";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -73,10 +75,23 @@ const texts = {
   },
 };
 
+export const todoResourceLinks: ResourceLinkDeclaration = {
+  module: "todos",
+  patterns: [
+    "#/calendar/tasks/item/:task",
+    "#/calendar/tasks?task=:task",
+    "#/calendar/tasks/:task",
+    "#/todos/:task",
+  ],
+  types: [TODO],
+  idParam: "task",
+};
+
 export const todos: ServerModule = {
   manifest: {
     id: "todos", version: "0.1.0", platform: PLATFORM_API, requires: [TODO_REPOSITORY, EVENTS],
-    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
+    provides: [MEETING_TODOS, PERSONAL_TASK_RULES, SPACE_TODOS, APPROVAL_TODOS_PORT], optional: [PASSAGE_SOURCES, TIME, AUTHORIZATION, CAPABILITIES, MEMBERSHIPS, LOCALIZATION, NOTIFICATIONS, TASKS, CONFIGURATION, BUSY_TIME, DIRECTORY, SERVER_SKILLS, PERSONAL_TODO_AGENT, RESOURCE_LINKS, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LEARNING_CAPTURE, lookup: "on-use" }],
+    resourceLinks: [todoResourceLinks],
     configuration: settings, events: Object.values(todoEvents),
     resourceRoles: [
       { resourceKind: "todos.list", label: "Task list", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
@@ -205,7 +220,13 @@ export const todos: ServerModule = {
         return service.meetingTodos.status?.(workspace, id);
       },
     });
-    services.provide(SPACE_TODOS, service.spaceTodos);
+    services.provide(SPACE_TODOS, {
+      ...service.spaceTodos,
+      async createFromSource(context, input) {
+        if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Tasks is turned off.");
+        return service.spaceTodos.createFromSource!(context, input);
+      },
+    });
     services.provide(APPROVAL_TODOS_PORT, {
       async upsertApprovalTodo(context, input) {
         const todoRepo = services.get(TODO_REPOSITORY);
@@ -277,6 +298,10 @@ export const todos: ServerModule = {
     });
     services.find(BUSY_TIME)?.register(service.busy);
     services.find(DIRECTORY)?.registerPlaces(service.places);
+    services.find(RESOURCE_LINKS)?.register({
+      declaration: todoResourceLinks,
+      resolve: (context, items) => service.resolveResourceLinks(context, items),
+    });
     // Periodic Part T due-today/overdue sweep so tasks that roll past midnight surface in Attention automatically.
     const dueSweepTimer = server.config.worker !== "off" && notifications
       ? setInterval(() => { void service.sweepDueAttention().catch(() => undefined); }, 15 * 60_000)

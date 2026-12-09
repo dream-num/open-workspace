@@ -64,6 +64,7 @@
     "./ui/Toolbar": "./src/ui/Toolbar.tsx",
     "./ui/icons": "./src/ui/icons/index.ts",
     "./ui/menu": "./src/ui/menu.ts",
+    "./ui/symbol": "./src/ui/symbol.tsx",
     "./uploads": "./src/uploads.ts",
     "./thumbnails": "./src/thumbnails.ts",
     "./voice": "./src/voice/VoiceInput.tsx",
@@ -72,7 +73,9 @@
     "./decision-stance-slot": "./src/decision-stance-slot.tsx",
     "./decision-evidence-menu": "./src/decision-evidence-menu.ts",
     "./resource-links": "./src/resource-links.ts",
-    "./resource-card-slot": "./src/ResourceCardSlot.tsx"
+    "./resource-card-slot": "./src/ResourceCardSlot.tsx",
+    "./ResourceCard": "./src/ResourceCard.tsx",
+    "./sharing/ShareDialog": "./src/sharing/ShareDialog.tsx"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

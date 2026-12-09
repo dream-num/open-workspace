@@ -67,7 +67,7 @@ export function ConnectorCatalog({ connectors, mcpActions, turn }: {
   const rows = connectors.filter((c) => (!kind || kind === c.kind) && (!audience || audience === audienceKind(c.audience))
     && (!state || state === stateOf(c)) && (c.name.toLowerCase().includes(words) || c.address.toLowerCase().includes(words)));
   return <>
-    <label className="cn-search"><Search size={22}/><input type="search" aria-label={t("flows.connectors.search")} placeholder={t("flows.connectors.search")}
+    <label className="cn-search"><Search size={20}/><input type="search" aria-label={t("flows.connectors.search")} placeholder={t("flows.connectors.search")}
       value={query} onChange={(event) => setQuery(event.target.value)}/></label>
     <div className="cn-filters">
       <Filter title={t("flows.connectors.kind")} options={["agent", "mcp", "http", "code"]} value={kind} onChange={setKind}/>

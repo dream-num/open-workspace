@@ -65,6 +65,8 @@ import { createDriveApprovals, driveApprovalSettings } from "./approvals.ts";
 import { driveAccessRequests } from "./requests.ts";
 import { drivePublishCapabilities } from "./publish.ts";
 import { REQUESTS } from "@open-workspace/server-core/requests";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
+import { driveResourceLinkResolver, driveResourceLinks } from "./resource-links.ts";
 import { adminFileCapabilities } from "./admin.ts";
 import { blobOf, byteRange, capped, newBlobKey, releasing, sweepBlobs, textOf, UPLOAD_LIFETIME } from "./blobs.ts";
 import { firstDayFiles, withdrawSamples } from "./first-day.ts";
@@ -176,7 +178,8 @@ const settings: ServerConfigDefinition[] = [{
 
 export const files: ServerModule = {
   manifest: {
-    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    id: "files", version: "0.1.0", platform: 1, essential: true, requires: [FILES_REPOSITORY, CONFIGURATION, BLOB_STORAGE], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, EVENTS, AUTHORIZATION, AUDIENCES, MEMBERSHIPS, TRUSTED_DOMAINS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, SERVICE_ACCOUNTS, PASSAGE_SOURCES, UPLOAD_PASSAGES, PDF_PASSAGES, AUDIT_LOG, REQUESTS, RESOURCE_LINKS, DOCUMENT_REVIEW, CAPABILITIES, DATA_EXPORTERS, STORAGE_QUOTA_PORT, RETENTION_PORT, MODELS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], provides: [DOCUMENTS, DRIVE_APPROVALS_PORT, FILE_LABELS, FIRST_DAY_FILES, MINUTES_DOCUMENTS, CREATE_TEAM_DRIVE, DRIVE_SOURCES, HANDOVERS, DRIVE_IMPORT_PORT],
+    resourceLinks: [driveResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...fileEvents, ...draftEvents],
     // Who made a file, for the knowledge graph (KNO-020). Taken from the file, so only those who may read it are shown
     // it, and it leaves the graph with the file. Folders and shared drives are places, not documents.
@@ -347,6 +350,14 @@ export const files: ServerModule = {
     }));
     // Audience safety (AX2): whether one person present in a shared place may read a file, by the rule search uses.
     services.find(AUDIENCES)?.registerReader(fileReader(repository, access));
+    // Workspace resource links and per-reader cards (LK1; CHAT-129, CHAT-135).
+    services.find(RESOURCE_LINKS)?.register(driveResourceLinkResolver({
+      repository,
+      access,
+      memberships,
+      models,
+      allowAccessRequests: Boolean(authorization && services.find(REQUESTS)),
+    }));
     const passages = services.find(PASSAGE_SOURCES);
     const uploadReader = passages && services.find(UPLOAD_PASSAGES);
     if (passages) passages.register("drive.file", drivePassages(repository, access, passages, uploadReader ? { port: uploadReader, blobs } : undefined, services.find(CAPABILITIES)));

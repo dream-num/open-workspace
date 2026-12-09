@@ -82,9 +82,9 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
-  highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+  highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
   canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
   stanceTargets: ReadonlyMap<string, DecisionStanceProposalTarget>;
 }) {
@@ -101,7 +101,7 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
       shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
       previous = undefined;
     }
-    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
+    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (unreadExplicit || message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
       // A space whose agent makes summaries offers each reader a private catch-up here (AGH-240).
@@ -182,8 +182,10 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, onLeft, onChanged }: {
-  storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; onLeft(): void; onChanged(): void;
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, quickReactions, onQuickReactionUsed, hasMailbox, hasTasks, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
+  quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
+  onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -268,6 +270,16 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   }, [id]);
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => { setToast(""); toastTimer.current = undefined; }, 3500);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current); }, []);
+  const [unreadFromState, setUnreadFromState] = useState<number>();
+  const [unreadExplicit, setUnreadExplicit] = useState(false);
   const [calling, setCalling] = useState(false);
   const [translationRefused, setTranslationRefused] = useState("");
   const automatic = useMemo(() => translation?.automatic ? shownTranslations(id, locale, setTranslationRefused) : undefined, [id, locale, translation?.automatic]);
@@ -363,6 +375,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     setReeditPick(undefined);
     setBridgeWarning("");
     readFrom.current = undefined;
+    setUnreadFromState(undefined);
+    setUnreadExplicit(false);
     void (async () => {
       try {
         const found = await chatApi.conversation(id);
@@ -370,6 +384,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         setView(found);
         if (found.kind === "space") void openedPartnerPlace({ type: "chat.conversation", id });
         readFrom.current = found.readPosition;
+        setUnreadFromState(found.readPosition);
+        setUnreadExplicit(Boolean(found.markedUnread));
         let target = message;
         let threadToOpen = thread;
         if (thread || message) {
@@ -679,12 +695,19 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       },
       ...(automatic ? { automatic } : {}),
     } : {}),
-    react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
-      applyMessage(fresh);
-    }, (failure) => setError(errorText(failure))),
+    quickReactions,
+    react: (entry, emoji, on) => {
+      if (on) onQuickReactionUsed?.(emoji);
+      void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
+        applyMessage(fresh);
+      }, (failure) => setError(errorText(failure)));
+    },
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     ...(view?.may.post.allowed && { quote: (entry: ChatMessage) => {
       if (inThread) setThreadEditing(undefined); else setEditing(undefined);
+      const targetThread = inThread ? openThread : undefined;
+      const existing = storage.drafts.get(id, targetThread);
+      storage.drafts.set(id, targetThread, { ...(existing ?? { text: "", picked: [] }), quote: entry.id });
       setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
     } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
@@ -709,7 +732,41 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       await refreshMessage(entry.id, entry.thread ?? null);
     },
     forward: setForwarding,
+    markUnread: (entry) => void chatApi.markUnread(id, entry.id, entry.thread).then((res) => {
+      if (!entry.thread) {
+        readFrom.current = res.position;
+        setUnreadFromState(res.position);
+        setUnreadExplicit(true);
+      }
+      onChanged();
+      showToast(t("chat.markedAsUnread"));
+    }, (failure) => setError(errorText(failure))),
+    toggleStar: (entry) => {
+      const next = !entry.starred;
+      const updateStar = (list: ChatMessage[]) => list.map((item) => item.id === entry.id ? { ...item, ...(next ? { starred: true } : { starred: undefined }) } : item);
+      setMessages(updateStar);
+      setReplies(updateStar);
+      if (root?.id === entry.id) setRoot((current) => current ? { ...current, ...(next ? { starred: true } : { starred: undefined }) } : current);
+      void (next ? chatApi.starMessage(id, entry.id) : chatApi.unstarMessage(id, entry.id)).then(() => {
+        showToast(t(next ? "chat.message.starred" : "chat.message.unstarred"));
+      }, (failure) => {
+        const revert = (list: ChatMessage[]) => list.map((item) => item.id === entry.id ? { ...item, ...(entry.starred ? { starred: true } : { starred: undefined }) } : item);
+        setMessages(revert);
+        setReplies(revert);
+        setError(errorText(failure));
+      });
+    },
     pin: (entry) => void chatApi.pin(id, entry.id).then(() => setSide("pins"), (failure) => setError(errorText(failure))),
+    ...(hasMailbox ? {
+      toInbox: (entry: ChatMessage) => void chatApi.toInbox(id, entry.id).then(() => {
+        showToast(t("chat.forwardedToInbox"));
+      }, (failure) => setError(errorText(failure))),
+    } : {}),
+    ...(hasTasks ? {
+      toTask: (entry: ChatMessage) => void chatApi.toTask(id, entry.id).then(() => {
+        showToast(t("chat.addedToTasks"));
+      }, (failure) => setError(errorText(failure))),
+    } : {}),
     makeDecision: (entry) => {
       const params = new URLSearchParams();
       params.set("new", "1");
@@ -742,7 +799,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           },
         }
       : {}),
-    copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
+    copyLink: (entry) => {
+      const url = `${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`;
+      void Promise.resolve(navigator.clipboard?.writeText(url)).catch(() => {}).finally(() => showToast(t("chat.linkCopied")));
+    },
   });
   const canReedit = (entry: ChatMessage) => Boolean(recalledDrafts[entry.id] && recalledDrafts[entry.id].expiresAt > Date.now());
   function handleReedit(entry: ChatMessage) {
@@ -760,7 +820,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     }
   }
   async function edit(entry: ChatMessage, draft: Draft) {
-    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone));
+    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone), draft.links, draft.linkPreview);
     applyMessage(fresh);
     if (!entry.thread) setEditing(undefined);
     else if (entry.thread === activeThread.current) setThreadEditing(undefined);
@@ -804,16 +864,16 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           const summaryReady = summaryAvail?.state === "ready";
           const summaryReason = summaryReady ? undefined : (summaryAvail?.reason ?? t("chat.summary.unavailable"));
           return <button type="button" className={`ch-icon-button ${side === "summary" ? "on" : ""}`} aria-label={t("chat.summary.action")} title={summaryReason ?? t("chat.summary.action")}
-            aria-pressed={side === "summary"} disabled={!summaryReady} onClick={() => setSide(side === "summary" ? undefined : "summary")}><Sparkles size={20}/></button>;
+            aria-pressed={side === "summary"} disabled={!summaryReady} onClick={() => setSide(side === "summary" ? undefined : "summary")}><Sparkles size={20} filled={side === "summary"}/></button>;
         })()}
-        <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20}/></button>
-        <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20}/></button>
-        {view.kind === "space" && !view.encrypted && <button type="button" className={`ch-icon-button ${side === "tasks" ? "on" : ""}`} aria-label={t("chat.tasks.title")} title={t("chat.tasks.title")} aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}><ListChecks size={20}/></button>}
-        {view.kind !== "self" && <button type="button" className={`ch-icon-button ${side === "pins" ? "on" : ""}`} aria-label={t("chat.pins")} title={t("chat.pins")} aria-pressed={side === "pins"} onClick={() => setSide(side === "pins" ? undefined : "pins")}><Bookmark size={20}/></button>}
+        <button type="button" className={`ch-icon-button ${side === "threads" ? "on" : ""}`} aria-label={t("chat.threads")} title={t("chat.threads")} aria-pressed={side === "threads"} onClick={() => setSide(side === "threads" ? undefined : "threads")}><MessageCircleReply size={20} filled={side === "threads"}/></button>
+        <button type="button" className={`ch-icon-button ${side === "files" ? "on" : ""}`} aria-label={t("chat.files")} title={t("chat.files")} aria-pressed={side === "files"} onClick={() => setSide(side === "files" ? undefined : "files")}><File size={20} filled={side === "files"}/></button>
+        {view.kind === "space" && !view.encrypted && <button type="button" className={`ch-icon-button ${side === "tasks" ? "on" : ""}`} aria-label={t("chat.tasks.title")} title={t("chat.tasks.title")} aria-pressed={side === "tasks"} onClick={() => setSide(side === "tasks" ? undefined : "tasks")}><ListChecks size={20} filled={side === "tasks"}/></button>}
+        {view.kind !== "self" && <button type="button" className={`ch-icon-button ${side === "pins" ? "on" : ""}`} aria-label={t("chat.pins")} title={t("chat.pins")} aria-pressed={side === "pins"} onClick={() => setSide(side === "pins" ? undefined : "pins")}><Bookmark size={20} filled={side === "pins"}/></button>}
         <button type="button" className="ch-icon-button" aria-label={t("chat.addPeople")} title={refused(view.may.addMembers) ?? t("chat.addPeople")} disabled={!view.may.addMembers.allowed} onClick={() => setDialog("add")}><UserPlus size={20}/></button>
         <button type="button" className="ch-icon-button" aria-label={view.starred ? t("chat.unstar") : t("chat.star")} title={view.starred ? t("chat.unstar") : t("chat.star")} aria-pressed={view.starred}
           onClick={() => void chatApi.preference({ conversation: id, starred: !view.starred }).then(() => { void refreshView(); onChanged(); })}>{view.starred ? <StarFilled size={20}/> : <Star size={20}/>}</button>
-        <Popover className="ch-menu" label={t("chat.notifications")} icon={view.muted || view.notify === "none" ? <BellOff size={20}/> : <Bell size={20}/>}>
+        <Popover className="ch-menu" label={t("chat.notifications")} icon={view.muted || view.notify === "none" ? <BellOff size={20} filled/> : <Bell size={20}/>}>
           {(["all", "default", "none"] as const).map((level) => <button key={level} type="button" role="menuitemradio" aria-checked={view.notify === level} onClick={() => notify(level)}>
             {view.notify === level ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t(`chat.notify.${level}`)}</strong><small>{t(`chat.notify.${level}Means`)}</small></span></button>)}
           <button type="button" role="menuitemcheckbox" aria-checked={view.muted} onClick={() => void chatApi.preference({ conversation: id, muted: !view.muted }).then(() => { void refreshView(); onChanged(); })}>
@@ -860,7 +920,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
-            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+            unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
           reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
@@ -947,6 +1007,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
+    {toast && <div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>}
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.remove(id); onLeft(); }}/>}
   </section>;

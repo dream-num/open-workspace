@@ -44,8 +44,8 @@ export default function Flows({ app, route }: AppPageProps) {
       <nav className="fl-nav" aria-label={t("flows.nav.label")}>
         <button type="button" className="fl-create" aria-label={t("flows.nav.create")} title={t("flows.nav.create")} disabled={creating} onClick={create}>
           <Plus size={24}/><span>{t("flows.nav.create")}</span></button>
-        <a href="#/flows" aria-current={page === "discover" ? "page" : undefined}><Compass size={20}/>{t("flows.nav.discover")}</a>
-        <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}><Workflow size={20}/>{t("flows.nav.mine")}</a>
+        <a href="#/flows" aria-current={page === "discover" ? "page" : undefined}><Compass size={20} filled={page === "discover"}/>{t("flows.nav.discover")}</a>
+        <a href="#/flows/mine" aria-current={page === "mine" ? "page" : undefined}><Workflow size={20} filled={page === "mine"}/>{t("flows.nav.mine")}</a>
         <a href="#/flows/activity" aria-current={page === "activity" ? "page" : undefined}><History size={20}/>{t("flows.nav.activity")}</a>
         <a href="#/flows/traces" aria-current={page === "traces" ? "page" : undefined}><Globe size={20}/>{t("flows.nav.traces")}</a>
       </nav>

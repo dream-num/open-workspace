@@ -775,6 +775,29 @@ export function watchPassage(container: HTMLElement, session: EditorSession, fil
       await Promise.resolve(session.focusSelectionAnchor(selectionAnchor)).catch(() => false);
       return;
     }
+    // MP1 (AGH-138): "Open in Docs / Sheets / Slides" passes `?slide=<id>` or `?range=<A1>` (with optional `&sheet=<id>`).
+    const slideParam = search.get("slide")?.trim();
+    if (slideParam && session.focusSelectionAnchor) {
+      await Promise.resolve(session.focusSelectionAnchor(`slide:${slideParam}`)).catch(() => false);
+      return;
+    }
+    const rangeParam = search.get("range")?.trim();
+    if (rangeParam) {
+      const sheetParam = search.get("sheet")?.trim();
+      if (sheetParam && kind === "sheet") {
+        const workbook = (session as unknown as { workbook?: { getSheetBySheetId?(id: string): { isSheetHidden?(): boolean; getSheetName?(): string } | null | undefined } }).workbook;
+        const targetSheet = workbook?.getSheetBySheetId?.(sheetParam);
+        const sheetName = targetSheet && !targetSheet.isSheetHidden?.() ? targetSheet.getSheetName?.() : undefined;
+        if (sheetName && session.focusSelectionAnchor) {
+          await Promise.resolve(session.focusSelectionAnchor(`${sheetName}!${rangeParam}`)).catch(() => false);
+          return;
+        }
+      }
+      if (session.focusSelectionAnchor) {
+        await Promise.resolve(session.focusSelectionAnchor(rangeParam)).catch(() => false);
+        return;
+      }
+    }
 
     const id = search.get("passage") ?? undefined;
     const revision = search.get("revision") ?? undefined;

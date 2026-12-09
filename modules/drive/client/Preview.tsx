@@ -131,8 +131,8 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
       <span className="dv-space"/>
       {viewer === "pdf" && <AppPanels current="drive"/>}
       <button type="button" className="dv-button" aria-label={t("drive.download")} title={t("drive.download")} disabled={!blob}
-        onClick={() => { if (blob) download(blob, file.name); }}><Download size={21}/></button>
-      <Popover className="dv-menu" label={t("drive.moreActions")} icon={<EllipsisVertical size={21}/>}>
+        onClick={() => { if (blob) download(blob, file.name); }}><Download size={20}/></button>
+      <Popover className="dv-menu" label={t("drive.moreActions")} icon={<EllipsisVertical size={20}/>}>
         <button type="button" onClick={() => setRenaming(true)}><Pencil size={16}/> {t("drive.rename")}</button>
         <button type="button" onClick={() => act(() => updateFile(file.id, { starred: !file.starred }))}>
           {file.starred ? <StarFilled size={16}/> : <Star size={16}/>} {t(file.starred ? "drive.removeStar" : "drive.addStar")}</button>
@@ -148,14 +148,14 @@ export default function Preview({ file, files, back, returnTo }: FileViewProps) 
       {waiting && <p role="status">{t("drive.waitingForFileContent")}</p>}
       {viewer === "image" && url && <img src={url} alt={file.name}/>}
       {viewer === "video" && url && <video src={url} controls/>}
-      {viewer === "audio" && url && <div className="dv-card"><Icon size={56} strokeWidth={1.2}/><audio src={url} controls/></div>}
+      {viewer === "audio" && url && <div className="dv-card"><Icon size={48}/><audio src={url} controls/></div>}
       {viewer === "pdf" && url && <iframe src={citation?.page ? url + "#page=" + citation.page : url} title={file.name}/>}
       {viewer === "markdown" && text !== undefined && <article className="dv-paper dv-prose">
         <Suspense fallback={null}><Markdown source={text}/></Suspense></article>}
       {viewer === "text" && text !== undefined && <article className="dv-paper"><pre>{text}</pre>
         {(blob?.size ?? 0) > TEXT_LIMIT && <p className="dv-note">{t("drive.thePreviewShowsTheBeginningOf")}</p>}</article>}
       {viewer === "none" && !waiting && <div className="dv-card">
-        <Icon size={56} strokeWidth={1.2}/>
+        <Icon size={48}/>
         <strong>{t("drive.noPreviewAvailable")}</strong>
         <span>{formatBytes(file.size ?? 0)}</span>
         <div>

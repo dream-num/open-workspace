@@ -984,6 +984,7 @@ function RuleEditorDialog({
         setSaving(false);
         return;
       }
+      const extraFieldMatchers = initial?.condition.fieldMatchers?.slice(1) ?? [];
       const fieldMatchers: DecisionRightsFieldMatcher[] = [];
       if (matcherField.trim() && matcherValue.trim() !== "") {
         const asNum = Number(matcherValue.trim());
@@ -993,16 +994,25 @@ function RuleEditorDialog({
           value: Number.isFinite(asNum) ? asNum : matcherValue.trim(),
         });
       }
+      const allFieldMatchers = [...fieldMatchers, ...extraFieldMatchers];
+      const extraReversibilities = initial?.condition.reversibilities?.slice(1) ?? [];
+      const nextReversibilities = reversibility
+        ? [reversibility, ...extraReversibilities.filter((r) => r !== reversibility)]
+        : extraReversibilities;
       const sensitivityLabelIds = sensitivityLabels
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);
+      const parsedPriority = priority.trim() === "" ? 100 : Number(priority);
+      const existingFieldBounds =
+        initial?.agentWithoutReviewLimits?.fieldBounds ?? initial?.agentWithoutReviewLimits?.fieldLimits;
 
       await callCapability(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.upsert, {
         ...(initial ? { id: initial.id, expectedVersion: initial.version } : {}),
         decisionTypeId: decisionTypeId.trim(),
         ...(name.trim() ? { name: name.trim() } : {}),
-        priority: Number(priority) || 100,
+        ...(initial?.description ? { description: initial.description } : {}),
+        priority: Number.isFinite(parsedPriority) ? parsedPriority : 100,
         departmentId: departmentId || null,
         includeDescendants,
         condition: {
@@ -1011,20 +1021,24 @@ function RuleEditorDialog({
           ...(maxAmount.trim() !== "" ? { maxAmount: Number(maxAmount) } : {}),
           ...(currency.trim() ? { currency: currency.trim().toUpperCase() } : {}),
           ...(sensitivityLabelIds.length ? { sensitivityLabelIds } : {}),
-          ...(reversibility ? { reversibilities: [reversibility] } : {}),
-          ...(fieldMatchers.length ? { fieldMatchers } : {}),
+          ...(nextReversibilities.length ? { reversibilities: nextReversibilities } : {}),
+          ...(allFieldMatchers.length ? { fieldMatchers: allFieldMatchers } : {}),
         },
         deciders: cleanedDeciders,
         consulted: consulted.filter((s) => s.kind === "manager_of_requester" || s.kind === "department_head" || s.id.trim()),
         informed: informed.filter((s) => s.kind === "manager_of_requester" || s.kind === "department_head" || s.id.trim()),
+        ...(initial?.driver ? { driver: initial.driver } : {}),
         agentDecision,
         ...(agentDecision === "without_review"
           ? {
               agentWithoutReviewLimits: {
                 ...(wrMaxAmount.trim() !== "" ? { maxAmount: Number(wrMaxAmount) } : {}),
                 ...(currency.trim() ? { currency: currency.trim().toUpperCase() } : {}),
-                dailyCap: Number(wrDailyCap) || 1,
-                reopenWindowDays: Number(wrReopenDays) || 14,
+                dailyCap: wrDailyCap.trim() !== "" && Number.isFinite(Number(wrDailyCap)) ? Number(wrDailyCap) : 1,
+                reopenWindowDays: wrReopenDays.trim() !== "" && Number.isFinite(Number(wrReopenDays)) ? Number(wrReopenDays) : 14,
+                ...(existingFieldBounds && Object.keys(existingFieldBounds).length > 0
+                  ? { fieldBounds: existingFieldBounds }
+                  : {}),
               },
             }
           : {}),

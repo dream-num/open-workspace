@@ -20,6 +20,7 @@ import {
   decisionRecordSchema,
   decisionReviewSchema,
   decisionRightsRuleSchema,
+  decisionRightsSubjectSchema,
   decisionTypeSchema,
   EVIDENCE_ASSERTIONS,
   EVIDENCE_KINDS,
@@ -614,4 +615,18 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
     generatedAt: "2026-12-08T09:05:00Z",
   };
   assert.equal(ajv.compile(decisionBriefSchema)(brief), true);
+});
+
+test("decisionRightsSubjectSchema allows omitted/empty id for manager_of_requester and department_head while requiring id for user/group/organization_role", () => {
+  const validate = ajv.compile(decisionRightsSubjectSchema);
+  assert.equal(validate({ kind: "manager_of_requester" }), true);
+  assert.equal(validate({ kind: "manager_of_requester", id: "" }), true);
+  assert.equal(validate({ kind: "department_head" }), true);
+  assert.equal(validate({ kind: "department_head", id: "" }), true);
+  assert.equal(validate({ kind: "department_head", id: "dept-sales" }), true);
+  assert.equal(validate({ kind: "user", id: "user-ada" }), true);
+  assert.equal(validate({ kind: "user", id: "" }), false);
+  assert.equal(validate({ kind: "user" }), false);
+  assert.equal(validate({ kind: "group", id: "" }), false);
+  assert.equal(validate({ kind: "organization_role", id: "" }), false);
 });

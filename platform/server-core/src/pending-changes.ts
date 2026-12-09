@@ -295,6 +295,8 @@ export interface PendingChangesPort {
       rationale?: string;
       amount?: number;
       currency?: string;
+      reversibility?: "reversible" | "costly_to_reverse" | "irreversible";
+      sensitivityLabelId?: string;
       priority?: PendingChangePriority;
     },
   ): Promise<PendingChangeView>;

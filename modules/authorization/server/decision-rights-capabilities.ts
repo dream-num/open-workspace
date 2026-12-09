@@ -1,8 +1,10 @@
 import {
   administrationLeftOut,
+  type Availability,
   type CapabilityDefinition,
   type JsonSchema,
 } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   AGENT_DECISION_MODES,
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
@@ -116,11 +118,22 @@ export const DECISION_RIGHTS_ADMIN_CAPABILITY_IDS = [
   AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.importCsv,
 ] as const;
 
+const memberAvailability = (context: ExecutionContext): Availability => {
+  if (context.role === "guest") {
+    return { state: "unsupported", reason: "Guests cannot manage agent decision delegations." };
+  }
+  if (context.actor.kind === "service") {
+    return { state: "unsupported", reason: "Service accounts cannot manage member agent decision delegations." };
+  }
+  return { state: "ready" };
+};
+
 function define<Input>(
   definition: CapabilityDefinition,
   run: Capability<Input>["run"],
+  availability?: Capability["availability"],
 ): Capability {
-  return { definition, run: run as Capability["run"] };
+  return { definition, run: run as Capability["run"], ...(availability ? { availability } : {}) };
 }
 
 export function decisionRightsCapabilities(service: DecisionRightsService): Capability[] {
@@ -380,6 +393,7 @@ export function decisionRightsCapabilities(service: DecisionRightsService): Capa
         output: agentDecisionDelegationSchema,
       },
       (input, context) => service.grantDelegation(context, input),
+      memberAvailability,
     ),
 
     define<{
@@ -418,6 +432,7 @@ export function decisionRightsCapabilities(service: DecisionRightsService): Capa
         },
       },
       async (input, context) => ({ delegations: await service.listDelegations(context, input) }),
+      memberAvailability,
     ),
 
     define<{ id: string }>(
@@ -449,6 +464,7 @@ export function decisionRightsCapabilities(service: DecisionRightsService): Capa
         },
       },
       (input, context) => service.revokeDelegation(context, input.id),
+      memberAvailability,
     ),
   ];
 }

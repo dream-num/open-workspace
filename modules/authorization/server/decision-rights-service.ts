@@ -23,6 +23,7 @@ import type {
   AgentDelegationCheckInput,
   AgentDelegationCheckResult,
   AgentWithoutReviewQuotaInput,
+  AgentWithoutReviewQuotaReleaseInput,
   AgentWithoutReviewQuotaResult,
   DecisionRightsPort,
   DecisionRightsQuery,
@@ -78,7 +79,14 @@ const CSV_HEADERS = [
   "without_review_max_amount",
   "without_review_daily_cap",
   "without_review_reopen_days",
+  "without_review_field_bounds",
 ] as const;
+
+export type DecisionRightsSubjectInput = {
+  kind: DecisionRightsSubject["kind"];
+  id?: string;
+  label?: string;
+};
 
 export interface UpsertDecisionRightsRuleInput {
   id?: string;
@@ -89,10 +97,10 @@ export interface UpsertDecisionRightsRuleInput {
   departmentId?: string | null;
   includeDescendants?: boolean;
   condition?: DecisionRightsCondition;
-  deciders: DecisionRightsSubject[];
-  consulted?: DecisionRightsSubject[];
-  informed?: DecisionRightsSubject[];
-  driver?: DecisionRightsSubject | null;
+  deciders: DecisionRightsSubjectInput[];
+  consulted?: DecisionRightsSubjectInput[];
+  informed?: DecisionRightsSubjectInput[];
+  driver?: DecisionRightsSubjectInput | null;
   agentDecision?: AgentDecisionMode;
   agentWithoutReviewLimits?: DecisionType["agentWithoutReviewLimits"] | null;
   expectedVersion?: number;
@@ -181,10 +189,14 @@ function normalizeCurrency(raw?: string): string | undefined {
   return raw.trim().toUpperCase();
 }
 
-function sanitizeFreeTextCsv(value: string): string {
+function sanitizeCsvCell(value: string): string {
   const trimmed = value.replace(/\r?\n/g, " ");
   if (/^[=+\-@\t\r]/.test(trimmed)) return `'${trimmed}`;
   return trimmed;
+}
+
+function unsanitizeCsvCell(value: string): string {
+  return value.replace(/^'([=+\-@\t\r])/, "$1");
 }
 
 function escapeCsvCell(raw: string): string {
@@ -334,6 +346,10 @@ function compareFieldMatcher(matcher: DecisionRightsFieldMatcher, actual: unknow
   }
 }
 
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
 function checkFieldLimits(
   limits: Record<string, unknown> | undefined,
   fields: Record<string, unknown> | undefined,
@@ -344,30 +360,27 @@ function checkFieldLimits(
     if (bound !== null && typeof bound === "object" && !Array.isArray(bound)) {
       const obj = bound as Record<string, unknown>;
       if (typeof obj.max === "number") {
-        const num = Number(actual);
-        if (!Number.isFinite(num) || num > obj.max) {
-          return { ok: false, reason: `Field '${key}' (${String(actual)}) exceeds allowed maximum ${obj.max}.` };
+        if (!isFiniteNumber(actual) || actual > obj.max) {
+          return { ok: false, reason: `Field '${key}' (${String(actual)}) is missing, non-numeric, or exceeds allowed maximum ${obj.max}.` };
         }
       }
       if (typeof obj.min === "number") {
-        const num = Number(actual);
-        if (!Number.isFinite(num) || num < obj.min) {
-          return { ok: false, reason: `Field '${key}' (${String(actual)}) is below allowed minimum ${obj.min}.` };
+        if (!isFiniteNumber(actual) || actual < obj.min) {
+          return { ok: false, reason: `Field '${key}' (${String(actual)}) is missing, non-numeric, or below allowed minimum ${obj.min}.` };
         }
       }
       if (Array.isArray(obj.allowed) && obj.allowed.length > 0) {
-        if (!obj.allowed.includes(actual)) {
-          return { ok: false, reason: `Field '${key}' (${String(actual)}) is outside allowed values.` };
+        if (actual === undefined || !obj.allowed.includes(actual)) {
+          return { ok: false, reason: `Field '${key}' (${String(actual)}) is missing or outside allowed values.` };
         }
       }
     } else if (typeof bound === "number") {
-      const num = Number(actual);
-      if (actual !== undefined && (!Number.isFinite(num) || num > bound)) {
-        return { ok: false, reason: `Field '${key}' (${String(actual)}) exceeds limit ${bound}.` };
+      if (!isFiniteNumber(actual) || actual > bound) {
+        return { ok: false, reason: `Field '${key}' (${String(actual)}) is missing, non-numeric, or exceeds limit ${bound}.` };
       }
     } else if (Array.isArray(bound) && bound.length > 0) {
-      if (!bound.includes(actual)) {
-        return { ok: false, reason: `Field '${key}' (${String(actual)}) is outside allowed values.` };
+      if (actual === undefined || !bound.includes(actual)) {
+        return { ok: false, reason: `Field '${key}' (${String(actual)}) is missing or outside allowed values.` };
       }
     } else if (bound !== undefined && actual !== bound) {
       return { ok: false, reason: `Field '${key}' does not match delegated constraint.` };
@@ -427,7 +440,7 @@ function normalizeCondition(
   };
 }
 
-function validateSubjects(subjects: readonly DecisionRightsSubject[] | undefined, fieldName: string): DecisionRightsSubject[] {
+function validateSubjects(subjects: readonly DecisionRightsSubjectInput[] | undefined, fieldName: string): DecisionRightsSubject[] {
   if (!subjects) return [];
   const out: DecisionRightsSubject[] = [];
   for (const s of subjects) {
@@ -497,13 +510,38 @@ function strictestAgentMode(a: AgentDecisionMode, b: AgentDecisionMode): AgentDe
   return rank[a] <= rank[b] ? a : b;
 }
 
+function mergeFieldBoundEntry(a: unknown, b: unknown): unknown {
+  if (typeof a === "number" && typeof b === "number") return Math.min(a, b);
+  if (Array.isArray(a) && Array.isArray(b)) return a.filter((v) => b.includes(v));
+  if (a !== null && typeof a === "object" && !Array.isArray(a) && b !== null && typeof b === "object" && !Array.isArray(b)) {
+    const oa = a as Record<string, unknown>;
+    const ob = b as Record<string, unknown>;
+    const out: Record<string, unknown> = { ...oa, ...ob };
+    if (typeof oa.max === "number" && typeof ob.max === "number") out.max = Math.min(oa.max, ob.max);
+    else if (typeof oa.max === "number") out.max = oa.max;
+    else if (typeof ob.max === "number") out.max = ob.max;
+    if (typeof oa.min === "number" && typeof ob.min === "number") out.min = Math.max(oa.min, ob.min);
+    else if (typeof oa.min === "number") out.min = oa.min;
+    else if (typeof ob.min === "number") out.min = ob.min;
+    if (Array.isArray(oa.allowed) && Array.isArray(ob.allowed)) {
+      out.allowed = oa.allowed.filter((v) => (ob.allowed as unknown[]).includes(v));
+    } else if (Array.isArray(oa.allowed)) {
+      out.allowed = oa.allowed;
+    } else if (Array.isArray(ob.allowed)) {
+      out.allowed = ob.allowed;
+    }
+    return out;
+  }
+  return b;
+}
+
 function mergeWithoutReviewLimits(
   list: Array<NonNullable<DecisionType["agentWithoutReviewLimits"]>>,
 ): DecisionType["agentWithoutReviewLimits"] | undefined {
   if (!list.length) return undefined;
   let dailyCap = list[0].dailyCap ?? 1;
   let maxAmount = list[0].maxAmount;
-  let currency = list[0].currency;
+  let currency = normalizeCurrency(list[0].currency);
   let reopenWindowDays = list[0].reopenWindowDays ?? list[0].reviewReopenDays ?? DEFAULT_REOPEN_WINDOW_DAYS;
   const fieldBounds: Record<string, unknown> = { ...(list[0].fieldBounds ?? {}), ...(list[0].fieldLimits ?? {}) };
 
@@ -515,10 +553,20 @@ function mergeWithoutReviewLimits(
     if (item.maxAmount !== undefined) {
       maxAmount = maxAmount === undefined ? item.maxAmount : Math.min(maxAmount, item.maxAmount);
     }
-    if (!currency && item.currency) currency = item.currency;
+    const itemCurrency = normalizeCurrency(item.currency);
+    if (itemCurrency) {
+      if (currency && currency !== itemCurrency) {
+        // Conflicting currencies across matched without_review rules: fail closed to with_review.
+        return undefined;
+      }
+      currency = itemCurrency;
+    }
     const days = item.reopenWindowDays ?? item.reviewReopenDays ?? DEFAULT_REOPEN_WINDOW_DAYS;
     reopenWindowDays = Math.min(reopenWindowDays, days);
-    Object.assign(fieldBounds, item.fieldBounds ?? {}, item.fieldLimits ?? {});
+    const nextBounds = { ...(item.fieldBounds ?? {}), ...(item.fieldLimits ?? {}) };
+    for (const [key, val] of Object.entries(nextBounds)) {
+      fieldBounds[key] = key in fieldBounds ? mergeFieldBoundEntry(fieldBounds[key], val) : val;
+    }
   }
   const hasFieldBounds = Object.keys(fieldBounds).length > 0;
   return {
@@ -539,13 +587,14 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     if (isUnrestrictedOrgAdmin(context)) return { mode: "organization" };
     const privs = adminPrivileges();
     if (privs) {
-      const scope = await privs.scopeForPrivileges(context, [DECISION_RIGHTS_MANAGE_PRIVILEGE]);
-      if (scope) return scope;
+      // Authoritative BP57 privilege check: narrowed department roles lacking `authorization.decisionRights.manage`
+      // return `undefined` and must NEVER fall back to generic department scopes.
+      return privs.scopeForPrivileges(context, [DECISION_RIGHTS_MANAGE_PRIVILEGE]);
     }
-    // Fallback for legacy department_admin scopes when BP57 role assignments are not populated in isolated tests.
-    if (memberships?.adminScopesFor && context.actor.kind === "person") {
+    // Isolated unit-test fallback ONLY when `ADMIN_PRIVILEGES` service is absent and caller is an undelegated full department_admin.
+    if (!context.delegation && context.actor.kind === "person" && memberships?.adminScopesFor) {
       const scopes = await memberships.adminScopesFor(context.workspace, context.actor.id);
-      const targets = scopes.flatMap((s) => s.scopes);
+      const targets = scopes.filter((s) => s.role === "department_admin").flatMap((s) => s.scopes);
       if (targets.length > 0) {
         return {
           mode: "department",
@@ -849,10 +898,12 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
           ? [{ field: rule.condition.field, operator: rule.condition.operator ?? "eq", value: rule.condition.value }]
           : []),
       ];
+      const wrFieldBounds =
+        rule.agentWithoutReviewLimits?.fieldBounds ?? rule.agentWithoutReviewLimits?.fieldLimits;
       const cells: string[] = [
         rule.id,
         rule.decisionTypeId,
-        sanitizeFreeTextCsv(rule.name ?? ""),
+        rule.name ?? "",
         String(rule.priority),
         rule.condition.departmentId ?? "",
         rule.condition.departmentId ? String(rule.condition.includeDescendants !== false) : "",
@@ -874,8 +925,9 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
           : rule.agentWithoutReviewLimits?.reviewReopenDays !== undefined
             ? String(rule.agentWithoutReviewLimits.reviewReopenDays)
             : "",
+        wrFieldBounds && Object.keys(wrFieldBounds).length > 0 ? JSON.stringify(wrFieldBounds) : "",
       ];
-      lines.push(cells.map(escapeCsvCell).join(","));
+      lines.push(cells.map((cell) => escapeCsvCell(sanitizeCsvCell(cell))).join(","));
     }
     const day = utcDayKey(clock());
     await recordAudit(context, "authorization.decisionRights.exportCsv", "done", context.workspace, {
@@ -911,7 +963,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     }
     const cellOf = (row: string[], name: string): string => {
       const i = idx(name);
-      return i >= 0 && i < row.length ? row[i].trim() : "";
+      return i >= 0 && i < row.length ? unsanitizeCsvCell(row[i].trim()) : "";
     };
 
     const errors: CsvImportRowError[] = [];
@@ -923,7 +975,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
       try {
         const id = cellOf(row, "id") || undefined;
         const decisionTypeId = cellOf(row, "decision_type_id");
-        const rawName = cellOf(row, "name").replace(/^'([=+\-@\t\r])/, "$1");
+        const rawName = cellOf(row, "name");
         const priorityRaw = cellOf(row, "priority");
         const priority = priorityRaw ? Number(priorityRaw) : 100;
         const departmentId = cellOf(row, "department_id") || null;
@@ -955,6 +1007,15 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
         const wrMaxRaw = cellOf(row, "without_review_max_amount");
         const wrCapRaw = cellOf(row, "without_review_daily_cap");
         const wrReopenRaw = cellOf(row, "without_review_reopen_days");
+        const wrFieldBoundsRaw = cellOf(row, "without_review_field_bounds");
+        let wrFieldBounds: Record<string, unknown> | undefined;
+        if (wrFieldBoundsRaw) {
+          const parsed = JSON.parse(wrFieldBoundsRaw);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            throw new WorkspaceError("invalid_input", "without_review_field_bounds must be a JSON object.");
+          }
+          wrFieldBounds = parsed as Record<string, unknown>;
+        }
         const agentWithoutReviewLimits =
           agentDecision === "without_review"
             ? {
@@ -962,6 +1023,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
                 ...(currency ? { currency } : {}),
                 dailyCap: wrCapRaw ? Number(wrCapRaw) : 0,
                 ...(wrReopenRaw ? { reopenWindowDays: Number(wrReopenRaw) } : {}),
+                ...(wrFieldBounds && Object.keys(wrFieldBounds).length > 0 ? { fieldBounds: wrFieldBounds } : {}),
               }
             : undefined;
 
@@ -1024,8 +1086,12 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     let created = 0;
     let updated = 0;
     const saved: DecisionRightsRule[] = [];
+    await repository.atomically(async (store) => {
+      for (const item of prepared) {
+        await store.putRule(item.stored);
+      }
+    });
     for (const item of prepared) {
-      await repository.putRule(item.stored);
       if (item.isUpdate) updated += 1;
       else created += 1;
       const mat = materializeDecisionRightsRule(item.stored);
@@ -1079,13 +1145,13 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     const minAmount = rule.condition.minAmount ?? rule.condition.amountMin;
     const maxAmount = rule.condition.maxAmount ?? rule.condition.amountMax;
     if (minAmount !== undefined) {
-      if (amount === undefined || amount < minAmount) return false;
+      if (!isFiniteNumber(amount) || amount < minAmount) return false;
     }
     if (maxAmount !== undefined) {
-      if (amount === undefined || amount > maxAmount) return false;
+      if (!isFiniteNumber(amount) || amount > maxAmount) return false;
     }
     if (rule.condition.currency) {
-      if (currency && currency.toUpperCase() !== rule.condition.currency.toUpperCase()) return false;
+      if (!currency || currency.toUpperCase() !== rule.condition.currency.toUpperCase()) return false;
     }
 
     if (rule.condition.sensitivityLabelIds?.length) {
@@ -1135,11 +1201,21 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
         const resolved = await port.resolveHolders(workspace, subject.id, effectiveDepartmentId);
         if (!resolved || !resolved.holders.length) return [];
         // Generalize BP57 org-role approval limits into unified decision rights (ADR 0076):
-        // when the role defines a DoA approvalLimit and the query specifies an amount above it,
-        // that role holder does not satisfy the threshold on their own.
-        if (resolved.approvalLimit && amount !== undefined) {
-          const sameCurrency = !currency || currency.toUpperCase() === resolved.approvalLimit.currency.toUpperCase();
-          if (sameCurrency && amount > resolved.approvalLimit.amount) {
+        // fail closed when amount or currency is missing, currency mismatches, or amount exceeds approvalLimit.
+        if (resolved.approvalLimit) {
+          if (!isFiniteNumber(amount) || amount < 0) {
+            roleLimitNotes.push(
+              `${resolved.role.name} approval limit (${resolved.approvalLimit.amount} ${resolved.approvalLimit.currency}) requires an explicit non-negative amount`,
+            );
+            return [];
+          }
+          if (!currency || currency.toUpperCase() !== resolved.approvalLimit.currency.toUpperCase()) {
+            roleLimitNotes.push(
+              `${resolved.role.name} approval limit currency (${resolved.approvalLimit.currency}) does not match ${currency ?? "unspecified currency"}`,
+            );
+            return [];
+          }
+          if (amount > resolved.approvalLimit.amount) {
             roleLimitNotes.push(
               `${resolved.role.name} approval limit (${resolved.approvalLimit.amount} ${resolved.approvalLimit.currency}) exceeded`,
             );
@@ -1162,14 +1238,49 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     }
   }
 
+  async function isActiveNonGuestMember(workspace: string, userId: string): Promise<boolean> {
+    if (memberships?.membership) {
+      const m = await memberships.membership(workspace, userId);
+      return Boolean(m && m.state === "active" && m.role !== "guest");
+    }
+    if (memberships?.roles) {
+      const rolesMap = await memberships.roles(workspace, [userId]);
+      const role = rolesMap.get(userId);
+      return Boolean(role && role !== "guest");
+    }
+    return true;
+  }
+
   async function whoDecides(
     context: ExecutionContext,
     query: DecisionRightsQuery,
   ): Promise<ResolvedDecisionRights> {
+    if (context.actor.kind !== "system" && (context.role === "guest" || context.actor.kind === "service")) {
+      throw new WorkspaceError("forbidden", "Guests and service accounts cannot query workspace decision rights.");
+    }
     const decisionTypeId = query.decisionTypeId?.trim();
     if (!decisionTypeId) {
       throw new WorkspaceError("invalid_input", "decisionTypeId is required.");
     }
+    if (query.amount !== undefined && (!isFiniteNumber(query.amount) || query.amount < 0)) {
+      throw new WorkspaceError("invalid_input", "amount must be a finite non-negative number.");
+    }
+    const fieldAmount = query.fields?.amount;
+    if (fieldAmount !== undefined && fieldAmount !== null && (!isFiniteNumber(fieldAmount) || fieldAmount < 0)) {
+      throw new WorkspaceError("invalid_input", "fields.amount must be a finite non-negative number.");
+    }
+    if (query.amount !== undefined && isFiniteNumber(fieldAmount) && query.amount !== fieldAmount) {
+      throw new WorkspaceError("invalid_input", "query.amount conflicts with fields.amount.");
+    }
+    const amount = query.amount ?? (isFiniteNumber(fieldAmount) ? fieldAmount : undefined);
+
+    const queryCurrency = normalizeCurrency(query.currency);
+    const fieldCurrency = typeof query.fields?.currency === "string" ? normalizeCurrency(query.fields.currency) : undefined;
+    if (queryCurrency && fieldCurrency && queryCurrency !== fieldCurrency) {
+      throw new WorkspaceError("invalid_input", "query.currency conflicts with fields.currency.");
+    }
+    const currency = queryCurrency ?? fieldCurrency;
+
     const requesterUserId = query.requesterUserId?.trim() || context.actor.id;
     const at = clock();
 
@@ -1181,11 +1292,6 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
       deptChain = await memberships.departmentChain(context.workspace, { user: requesterUserId });
       effectiveDepartmentId = deptChain.length > 0 ? deptChain[deptChain.length - 1] : null;
     }
-
-    const amount = query.amount ?? (typeof query.fields?.amount === "number" ? query.fields.amount : undefined);
-    const currency = normalizeCurrency(
-      query.currency ?? (typeof query.fields?.currency === "string" ? query.fields.currency : undefined),
-    );
 
     const candidateRules = await repository.listRules(context.workspace, { decisionTypeId });
     const matchedRules = candidateRules.filter((rule) =>
@@ -1223,12 +1329,16 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
           if (applyOooDelegation) {
             const away = await awayDelegate()?.getActiveDelegate(context.workspace, rawUserId, at);
             const ooo = !away ? await calendarOoo()?.isOutOfOffice(context.workspace, rawUserId, at) : undefined;
-            if (away && away.delegateUserId && away.delegateUserId !== rawUserId) {
+            if (
+              away &&
+              away.delegateUserId &&
+              away.delegateUserId !== rawUserId &&
+              (await isActiveNonGuestMember(context.workspace, away.delegateUserId))
+            ) {
               effectiveUserId = away.delegateUserId;
               delegatedFromUserId = rawUserId;
             } else if (ooo?.outOfOffice) {
-              // Calendar OOO detected with no configured away delegate: still check if a fallback away delegate exists;
-              // otherwise keep rawUserId (explanation notes OOO if applicable).
+              // Calendar OOO detected with no configured eligible away delegate; keep rawUserId.
             }
           }
           if (!target.has(effectiveUserId)) {
@@ -1349,17 +1459,20 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     context: ExecutionContext,
     input: GrantAgentDecisionDelegationInput,
   ): Promise<AgentDecisionDelegationRecord> {
-    // Hard security invariant (ADR 0086, AGP-052): an agent or delegated app can NEVER grant itself decision authority.
+    // Hard security invariant (ADR 0086, AGP-052): an agent, delegated app, flow step, guest, or service account
+    // can NEVER grant or modify decision authority.
     if (
       context.actor.kind !== "person" ||
+      context.role === "guest" ||
       Boolean(context.actor.agent) ||
       Boolean(context.delegation) ||
+      Boolean(context.flowStep) ||
       context.channel === "mcp" ||
       context.channel === "automation"
     ) {
       throw new WorkspaceError(
         "forbidden",
-        "Only a signed-in person may grant or modify an agent decision delegation.",
+        "Only a signed-in non-guest person may grant or modify an agent decision delegation.",
       );
     }
     const agentId = input.agentId?.trim();
@@ -1379,18 +1492,33 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
       expiresAt = parsed;
     }
     const at = clock();
+    const appointmentId = input.appointmentId?.trim();
+    if (appointmentId) {
+      const appt = await agentDelegations()?.get(context.workspace, appointmentId);
+      if (
+        !appt ||
+        !delegationInForce(appt, at) ||
+        appt.appointedBy !== context.actor.id ||
+        (agentId !== "*" && appt.agent.id !== agentId)
+      ) {
+        throw new WorkspaceError(
+          "forbidden",
+          `AX1 appointment '${appointmentId}' is missing, not in force, or does not belong to you and agent '${agentId}'.`,
+        );
+      }
+    }
     const id = input.id?.trim() || `dr-del-${randomUUID()}`;
     const existing = await repository.getDelegation(context.workspace, id);
-    if (existing && existing.delegatingUserId !== context.actor.id && !isUnrestrictedOrgAdmin(context)) {
+    if (existing && existing.delegatingUserId !== context.actor.id) {
       throw new WorkspaceError("forbidden", "You can only update your own agent decision delegations.");
     }
     const stored: StoredAgentDecisionDelegation = {
       id,
       workspaceId: context.workspace,
-      delegatingUserId: context.actor.id,
+      delegatingUserId: existing?.delegatingUserId ?? context.actor.id,
       agentId,
       ...(input.oauthGrantId?.trim() ? { oauthGrantId: input.oauthGrantId.trim() } : {}),
-      ...(input.appointmentId?.trim() ? { appointmentId: input.appointmentId.trim() } : {}),
+      ...(appointmentId ? { appointmentId } : {}),
       ...(input.orgRoleId?.trim() ? { orgRoleId: input.orgRoleId.trim() } : {}),
       decisionTypeId,
       departmentId: input.departmentId?.trim() || null,
@@ -1418,6 +1546,9 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     context: ExecutionContext,
     filter: { delegatingUserId?: string; agentId?: string; decisionTypeId?: string; status?: "active" | "revoked" | "expired" } = {},
   ): Promise<AgentDecisionDelegationRecord[]> {
+    if (context.actor.kind !== "system" && (context.role === "guest" || context.actor.kind === "service")) {
+      throw new WorkspaceError("forbidden", "Guests and service accounts cannot list agent decision delegations.");
+    }
     const isAdmin = (await resolveAdminStanding(context))?.mode === "organization";
     const effectiveFilter = {
       ...filter,
@@ -1433,12 +1564,14 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
   ): Promise<{ revoked: boolean; id: string }> {
     if (
       context.actor.kind !== "person" ||
+      context.role === "guest" ||
       Boolean(context.actor.agent) ||
       Boolean(context.delegation) ||
+      Boolean(context.flowStep) ||
       context.channel === "mcp" ||
       context.channel === "automation"
     ) {
-      throw new WorkspaceError("forbidden", "Only a signed-in person may revoke an agent decision delegation.");
+      throw new WorkspaceError("forbidden", "Only a signed-in non-guest person may revoke an agent decision delegation.");
     }
     const existing = await repository.getDelegation(context.workspace, id);
     if (!existing) throw new WorkspaceError("not_found", `Agent decision delegation '${id}' not found.`);
@@ -1497,19 +1630,24 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
         delegation: materialized,
       };
     }
-    if (candidate.oauthGrantId && input.oauthGrantId && candidate.oauthGrantId !== input.oauthGrantId) {
+    if (candidate.oauthGrantId && (!input.oauthGrantId || candidate.oauthGrantId !== input.oauthGrantId)) {
       return {
         valid: false,
-        reason: "Delegation is bound to a different OAuth grant.",
+        reason: "Delegation requires a matching OAuth grant.",
         delegation: materialized,
       };
     }
     if (candidate.appointmentId) {
       const appt = await agentDelegations()?.get(context.workspace, candidate.appointmentId);
-      if (!appt || !delegationInForce(appt, at)) {
+      if (
+        !appt ||
+        !delegationInForce(appt, at) ||
+        appt.appointedBy !== candidate.delegatingUserId ||
+        (candidate.agentId !== "*" && appt.agent.id !== candidate.agentId)
+      ) {
         return {
           valid: false,
-          reason: `Linked AX1 appointment '${candidate.appointmentId}' is no longer in force.`,
+          reason: `Linked AX1 appointment '${candidate.appointmentId}' is no longer in force or does not match delegator and agent.`,
           delegation: materialized,
         };
       }
@@ -1533,15 +1671,24 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
       }
     }
 
-    // Check monetary and field limits — exceeding the member's delegation limit returns `exceededLimit: true`
-    // so the decision service refuses deciding and records strictly as a recommendation (DEC-BP-AT-07a).
-    if (candidate.maxAmount !== undefined && input.amount !== undefined) {
-      const sameCurrency = !candidate.currency || !input.currency || candidate.currency.toUpperCase() === input.currency.toUpperCase();
-      if (!sameCurrency) {
+    // Check currency, monetary, and field limits (FAIL CLOSED) — exceeding or missing required bounded fields
+    // returns `exceededLimit: true` so the decision service refuses deciding and records strictly as a recommendation (DEC-BP-AT-07a).
+    if (candidate.currency) {
+      if (!input.currency || candidate.currency.toUpperCase() !== input.currency.toUpperCase()) {
         return {
           valid: true,
           exceededLimit: true,
-          reason: `Decision currency '${input.currency}' does not match delegated currency '${candidate.currency}'.`,
+          reason: `Decision currency '${input.currency ?? "unspecified"}' does not match delegated currency '${candidate.currency}'.`,
+          delegation: materialized,
+        };
+      }
+    }
+    if (candidate.maxAmount !== undefined) {
+      if (!isFiniteNumber(input.amount) || input.amount < 0) {
+        return {
+          valid: true,
+          exceededLimit: true,
+          reason: `Decision requires an explicit non-negative amount within the member's delegation limit of ${candidate.maxAmount}${candidate.currency ? ` ${candidate.currency}` : ""}.`,
           delegation: materialized,
         };
       }
@@ -1568,13 +1715,50 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     return { valid: true, delegation: materialized };
   }
 
+  async function resolveQuotaScopeKey(
+    workspaceId: string,
+    input: AgentWithoutReviewQuotaInput,
+  ): Promise<{ scopeKey: string; governingRuleId?: string }> {
+    const candidateIds = input.matchedRuleIds?.length
+      ? input.matchedRuleIds
+      : input.ruleId
+        ? [input.ruleId]
+        : [];
+    if (candidateIds.length > 0) {
+      const rules = (
+        await Promise.all(candidateIds.map((id) => repository.getRule(workspaceId, id)))
+      ).filter((r): r is StoredDecisionRightsRule => Boolean(r));
+      if (rules.length > 0) {
+        // Governing rule = tightest dailyCap (preferring wildcard '*' on tie so a wildcard rule shares ONE cap across all types).
+        rules.sort((a, b) => {
+          const capA = a.agentWithoutReviewLimits?.dailyCap ?? Number.POSITIVE_INFINITY;
+          const capB = b.agentWithoutReviewLimits?.dailyCap ?? Number.POSITIVE_INFINITY;
+          if (capA !== capB) return capA - capB;
+          const wildA = a.decisionTypeId === "*" ? 0 : 1;
+          const wildB = b.decisionTypeId === "*" ? 0 : 1;
+          if (wildA !== wildB) return wildA - wildB;
+          return a.priority - b.priority || a.id.localeCompare(b.id);
+        });
+        const governing = rules[0];
+        return {
+          scopeKey: `rule:${governing.id}::${input.delegatingUserId}`,
+          governingRuleId: governing.id,
+        };
+      }
+    }
+    return {
+      scopeKey: `type:${input.decisionTypeId.trim().toLowerCase()}::${input.delegatingUserId}`,
+      governingRuleId: input.ruleId,
+    };
+  }
+
   async function consumeAgentWithoutReviewQuota(
     context: ExecutionContext,
     input: AgentWithoutReviewQuotaInput,
   ): Promise<AgentWithoutReviewQuotaResult> {
     const at = clock();
     const dayKey = utcDayKey(at);
-    const scopeKey = `${input.decisionTypeId.trim().toLowerCase()}::${input.delegatingUserId}`;
+    const { scopeKey, governingRuleId } = await resolveQuotaScopeKey(context.workspace, input);
     const usageId = `dru-${randomUUID()}`;
     return repository.atomically((store) =>
       store.consumeWithoutReviewDailyCap({
@@ -1587,7 +1771,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
           workspaceId: context.workspace,
           decisionId: input.decisionId,
           decisionTypeId: input.decisionTypeId,
-          ...(input.ruleId ? { ruleId: input.ruleId } : {}),
+          ...(governingRuleId ? { ruleId: governingRuleId } : {}),
           scopeKey,
           dayKey,
           mode: "without_review",
@@ -1603,6 +1787,22 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     );
   }
 
+  async function releaseAgentWithoutReviewQuota(
+    context: ExecutionContext,
+    input: AgentWithoutReviewQuotaReleaseInput,
+  ): Promise<void> {
+    const at = clock();
+    await repository.atomically((store) =>
+      store.releaseWithoutReviewDailyCap({
+        workspaceId: context.workspace,
+        scopeKey: input.scopeKey,
+        dayKey: input.dayKey,
+        ...(input.usageId ? { usageId: input.usageId } : {}),
+        releasedAt: at,
+      }),
+    );
+  }
+
   async function recordAgentDecisionUsage(
     context: ExecutionContext,
     input: AgentDecisionUsageRecordInput,
@@ -1610,7 +1810,9 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     const at = clock();
     const dayKey = utcDayKey(at);
     const id = `dru-${randomUUID()}`;
-    const scopeKey = `${input.decisionTypeId.trim().toLowerCase()}::${input.delegatingUserId}`;
+    const scopeKey = input.ruleId
+      ? `rule:${input.ruleId}::${input.delegatingUserId}`
+      : `type:${input.decisionTypeId.trim().toLowerCase()}::${input.delegatingUserId}`;
     await repository.recordUsage({
       id,
       workspaceId: context.workspace,
@@ -1637,6 +1839,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     agentDecisionMode,
     checkAgentDelegation,
     consumeAgentWithoutReviewQuota,
+    releaseAgentWithoutReviewQuota,
     recordAgentDecisionUsage,
   };
 
@@ -1656,6 +1859,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     revokeDelegation,
     checkAgentDelegation,
     consumeAgentWithoutReviewQuota,
+    releaseAgentWithoutReviewQuota,
     recordAgentDecisionUsage,
   };
 }

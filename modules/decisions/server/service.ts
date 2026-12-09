@@ -479,11 +479,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   async function isResolvedRightsDecider(context: ExecutionContext, d: StoredDecision): Promise<boolean> {
     if (isDelegatedParticipant(context.actor.id, d)) return true;
     const port = options.decisionRights?.();
-    if (!port || !d.typeId) return false;
-    const amount = typeof d.fields?.amount === "number" ? d.fields.amount : undefined;
+    if (!port) return false;
+    const rawAmount = d.fields?.amount;
+    const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
     const currency = typeof d.fields?.currency === "string" ? d.fields.currency : undefined;
     const resolved = await port.whoDecides(context, {
-      decisionTypeId: d.typeId,
+      decisionTypeId: d.typeId ?? "default",
       departmentId: d.departmentId,
       ...(amount !== undefined ? { amount } : {}),
       ...(currency ? { currency } : {}),
@@ -1128,10 +1129,17 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       });
       if (batch.length === 0) break;
       for (const d of batch) {
-        if (!canReadDecision(context, d)) continue;
+        let resolvedDecider: boolean | undefined;
+        const checkResolvedDecider = async (): Promise<boolean> => {
+          if (resolvedDecider === undefined) {
+            resolvedDecider = await isResolvedRightsDecider(context, d);
+          }
+          return resolvedDecider;
+        };
+        if (!canReadDecision(context, d) && !(await checkResolvedDecider())) continue;
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
-        if (query.role === "decider" && !d.deciderIds.includes(uid)) continue;
+        if (query.role === "decider" && !d.deciderIds.includes(uid) && !(await checkResolvedDecider())) continue;
         if (query.role === "owner" && d.ownerId !== uid) continue;
         if (query.role === "consulted" && !d.consultedIds.includes(uid)) continue;
         if (query.role === "informed" && !d.informedIds.includes(uid)) continue;
@@ -1263,7 +1271,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (input.sensitivityLabelId !== undefined) { next.sensitivityLabelId = input.sensitivityLabelId; changedFields.push("sensitivityLabelId"); }
     if (input.expectedOutcome !== undefined) { next.expectedOutcome = input.expectedOutcome; changedFields.push("expectedOutcome"); }
     if (input.dependsOnIds !== undefined) { next.dependsOnIds = uniqueStrings(input.dependsOnIds); changedFields.push("dependsOnIds"); }
-    if (input.fields !== undefined) { next.fields = { ...(stored.fields ?? {}), ...input.fields }; changedFields.push("fields"); }
+    if (input.fields !== undefined) {
+      const mergedFields: Record<string, unknown> = { ...(stored.fields ?? {}), ...input.fields };
+      // Part N.5: outside-content provenance flags are monotonic once set and cannot be cleared via updateDecision.
+      if (stored.fields?.outsideContent === true) mergedFields.outsideContent = true;
+      if (stored.fields?.sourceOutsideOrg === true) mergedFields.sourceOutsideOrg = true;
+      // Preserve server-owned agent decision tracking fields against manual forgery or clobbering.
+      if (stored.fields?.pendingAgentDecision !== undefined) {
+        mergedFields.pendingAgentDecision = stored.fields.pendingAgentDecision;
+      } else {
+        delete mergedFields.pendingAgentDecision;
+      }
+      if (stored.fields?.reopenedAgentDecisions !== undefined) {
+        mergedFields.reopenedAgentDecisions = stored.fields.reopenedAgentDecisions;
+      } else {
+        delete mergedFields.reopenedAgentDecisions;
+      }
+      if (stored.fields?.unreviewedAgentDecision !== undefined) {
+        mergedFields.unreviewedAgentDecision = stored.fields.unreviewedAgentDecision;
+      } else {
+        delete mergedFields.unreviewedAgentDecision;
+      }
+      next.fields = mergedFields;
+      changedFields.push("fields");
+    }
 
     const becameReady = stored.state !== "ready" && next.state === "ready";
     await repository.atomically(async (store) => {
@@ -1346,9 +1377,11 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       decidedBy: null,
       decidedByKind: null,
       decidedAt: null,
+      agentDecision: null,
       fields: {
         ...(stored.fields ?? {}),
         previousChoices: prevChoices,
+        ...(stored.agentDecision ? { unreviewedAgentDecision: false, agentDecisionReviewStatus: "reopened" } : {}),
         ...(input.reason?.trim() ? { lastReopenReason: input.reason.trim() } : {}),
       },
       version: stored.version + 1,
@@ -1761,11 +1794,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const stored = await requireReadableDecision(context, input.decisionId);
     let mayDecide = canDecideDecision(context, stored);
     const rightsPort = options.decisionRights?.();
-    if (rightsPort && stored.typeId && context.actor.kind !== "system") {
-      const amount = typeof stored.fields?.amount === "number" ? stored.fields.amount : undefined;
+    if (rightsPort && context.actor.kind !== "system") {
+      const rawAmount = stored.fields?.amount;
+      const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
       const currency = typeof stored.fields?.currency === "string" ? stored.fields.currency : undefined;
       const resolved = await rightsPort.whoDecides(context, {
-        decisionTypeId: stored.typeId,
+        decisionTypeId: stored.typeId ?? "default",
         departmentId: stored.departmentId,
         ...(amount !== undefined ? { amount } : {}),
         ...(currency ? { currency } : {}),
@@ -2927,6 +2961,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     sourcePort,
     passageSource,
     hydrateDecision,
+    requireReadableDecision,
     registeredProviders: () => [...providers.values()],
   };
 }

@@ -42,14 +42,10 @@ export function WhoDecidesBadge({
   const currency = typeof decision.fields?.currency === "string" ? decision.fields.currency : undefined;
 
   useEffect(() => {
-    if (!decision.typeId) {
-      setRights(undefined);
-      return;
-    }
     let active = true;
     void decisionsApi
       .whoDecides({
-        decisionTypeId: decision.typeId,
+        decisionTypeId: decision.typeId ?? "default",
         ...(decision.departmentId ? { departmentId: decision.departmentId } : {}),
         ...(amount !== undefined ? { amount } : {}),
         ...(currency ? { currency } : {}),
@@ -58,7 +54,7 @@ export function WhoDecidesBadge({
         ...(decision.fields ? { fields: decision.fields } : {}),
       })
       .then((res) => {
-        if (active) setRights(res);
+        if (active) setRights(res.matchedRuleIds.length > 0 || decision.typeId ? res : undefined);
       })
       .catch(() => {
         if (active) setRights(undefined);

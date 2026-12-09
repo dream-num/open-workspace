@@ -98,7 +98,16 @@ export interface ConsumeDailyCapResult {
   usedToday: number;
   dailyCap: number;
   dayKey: string;
+  scopeKey: string;
   usageId?: string;
+}
+
+export interface ReleaseDailyCapInput {
+  workspaceId: string;
+  scopeKey: string;
+  dayKey: string;
+  usageId?: string;
+  releasedAt: number;
 }
 
 export interface DecisionRightsRepository {
@@ -115,6 +124,7 @@ export interface DecisionRightsRepository {
    * Safe under concurrent calls on both SQLite and PostgreSQL.
    */
   consumeWithoutReviewDailyCap(input: ConsumeDailyCapInput): Promise<ConsumeDailyCapResult>;
+  releaseWithoutReviewDailyCap(input: ReleaseDailyCapInput): Promise<void>;
   getDailyCapUsed(workspaceId: string, scopeKey: string, dayKey: string): Promise<number>;
   recordUsage(usage: StoredAgentDecisionUsage): Promise<void>;
   listUsage(
@@ -224,12 +234,18 @@ export function memoryDecisionRightsRepository(): DecisionRightsRepository {
       const ck = capKey(input.workspaceId, input.scopeKey, input.dayKey);
       const current = caps.get(ck) ?? 0;
       if (current >= input.dailyCap) {
-        return { allowed: false, usedToday: current, dailyCap: input.dailyCap, dayKey: input.dayKey };
+        return { allowed: false, usedToday: current, dailyCap: input.dailyCap, dayKey: input.dayKey, scopeKey: input.scopeKey };
       }
       const next = current + 1;
       caps.set(ck, next);
       usages.set(key(input.usage.workspaceId, input.usage.id), structuredClone(input.usage));
-      return { allowed: true, usedToday: next, dailyCap: input.dailyCap, dayKey: input.dayKey, usageId: input.usage.id };
+      return { allowed: true, usedToday: next, dailyCap: input.dailyCap, dayKey: input.dayKey, scopeKey: input.scopeKey, usageId: input.usage.id };
+    },
+    async releaseWithoutReviewDailyCap(input) {
+      const ck = capKey(input.workspaceId, input.scopeKey, input.dayKey);
+      const current = caps.get(ck) ?? 0;
+      if (current > 0) caps.set(ck, current - 1);
+      if (input.usageId) usages.delete(key(input.workspaceId, input.usageId));
     },
     async getDailyCapUsed(workspaceId, scopeKey, dayKey) {
       return caps.get(capKey(workspaceId, scopeKey, dayKey)) ?? 0;

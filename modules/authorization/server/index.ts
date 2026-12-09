@@ -358,7 +358,7 @@ export const authorization: ServerModule = {
       now: context.now,
     });
     services.provide(DECISION_RIGHTS_PORT, decisionRights.port);
-    if (context.app) registerDecisionRightsRoutes(context, decisionRights);
+    if (context.app) registerDecisionRightsRoutes(context, () => services.find(CAPABILITIES));
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],

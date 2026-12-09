@@ -40,6 +40,7 @@ import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import {
   DECISIONS_PORT,
+  DECISION_AGENT_REVIEW_PORT,
   DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
   type DecisionProposalOptionInput,
@@ -310,7 +311,7 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT],
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_AGENT_REVIEW_PORT],
     optional: [
       AUTHORIZATION,
       NOTIFICATIONS,
@@ -397,12 +398,14 @@ export const decisions: ServerModule = {
       notifications,
       audit: services.find(AUDIT_LOG),
       hydrateDecision: service.hydrateDecision,
+      requireReadableDecision: service.requireReadableDecision,
       now: server.now,
     });
-    if (server.app) registerAgentDecisionRoutes(server, agentDecisions);
+    if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));
 
     services.provide(DECISIONS_PORT, service.decisionsPort);
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
+    services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
 
     const define = <Input,>(

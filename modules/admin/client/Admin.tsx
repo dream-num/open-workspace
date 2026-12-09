@@ -839,7 +839,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
-  const canOpenDecisionRights = (privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) || scopes.length > 0) && Boolean(decisionRightsPage);
+  const canOpenDecisionRights = privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) && Boolean(decisionRightsPage);
   const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
   // Cover ALL 10 AIOps incident domain privileges plus incidents/emergency-stop management (Part O.6).

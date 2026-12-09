@@ -371,6 +371,7 @@ export interface AgentWithoutReviewQuotaInput {
   decisionTypeId: string;
   decisionId: string;
   ruleId?: string;
+  matchedRuleIds?: string[];
   agentId: string;
   delegatingUserId: string;
   delegationId: string;
@@ -384,6 +385,13 @@ export interface AgentWithoutReviewQuotaResult {
   allowed: boolean;
   usedToday: number;
   dailyCap: number;
+  dayKey: string;
+  scopeKey: string;
+  usageId?: string;
+}
+
+export interface AgentWithoutReviewQuotaReleaseInput {
+  scopeKey: string;
   dayKey: string;
   usageId?: string;
 }
@@ -420,6 +428,10 @@ export interface DecisionRightsPort {
     context: ExecutionContext,
     input: AgentWithoutReviewQuotaInput,
   ): Promise<AgentWithoutReviewQuotaResult>;
+  releaseAgentWithoutReviewQuota?(
+    context: ExecutionContext,
+    input: AgentWithoutReviewQuotaReleaseInput,
+  ): Promise<void>;
   recordAgentDecisionUsage?(
     context: ExecutionContext,
     input: AgentDecisionUsageRecordInput,
@@ -429,5 +441,27 @@ export interface DecisionRightsPort {
 export const DECISION_RIGHTS_PORT = token<DecisionRightsPort>(
   "decisions.rights",
   "resolves whoDecides, consulted, informed, and agentDecision delegation mode through the unified authorization layer",
+  "on-use",
+);
+
+/**
+ * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by `modules/copilot` so
+ * confirming or discarding a `decisions.decision` BP60 pending change atomically transitions the decision.
+ */
+export interface DecisionAgentReviewPort {
+  reviewFromPendingChange(
+    context: ExecutionContext,
+    input: {
+      decisionId: string;
+      pendingChangeId: string;
+      action: "confirm" | "decline";
+      note?: string;
+    },
+  ): Promise<void>;
+}
+
+export const DECISION_AGENT_REVIEW_PORT = token<DecisionAgentReviewPort>(
+  "decisions.agent-review",
+  "synchronizes BP60 pending-change confirmations and discards back to delegated agent decisions",
   "on-use",
 );

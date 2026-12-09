@@ -1331,14 +1331,26 @@ export const decisionRightsFieldMatcherSchema: JsonSchema = closedObject(
   ["field", "operator", "value"],
 );
 
-export const decisionRightsSubjectSchema: JsonSchema = closedObject(
-  {
-    kind: { type: "string", enum: [...DECISION_RIGHTS_SUBJECT_KINDS] },
-    id: nonempty,
-    label: { type: "string" },
-  },
-  ["kind", "id"],
-);
+export const decisionRightsSubjectSchema: JsonSchema = {
+  anyOf: [
+    closedObject(
+      {
+        kind: { type: "string", enum: ["user", "group", "organization_role"] },
+        id: nonempty,
+        label: { type: "string" },
+      },
+      ["kind", "id"],
+    ),
+    closedObject(
+      {
+        kind: { type: "string", enum: ["department_head", "manager_of_requester"] },
+        id: { type: "string" },
+        label: { type: "string" },
+      },
+      ["kind"],
+    ),
+  ],
+};
 
 export const agentWithoutReviewLimitsSchema: JsonSchema = closedObject(
   {

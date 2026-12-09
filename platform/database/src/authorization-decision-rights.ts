@@ -392,6 +392,10 @@ export function sqliteDecisionRights(database: SqliteDatabase): DecisionRightsRe
   const incrementCap = sql(`UPDATE authorization_agent_decision_caps
     SET used_count = used_count + 1, updated_at = ?
     WHERE workspace_id = ? AND scope_key = ? AND day_key = ? AND used_count < ?`);
+  const decrementCap = sql(`UPDATE authorization_agent_decision_caps
+    SET used_count = CASE WHEN used_count > 0 THEN used_count - 1 ELSE 0 END, updated_at = ?
+    WHERE workspace_id = ? AND scope_key = ? AND day_key = ?`);
+  const deleteUsage = sql("DELETE FROM authorization_agent_decision_usage WHERE workspace_id = ? AND id = ?");
   const readCap = sql("SELECT used_count FROM authorization_agent_decision_caps WHERE workspace_id = ? AND scope_key = ? AND day_key = ?");
   const insertUsage = sql(`INSERT INTO authorization_agent_decision_usage (
       id, workspace_id, decision_id, decision_type_id, rule_id, scope_key, day_key,
@@ -456,7 +460,7 @@ export function sqliteDecisionRights(database: SqliteDatabase): DecisionRightsRe
       const row = readCap.get(input.workspaceId, input.scopeKey, input.dayKey) as { used_count: number } | undefined;
       const usedToday = Number(row?.used_count ?? 0);
       if (updated.changes === 0) {
-        return { allowed: false, usedToday, dailyCap: input.dailyCap, dayKey: input.dayKey };
+        return { allowed: false, usedToday, dailyCap: input.dailyCap, dayKey: input.dayKey, scopeKey: input.scopeKey };
       }
       insertUsage.run(...usageValues(input.usage));
       return {
@@ -464,8 +468,15 @@ export function sqliteDecisionRights(database: SqliteDatabase): DecisionRightsRe
         usedToday,
         dailyCap: input.dailyCap,
         dayKey: input.dayKey,
+        scopeKey: input.scopeKey,
         usageId: input.usage.id,
       };
+    },
+    releaseWithoutReviewDailyCap: (input) => {
+      decrementCap.run(input.releasedAt, input.workspaceId, input.scopeKey, input.dayKey);
+      if (input.usageId) {
+        deleteUsage.run(input.workspaceId, input.usageId);
+      }
     },
     getDailyCapUsed: (workspaceId, scopeKey, dayKey) => {
       const row = readCap.get(workspaceId, scopeKey, dayKey) as { used_count: number } | undefined;
@@ -591,6 +602,7 @@ export function postgresDecisionRights(database: PostgresDatabase): DecisionRigh
           usedToday: Number(current.rows[0]?.used_count ?? input.dailyCap),
           dailyCap: input.dailyCap,
           dayKey: input.dayKey,
+          scopeKey: input.scopeKey,
         };
       }
       const usedToday = Number(updated.rows[0].used_count);
@@ -606,8 +618,23 @@ export function postgresDecisionRights(database: PostgresDatabase): DecisionRigh
         usedToday,
         dailyCap: input.dailyCap,
         dayKey: input.dayKey,
+        scopeKey: input.scopeKey,
         usageId: input.usage.id,
       };
+    },
+    releaseWithoutReviewDailyCap: async (on, input) => {
+      await on.query(
+        `UPDATE authorization_agent_decision_caps
+         SET used_count = CASE WHEN used_count > 0 THEN used_count - 1 ELSE 0 END, updated_at = $4
+         WHERE workspace_id = $1 AND scope_key = $2 AND day_key = $3`,
+        [input.workspaceId, input.scopeKey, input.dayKey, input.releasedAt],
+      );
+      if (input.usageId) {
+        await on.query(
+          "DELETE FROM authorization_agent_decision_usage WHERE workspace_id = $1 AND id = $2",
+          [input.workspaceId, input.usageId],
+        );
+      }
     },
     getDailyCapUsed: async (on, workspaceId, scopeKey, dayKey) => {
       const res = await on.query<{ used_count: number }>(

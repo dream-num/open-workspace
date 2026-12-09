@@ -8,7 +8,7 @@ import {
   seatStatuses, type SeatEnforcement, type SeatOverview,
 } from "@open-workspace/core/directory-admin";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
+import { administers, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
@@ -84,7 +84,7 @@ export const seatSettings: ConfigDefinition[] = [{
   effect: "live",
 }];
 
-export const consumesSeat = (role: WorkspaceRole, state: "active" | "suspended" = "active"): boolean =>
+export const consumesSeat = (role: WorkspaceRole, state: MembershipState = "active"): boolean =>
   state === "active" && role !== "guest";
 
 const seatOverviewSchema: JsonSchema = {

@@ -1,3 +1,4 @@
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { CapabilityDefinition, JsonSchema } from "./capability.ts";
 
 /*
@@ -24,6 +25,10 @@ export const directoryKinds: readonly DirectoryKind[] = ["person", "group", "age
 /** Why an entry stands where it does in an answer: in the place first, then worked with recently, then the directory. */
 export type DirectoryRank = "place" | "recent" | "directory";
 
+/** Lifecycle standing surfaced on directory entries and person cards (OFF1, OFF2). */
+export const directoryMemberStates = ["active", "suspended", "departed", "erased"] as const;
+export type DirectoryMemberState = (typeof directoryMemberStates)[number];
+
 /** One person, group or agent as the directory shows it. */
 export interface DirectoryEntry {
   kind: DirectoryKind;
@@ -35,9 +40,19 @@ export interface DirectoryEntry {
   reading?: string;
   /** A person who is a guest of the organization, marked as such wherever they are offered. */
   guest?: true;
-  /** For an agent: the member it belongs to, by id, and their name. */
+  /** Lifecycle standing of a person in this organization (absent implies active). */
+  memberState?: DirectoryMemberState;
+  /** When a departed member left the organization (OFF1, OFF2). */
+  departedAt?: number;
+  /** For an agent: the member it belongs to, by id, and their name/picture/standing. */
   of?: string;
   ofName?: string;
+  ofPicture?: string;
+  ofState?: DirectoryMemberState;
+  /** True when an agent entry represents an organization agent rather than a personal agent (AGV0). */
+  organizationAgent?: true;
+  /** Visual face of an agent entry for rendering composite avatars (AGV0). */
+  face?: AgentFace;
   /** For a group: how many members it has directly. */
   memberCount?: number;
   /** In a search's answer: why it stands where it does. */
@@ -163,8 +178,14 @@ export const directoryEntrySchema: JsonSchema = {
     name: text, email: text, picture: text,
     reading: { type: "string", description: "How the name is read: pinyin, kana or a romanization." },
     guest: { type: "boolean", description: "A person who is a guest of the organization." },
+    memberState: { enum: [...directoryMemberStates], description: "Lifecycle standing of a person in this organization." },
+    departedAt: { type: "number", description: "When a departed member left the organization, in milliseconds since the epoch." },
     of: { type: "string", description: "For an agent: the user id of the member it belongs to." },
     ofName: { type: "string", description: "For an agent: the name of the member it belongs to." },
+    ofPicture: { type: "string", description: "For an agent: the avatar picture URL of the member it belongs to, when visible." },
+    ofState: { enum: [...directoryMemberStates], description: "For an agent: the lifecycle standing of the member it belongs to." },
+    organizationAgent: { type: "boolean", description: "True when the agent belongs to the organization rather than an individual member." },
+    face: agentFaceSchema,
     memberCount: { type: "number", description: "For a group: how many members it has directly." },
     rank: { enum: ["place", "recent", "directory"], description: "Why it stands where it does: in the place, recent, or from the directory." },
   },

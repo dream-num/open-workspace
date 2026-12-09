@@ -13,7 +13,7 @@ import {
 } from "@open-workspace/core/feature-suites";
 import { token } from "./module.ts";
 
-export { suiteDisabledReason, suiteForCapability } from "@open-workspace/core/feature-suites";
+export { disabledSuiteForCapability, suiteDisabledReason, suiteForCapability } from "@open-workspace/core/feature-suites";
 
 /*
  * Workspace Feature Suites service and repository port (BP93).
@@ -152,28 +152,30 @@ export function createFeatureSuitesService(options: {
       if (def.locked && !enabled) {
         throw new WorkspaceError("invalid_input", `${def.name} (${def.id}) is required and cannot be turned off.`);
       }
-      const [existing, modelsConfigured] = await Promise.all([
-        repository.list(workspace),
-        resolveModelsConfigured(workspace, opts?.modelsConfigured),
-      ]);
-      const current = resolveFeatureSuites(existing, { modelsConfigured });
-      const planned = planFeatureSuiteToggle(current, suiteId, enabled);
-      const at = now();
-      const toStore: FeatureSuiteOverride[] = planned.map((entry) => ({
-        suiteId: entry.suiteId,
-        enabled: entry.enabled,
-        updatedBy: actorId,
-        updatedAt: at,
-      }));
-      await repository.atomically(async (tx) => {
+      const modelsConfigured = await resolveModelsConfigured(workspace, opts?.modelsConfigured);
+      const { refreshed, changedSuites } = await repository.atomically(async (tx) => {
+        const existing = await tx.list(workspace);
+        const current = resolveFeatureSuites(existing, { modelsConfigured });
+        const planned = planFeatureSuiteToggle(current, suiteId, enabled);
+        const at = now();
+        const toStore: FeatureSuiteOverride[] = planned.map((entry) => ({
+          suiteId: entry.suiteId,
+          enabled: entry.enabled,
+          updatedBy: actorId,
+          updatedAt: at,
+        }));
         await tx.putMany(workspace, toStore);
+        const after = resolveFeatureSuites(await tx.list(workspace), { modelsConfigured });
+        return {
+          refreshed: after,
+          changedSuites: planned.map((entry) => entry.suiteId),
+        };
       });
-      const refreshed = resolveFeatureSuites(await repository.list(workspace), { modelsConfigured });
       return buildState(
         workspace,
         refreshed,
         modelsConfigured,
-        planned.map((entry) => entry.suiteId),
+        changedSuites,
       );
     },
   };

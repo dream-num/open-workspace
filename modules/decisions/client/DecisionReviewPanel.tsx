@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { DecisionState } from "@open-workspace/core/decisions";
-import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   completeDecisionReview,
   listDecisionReviews,
@@ -44,7 +42,6 @@ export function DecisionReviewPanel({
 }: DecisionReviewPanelProps) {
   const t = useT();
   const locale = useLocale();
-  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [reviews, setReviews] = useState<DecisionReviewView[]>([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -134,10 +131,6 @@ export function DecisionReviewPanel({
     }
   }
 
-  // Lightweight Decisions Core default: show review reminder/verdict card only when a review exists or is due (BP93).
-  if (!governanceEnabled && reviews.length === 0) {
-    return null;
-  }
   if (!isDecidedOrLater && reviews.length === 0) {
     return null;
   }

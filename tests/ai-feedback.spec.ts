@@ -125,6 +125,8 @@ test("BP69: quiet Level 2 controls, targeted Level 3 requests, Admin Learning & 
     });
     activeOrgId = activeOrg.id;
     await workIn(hedy, activeOrgId);
+    // BP93: Enable `ai.operations` (default OFF) before exercising Learning, Releases & My Learning UI.
+    await accountsCall(hedy, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
 
     const salesMemberName = `Feedback Sales ${stamp}`;
     const otherMemberName = `Feedback Other ${stamp}`;

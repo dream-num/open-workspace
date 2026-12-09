@@ -66,6 +66,15 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
     [t],
   );
 
+  const suiteInclude = useCallback(
+    (suiteId: FeatureSuiteId, index: number, fallback: string) => {
+      const key = `admin.featureSuites.suite.${suiteId}.include.${index}`;
+      const translated = t(key);
+      return translated === key ? fallback : translated;
+    },
+    [t],
+  );
+
   async function handleToggle(suite: ResolvedFeatureSuite, nextEnabled: boolean) {
     if (suite.locked || busyId) return;
     setBusyId(suite.id);
@@ -207,7 +216,7 @@ export default function AdminFeatureSuites(_props: AdminPageProps) {
 
                     <ul className="fs-includes">
                       {suite.includes.map((bullet, idx) => (
-                        <li key={idx}>{bullet}</li>
+                        <li key={idx}>{suiteInclude(suite.id, idx, bullet)}</li>
                       ))}
                     </ul>
                   </article>

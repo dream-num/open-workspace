@@ -65,6 +65,8 @@ dualDb("Wave 3 seams: AIOps->Attention kind, Emergency Stop across BP62/BP59, an
   await server.database.accounts.addAdministrator("ada@example.com", Date.now());
   const ada = await server.person("ada", "owner");
   await server.database.accounts.claimAdministrator("ada@example.com", "ada");
+  // BP93: Enable `ai.operations` (default OFF) before exercising release rollout & guardrail capabilities.
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
 
   // Lower minimumGroupSize to the S.1 hard floor (5) so 5 department members form a valid cohort.
   await ok("admin.setting.change", {

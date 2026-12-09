@@ -215,7 +215,10 @@ function WorkspacePage({ route }: { route: string }) {
   if (route.startsWith("/first-day/") && who?.principal?.workspace) {
     return <Suspense fallback={<main className="message" role="status"/>}><FirstDayLink key={scope + route} session={who} route={route}/></Suspense>;
   }
-  const off = (shown: AppManifest | undefined) => shown && (turnedOff(shown, who?.servicesOff) || (shown.requiresSuite && !isSuiteEnabled(who, shown.requiresSuite)))
+  const off = (shown: AppManifest | undefined) => shown && (
+    turnedOff(shown, who?.servicesOff)
+    || (shown.requiresSuite && (!shown.requiresModel || Boolean(who?.modelsConfigured)) && !isSuiteEnabled(who, shown.requiresSuite))
+  )
     ? <main className="message"><h1>{t("workspace.serviceOff", { app: appName(shown) })}</h1><p>{t("workspace.serviceOffHint")}</p><a href="#/files">{t("workspace.backToFiles")}</a></main>
     : undefined;
   if (!files || (landing && !error)) return <main className="message" role={error ? "alert" : "status"}>{error ? t(error) : t("workspace.openingYourWorkspace")}</main>;

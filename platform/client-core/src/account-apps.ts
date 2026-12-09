@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useSession } from "./account";
+import { isSuiteEnabled, useSession } from "./account";
 import { apps, turnedOff, type AppManifest } from "./apps";
 
 /**
@@ -65,6 +65,7 @@ export function useAccountApps(): AppManifest[] {
       Boolean(app.account?.(current))
       && !turnedOff(app, who?.servicesOff)
       && (!app.requiresModel || Boolean(who?.modelsConfigured))
+      && (!app.requiresSuite || isSuiteEnabled(who, app.requiresSuite))
       && (!app.offered || offered.has(app.id)),
   );
 }

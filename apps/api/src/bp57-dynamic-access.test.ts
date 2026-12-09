@@ -703,6 +703,7 @@ for (const engine of engines) test(`${engine}: BP57 Steps C & D (ROL-BP-AT-05, R
   assert.equal((await capability("admin.setting.change", { key: MINIMUM_GROUP_SIZE_SETTING_KEY, value: 8, expectedVersion: 0 }, svcAdmin)).status, 403);
 
   // Seed learning captures across `/Sales/East` (7 active members) and `/Engineering` (4 active members)
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, owner);
   for (const who of [alice, bob, carol, dave, eve, frank, grace, heidi]) {
     await ok("models.learning.capture.record", {
       kind: "ai_outcome",
@@ -1220,6 +1221,7 @@ for (const engine of engines) test(`${engine}: adversarial security regressions 
   }, owner);
 
   // Generate Drive & Learning activity (including `outcome: "declined"`!)
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, owner);
   await ok("drive.folder.create", { name: "Eng Work" }, alice);
   await ok("drive.folder.create", { name: "Sales Work" }, owner);
   await ok("models.learning.capture.record", { kind: "ai_outcome", app: "copilot", outcome: "accepted" }, alice);
@@ -1295,6 +1297,7 @@ for (const engine of engines) test(`${engine}: adversarial security regressions 
   await organization("tiny-org", "Tiny Org");
   const tinyOwner = await person("tiny-ada", "owner", "tiny-org");
   await person("tiny-bob", "member", "tiny-org");
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, tinyOwner);
   const tinyTrends = await ok<OrganizationTrendReport>("admin.report.trends", { days: 7 }, tinyOwner);
   assert.equal(tinyTrends.suppressed, true, "small org top-level trends must be suppressed");
   assert.equal(tinyTrends.totals, undefined);

@@ -238,6 +238,8 @@ async function setupWorkspace(context: TestContext, engine: (typeof engines)[num
 
   // Enable MCP administration so admin capabilities can also be verified over MCP!
   await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, ada);
+  // BP93: Enable `ai.operations` (default OFF) before exercising BP59 process ops, releases, traces & learning loop.
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
 
   const sales = await ok<{ id: string }>("organization.department.create", { name: "Sales" }, ada);
   const eng = await ok<{ id: string }>("organization.department.create", { name: "Engineering" }, ada);
@@ -1826,6 +1828,7 @@ for (const engine of engines) {
         connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
         capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
       });
+      await srv.capability("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
 
       // Finding #10: readiness.list MUST suppress exact confirmedSamples/preferencePairs counts when headcount < 10!
       const smallReadiness = await srv.capability("models.learning.readiness.list", {}, ada);

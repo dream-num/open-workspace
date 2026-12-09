@@ -708,6 +708,8 @@ export default {
   "models.disclosure.noModelNotice": "当前未配置 AI 模型。本工作区不会生成或标注任何 AI 内容；下方的溯源检测器仍可读取外部传入文件的 C2PA 与 GB 45438 标识。",
   "models.noModelTab.body": "请先配置 AI 模型连接，再使用模型角色、学习数据与发布管理功能。",
   "models.noModelTab.action": "前往连接设置",
+  "models.suiteDisabledTab.body": "请在「管理控制台 › 账户 › 功能套件」中启用「AI 运维与数据集」功能套件，以使用学习数据与发布管理功能。",
+  "models.suiteDisabledTab.action": "打开功能套件",
   "models.mine.noModelTitle": "未配置 AI 模型",
   "models.mine.noModelBody": "当前工作区未配置 AI 模型，学习数据采集、建议提案与反馈控制均未启用。",
   "models.feedback.statsTitle": "AI 输出反馈质量与原因",

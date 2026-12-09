@@ -9,14 +9,13 @@ import {
   isFeatureSuiteId,
   type FeatureSuiteId,
 } from "@open-workspace/core/feature-suites";
-import { administers } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, isUnrestrictedOrgAdmin } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 
 /*
- * Admin › Workspace › Feature suites capabilities (BP93):
+ * Admin › Account › Feature suites capabilities (BP93):
  *   - `admin.featureSuites.list` (query, administrative)
  *   - `admin.featureSuites.set`  (command, administrative, emits `admin.featureSuites.updated`)
  */
@@ -47,7 +46,7 @@ const resolvedSuiteSchema: JsonSchema = {
   additionalProperties: false,
   properties: {
     id: suiteIdSchema,
-    group: { type: "string", enum: [...FEATURE_SUITE_GROUPS], description: "Grouping category in Admin › Workspace › Feature suites." },
+    group: { type: "string", enum: [...FEATURE_SUITE_GROUPS], description: "Grouping category in Admin › Account › Feature suites." },
     name: { type: "string", description: "Display name of the Feature Suite." },
     summary: { type: "string", description: "Short description of what the Feature Suite provides." },
     includes: { type: "array", items: { type: "string" }, description: "Summary bullets of capabilities and UI areas governed by this suite." },
@@ -138,7 +137,10 @@ const setDefinition: CapabilityDefinition = {
 };
 
 function requireOrgAdmin(context: ExecutionContext) {
-  if (isUnrestrictedOrgAdmin(context) || administers(context.role) || context.scopes.includes("admin")) return;
+  if (context.delegation && !context.delegation.administer) {
+    throw new WorkspaceError("forbidden", "Delegated tokens without administration permission cannot manage workspace Feature Suites.");
+  }
+  if (isUnrestrictedOrgAdmin(context)) return;
   const granted = grantedAdminPrivilege(context);
   if (granted?.mode === "organization") return;
   throw new WorkspaceError("forbidden", "Only organization administrators can manage workspace Feature Suites.");

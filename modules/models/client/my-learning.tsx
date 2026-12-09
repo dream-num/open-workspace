@@ -2,6 +2,7 @@ import { lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 
 registerMessages("models", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -18,5 +19,6 @@ export const myLearning: AppManifest = {
   icon: ShieldCheck,
   account: (workspace) => workspace?.role !== "guest",
   requiresModel: true,
+  requiresSuite: FEATURE_SUITES.aiOperations,
   Page: lazy(() => import("./MyLearningPage")),
 };

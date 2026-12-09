@@ -854,12 +854,15 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
-  const canOpenDecisionRights = governanceEnabled && privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) && Boolean(decisionRightsPage);
-  const canOpenDecisionsApps = governanceEnabled && orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage) && Boolean(decisionsAppsPage);
-  const canOpenDecisionsReporting = governanceEnabled && (
+  const hasDecisionRightsPrivilege = privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) && Boolean(decisionRightsPage);
+  const canOpenDecisionRights = governanceEnabled && hasDecisionRightsPrivilege;
+  const hasDecisionsAppsPrivilege = orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage) && Boolean(decisionsAppsPage);
+  const canOpenDecisionsApps = governanceEnabled && hasDecisionsAppsPrivilege;
+  const hasDecisionsReportingPrivilege = (
     orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminReportsRead)
   ) && Boolean(decisionsReportingPage);
+  const canOpenDecisionsReporting = governanceEnabled && hasDecisionsReportingPrivilege;
   const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
   // Cover ALL 10 AIOps incident domain privileges plus incidents/emergency-stop management (Part O.6).
@@ -890,12 +893,16 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     || orgWidePrivileges.has(adminPrivilegeIds.modelsReleasePromote)
     || orgWidePrivileges.has(adminPrivilegeIds.modelsTraceRead)
   ) && Boolean(modelsProcessesPage);
-  const canOpenModelsProcesses = hasModelsProcessesPrivilege && (!modelsProcessesPage?.requiresModel || modelsConfigured);
+  const canOpenModelsProcesses = hasModelsProcessesPrivilege
+    && (!modelsProcessesPage?.requiresModel || modelsConfigured)
+    && (!modelsProcessesPage?.requiresSuite || isSuiteEnabled(who, modelsProcessesPage.requiresSuite));
   const hasCopilotAgentsPrivilege = (
     privileges.has(adminPrivilegeIds.copilotAgentsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminSettingsManage)
   ) && Boolean(copilotAgentsPage);
-  const canOpenCopilotAgents = hasCopilotAgentsPrivilege && (!copilotAgentsPage?.requiresModel || modelsConfigured);
+  const canOpenCopilotAgents = hasCopilotAgentsPrivilege
+    && (!copilotAgentsPage?.requiresModel || modelsConfigured)
+    && (!copilotAgentsPage?.requiresSuite || isSuiteEnabled(who, copilotAgentsPage.requiresSuite));
   const canOpenNotificationsSettings = orgWidePrivileges.has(adminPrivilegeIds.notificationsAttentionAdmin) && Boolean(notificationsSettingsPage);
   const canOpenCalendarSettings = orgWidePrivileges.has(adminPrivilegeIds.calendarProvidersManage) && Boolean(calendarSettingsPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
@@ -988,6 +995,14 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     || (activePageId === copilotAgentsPageId && hasCopilotAgentsPrivilege && copilotAgentsPage)
     || undefined
   );
+  const hiddenBySuite = !allowedPage && !hiddenByNoModel && (
+    (activePageId === modelsProcessesPageId && hasModelsProcessesPrivilege && modelsProcessesPage?.requiresSuite && !isSuiteEnabled(who, modelsProcessesPage.requiresSuite) && modelsProcessesPage)
+    || (activePageId === copilotAgentsPageId && hasCopilotAgentsPrivilege && copilotAgentsPage?.requiresSuite && !isSuiteEnabled(who, copilotAgentsPage.requiresSuite) && copilotAgentsPage)
+    || (activePageId === decisionRightsPageId && hasDecisionRightsPrivilege && decisionRightsPage?.requiresSuite && !isSuiteEnabled(who, decisionRightsPage.requiresSuite) && decisionRightsPage)
+    || (activePageId === decisionsAppsPageId && hasDecisionsAppsPrivilege && decisionsAppsPage?.requiresSuite && !isSuiteEnabled(who, decisionsAppsPage.requiresSuite) && decisionsAppsPage)
+    || (activePageId === decisionsReportingPageId && hasDecisionsReportingPrivilege && decisionsReportingPage?.requiresSuite && !isSuiteEnabled(who, decisionsReportingPage.requiresSuite) && decisionsReportingPage)
+    || undefined
+  );
 
   return <ConsoleShell app={app} navigation={navigation}>
     {isKnowledgeConflictsRoute && workspace ? <>
@@ -998,6 +1013,10 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
           <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
           <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
           {canOpenModelsAi && <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>}
+        </section>
+      : hiddenBySuite ? <section className="ad-section" data-testid="admin-disabled-suite-page">
+          <h1>{entryName({ id: hiddenBySuite.id, name: hiddenBySuite.name, messages: hiddenBySuite.messages })}</h1>
+          <p className="ad-message" role="status">{t("admin.disabledSuitePage.body", { suite: hiddenBySuite.requiresSuite ?? "" })}</p>
         </section>
       : !hasAnyGrant || !allowedPage ? <p role="alert">{t("admin.noGroupAccess")}</p>
       : <>

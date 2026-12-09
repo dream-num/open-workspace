@@ -103,6 +103,11 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("decisions-my-inferred-tab")).toHaveCount(0);
 
+    // Direct navigation to `#/decisions/my-inferred` falls back cleanly while decisions.governance & ai.extraction are OFF
+    await page.goto(`${server.origin}/#/decisions/my-inferred`);
+    await expect(page.getByRole("heading", { name: "All decisions" })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("decisions-my-inferred-section")).toHaveCount(0);
+
     // App Launcher shows Decisions while decisions.core is ON
     await page.getByRole("button", { name: "Apps" }).click();
     await expect(page.locator('.apps-group-grid a[href="#/decisions"]')).toBeVisible();
@@ -118,6 +123,15 @@ test("BP93: Out-of-the-box clean Decisions UI, Admin Feature Suites toggles, Gov
     await expect(page.getByTestId("evidence-independent-count")).toHaveCount(0);
     await expect(page.getByTestId("context-completeness-card")).toHaveCount(0);
     await expect(page.getByTestId("extraction-proposals-banner")).toHaveCount(0);
+
+    // Deciding a decision on default `decisions.core` still exposes lightweight `"Schedule review"` button
+    await call("decisions.decide", {
+      decisionId: decision.id,
+      optionId: decision.options[0]!.id,
+      rationale: "Pilot team signed off on staged rollout.",
+    });
+    await page.reload();
+    await expect(page.getByTestId("schedule-review-btn")).toBeVisible({ timeout: 20_000 });
 
     // Chat message More menu shows Use as evidence & Mark as a decision, hiding Propose for decision
     await page.goto(`${server.origin}/#/chat/c/${encodeURIComponent(room.id)}`);

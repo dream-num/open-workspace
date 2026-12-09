@@ -350,10 +350,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_stages_record", "automation_stages_summary",
     "automation_outcomes_record", "automation_outcomes_list", "automation_outcomes_summary",
     "decisions_outcome_recordStep", "decisions_outcome_withdrawStep", "decisions_outcome_list",
-    // BP89: Bitemporal decision evidence items, PROV-O lineage, independent-origin counting, and decision anchor resolution (model-free ready).
+    // BP89: Bitemporal decision evidence items and decision anchor resolution (`decisions_evidence_explain` & `decisions_evidence_mine` are gated by `decisions.governance`, default OFF under BP93).
     "decisions_anchor_resolve",
     "decisions_evidence_list", "decisions_evidence_add", "decisions_evidence_update", "decisions_evidence_withdraw",
-    "decisions_evidence_confirm", "decisions_evidence_explain", "decisions_evidence_mine",
+    "decisions_evidence_confirm",
     // BP90: Non-voting one-action stances (`decisions.governance`, default OFF under BP93) are omitted until enabled.
     // BP75: Decision briefs (read/list/share), bitemporal rationale history/record, rights-filtered precedents, and explicit conditions (model-free ready; brief.generate & rationale.draft require a model for humans).
     "decisions_brief_get", "decisions_brief_list", "decisions_brief_share",

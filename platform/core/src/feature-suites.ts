@@ -381,7 +381,8 @@ export function planFeatureSuiteToggle(
 /**
  * Central capability -> Feature Suite mapping evaluated by `CapabilityRegistry` across HTTP, MCP,
  * CLI, Automation, and Copilot. Returns `undefined` for capabilities belonging to `workspace.core`
- * or `automation.flows` that are not individually suite-gated here.
+ * or model-free infrastructure (such as `models.connection.*`, `models.disclosure.*`, and
+ * `copilot.pendingchange.*`) that must remain unconditionally available.
  */
 export function suiteForCapability(capabilityId: string): FeatureSuiteId | undefined {
   if (
@@ -393,6 +394,8 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
     || capabilityId === "decisions.context.completeness"
     || capabilityId === "decisions.rights.list"
     || capabilityId === "decisions.rights.set"
+    || capabilityId === "decisions.evidence.explain"
+    || capabilityId === "decisions.evidence.mine"
   ) {
     return "decisions.governance";
   }
@@ -405,17 +408,58 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
   ) {
     return "ai.extraction";
   }
-  if (capabilityId.startsWith("models.learning.datasets.decisionTraces.")) {
+  if (
+    capabilityId.startsWith("models.learning.")
+    || capabilityId.startsWith("models.asset.")
+    || capabilityId.startsWith("models.release.")
+    || capabilityId.startsWith("models.trace.")
+    || capabilityId.startsWith("models.task.")
+    || capabilityId.startsWith("models.process.")
+  ) {
     return "ai.operations";
+  }
+  if (
+    capabilityId.startsWith("automation.")
+    || capabilityId.startsWith("approvals.")
+    || capabilityId.startsWith("forms.")
+  ) {
+    return "automation.flows";
   }
   if (capabilityId.startsWith("decisions.") || capabilityId === "copilot.decisions.route") {
     return "decisions.core";
   }
+  if (
+    capabilityId.startsWith("copilot.")
+    && !capabilityId.startsWith("copilot.pendingchange.")
+  ) {
+    return "ai.assistant";
+  }
+  return undefined;
+}
+
+/**
+ * Returns the disabled Feature Suite blocking `capabilityId`, or `undefined` if allowed under
+ * `enabledSuites`. Handles capabilities unlocked by either of two suites (`decisions.evidence.mine`
+ * is unlocked whenever `decisions.governance` OR `ai.extraction` is enabled).
+ */
+export function disabledSuiteForCapability(
+  capabilityId: string,
+  enabledSuites: ReadonlySet<FeatureSuiteId>,
+  declaredSuite?: FeatureSuiteId,
+): FeatureSuiteId | undefined {
+  if (capabilityId === "decisions.evidence.mine") {
+    if (enabledSuites.has("decisions.governance") || enabledSuites.has("ai.extraction")) {
+      return undefined;
+    }
+    return "decisions.governance";
+  }
+  const suite = declaredSuite ?? suiteForCapability(capabilityId);
+  if (suite && !enabledSuites.has(suite)) return suite;
   return undefined;
 }
 
 /** Human-readable refusal message naming the disabled suite and where to enable it in Admin. */
 export function suiteDisabledReason(suiteId: FeatureSuiteId): string {
   const def = getFeatureSuiteDefinition(suiteId);
-  return `The "${def.name}" feature suite (${def.id}) is not enabled for this workspace. An administrator can enable it in Admin › Workspace › Feature suites.`;
+  return `The "${def.name}" feature suite (${def.id}) is not enabled for this workspace. An administrator can enable it in Admin › Account › Feature suites.`;
 }

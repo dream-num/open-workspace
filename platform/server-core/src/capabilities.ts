@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { Ajv, type ErrorObject, type ValidateFunction } from "ajv";
 import { actConditionKey, actConditionProblems, actTargetProblems, capabilityActTargets, CAPABILITY_ID, capabilityActsSchema, selectCapabilityActs, type Availability, type CapabilityAct, type CapabilityDefinition, type CatalogEntry, type Channel } from "@open-workspace/core/capability";
-import { suiteDisabledReason, suiteForCapability, type FeatureSuiteId } from "@open-workspace/core/feature-suites";
+import { disabledSuiteForCapability, suiteDisabledReason, type FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import { activityTaskOf } from "@open-workspace/core/agent-activity";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError, type ErrorBody, type ErrorCode } from "@open-workspace/core/errors";
@@ -677,8 +677,6 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
 
 
   const nothingOff: ReadonlySet<string> = new Set();
-  const requiredSuiteOf = (definition: CapabilityDefinition): FeatureSuiteId | undefined =>
-    definition.suite ?? suiteForCapability(definition.id);
   async function availabilityOf(
     capability: Capability,
     off: ReadonlySet<string>,
@@ -686,9 +684,11 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
     context: ExecutionContext,
   ): Promise<Availability> {
     if (off.has(capability.definition.module)) return { state: "not_enabled", reason: turnedOffReason(capability.definition.module) };
-    const suite = requiredSuiteOf(capability.definition);
-    if (suite && suitesEnabled && !suitesEnabled.has(suite)) {
-      return { state: "not_enabled", reason: suiteDisabledReason(suite) };
+    if (suitesEnabled) {
+      const blockedSuite = disabledSuiteForCapability(capability.definition.id, suitesEnabled, capability.definition.suite);
+      if (blockedSuite) {
+        return { state: "not_enabled", reason: suiteDisabledReason(blockedSuite) };
+      }
     }
     try {
       return (await capability.availability?.(context)) ?? { state: "ready" };
@@ -803,10 +803,8 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
         && (!clientRules?.allowedToolsets?.length || matchesAllowedToolsets(definition, clientRules.allowedToolsets)));
       const [off, suitesEnabled, administration] = await Promise.all([offFor(context), suitesFor(context), opened(context)]);
       const visible = suitesEnabled
-        ? allowed.filter(({ definition }) => {
-          const suite = requiredSuiteOf(definition);
-          return !suite || suitesEnabled.has(suite);
-        })
+        ? allowed.filter(({ definition }) =>
+          disabledSuiteForCapability(definition.id, suitesEnabled, definition.suite) === undefined)
         : allowed;
       return Promise.all(visible.map(async ({ capability, definition }) => {
         const channels = channelsFor(definition, administration);

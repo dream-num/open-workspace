@@ -190,6 +190,8 @@ async function setupWorkspace(context: TestContext, engine: (typeof engines)[num
     assert.equal(res.status, 200, `${id} failed (${res.status}): ${JSON.stringify(res.body)}`);
     return res.body as T;
   };
+  // BP93: Enable `ai.operations` (default OFF) before exercising BP54 learning data & export capabilities.
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
 
   // Create Sales -> Enterprise Sales hierarchy and Engineering department
   const sales = await ok<{ id: string }>("organization.department.create", { name: "Sales" }, ada);

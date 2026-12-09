@@ -163,8 +163,16 @@ export default function Decisions({ app, route }: AppPageProps) {
   const [draftPrefill, setDraftPrefill] = useState<ChatDraftPrefill | undefined>();
 
   useEffect(() => {
-    if (parsed.section) setSection(parsed.section);
-  }, [parsed.section]);
+    if (parsed.section) {
+      setSection(parsed.section === "my-inferred" && !showInferredTab ? "all" : parsed.section);
+    }
+  }, [parsed.section, showInferredTab]);
+
+  useEffect(() => {
+    if (section === "my-inferred" && !showInferredTab) {
+      setSection("all");
+    }
+  }, [section, showInferredTab]);
 
   useEffect(() => {
     if (parsed.openNew) {
@@ -192,7 +200,7 @@ export default function Decisions({ app, route }: AppPageProps) {
           const allProps = await decisionsApi.listProposals({ limit: 100 });
           setProposals(allProps.proposals);
         }
-      } else if (section === "my-inferred") {
+      } else if (section === "my-inferred" && showInferredTab) {
         setMyInferred(inferredRes.items);
       } else if (section === "precedents") {
         // PrecedentSearchPanel manages its own search query and results.
@@ -371,7 +379,7 @@ export default function Decisions({ app, route }: AppPageProps) {
             />
           ) : section === "precedents" ? (
             <PrecedentSearchPanel locale={locale} />
-          ) : section === "my-inferred" ? (
+          ) : section === "my-inferred" && showInferredTab ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
               <div className="dc-panel-head">
                 <h1 id="dc-inferred-heading">{t("decisions.heading.myInferred")}</h1>

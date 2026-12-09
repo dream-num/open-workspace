@@ -12,6 +12,9 @@ test("Employee reads AI learning data notice and saves self-service opt-out in S
   expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
   const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
   try {
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, {
+      data: { suiteId: "ai.operations", enabled: true },
+    });
     await request.post(`${SERVER}/workspace-api/capabilities/models.learning.optout.set`, {
       data: { contentOptOut: false, structureOptOut: false },
     });
@@ -32,6 +35,7 @@ test("Employee reads AI learning data notice and saves self-service opt-out in S
     await learningAfter.getByLabel("Opt out of content capture for model training").uncheck();
     await expect(learningAfter.getByRole("status")).toContainText("Learning data privacy preference saved.");
   } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
     await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
   }
 });
@@ -42,6 +46,7 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     expect(res.status(), `${id} failed: ${await res.text()}`).toBe(200);
     return res.json();
   };
+  await api("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
 
   // Start a lightweight local OpenAI-compatible model endpoint for side-by-side evaluation & rollout UI.
   const modelServer = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -207,6 +212,7 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
     await expect(root.getByRole("status")).toContainText("Rollout reverted to baseline model.");
     await expect(evalCard).toContainText("rolled_back");
   } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
     if (createdConnId) {
       await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: createdConnId } }).catch(() => undefined);
     }

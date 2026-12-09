@@ -134,10 +134,15 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       await page.getByLabel("Apps").click();
       await expect(page.locator(".apps-card")).toBeVisible();
+      await expect(page.locator(".apps-card .apps-group").first()).toBeVisible();
+      // Drive uses the same unified soft-tile ProductIcon style as the other apps (both in launcher and top-left header).
+      await expect(page.locator(".apps-card").getByRole("link", { name: "Drive", exact: true }).locator(".product-icon > span")).toBeVisible();
+      await expect(page.locator(".dr-logo .product-icon > span")).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.locator(".apps-card")).toHaveCount(0);
 
-      // Opening the account popover at the far right of the header must not cause a horizontal scroll/resize flicker.
+      // Opening the account popover at the far right of the header must not cause a horizontal scroll/resize flicker
+      // or internal horizontal overflow of menu rows.
       await page.evaluate(() => {
         const state = { maxScrollX: 0, maxOverflow: 0 };
         const sample = () => {
@@ -161,6 +166,8 @@ test.describe("UI polish, layout & interactive health audit", () => {
       const popoverSample = await page.evaluate(() => (window as unknown as { __owPopoverSample?: () => { maxScrollX: number; maxOverflow: number } }).__owPopoverSample!());
       expect(popoverSample.maxScrollX, "Account popover should not scroll the viewport horizontally").toBe(0);
       expect(popoverSample.maxOverflow, "Account popover should not overflow document width").toBeLessThanOrEqual(1);
+      const internalOverflow = await page.locator(".popover.account .popover-items").evaluate((el) => el.scrollWidth - el.clientWidth);
+      expect(internalOverflow, "Account popover rows should not overflow horizontally inside the panel").toBeLessThanOrEqual(1);
       await page.keyboard.press("Escape");
       await expect(page.locator(".account-panel")).toHaveCount(0);
 
@@ -384,12 +391,18 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.locator(".ct-modal")).toHaveCount(0);
 
       // Verify My Learning page renders styled GM3 cards and buttons (not unstyled browser defaults)
+      // and persistent left Account settings navigation lets the user switch directly to Notifications.
       await page.goto("/#/my-learning");
+      const accountNav = page.getByRole("navigation", { name: "Account settings" });
+      await expect(accountNav).toBeVisible();
       await expect(page.locator(".md-mine-page .ad-card").first()).toBeVisible();
       const cardBorder = await page.locator(".md-mine-page .ad-card").first().evaluate((el) => getComputedStyle(el).borderTopWidth);
       expect(cardBorder).toBe("1px");
       const eraseBtnRadius = await page.locator(".md-mine-page button.ad-button").last().evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius));
       expect(eraseBtnRadius).toBeGreaterThanOrEqual(16);
+      await accountNav.getByRole("link", { name: "Notifications", exact: true }).click();
+      await expect(page).toHaveURL(/#\/notifications$/);
+      await expect(page.getByRole("region", { name: "Notifications" })).toBeVisible();
 
       errors.assertClean("end-user apps");
     } finally {

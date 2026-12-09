@@ -40,9 +40,25 @@ const DRIVE_NEW_ACTIONS = new Set(["action:folder", "action:upload", "action:upl
  *
  * Written so that an app, file kind, view or action added later finds its group without the pack naming it.
  */
+const LAUNCHER_GROUP_ORDER = ["communication", "files", "workspace", "more"];
+
 export function navigation(place: NavigationPlace, entries: readonly NavigationEntry[]): NavigationArrangement {
   const ids = (keep: (entry: NavigationEntry) => boolean) => entries.filter(keep).map((entry) => entry.id);
-  if (place === "launcher") return [...ids((entry) => entry.type !== "link"), NAVIGATION_SEPARATOR, ...ids((entry) => entry.type === "link")];
+  if (place === "launcher") {
+    const appEntries = entries.filter((entry) => entry.type !== "link");
+    const linkIds = ids((entry) => entry.type === "link");
+    if (!appEntries.some((entry) => Boolean(entry.group))) {
+      return [...appEntries.map((entry) => entry.id), NAVIGATION_SEPARATOR, ...linkIds];
+    }
+    const ordered: string[][] = [];
+    for (const key of LAUNCHER_GROUP_ORDER) {
+      const groupIds = appEntries.filter((entry) => entry.group === key).map((entry) => entry.id);
+      if (groupIds.length) ordered.push(groupIds);
+    }
+    const extra = appEntries.filter((entry) => !entry.group || !LAUNCHER_GROUP_ORDER.includes(entry.group)).map((entry) => entry.id);
+    if (extra.length) ordered.push(extra);
+    return [...separated(ordered), NAVIGATION_SEPARATOR, ...linkIds];
+  }
   if (place === "drawer") {
     return [
       ...ids((entry) => entry.type === "app" && !entry.home), NAVIGATION_SEPARATOR,

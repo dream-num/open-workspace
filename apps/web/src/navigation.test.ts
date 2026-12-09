@@ -23,6 +23,20 @@ test("Google's launcher: the apps in the platform's order, then the organization
   assert.deepEqual(ids("launcher", entries), ["app:drive", "app:doc", "app:mail", "separator", "link:0", "link:1"]);
   assert.deepEqual(ids("launcher", entries.filter((entry) => entry.type === "app")), ["app:drive", "app:doc", "app:mail", "separator"],
     "without links the second group is empty, and the launcher draws no card for it");
+
+  const grouped: NavigationEntry[] = [
+    { id: "app:drive", type: "app", home: true, group: "files" },
+    { id: "app:doc", type: "app", makesFiles: true, group: "files" },
+    { id: "app:mail", type: "app", group: "communication" },
+    { id: "app:copilot", type: "app", group: "workspace" },
+    { id: "link:0", type: "link" },
+  ];
+  assert.deepEqual(ids("launcher", grouped), [
+    "app:mail", "separator",
+    "app:drive", "app:doc", "separator",
+    "app:copilot", "separator",
+    "link:0",
+  ]);
 });
 
 test("Google's drawer: the apps that make files, the page's actions, then the home app, each group divided", () => {

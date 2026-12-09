@@ -33,7 +33,7 @@ import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMe
 import { meetingViewOf } from "./meetings.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
-import { canReadMessage, isMessageExpired, readableFloor } from "./lifecycle.ts";
+import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -296,6 +296,8 @@ export function createChat(deps: ChatDeps) {
       externalFileSharing: policies.externalFileSharing,
       thirdPartyApps: policies.thirdPartyApps,
       historyDefaultLocked: policies.historyDefaultLocked,
+      historyToggleAllowedBy: policies.historyToggleAllowedBy,
+      isAdmin: administers(context.role) || context.scopes.includes("admin"),
       hasExternal,
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
@@ -397,6 +399,8 @@ export function createChat(deps: ChatDeps) {
         externalFileSharing: policies.externalFileSharing,
         thirdPartyApps: policies.thirdPartyApps,
         historyDefaultLocked: policies.historyDefaultLocked,
+        historyToggleAllowedBy: policies.historyToggleAllowedBy,
+        isAdmin: administers(context.role) || context.scopes.includes("admin"),
         hasExternal: external,
       };
       views.push({
@@ -406,6 +410,7 @@ export function createChat(deps: ChatDeps) {
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
         historyEnabled: conversation.historyEnabled ?? true,
         historyLocked: policies.historyDefaultLocked,
+        ...(policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
         settings: conversation.settings, starred: member.starred,
         ...(member.pinnedAt !== undefined ? { pinned: true, pinnedAt: member.pinnedAt } : {}),
         ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
@@ -582,6 +587,7 @@ export function createChat(deps: ChatDeps) {
         }),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
+        ...(message.expiresAt !== undefined && !removed ? { expiresAt: message.expiresAt } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
         // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
@@ -619,8 +625,9 @@ export function createChat(deps: ChatDeps) {
     const wanted = grant.count ?? 1;
     let counted = 0;
     let before: number | undefined;
+    const at = now();
     for (;;) {
-      const page = await store.timeline(conversation.workspace, conversation.id, { thread: "", from: 0, limit: 200, order: "desc", ...(before !== undefined ? { before } : {}) });
+      const page = await store.timeline(conversation.workspace, conversation.id, { thread: "", from: 0, limit: 200, order: "desc", now: at, ...(before !== undefined ? { before } : {}) });
       for (const message of page) {
         if (message.notice) continue;
         if (++counted === wanted) return message.position;
@@ -770,9 +777,16 @@ export function createChat(deps: ChatDeps) {
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal, kind?: RemovalKind, mode?: MessageTakeBackMode) {
     const { workspace } = conversation;
+    // Ordinary sends with history on incur zero extra settings reads; only history-off sends read the expiry hours.
+    const historyOffExpiryHours = event.type === "message"
+      && conversation.kind !== "self"
+      && conversation.kind !== "ephemeral"
+      && conversation.historyEnabled === false
+      ? await settings.historyOffExpiryHours(workspace)
+      : undefined;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
-      return project(store, { events, roles, now }, fresh, event, context, removal, kind, mode);
+      return project(store, { events, roles, now, ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}) }, fresh, event, context, removal, kind, mode);
     });
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
@@ -958,6 +972,126 @@ export function createChat(deps: ChatDeps) {
   async function selfId(workspace: string, user: string) {
     const key = (await settings.matrix(workspace))?.jwtKey;
     return `self:${key ? createHmac("sha256", key).update(`chat.self\u0000${workspace}\u0000${user}`).digest("base64url").slice(0, 32) : randomUUID()}`;
+  }
+
+  /**
+   * Batched due-time expiry sweep for messages with an explicit `expiresAt` deadline (history-off / ephemeral;
+   * CHAT-157, CHAT-162). Checks `RETENTION_PORT.canDeleteByPolicy` before any destructive provider redaction,
+   * runs provider calls outside DB transactions, tombstones the row with `removedBy: "expiry"` so replay/retry
+   * can never resurrect removed content, emits `chat.message.removed`, and records audited policy deletion.
+   */
+  async function runExpireDue(
+    workspace: string,
+    limit = 100,
+    options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number },
+  ): Promise<{ result: RetentionSweepResult; evaluated: Set<string> }> {
+    const ctx = options?.context ?? systemContext(workspace);
+    const asOf = options?.asOf ?? now();
+    const dryRun = Boolean(options?.dryRun);
+    const evaluated = new Set<string>();
+    const due = await repository.dueForExpiry(workspace, asOf, Math.max(0, limit));
+    let checked = 0;
+    let removed = 0;
+    let preservedByHold = 0;
+    let preservedByRule = 0;
+    for (const message of due) {
+      if (!isDueForRemoval(message, asOf)) continue;
+      evaluated.add(message.id);
+      let ruleId: string | undefined;
+      let deletionReason: string | undefined;
+      if (!message.notice && deps.retention) {
+        const decision = await deps.retention.canDeleteByPolicy(ctx, {
+          app: "chat",
+          resourceId: message.id,
+          containerId: message.conversation,
+          userIds: [message.sender],
+          createdAt: message.sentAt,
+          asOf,
+        });
+        if (!decision.allowed) {
+          checked++;
+          if (decision.blockedBy === "hold") preservedByHold++;
+          else preservedByRule++;
+          continue;
+        }
+        ruleId = decision.ruleId;
+        deletionReason = decision.reason;
+      }
+      checked++;
+      if (dryRun) {
+        removed++;
+        continue;
+      }
+      if (!message.notice) {
+        const conversation = await repository.conversation(workspace, message.conversation);
+        const state = await repository.atomically(workspace, async (store) => {
+          const fresh = await store.message(workspace, message.id);
+          if (!fresh || fresh.removedAt !== undefined) return undefined;
+          const edit = await store.editState(workspace, message.id);
+          if (edit && !edit.retaining) await store.putEditState(workspace, message.id, { ...edit, retaining: true });
+          return edit;
+        });
+        if (!state) continue;
+        if (conversation?.room) {
+          const roomId = conversation.room;
+          const edits = new Set<string>();
+          for (const transaction of state.pending) {
+            edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
+          }
+          for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
+          if (message.editEvent) edits.add(message.editEvent);
+          for (const event of [...edits, message.eventId]) {
+            await provider.redact(workspace, roomId, event, "Removed by conversation expiry timer.");
+          }
+        }
+      }
+      const marked = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.message(workspace, message.id);
+        if (!fresh || fresh.removedAt !== undefined) return false;
+        const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = fresh;
+        const tombstone: StoredMessage = {
+          ...rest,
+          removedAt: asOf,
+          removedBy: "expiry",
+          removedKind: "remove",
+          removedMode: "remove",
+          mentions: [],
+          everyone: false,
+          files: [],
+        };
+        await store.putMessage(tombstone);
+        await store.putEditState(workspace, fresh.id, { retaining: false, pending: [] });
+        if (!fresh.notice) {
+          await events?.publish(
+            ctx,
+            "chat.message.removed",
+            { conversation: fresh.conversation, message: fresh.id, thread: fresh.thread || null, by: "expiry", kind: "remove" },
+            { subject: fresh.conversation },
+          );
+        }
+        return true;
+      });
+      if (marked) {
+        removed++;
+        if (message.voice && message.voice.size > 0) {
+          await deps.storageQuota?.addUsageDelta(workspace, "chat", "user", message.sender, -message.voice.size, -1).catch(() => undefined);
+        }
+        if (!message.notice && deps.retention) {
+          await deps.retention.recordPolicyDeletion(ctx, {
+            app: "chat",
+            resourceType: "chat.message",
+            resourceId: message.id,
+            ...(ruleId ? { ruleId } : {}),
+            count: 1,
+            reason: deletionReason || "Removed by Chat history-off / expiry deadline.",
+          });
+        }
+      }
+    }
+    return {
+      result: { dryRun, checked, removed, preservedByHold, preservedByRule, asOf },
+      evaluated,
+    };
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -1197,8 +1331,16 @@ export function createChat(deps: ChatDeps) {
         for (const guest of guestsAmong) await checkExternalGuest(workspace, guest, "space");
       }
       const defaultHistory = policies.historyDefault === "on";
-      if (input.historyEnabled !== undefined && input.historyEnabled !== defaultHistory && policies.historyDefaultLocked) {
-        throw new WorkspaceError("forbidden", "Your organization has locked conversation history.");
+      if (input.historyEnabled !== undefined && input.historyEnabled !== defaultHistory) {
+        if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't change conversation history.");
+        if (policies.historyDefaultLocked) throw new WorkspaceError("forbidden", "Your organization has locked conversation history.");
+        const isAdmin = administers(role) || context.scopes.includes("admin");
+        if (policies.historyToggleAllowedBy === "admins" && !isAdmin) {
+          throw new WorkspaceError("forbidden", "Only organization administrators can change conversation history.");
+        }
+        if (policies.historyToggleAllowedBy === "managers" && !isAdmin && input.kind !== "space") {
+          throw new WorkspaceError("forbidden", "Only space managers or organization administrators can change conversation history.");
+        }
       }
       const historyEnabled = input.historyEnabled ?? defaultHistory;
       const at = now();
@@ -2363,15 +2505,24 @@ export function createChat(deps: ChatDeps) {
     },
 
     /**
-     * Applies the retention and message expiry settings of an organization (CHAT-071, CHT-BP-003):
-     * first consumer of BP21 `RETENTION_PORT`. Every candidate message is checked via
-     * `RETENTION_PORT.canDeleteByPolicy` before redaction/deletion; active legal holds and keep rules
-     * always preserve messages, and allowed deletions call `RETENTION_PORT.recordPolicyDeletion`.
+     * Expires up to `limit` messages whose explicit `expiresAt` deadline has arrived (CHAT-157, CHAT-162).
+     * Honors active legal holds and keep rules via `RETENTION_PORT` before destructive provider redaction.
+     */
+    async expireDue(workspace: string, limit = 100, options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number }): Promise<RetentionSweepResult> {
+      return (await runExpireDue(workspace, limit, options)).result;
+    },
+
+    /**
+     * Applies due-time message expiry and the retention/message expiry settings of an organization
+     * (CHAT-071, CHAT-157, CHT-BP-003): first consumer of BP21 `RETENTION_PORT`. Every candidate message is
+     * checked via `RETENTION_PORT.canDeleteByPolicy` before redaction/deletion; active legal holds and keep
+     * rules always preserve messages, and allowed deletions call `RETENTION_PORT.recordPolicyDeletion`.
      */
     async retain(workspace: string, options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number }): Promise<RetentionSweepResult> {
       const ctx = options?.context ?? systemContext(workspace);
       const asOf = options?.asOf ?? now();
       const dryRun = Boolean(options?.dryRun);
+      const { result: dueResult, evaluated: handledByDue } = await runExpireDue(workspace, 200, { dryRun, context: ctx, asOf });
       const { directDays, spaceDays, messageExpiryDays } = await settings.retention(workspace);
       const DAY_MS = 24 * 60 * 60 * 1000;
       const expireRules: { id: string; scope?: string; retentionDays: number }[] = [];
@@ -2395,10 +2546,10 @@ export function createChat(deps: ChatDeps) {
         (!rule.scope || rule.scope === message.conversation || rule.scope === message.id)
         && message.sentAt < asOf - rule.retentionDays * DAY_MS,
       );
-      let checked = 0;
-      let removed = 0;
-      let preservedByHold = 0;
-      let preservedByRule = 0;
+      let checked = dueResult.checked;
+      let removed = dueResult.removed;
+      let preservedByHold = dueResult.preservedByHold;
+      let preservedByRule = dueResult.preservedByRule;
       for (const [kinds, kindDays] of [
         [["direct", "group", "self"], directDays],
         [["space"], spaceDays],
@@ -2413,6 +2564,7 @@ export function createChat(deps: ChatDeps) {
           if (!expired.length) break;
           afterPosition = expired[expired.length - 1].position;
           for (const message of expired) {
+            if (handledByDue.has(message.id)) continue;
             const expiredByChatSetting = settingDays > 0 && message.sentAt < asOf - settingDays * DAY_MS;
             const alreadyRetaining = !expiredByChatSetting && Boolean((await repository.editState(workspace, message.id))?.retaining);
             if (!expiredByChatSetting && !alreadyRetaining) {

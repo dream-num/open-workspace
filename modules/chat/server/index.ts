@@ -92,6 +92,7 @@ import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
 import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { chatAudience } from "./audience.ts";
+import { isMessageExpired } from "./lifecycle.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
 import { startConsumer } from "./consumer.ts";
@@ -114,6 +115,8 @@ import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /** How often retention is applied, per organization. */
 const RETENTION_MS = 60 * 60 * 1000;
+/** How often bounded due-time expiry (history-off / ephemeral) runs, per organization (CL4). */
+const EXPIRY_SWEEP_MS = 60 * 1000;
 
 export const chat: ServerModule = {
   manifest: {
@@ -809,7 +812,7 @@ export const chat: ServerModule = {
       workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
-    const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, run: working, log });
+    const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, historyOffExpiryHours: settings.historyOffExpiryHours, run: working, log });
 
     // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
     events?.subscribe({
@@ -823,6 +826,8 @@ export const chat: ServerModule = {
       },
     });
     let retention: NodeJS.Timeout | undefined;
+    let expirySweep: NodeJS.Timeout | undefined;
+    let sweepingExpiry = false;
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
@@ -837,6 +842,16 @@ export const chat: ServerModule = {
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();
+      expirySweep = setInterval(() => {
+        if (sweepingExpiry) return;
+        sweepingExpiry = true;
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) {
+            await service.expireDue(workspace, 100).catch(log);
+          }
+        }).catch(log).finally(() => { sweepingExpiry = false; });
+      }, EXPIRY_SWEEP_MS);
+      expirySweep.unref();
     }
     // Organization data export (Takeout; BP18, ADP-050): exports Chat conversations, memberships and messages.
     services.find(DATA_EXPORTERS)?.register({
@@ -856,6 +871,7 @@ export const chat: ServerModule = {
           if (page.length < 500) break;
           after = page[page.length - 1].id;
         }
+        const exportNow = Date.parse(time.now());
         const exportedConversations = [];
         const exportedMessages = [];
         for (const conv of conversations) {
@@ -886,7 +902,7 @@ export const chat: ServerModule = {
             const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
             if (batch.length === 0) break;
             position = batch[batch.length - 1].position;
-            const visibleBatch = isPersonal ? batch.filter((entry) => entry.position >= minPosition) : batch;
+            const visibleBatch = isPersonal ? batch.filter((entry) => entry.position >= minPosition && !isMessageExpired(entry, exportNow)) : batch;
             const live = visibleBatch.filter((entry) => !entry.removedAt);
             const eventIds = conv.room ? live.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
             const contents = conv.room && eventIds.length > 0
@@ -940,6 +956,7 @@ export const chat: ServerModule = {
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);
+        if (expirySweep) clearInterval(expirySweep);
         // A transcript being written is finished before the provider's sessions go.
         await service.settled();
         await consumer.stop();

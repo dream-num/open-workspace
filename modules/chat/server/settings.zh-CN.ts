@@ -26,6 +26,14 @@ export default {
     label: "锁定会话历史记录设置",
     description: "开启后，成员和聊天室管理员无法在单个会话中更改历史记录开关。",
   },
+  "chat.historyToggleAllowedBy": {
+    label: "允许谁更改会话历史记录",
+    description: "当未锁定历史记录时，控制谁可以开启或关闭单个会话的历史记录：participants（聊天室管理员、私聊/群聊参与者或组织管理员）、managers（聊天室管理员或组织管理员）或 admins（仅限组织管理员）。",
+  },
+  "chat.historyOffExpiryHours": {
+    label: "关闭历史记录后的消息过期时间（小时）",
+    description: "在会话历史记录关闭期间发送的普通消息自动过期的小时数（1 至 168，默认 24 小时，参考 Google Chat）。",
+  },
   "chat.messageExpiryDays": {
     label: "组织消息自动过期天数",
     description: "组织聊天消息通过保留策略端口自动过期的天数（0 表示关闭）。有效的法律保全和保留规则始终会保护消息不被删除。",

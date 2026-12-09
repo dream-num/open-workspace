@@ -1,9 +1,9 @@
 import {
   allowed, refused, type ConversationPermissions, type ExternalPolicy, type FileSharingPolicy, type HistoryPolicy,
-  type NotificationReason, type NotifyLevel, type ThirdPartyAppsPolicy,
+  type HistoryToggleRole, type NotificationReason, type NotifyLevel, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { Availability } from "@open-workspace/core/capability";
-import type { WorkspaceRole } from "@open-workspace/core/organization";
+import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
 import type { StoredConversation, StoredMember } from "./repository.ts";
 
 /*
@@ -21,6 +21,8 @@ export interface PolicyRules {
   externalFileSharing: boolean;
   thirdPartyApps: ThirdPartyAppsPolicy;
   historyDefaultLocked: boolean;
+  historyToggleAllowedBy?: HistoryToggleRole;
+  isAdmin?: boolean;
   hasExternal?: boolean;
 }
 
@@ -31,6 +33,7 @@ const defaultPolicyRules: PolicyRules = {
   externalFileSharing: true,
   thirdPartyApps: "allowed",
   historyDefaultLocked: false,
+  historyToggleAllowedBy: "participants",
   hasExternal: false,
 };
 
@@ -43,6 +46,9 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
   const group = conversation.kind === "group";
   // A person's conversation with themselves is theirs alone: nobody is added, removed, mentioned or called there (BRG-012).
   const own = conversation.kind === "self";
+  const ephemeral = conversation.kind === "ephemeral";
+  const isAdmin = policy.isAdmin ?? administers(role);
+  const toggleRole = policy.historyToggleAllowedBy ?? "participants";
   const externalConversation = Boolean(policy.hasExternal || conversation.allowsGuests);
   const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
   const shareFiles = policy.fileSharing === "off"
@@ -51,9 +57,14 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       ? refused("fileSharingExternalOff", "Your organization does not allow file sharing in conversations with external people.")
       : allowed;
   const toggleHistory = own ? refused("self", "Your conversation with yourself keeps its own history.")
+    : ephemeral ? refused("ephemeral", "Ephemeral conversations use their own timers instead of conversation history.")
     : guest ? refused("guest", "Guests can't change conversation history.")
     : policy.historyDefaultLocked ? refused("historyLocked", "Your organization has locked conversation history.")
-    : space ? onlyManagers("managers", "Only the space's managers change conversation history.") : allowed;
+    : toggleRole === "admins"
+      ? (isAdmin ? allowed : refused("adminsOnly", "Only organization administrators can change conversation history."))
+    : toggleRole === "managers"
+      ? (isAdmin || (space && manager) ? allowed : refused("managers", "Only space managers or organization administrators can change conversation history."))
+    : (isAdmin || !space || manager ? allowed : refused("managers", "Only the space's managers change conversation history."));
   const post = (direct || group) && policy.hasExternal && policy.externalMessaging === "off"
     ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
     : allowed;

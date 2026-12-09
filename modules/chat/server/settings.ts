@@ -1,8 +1,8 @@
 import {
-  forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
-  historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
+  historyDefaults, historyToggleRoles, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
-  type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
+  type HistoryToggleRole, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
@@ -122,6 +122,10 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether history is turned on or off by default for new Chat spaces and conversations (CHT-BP-001)." }),
   setting({ key: "chat.historyDefaultLocked", scopes: [...policyScopes], type: "boolean", default: false, label: "Lock conversation history setting",
     description: "When on, members and space managers cannot change whether history is on or off on individual conversations (CHT-BP-001, CHT-BP-002)." }),
+  setting({ key: "chat.historyToggleAllowedBy", scopes: [...policyScopes], type: "enum", options: [...historyToggleRoles], default: "participants", label: "Who may change conversation history",
+    description: "Controls who may turn per-conversation history on or off when chat.historyDefaultLocked is off: participants (space managers in spaces, any non-guest participant in direct or group conversations, or organization administrators), managers (space managers or organization administrators), or admins (organization administrators only; CHAT-157)." }),
+  setting({ key: "chat.historyOffExpiryHours", scopes: [...policyScopes], type: "integer", default: DEFAULT_HISTORY_OFF_EXPIRY_HOURS, minimum: 1, maximum: 168, label: "History-off message expiry (hours)",
+    description: "Hours after sending before ordinary messages accepted while conversation history is off expire automatically (1 to 168; default 24 hours per Google Chat history, https://support.google.com/chat/answer/7664687?hl=en; CHAT-157)." }),
   setting({ key: "chat.messageExpiryDays", scopes: [...policyScopes], type: "integer", default: 0, minimum: 0, label: "Expire organization messages automatically (days)",
     description: "Days after which organization Chat messages expire automatically through the retention port; 0 disables automatic expiry. Active legal holds and keep rules always preserve messages (CHT-BP-003)." }),
   setting({ key: "chat.autoAcceptInvitations", scopes: [...policyScopes], type: "boolean", default: true, label: "Accept invitations automatically",
@@ -243,13 +247,15 @@ export function chatSettingsOf(reader: SettingsReader) {
       const atValue = async <T extends ConfigValue>(key: string) =>
         (await reader.value<T>(key, place)) ?? defaults.get(key) as T;
       const [
-        historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
+        historyDefault, historyDefaultLockedSetting, historyEffective, historyToggleAllowedBy, historyOffExpiryHours, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
         reader.resolve ? reader.resolve("chat.historyDefault", place).catch(() => undefined) : Promise.resolve(undefined),
+        atValue<HistoryToggleRole>("chat.historyToggleAllowedBy"),
+        atValue<number>("chat.historyOffExpiryHours"),
         atValue<number>("chat.messageExpiryDays"),
         atValue<boolean>("chat.autoAcceptInvitations"),
         atValue<ExternalPolicy>("chat.externalMessaging"),
@@ -268,6 +274,8 @@ export function chatSettingsOf(reader: SettingsReader) {
       return {
         historyDefault,
         historyDefaultLocked: Boolean(historyDefaultLockedSetting || historyEffective?.locked),
+        historyToggleAllowedBy,
+        historyOffExpiryHours,
         messageExpiryDays,
         autoAcceptInvitations,
         externalMessaging,
@@ -284,6 +292,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         recallReeditMinutes,
       };
     },
+    historyOffExpiryHours: (workspace: string) => value<number>(workspace, "chat.historyOffExpiryHours"),
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
     /**
      * What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6).

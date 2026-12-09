@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type {
-  ChatPolicyView, ExternalPolicy, FileSharingPolicy, HistoryDefault, MessageTakeBackMode, RetentionSweepResult, ThirdPartyAppsPolicy,
+import {
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS,
+  type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryToggleRole, type MessageTakeBackMode, type RetentionSweepResult, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -34,6 +35,8 @@ export function ChatPolicyPanel() {
   const [policy, setPolicy] = useState<ChatPolicyView>();
   const [historyDefault, setHistoryDefault] = useState<HistoryDefault>("on");
   const [historyDefaultLocked, setHistoryDefaultLocked] = useState(false);
+  const [historyToggleAllowedBy, setHistoryToggleAllowedBy] = useState<HistoryToggleRole>("participants");
+  const [historyOffExpiryHours, setHistoryOffExpiryHours] = useState(DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
   const [messageExpiryDays, setMessageExpiryDays] = useState(0);
   const [autoAcceptInvitations, setAutoAcceptInvitations] = useState(true);
   const [externalMessaging, setExternalMessaging] = useState<ExternalPolicy>("anyone");
@@ -58,6 +61,8 @@ export function ChatPolicyPanel() {
     setPolicy(loaded);
     setHistoryDefault(loaded.historyDefault);
     setHistoryDefaultLocked(loaded.historyDefaultLocked);
+    setHistoryToggleAllowedBy(loaded.historyToggleAllowedBy ?? "participants");
+    setHistoryOffExpiryHours(loaded.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
     setMessageExpiryDays(loaded.messageExpiryDays);
     setAutoAcceptInvitations(loaded.autoAcceptInvitations);
     setExternalMessaging(loaded.externalMessaging);
@@ -96,6 +101,8 @@ export function ChatPolicyPanel() {
       const updated = await chatApi.updatePolicy({
         historyDefault,
         historyDefaultLocked,
+        historyToggleAllowedBy,
+        historyOffExpiryHours: Math.min(168, Math.max(1, Math.floor(Number(historyOffExpiryHours) || DEFAULT_HISTORY_OFF_EXPIRY_HOURS))),
         messageExpiryDays: Math.max(0, Math.floor(Number(messageExpiryDays) || 0)),
         autoAcceptInvitations,
         externalMessaging,
@@ -148,6 +155,18 @@ export function ChatPolicyPanel() {
         <label className="ch-policy-check">
           <input type="checkbox" checked={historyDefaultLocked} onChange={(event) => setHistoryDefaultLocked(event.target.checked)}/>
           <span>{t("chat.policy.historyLocked")}</span>
+        </label>
+        <label className="ch-policy-field">
+          <span>{t("chat.policy.historyToggleAllowedBy")}</span>
+          <select value={historyToggleAllowedBy} onChange={(event) => setHistoryToggleAllowedBy(event.target.value as HistoryToggleRole)}>
+            <option value="participants">{t("chat.policy.historyToggleParticipants")}</option>
+            <option value="managers">{t("chat.policy.historyToggleManagers")}</option>
+            <option value="admins">{t("chat.policy.historyToggleAdmins")}</option>
+          </select>
+        </label>
+        <label className="ch-policy-field">
+          <span>{t("chat.policy.historyOffExpiryHours")}</span>
+          <input type="number" min={1} max={168} step={1} value={historyOffExpiryHours} onChange={(event) => setHistoryOffExpiryHours(Number(event.target.value))}/>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.messageExpiryDays")}</span>

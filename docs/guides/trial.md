@@ -67,7 +67,7 @@ By default the repository's development license works on a single machine ([deci
 open-workspace license set --data ./workspace-data --file ./univer-license.json
 ```
 
-The command writes `<data>/license.json` with mode `0600` and never echoes its contents.
+The command writes `<data>/license.json` with mode `0600` and never echoes its contents. When running from a source checkout, use `pnpm license:set ./license-univer.zip --build` (or `pnpm license:status` / `pnpm license:clear`) to verify and update your git-ignored `.env.local` in one step.
 
 ## 2. Open the host firewall for HTTPS and Meet media
 

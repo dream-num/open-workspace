@@ -135,12 +135,19 @@ export const AIOPS_MODELS_HEALTH_PORT = token<AiopsModelsHealthPort>(
   "read-only AI model budget spend and provider health summary for AIOps patrols and probes",
 );
 
-/** Narrow system-level signal ingestion port so outside connection errors (`Y.2`) correlate into AIOps incidents cleanly. */
+/** Narrow system-level signal ingestion port so outside connection errors (`Y.2`, `Y.6`) correlate into AIOps incidents cleanly. */
 export interface AiopsSignalIngestionPort {
   correlateSystemSignal(
     workspaceId: string,
     signal: IncidentSignalInput,
   ): Promise<{ incidentId: string; created: boolean }>;
+  /** Appends a system timeline note (and optionally resolves) a correlated incident when recovery occurs (Y.6). */
+  appendSystemNote?(
+    workspaceId: string,
+    incidentId: string,
+    summary: string,
+    options?: { resolve?: boolean },
+  ): Promise<void>;
 }
 
 export const AIOPS_SIGNAL_INGESTION_PORT = token<AiopsSignalIngestionPort>(

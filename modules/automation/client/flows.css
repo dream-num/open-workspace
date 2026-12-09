@@ -550,3 +550,24 @@
 }
 .fl-extref-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .fl-extref-refresh { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--ow-color-outline-variant); }
+.fl-health-panel { margin-top: 32px; display: flex; flex-direction: column; gap: 16px; }
+.fl-health-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 16px; }
+.fl-health-card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-lowest); }
+.fl-health-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.fl-health-card-badges { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.fl-health-card-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; font-size: 13px; }
+.fl-health-metric-label { display: block; font-size: 11px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; color: var(--ow-color-on-surface-variant); margin-bottom: 2px; }
+.fl-health-telemetry-section { margin-top: 24px; display: flex; flex-direction: column; gap: 12px; }
+.fl-health-notice { padding: 10px 14px; border-radius: 8px; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: 13px; }
+.fl-health-badge { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.fl-health-badge.closed { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.fl-health-badge.half-open { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.fl-health-badge.open { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.fl-health-cred-alert { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-error); font-weight: 500; font-size: 12px; }
+.fl-health-error-text { color: var(--ow-color-error); max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+.fl-health-contact-card { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); font-size: 12px; }
+.fl-health-manual-note { margin-top: 4px; font-size: 11px; font-weight: 500; color: var(--ow-color-on-surface-variant); }
+.fl-health-held-count { font-weight: 500; font-size: 13px; }
+.fl-health-chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.fl-health-chip.neutral { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.fl-health-chip.otel { background: var(--ow-color-tertiary-container, var(--ow-color-primary-container)); color: var(--ow-color-on-tertiary-container, var(--ow-color-on-primary-container)); }

@@ -3,6 +3,7 @@ import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody, type
 import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { withInboundTrace } from "@open-workspace/server-core/trace-propagation";
+import { withInboundOtelGenAi } from "@open-workspace/server-core/outside-health-telemetry";
 import { WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { capabilityDocumentation, catalogDocumentation, errorResponses } from "./openapi.ts";
 
@@ -68,7 +69,10 @@ export function serveCapabilities({ app, identify }: Pick<ServerContext, "app" |
         const keyed = typeof key === "string" && IDEMPOTENCY_KEY.test(key) ? { idempotencyKey: key } : {};
         if (key !== undefined && !keyed.idempotencyKey) return reply.code(400).send(refusal("invalid_input", "An Idempotency-Key is 1 to 200 letters, digits and the marks - _ . : /."));
         const channel = request.headers["x-workspace-client"] === "cli" ? "cli" : "http";
-        const execContext = withInboundTrace({ ...contextFor(principal, channel, request.id), ...keyed }, request.headers);
+        const execContext = withInboundOtelGenAi(
+          withInboundTrace({ ...contextFor(principal, channel, request.id), ...keyed }, request.headers),
+          { headers: request.headers as Record<string, unknown> },
+        );
         const output = await registry.execute(definition.id, request.body ?? {}, execContext);
         if (output instanceof Picture) return reply.header("Cache-Control", "no-store").type(output.mimeType).send(Buffer.from(output.bytes));
         return reply.header("Cache-Control", "no-store").type("application/json").send(JSON.stringify(output ?? null));

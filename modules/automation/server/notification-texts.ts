@@ -17,6 +17,8 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "automation.connector.poisoningDetectedBody": "Tool(s) {tools} on {connector} were held pending review because prompt-injection patterns were detected ({rules}).",
     "automation.connector.poisoningAcknowledged": "Flagged MCP tool approved with risk acknowledgment ({connector})",
     "automation.connector.poisoningAcknowledgedBody": "An administrator acknowledged prompt-injection findings ({rules}) and allowed {tools} on {connector}.",
+    "automation.breaker.openedTitle": "Outside connection circuit breaker opened ({connection})",
+    "automation.breaker.openedBody": "{connection} tripped its circuit breaker after {failures} consecutive failures. Affected flow runs are held until recovery. Outside contact (manual only): {contact}.",
   },
   "zh-CN": {
     "automation.review.announcement": "是否以{service}的名义在{space}（{id}）向当前的 {count, number} 位成员发布以下公告？",
@@ -30,5 +32,7 @@ export const notificationTexts: Record<LocaleTag, Record<string, string>> = {
     "automation.connector.poisoningDetectedBody": "{connector} 上的工具 {tools} 因命中提示词注入规则（{rules}）已被暂扣，等待管理员复核。",
     "automation.connector.poisoningAcknowledged": "已确认风险并允许受标记的 MCP 工具（{connector}）",
     "automation.connector.poisoningAcknowledgedBody": "管理员已确认提示词注入风险（{rules}）并允许 {connector} 上的工具 {tools}。",
+    "automation.breaker.openedTitle": "外部连接熔断器已打开（{connection}）",
+    "automation.breaker.openedBody": "连接 {connection} 在连续失败 {failures} 次后触发熔断，受影响的流程运行已安全暂挂等待恢复。外部联系人（仅限人工联系）：{contact}。",
   },
 };

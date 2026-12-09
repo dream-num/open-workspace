@@ -25,6 +25,7 @@ import { dataKinds, notAllowed } from "./kinds.ts";
 import { answerBody, createOutside, refusalOf, type OutsideTransport, type ProofSecrets } from "./outside.ts";
 import type { Approval, AutomationRepository, CallbackWait, Connection, DocumentRun } from "./repository.ts";
 import type { EngineStep, EngineStepInput, EngineStepResult, EngineWait } from "./runner.ts";
+import type { OutsideHealthService, ProbeConnectionResult } from "./outside-health.ts";
 import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /*
@@ -92,6 +93,7 @@ export interface ConnectionsOptions {
   on?(workspace: string): Promise<boolean>;
   transport?: OutsideTransport;
   traces?: CrossSystemTracesRepository;
+  outsideHealth?: () => OutsideHealthService | undefined;
   now?(): number;
   /** Waits between two reads of an outside agent's task (F4). Left out: a timer. */
   sleep?(ms: number, signal?: AbortSignal): Promise<void>;
@@ -396,6 +398,10 @@ export function startConnections(options: ConnectionsOptions) {
         if (waiting) return { waiting };
       }
       const proof = await opened(connection);
+      const breakerGate = await options.outsideHealth?.()?.checkBeforeFlowCall(run.workspace, connection.id, connection.name, run.id, run.task);
+      if (breakerGate && !breakerGate.allow) {
+        return { waiting: breakerGate.wait };
+      }
       const id = `${run.id}:${key}`;
       const agentHeaders = outboundAgentHeaders(context);
       const outboundTrace = await resolveOutboundTrace(context, {
@@ -437,10 +443,25 @@ export function startConnections(options: ConnectionsOptions) {
             sourceResourceId: connection.id,
             metadata: { flow: run.flow, stepKey: key, method: operation.method, path: operation.path },
           }).catch(() => undefined);
+          await options.outsideHealth?.()?.recordInternalObservation(context, {
+            connectionId: connection.id,
+            ok: false,
+            latencyMs: Math.max(0, callEnd - callStart),
+            error: err instanceof Error ? err.message : String(err),
+            ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+          }).catch(() => undefined);
           throw err;
         }
         const callEnd = now();
         const refusal = refusalOf(connection, operation, answer);
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connection.id,
+          ok: !refusal,
+          latencyMs: Math.max(0, callEnd - callStart),
+          ...(refusal ? { error: refusal.message } : {}),
+          ...(answer.status === 401 || answer.status === 403 ? { credentialIssueKind: "refused_signin" as const } : {}),
+          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+        }).catch(() => undefined);
         await recordCrossSystemSpan(options.traces, events, context, {
           traceId: outboundTrace.traceId,
           spanId: outboundTrace.spanId,
@@ -499,6 +520,14 @@ export function startConnections(options: ConnectionsOptions) {
       });
       const waitCallEnd = now();
       const refusal = refusalOf(connection, operation, answer);
+      await options.outsideHealth?.()?.recordInternalObservation(context, {
+        connectionId: connection.id,
+        ok: !refusal,
+        latencyMs: Math.max(0, waitCallEnd - waitCallStart),
+        ...(refusal ? { error: refusal.message } : {}),
+        ...(answer.status === 401 || answer.status === 403 ? { credentialIssueKind: "refused_signin" as const } : {}),
+        ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+      }).catch(() => undefined);
       await recordCrossSystemSpan(options.traces, events, context, {
         traceId: outboundTrace.traceId,
         spanId: outboundTrace.spanId,
@@ -577,6 +606,10 @@ export function startConnections(options: ConnectionsOptions) {
         if (waiting) return { waiting };
       }
       const proof = await opened(connection);
+      const breakerGate = await options.outsideHealth?.()?.checkBeforeFlowCall(run.workspace, connection.id, connection.name, run.id, run.task);
+      if (breakerGate && !breakerGate.allow) {
+        return { waiting: breakerGate.wait };
+      }
       const id = `${run.id}:${key}`;
       const agentHeaders = outboundAgentHeaders(context);
       const started = now();
@@ -597,6 +630,14 @@ export function startConnections(options: ConnectionsOptions) {
         });
         const callEnd = now();
         const refusal = refusalOf(connection, operation, answer);
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connection.id,
+          ok: !refusal,
+          latencyMs: Math.max(0, callEnd - callStart),
+          ...(refusal ? { error: refusal.message } : {}),
+          ...(answer.status === 401 || answer.status === 403 ? { credentialIssueKind: "refused_signin" as const } : {}),
+          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+        }).catch(() => undefined);
         await recordCrossSystemSpan(options.traces, events, context, {
           traceId: a2aTrace.traceId,
           spanId: a2aTrace.spanId,
@@ -674,6 +715,12 @@ export function startConnections(options: ConnectionsOptions) {
         if (left > 0) throw new RetryLater("The wait's time has not run out yet.", left);
         if (await repository.settleCallback(wait.id, "expired", now())) {
           await events.publish(context, connectionEvents.callbackExpired.type, { id: wait.id, run: wait.run, flow: wait.flow, connection: wait.connection }, { subject: wait.run });
+          await options.outsideHealth?.()?.recordInternalObservation(context, {
+            connectionId: wait.connection,
+            ok: false,
+            overdueCallbackDelta: 1,
+            error: "Callback timed out waiting for outside service.",
+          }).catch(() => undefined);
         }
       }
       await runner.wake(wait.workspace, wait.run);
@@ -1078,10 +1125,33 @@ export function startConnections(options: ConnectionsOptions) {
     }, outsideRun),
   ];
 
+  /** Executes a read-only live HTTP health probe for Y.6 `automation.health.probe` (returns undefined if connection not found here). */
+  async function probe(workspace: string, connectionId: string, context: ExecutionContext): Promise<ProbeConnectionResult | undefined> {
+    const connection = await repository.connection(workspace, connectionId);
+    if (!connection) return undefined;
+    const named = connection.operations.find((entry) => entry.method === "GET");
+    const operation: ConnectionOperation = named ?? { name: "probe", method: "GET", path: "", writes: false };
+    const startedAt = now();
+    try {
+      const probeTrace = await resolveOutboundTrace(context, { repository: options.traces, spanSeed: `probe:${connection.id}:${startedAt}` });
+      const answer = await outside.call(connection, operation, await opened(connection), { id: `probe:${randomUUID()}`, headers: probeTrace.headers });
+      const latencyMs = Math.max(0, now() - startedAt);
+      if (answer.status === 401 || answer.status === 403) {
+        return { ok: false, status: answer.status, latencyMs, error: `The service refused the workspace's proof (${answer.status}).`, credentialIssueKind: "refused_signin" };
+      }
+      if (answer.status >= 500) {
+        return { ok: false, status: answer.status, latencyMs, error: `The service failed (${answer.status}).` };
+      }
+      return { ok: true, status: answer.status, latencyMs };
+    } catch (error) {
+      return { ok: false, latencyMs: Math.max(0, now() - startedAt), error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   return {
     capabilities,
     steps: { [connectionSteps.call.id]: step(false), [connectionSteps.wait.id]: step(true), [agentSteps.send.id]: agent } as Readonly<Record<string, EngineStep>>,
-    receive, verifyStep, questions,
+    receive, verifyStep, questions, probe,
   };
 }
 

@@ -1,4 +1,4 @@
-import { type LucideIcon } from "lucide-react";
+import type { IconComponent } from "./symbol";
 import {
   Accessibility, AlignHorizontalJustifyCenter, AlignHorizontalSpaceAround, AlignLeft, ArrowDownAZ, ArrowUpDown, Bell,
   Bold, BookOpen, Bookmark, ChartColumn, ChartLine, CircleCheckBig, CircleChevronDown, ClipboardList, ClipboardPaste,
@@ -18,7 +18,7 @@ import {
  * The icon in front of a menu entry, by entry ID. The Google editors put an icon on most top-level entries;
  * keeping them in one table means a product's menu definition only names the entry.
  */
-const icons: Record<string, LucideIcon> = {
+const icons: Record<string, IconComponent> = {
   "file.new": FilePlus, "file.open": FolderOpen, "file.import": Import, "file.copy": Copy, "file.share": UserPlus, "file.email": Mail,
   "file.download": Download, "file.rename": PenLine, "file.move": FolderInput, "file.trash": Trash2, "file.history": History,
   "file.offline": CircleCheckBig, "file.details": Info, "file.language": Globe, "file.page-setup": File, "file.print": Printer,
@@ -50,4 +50,4 @@ const icons: Record<string, LucideIcon> = {
   "help.docs": BookOpen, "help.shortcuts": Keyboard,
 };
 
-export const menuIcon = (id: string): LucideIcon | undefined => icons[id];
+export const menuIcon = (id: string): IconComponent | undefined => icons[id];

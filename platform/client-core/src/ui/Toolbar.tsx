@@ -2,7 +2,7 @@ import { Menu } from "@base-ui/react/menu";
 import { NumberField } from "@base-ui/react/number-field";
 import { Popover } from "@base-ui/react/popover";
 import { Select } from "@base-ui/react/select";
-import { type LucideIcon } from "lucide-react";
+import type { IconComponent } from "./symbol";
 import { Check, ChevronDown, ChevronUp, Eye, MessageSquareDiff, Minus, Pencil, Plus, Search } from "./icons";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { translate, translateText, useLocale, type Locale } from "../i18n";
@@ -17,7 +17,7 @@ import { composing } from "../text";
  */
 export type ToolEntry<C> =
   | {
-    type: "button"; id: string; label: string; icon: LucideIcon; showLabel?: boolean;
+    type: "button"; id: string; label: string; icon: IconComponent; showLabel?: boolean;
     /** Absent when the tool cannot act in the current product. */
     run?: (context: C) => unknown;
     reason?: UnavailableReason;
@@ -44,7 +44,7 @@ export type ToolEntry<C> =
   }
   | {
     /** A button that opens the color grid of the Google editors. */
-    type: "color"; id: string; label: string; icon: LucideIcon;
+    type: "color"; id: string; label: string; icon: IconComponent;
     run: (context: C, color: string) => unknown;
     /** The entry above the grid that removes the color, such as "Reset" or "None". */
     reset?: { label: string; run: (context: C) => unknown };
@@ -52,11 +52,11 @@ export type ToolEntry<C> =
   | {
     /** A button that opens a short list of actions, such as the border choices. It shows an icon or, as Google's
      *  "123", a few characters; `arrow` adds the small triangle Google puts on the alignment buttons. */
-    type: "menu"; id: string; label: string; icon?: LucideIcon; text?: string; arrow?: boolean;
+    type: "menu"; id: string; label: string; icon?: IconComponent; text?: string; arrow?: boolean;
     /** With this, the icon is a button of its own and a narrow arrow beside it opens the list, as Google's list
      *  and merge controls: the button does the usual thing, the list offers the variants. */
     primary?: (context: C) => unknown;
-    entries: readonly { id: string; label: string; literal?: boolean; icon?: LucideIcon; run: (context: C) => unknown }[];
+    entries: readonly { id: string; label: string; literal?: boolean; icon?: IconComponent; run: (context: C) => unknown }[];
   }
   | "separator";
 

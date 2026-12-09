@@ -311,7 +311,7 @@ export default function SkillPickerModal({
           aria-selected={tab === "organization"}
           onClick={() => setTab("organization")}
         >
-          <Building size={15} aria-hidden="true"/>
+          <Building size={16} filled={tab === "organization"} aria-hidden="true"/>
           <span>{t("copilot.skillPicker.tab.organization", { count: orgSkills.length })}</span>
         </button>
         <button
@@ -328,7 +328,7 @@ export default function SkillPickerModal({
           aria-selected={tab === "create"}
           onClick={() => setTab("create")}
         >
-          <Sparkles size={15} aria-hidden="true"/>
+          <Sparkles size={16} filled={tab === "create"} aria-hidden="true"/>
           <span>{t("copilot.skillPicker.tab.create")}</span>
         </button>}
         <button
@@ -337,7 +337,7 @@ export default function SkillPickerModal({
           aria-selected={tab === "import"}
           onClick={() => { setTab("import"); setError(""); }}
         >
-          <Import size={15} aria-hidden="true"/>
+          <Import size={16} aria-hidden="true"/>
           <span>{t("copilot.skillPicker.tab.import")}</span>
         </button>
       </div>
@@ -390,7 +390,7 @@ export default function SkillPickerModal({
         <div className="cp-picker-draft-actions">
           <p className="cp-picker-security">{t("copilot.skillPicker.neverWidens")}</p>
           <button type="submit" className="secondary" disabled={!recurringPrompt.trim() || drafting || creating || !personalSkillsAllowed}>
-            <Sparkles size={15} aria-hidden="true"/>
+            <Sparkles size={16} aria-hidden="true"/>
             <span>{t(drafting ? "copilot.skills.drafting" : "copilot.skillPicker.draftAction")}</span>
           </button>
         </div>
@@ -463,7 +463,7 @@ export default function SkillPickerModal({
               disabled={importing || !personalSkillsAllowed}
               onClick={() => fileInputRef.current?.click()}
             >
-              <FileUp size={15} aria-hidden="true"/>
+              <FileUp size={16} aria-hidden="true"/>
               <span>{t("copilot.skillPicker.importChooseFile")}</span>
             </button>
           </div>
@@ -524,7 +524,7 @@ export default function SkillPickerModal({
               className="primary"
               disabled={!parsedImport.skill || importing || !personalSkillsAllowed}
             >
-              <Import size={15} aria-hidden="true"/>
+              <Import size={16} aria-hidden="true"/>
               <span>{t(importing ? "copilot.skillPicker.importing" : "copilot.skillPicker.importAction")}</span>
             </button>
           </div>

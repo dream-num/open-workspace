@@ -604,7 +604,7 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   }
 
   const navigation = <>
-    <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20}/>{t("admin.home")}</a>
+    <a href="#/admin" aria-current={!module && !words ? "page" : undefined}><House size={20} filled={!module && !words}/>{t("admin.home")}</a>
     {adminSections.map((section) => {
       const items = pages.filter((entry) => entry.section === section);
       const links = items.map((entry) => <a key={entry.id} href={entry.href}

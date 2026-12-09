@@ -1,8 +1,10 @@
-// Writes platform/client-core/src/ui/icons/: the icons of the interface, taken from Material Symbols (outlined, weight 400), the
-// icon family of the Google editors. Run `node scripts/icons.mjs` after changing the map below.
+// Writes platform/client-core/src/ui/icons/: the icons of the interface, taken from Google Material Symbols
+// (Outlined, weight 400) with true optical sizes (opsz=20 for <=20px, opsz=24 for 21..39px, opsz=48 for >=40px)
+// and FILL=1 solid paths for navigation active states, folders, toggles, and product marks.
+// Run `node scripts/icons.mjs` after changing the map below.
 //
 // Each export keeps the name the code already used for the icon, so the map reads "what the code calls it" to
-// "which symbol draws it". A list of names means "the first one the package has".
+// "which symbol draws it". A list of names means "the first one available".
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -19,7 +21,7 @@ const map = {
   CircleChevronDown: ["arrow_drop_down_circle", "expand_circle_down"], CircleHelp: "help", ClipboardList: "assignment",
   ClipboardPaste: "content_paste", ClipboardType: ["content_paste_go", "content_paste"], Clock3: "schedule", Cloud: "cloud",
   CloudCheck: "cloud_done", CloudUpload: "cloud_upload", Columns2: ["view_column_2", "view_week"], Columns3: "view_column",
-  Copy: "content_copy", CopyPlus: "file_copy", DecimalsArrowLeft: "decimal_decrease", DecimalsArrowRight: "decimal_increase",
+  Copy: "content_copy", CopyPlus: "file_copy", Dataset: "dataset", DecimalsArrowLeft: "decimal_decrease", DecimalsArrowRight: "decimal_increase",
   DollarSign: "attach_money", Download: "download", Droplet: ["branding_watermark", "water_drop"], EllipsisVertical: "more_vert",
   ExternalLink: "open_in_new", Eye: "visibility", EyeOff: "visibility_off", File: ["draft", "insert_drive_file"], FileArchive: "folder_zip",
   FileAudio: "audio_file", FileCode: ["code_blocks", "code"], FileImage: "image", FilePlus: "note_add", FilePlus2: "post_add",
@@ -39,8 +41,8 @@ const map = {
   Play: "play_arrow", Plus: "add", Presentation: ["co_present", "slideshow"], Printer: "print", RectangleVertical: "crop_portrait", Redo2: "redo",
   RemoveFormatting: "format_clear", Replace: "find_replace", RotateCcw: ["restore_from_trash", "history"], RotateCw: ["text_rotation_angleup", "rotate_right"],
   RotateRight: "rotate_right", Rows3: "table_rows", Ruler: "straighten", Scissors: "content_cut", Search: "search",
-  SeparatorHorizontal: ["insert_page_break", "horizontal_rule"], Settings: "settings", Shapes: ["shapes", "category"], ShieldCheck: "admin_panel_settings", Sigma: "functions",
-  SlidersHorizontal: "tune", Sparkles: ["animation", "auto_awesome"], SpellCheck: "spellcheck", Square: ["shapes", "crop_square"],
+  SeparatorHorizontal: ["insert_page_break", "horizontal_rule"], Settings: "settings", Shapes: ["shapes", "category"], Sheet: "table_chart", ShieldCheck: "admin_panel_settings", Sigma: "functions",
+  SlidersHorizontal: "tune", Slideshow: "slideshow", Sparkles: ["animation", "auto_awesome"], SpellCheck: "spellcheck", Square: ["shapes", "crop_square"],
   SquareCheck: "check_box", SquareDashed: "select_all", SquareSplitHorizontal: ["view_column_2", "vertical_split"], Star: "star",
   StarFilled: "star-fill", StickyNote: "sticky_note_2", Strikethrough: "strikethrough_s", Superscript: "superscript", Table: "table",
   TableCellsMerge: ["cell_merge", "merge_type"], TableProperties: ["pivot_table_chart", "table_rows"], Tag: "label",
@@ -59,33 +61,162 @@ const map = {
   ThumbUp: "thumb_up", ThumbDown: "thumb_down", Flag: "flag",
   Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
 };
-/** Icons the code also draws solid, as a folder in a list is. */
-const solid = ["Folder", "FolderClosed"];
+
+/**
+ * Icons that also ship FILL=1 solid paths (for Material 3 active navigation states, folders, bookmarks/stars/pins,
+ * toggle controls, status indicators, and product/file-type marks).
+ */
+const solid = new Set([
+  "AppWindow", "Archive", "Assistant", "Bell", "BellOff", "Bolt", "BookOpen", "Bookmark", "Building",
+  "CalendarDays", "CircleAlert", "CircleCheck", "CircleCheckBig", "CircleHelp", "CirclePause", "ClipboardList",
+  "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "Dataset", "Eye", "EyeOff",
+  "File", "FileArchive", "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo",
+  "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "House", "Info", "KeyRound",
+  "Layers", "LayoutGrid", "ListChecks", "Lock", "Mail", "MessageCircleReply", "MessageSquare", "MessageSquareText",
+  "MessagesSquare", "Mic", "MicOff", "MoveToInbox", "Pin", "PinOff", "Play", "Presentation", "Send", "Settings",
+  "Shapes", "Sheet", "ShieldCheck", "Slideshow", "Sparkles", "SquareCheck", "Star", "StickyNote", "Stop", "StopCircle",
+  "TableProperties", "Tag", "ThumbDown", "ThumbUp", "Trash2", "TriangleAlert", "Users", "Video", "VideoCall", "VideoOff",
+  "Workflow",
+]);
+
+/** Icons rendered at >= 40px (empty states, hero marks, thumbnails) that benefit from dedicated opsz=48 geometry. */
+const large = new Set([
+  "AppWindow", "Assistant", "Bell", "BookOpen", "Building", "CalendarDays", "CircleAlert", "CircleCheck",
+  "CircleCheckBig", "ClipboardList", "Cloud", "CloudUpload", "Contact", "Dataset", "File", "FileArchive",
+  "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo", "Folder",
+  "FolderClosed", "FolderKanban", "FolderOpen", "HardDrive", "House", "Info", "ListChecks", "Lock", "Mail",
+  "MessagesSquare", "Presentation", "Search", "Settings", "Sheet", "ShieldCheck", "Slideshow", "Star",
+  "TableProperties", "Trash2", "TriangleAlert", "Users", "Video", "Workflow",
+]);
 
 const require = createRequire(import.meta.url);
-const root = join(dirname(require.resolve("@material-symbols/svg-400/package.json")), "outlined");
-const path = (name) => {
-  const file = join(root, `${name}.svg`);
+const localRoot = join(dirname(require.resolve("@material-symbols/svg-400/package.json")), "outlined");
+const localPath = (name) => {
+  const file = join(localRoot, `${name}.svg`);
   return existsSync(file) ? readFileSync(file, "utf8").match(/ d="([^"]+)"/)?.[1] : undefined;
 };
-// One module per icon and an index that re-exports them: a bundler then gives each page only the icons it draws.
+
+const CDN = "https://fonts.gstatic.com/s/i/short-term/release/materialsymbolsoutlined";
+const offline = process.argv.includes("--offline");
+const cache = new Map();
+
+async function fetchPath(symbolName, variant, px) {
+  const key = `${symbolName}/${variant}/${px}`;
+  if (cache.has(key)) return cache.get(key);
+  if (offline) {
+    const localName = variant === "fill1" ? `${symbolName}-fill` : symbolName;
+    const d = localPath(localName);
+    cache.set(key, d);
+    return d;
+  }
+  const url = `${CDN}/${symbolName}/${variant}/${px}px.svg`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (response.status === 404) { cache.set(key, undefined); return undefined; }
+      if (response.ok) {
+        const svg = await response.text();
+        const d = svg.match(/ d="([^"]+)"/)?.[1];
+        cache.set(key, d);
+        return d;
+      }
+    } catch {
+      // Retry transient network errors before falling back to local opsz=48 SVG.
+    }
+  }
+  const localName = variant === "fill1" ? `${symbolName}-fill` : symbolName;
+  const fallback = localPath(localName);
+  cache.set(key, fallback);
+  return fallback;
+}
+
+async function resolveIcon(name, wanted) {
+  const candidates = [wanted].flat();
+  for (const raw of candidates) {
+    const isForcedFill = raw.endsWith("-fill");
+    const base = isForcedFill ? raw.slice(0, -5) : raw;
+    const variant = isForcedFill ? "fill1" : "default";
+    const [d20, d24] = await Promise.all([
+      fetchPath(base, variant, 20),
+      fetchPath(base, variant, 24),
+    ]);
+    if (!d20 && !d24) continue;
+    const resolvedD20 = d20 ?? d24;
+    const resolvedD24 = d24 ?? d20;
+    const d48 = large.has(name) ? (localPath(raw) ?? await fetchPath(base, variant, 48)) : undefined;
+    let f20;
+    let f24;
+    if (!isForcedFill && solid.has(name)) {
+      const [fill20, fill24] = await Promise.all([
+        fetchPath(base, "fill1", 20),
+        fetchPath(base, "fill1", 24),
+      ]);
+      f20 = fill20 && fill20 !== resolvedD20 ? fill20 : undefined;
+      f24 = fill24 && fill24 !== resolvedD24 ? fill24 : undefined;
+    }
+    return {
+      symbol: raw,
+      d20: resolvedD20,
+      d24: resolvedD24,
+      ...(d48 && d48 !== resolvedD24 ? { d48 } : {}),
+      ...(f20 ? { f20 } : {}),
+      ...(f24 ? { f24 } : {}),
+      usedFallback: !d20 || !d24,
+    };
+  }
+  return undefined;
+}
+
+// Two names that differ only in case would collide on case-insensitive filesystems (macOS).
+const clash = Object.keys(map).find((name, index, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) !== index);
+if (clash) throw new Error(`Two icons are named ${clash} apart from their case.`);
+
+const entries = Object.entries(map);
+const results = new Array(entries.length);
+const CONCURRENCY = 20;
+let cursor = 0;
+
+async function worker() {
+  while (cursor < entries.length) {
+    const idx = cursor++;
+    const [name, wanted] = entries[idx];
+    results[idx] = { name, data: await resolveIcon(name, wanted) };
+  }
+}
+
+await Promise.all(Array.from({ length: CONCURRENCY }, () => worker()));
+
+const missing = results.filter((entry) => !entry.data).map((entry) => entry.name);
+if (missing.length) throw new Error(`No symbol found for: ${missing.join(", ")}`);
+
+// One module per icon and an index that re-exports them: a bundler gives each page only the icons it draws.
 const folder = new URL("../platform/client-core/src/ui/icons/", import.meta.url);
 rmSync(folder, { recursive: true, force: true });
 mkdirSync(folder, { recursive: true });
-const banner = "// Generated by scripts/icons.mjs from @material-symbols/svg-400 (Apache-2.0). Do not edit: change the map there.\n";
-const names = [];
-const missing = [];
-// Two names that differ only in case would be one file on a Mac.
-const clash = Object.keys(map).find((name, index, all) => all.findIndex((other) => other.toLowerCase() === name.toLowerCase()) !== index);
-if (clash) throw new Error(`Two icons are named ${clash} apart from their case.`);
-for (const [name, wanted] of Object.entries(map)) {
-  const symbol = [wanted].flat().find((candidate) => path(candidate));
-  if (!symbol) { missing.push(name); continue; }
-  const fill = solid.includes(name) ? path(`${symbol}-fill`) : undefined;
-  writeFileSync(new URL(`${name}.ts`, folder), `${banner}import { symbol } from "../symbol";\n\n/** ${symbol} */\n`
-    + `export const ${name} = /*#__PURE__*/ symbol(${JSON.stringify(path(symbol))}${fill ? `, ${JSON.stringify(fill)}` : ""});\n`);
-  names.push(name);
+const banner = "// Generated by scripts/icons.mjs from Google Material Symbols Outlined (Apache-2.0, wght=400, opsz=20/24/48). Do not edit: change the map there.\n";
+
+let solidCount = 0;
+let fallbackCount = 0;
+for (const { name, data } of results) {
+  if (data.f20 || data.f24) solidCount++;
+  if (data.usedFallback) fallbackCount++;
+  const payload = {
+    name,
+    d20: data.d20,
+    d24: data.d24,
+    ...(data.d48 ? { d48: data.d48 } : {}),
+    ...(data.f20 ? { f20: data.f20 } : {}),
+    ...(data.f24 ? { f24: data.f24 } : {}),
+  };
+  writeFileSync(
+    new URL(`${name}.ts`, folder),
+    `${banner}import { symbol } from "../symbol";\n\n/** ${data.symbol} */\n`
+      + `export const ${name} = /*#__PURE__*/ symbol(${JSON.stringify(payload)});\n`,
+  );
 }
-if (missing.length) throw new Error(`No symbol found for: ${missing.join(", ")}`);
-writeFileSync(new URL("index.ts", folder), banner + names.map((name) => `export { ${name} } from "./${name}";`).join("\n") + "\n");
-console.log(`${names.length} icons written to platform/client-core/src/ui/icons/`);
+
+writeFileSync(
+  new URL("index.ts", folder),
+  banner + results.map(({ name }) => `export { ${name} } from "./${name}";`).join("\n") + "\n",
+);
+console.log(`${results.length} icons written to platform/client-core/src/ui/icons/ (${solidCount} with FILL=1 variants, ${fallbackCount} opsz fallbacks)`);

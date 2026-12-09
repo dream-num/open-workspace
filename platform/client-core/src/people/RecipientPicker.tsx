@@ -105,9 +105,9 @@ function RecipientAvatar({ recipient, name }: { recipient: Recipient; name: stri
   if (recipient.kind === "conversation") {
     return recipient.conversationKind === "space"
       ? <span className="pp-avatar rp-space" aria-hidden="true">{[...(name.trim() || "?")][0].toLocaleUpperCase()}</span>
-      : <span className="pp-avatar group" aria-hidden="true"><Users size={19}/></span>;
+      : <span className="pp-avatar group" aria-hidden="true"><Users size={20}/></span>;
   }
-  if (recipient.kind === "target") return <span className="pp-avatar group" aria-hidden="true"><Globe size={19}/></span>;
+  if (recipient.kind === "target") return <span className="pp-avatar group" aria-hidden="true"><Globe size={20}/></span>;
   return <Avatar entry={{ name: recipient.kind === "me" ? recipient.name : name, picture: recipient.picture, kind: "person" }}/>;
 }
 

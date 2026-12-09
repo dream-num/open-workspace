@@ -1,4 +1,4 @@
-import type { LucideIcon } from "lucide-react";
+import type { IconComponent } from "./ui/symbol";
 import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
@@ -93,7 +93,7 @@ export interface FileKind {
   plural: string;
   title: string;
   color: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   /**
    * What opens a file of this kind: one of the two. `editor` loads a module for the platform's editor shell,
    * which gives the file its title bar, menus, toolbar and saving (platform/client-core/src/editor/session.ts). `View` is
@@ -175,7 +175,7 @@ export interface AppManifest {
   /** The namespace of the app's messages, when several apps of one module share it. */
   messages?: string;
   color: string;
-  icon: LucideIcon;
+  icon: IconComponent;
   /** An app with a mark of its own draws it here; the others get a tile in their color with the icon on it. */
   Mark?: ComponentType<AppMarkProps>;
   Identity?: ComponentType<IdentityProps>;

@@ -39,5 +39,11 @@ export const google: InterfacePack = {
     },
   },
   frames: { bar: ShellBarFrame, editor: EditorFrame, home: HomeFrame },
+  icons: {
+    family: "Material Symbols",
+    style: "outlined",
+    weight: 400,
+    opticalSizes: [20, 24, 48],
+  },
   arrange: { navigation },
 };

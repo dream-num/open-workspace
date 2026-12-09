@@ -198,7 +198,7 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
       onClick={() => {
         if (suppressClick.current) { suppressClick.current = false; return; }
         if (recording) void finish("review"); else start();
-      }}><Mic aria-hidden="true" size={22}/></button>}
+      }}><Mic aria-hidden="true" size={22} filled={recording}/></button>}
     {!phase && children && <details className="ch-rec-settings">
       <summary aria-label={t("chat.voice.settings")} title={t("chat.voice.settings")}><Settings aria-hidden="true" size={18}/></summary>
       <div>{children}</div>
@@ -208,7 +208,7 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
       <span className="ch-rec-time" aria-hidden="true">{clock(seconds)}</span>
       <button type="button" aria-label={t("chat.voice.delete")} title={t("chat.voice.delete")} onClick={discard}><Trash2 aria-hidden="true" size={18}/></button>
       <button type="button" aria-label={t("chat.voice.review")} title={t("chat.voice.review")} onClick={() => void finish("review")}><Stop aria-hidden="true" size={20}/></button>
-      <button type="button" className="ch-rec-send" aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void finish("send")}><Send aria-hidden="true" size={19}/></button>
+      <button type="button" className="ch-rec-send" aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void finish("send")}><Send aria-hidden="true" size={20}/></button>
     </>}
     {clip && (phase === "recorded" || phase === "sending") && <>
       <audio ref={player} src={clip.url} preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}/>
@@ -218,7 +218,7 @@ export function VoiceRecorder({ maxSeconds, onSend, children }: VoiceRecorderPro
       <span className="ch-rec-time">{clock(clip.seconds)}</span>
       <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.again")} title={t("chat.voice.again")} onClick={again}><RotateCcw aria-hidden="true" size={18}/></button>
       <button type="button" disabled={phase === "sending"} aria-label={t("chat.voice.delete")} title={t("chat.voice.delete")} onClick={discard}><Trash2 aria-hidden="true" size={18}/></button>
-      <button type="button" className="ch-rec-send" disabled={phase === "sending"} aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void deliver()}><Send aria-hidden="true" size={19}/></button>
+      <button type="button" className="ch-rec-send" disabled={phase === "sending"} aria-label={t("chat.voice.send")} title={t("chat.voice.send")} onClick={() => void deliver()}><Send aria-hidden="true" size={20}/></button>
     </>}
     <span className="ch-rec-status" role="status" aria-live="polite" aria-atomic="true">{status}</span>
   </div>;

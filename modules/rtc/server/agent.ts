@@ -6,8 +6,9 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CallAgentEntry, CallAgentPlace, CallAgents } from "@open-workspace/server-core/call-agents";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import { putTimedEndpoint } from "./attendance.ts";
-import { participantView } from "./call-service.ts";
+import { enrichParticipantViews, participantView } from "./call-service.ts";
 import type { CallAgentRecord, EndpointRecord, ParticipantRecord, RtcRepository, VoiceSessionRecord } from "./repository.ts";
 
 /*
@@ -54,6 +55,7 @@ export function createCallAgents(options: {
   repository: RtcRepository;
   events: Pick<Events, "publish">;
   media: AgentMedia;
+  directory?: Pick<Memberships, "people" | "memberDisplay">;
   /** How many distinct participants a meeting's call holds: the agent takes one of the places (AGH-100, RTC-032). */
   meetingLimit(): Promise<number>;
   log(error: unknown, message: string): void;
@@ -166,7 +168,7 @@ export function createCallAgents(options: {
           role: role === "host" ? "cohost" : "participant", admission: "admitted", source: "agent.delegation",
           reason: role === "host" ? "Appointed to host the call" : "Attends for its person", stopped: { audio: false, video: false, screen: false },
           revision: (old?.revision ?? 0) + 1, joinedAt: old?.joinedAt ?? at, kind: "agent",
-          agent: { of: agent.of, ...(agent.forName ? { forName: agent.forName } : {}), delegation: delegation.id, role, ...(agent.face && { face: agent.face }) },
+          agent: { of: agent.of, ...(agent.forName ? { forName: agent.forName } : {}), delegation: delegation.id, role, ...(agent.face && { face: agent.face }), ...(agent.organizationAgent ? { organizationAgent: true } : {}) },
         };
         await store.putParticipant(participant);
         // The endpoint the server holds. It will publish the agent's voice (MA3), so it has the participant's seat;
@@ -188,7 +190,7 @@ export function createCallAgents(options: {
         return { participant, endpoints: await store.endpoints(context.workspace, call), fresh: true };
       });
       if (joined.fresh) media.poke(context.workspace, call);
-      return participantView(joined.participant, joined.endpoints);
+      return (await enrichParticipantViews(context.workspace, [participantView(joined.participant, joined.endpoints)], options.directory))[0]!;
     },
 
     async ready() { return await media.configured() ? { ready: true } : { ready: false, reason: noMediaForAgents }; },
@@ -196,17 +198,20 @@ export function createCallAgents(options: {
     async leave(workspace, call, delegation) { await left(workspace, call, delegation); },
 
     async get(workspace, call, delegation): Promise<CallAgentPlace | undefined> {
-      return repository.atomically(async (store) => {
+      const found = await repository.atomically(async (store) => {
         const agent = await store.callAgent(workspace, call, delegation);
         if (!agent || agent.leftAt !== undefined) return undefined;
         const participant = await store.participant(workspace, agent.participant);
         if (!participant) return undefined;
         return { participant: participantView(participant, await store.endpoints(workspace, call)), state: shownState(agent), held: agent.held, ...(agent.blocked !== undefined && { blocked: agent.blocked }) };
       });
+      if (!found) return undefined;
+      const [enriched] = await enrichParticipantViews(workspace, [found.participant], options.directory);
+      return { ...found, participant: enriched! };
     },
 
     async list(workspace, call): Promise<CallAgentEntry[]> {
-      return repository.atomically(async (store) => {
+      const entries = await repository.atomically(async (store) => {
         const active = (await store.callAgents(workspace, call)).filter((agent) => agent.leftAt === undefined);
         if (!active.length) return [];
         const [participants, endpoints] = await Promise.all([store.participants(workspace, call), store.endpoints(workspace, call)]);
@@ -227,6 +232,9 @@ export function createCallAgents(options: {
             }];
           });
       });
+      if (!entries.length) return entries;
+      const enriched = await enrichParticipantViews(workspace, entries.map((e) => e.participant), options.directory);
+      return entries.map((entry, idx) => ({ ...entry, participant: enriched[idx]! }));
     },
 
     async hold(workspace, call, delegation, held) {

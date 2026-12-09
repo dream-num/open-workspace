@@ -880,7 +880,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             {view.muted ? <Check size={18}/> : <span className="ch-spacer"/>}<span><strong>{t("chat.mute")}</strong></span></button>
         </Popover>
         <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
-          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
+          {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={{ ...agent, kind: "app", organizationAgent: true, owner: { kind: "organization" } }} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind !== "self" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}

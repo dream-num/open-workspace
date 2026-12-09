@@ -11,7 +11,7 @@ import type { CallAuthority } from "@open-workspace/server-core/call-permissions
 import { appointmentMark } from "@open-workspace/server-core/agent-delegations";
 import type { CallOriginRules, CallRestrictionNotice, Calls, StartCall } from "@open-workspace/server-core/calls";
 import type { Events } from "@open-workspace/server-core/events";
-import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { MemberDisplayInfo, Memberships } from "@open-workspace/server-core/memberships";
 import { putTimedEndpoint } from "./attendance.ts";
 import type { CallRecord, EndpointRecord, InvitationRecord, ParticipantRecord, RtcRepository } from "./repository.ts";
 
@@ -67,10 +67,58 @@ export function participantView(p: ParticipantRecord, endpoints: EndpointRecord[
         role: p.agent.role === "host" ? "host" as const : "attending" as const,
         appointedBy: p.agent.of,
         ...(p.agent.face && { face: p.agent.face }),
+        ...(p.agent.organizationAgent ? { organizationAgent: true } : {}),
       },
     }),
     ...(p.joinedAt !== undefined && { joinedAt: p.joinedAt }), ...(p.hand !== undefined && { hand: p.hand, handRevision: p.revision }),
     endpoints: endpoints.filter(e => e.participant === p.id && live(e)).map(({ id, clientKind, mode, state }): EndpointView => ({ id, clientKind, mode, state })) };
+}
+
+/**
+ * Enriches agent participant views with live owner avatar metadata (`ownerPicture`, `ownerState`, and fallback `forName`)
+ * from `MEMBERSHIPS` (AGV1). Runs outside write transactions to avoid nested locks.
+ */
+export async function enrichParticipantViews(
+  workspace: string,
+  views: ParticipantView[],
+  directory?: Pick<Memberships, "people" | "memberDisplay">,
+): Promise<ParticipantView[]> {
+  if (!directory || !views.length) return views;
+  const ownerIds = [...new Set(views.flatMap((v) => v.kind === "agent" && v.agent && !v.agent.organizationAgent && v.agent.of ? [v.agent.of] : []))];
+  if (!ownerIds.length) return views;
+  const displays = directory.memberDisplay
+    ? await directory.memberDisplay(workspace, ownerIds).catch(() => new Map<string, MemberDisplayInfo>())
+    : new Map<string, MemberDisplayInfo>();
+  const missing = ownerIds.filter((id) => !displays.has(id));
+  const peopleList = missing.length ? await directory.people(workspace, missing).catch(() => []) : [];
+  const people = new Map(peopleList.map((person) => [person.id, person]));
+  return views.map((view) => {
+    if (view.kind !== "agent" || !view.agent || view.agent.organizationAgent) return view;
+    const display = displays.get(view.agent.of);
+    if (display) {
+      return {
+        ...view,
+        agent: {
+          ...view.agent,
+          ...(display.picture ? { ownerPicture: display.picture } : {}),
+          ownerState: display.state,
+          ...(!view.agent.forName && display.state !== "erased" && display.name ? { forName: display.name } : {}),
+        },
+      };
+    }
+    const person = people.get(view.agent.of);
+    if (person) {
+      return {
+        ...view,
+        agent: {
+          ...view.agent,
+          ...(person.picture ? { ownerPicture: person.picture } : {}),
+          ...(!view.agent.forName && person.name ? { forName: person.name } : {}),
+        },
+      };
+    }
+    return view;
+  });
 }
 
 export interface RtcCallService extends Calls {
@@ -110,7 +158,7 @@ export interface RtcCallService extends Calls {
 /** What a join answers once its media is ready: the grant and the way to signaling (media.ts). */
 export type AttachMedia = (ctx: ExecutionContext, answer: JoinAnswer) => Promise<JoinAnswer>;
 
-export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people">,
+export function createCallService(repository: RtcRepository, directory: Pick<Memberships, "of" | "people" | "memberDisplay">,
   events: Pick<Events, "publish">, now = Date.now, attach: AttachMedia = async (_ctx, answer) => answer,
   options: { membership?: boolean; meetingLimit?(): Promise<number>; maxDurationMinutes?(workspace: string): Promise<number>; presenting?(workspace: string, call: string): CallPresentation | undefined } = {}): RtcCallService {
   const rules = new Map<string, CallOriginRules>();
@@ -581,19 +629,24 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       }
       return result;
     }),
-    participant: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const c = await store.call(ctx.workspace, id);
-      const p = c && await visibleParticipant(store, ctx, c, true);
-      return p && participantView(p, await store.endpoints(ctx.workspace, id));
-    }),
-    participants: (workspaceOrCtx, id) => {
+    participant: async (ctx, id) => {
+      const found = await repository.atomically(ctx.workspace, async store => {
+        const c = await store.call(ctx.workspace, id);
+        const p = c && await visibleParticipant(store, ctx, c, true);
+        return p && participantView(p, await store.endpoints(ctx.workspace, id));
+      });
+      if (!found) return undefined;
+      return (await enrichParticipantViews(ctx.workspace, [found], directory))[0];
+    },
+    participants: async (workspaceOrCtx, id) => {
       if (typeof workspaceOrCtx === "string") {
-        return repository.atomically(workspaceOrCtx, async store => {
+        const views = await repository.atomically(workspaceOrCtx, async store => {
           const [rows, endpoints] = await Promise.all([store.participants(workspaceOrCtx, id), store.endpoints(workspaceOrCtx, id)]);
           return rows.map(x => participantView(x, endpoints));
         });
+        return enrichParticipantViews(workspaceOrCtx, views, directory);
       }
-      return repository.atomically(workspaceOrCtx.workspace, async store => {
+      const views = await repository.atomically(workspaceOrCtx.workspace, async store => {
         const { c, p } = await current(store, workspaceOrCtx, id, true);
         const endpoints = await store.endpoints(workspaceOrCtx.workspace, id);
         const participants = maySeeRoster(c, p) ? await store.participants(workspaceOrCtx.workspace, id) : [p];
@@ -601,6 +654,7 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
           .filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role))
           .map(x => participantView(x.id === p.id ? p : x, endpoints));
       });
+      return enrichParticipantViews(workspaceOrCtx.workspace, views, directory);
     },
     closeCall: (workspace, id, reason = "ended") => repository.atomically(workspace, async store => {
       const c = await store.call(workspace, id);
@@ -612,21 +666,24 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       const invitations = await store.invitations(ctx.workspace, id);
       return invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView);
     }),
-    snapshot: (ctx, id) => repository.atomically(ctx.workspace, async store => {
-      const existing = await store.call(ctx.workspace, id);
-      if (!existing) throw hidden();
-      const limitMinutes = await maxMinutesFor(store, ctx.workspace);
-      const c = durationExceeded(existing, limitMinutes) ? await finish(store, systemContext(ctx.workspace), existing, "max_duration") : existing;
-      const p = await visibleParticipant(store, ctx, c, true);
-      if (!p) throw hidden();
-      const endpoints = await store.endpoints(ctx.workspace, id);
-      const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
-      const invitations = await store.invitations(ctx.workspace, id);
-      const listening = callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, id);
-      return { call: viewOf(c, listening, limitMinutes), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
-        invitations: invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView),
-        you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
-    }),
+    snapshot: async (ctx, id) => {
+      const snap = await repository.atomically(ctx.workspace, async store => {
+        const existing = await store.call(ctx.workspace, id);
+        if (!existing) throw hidden();
+        const limitMinutes = await maxMinutesFor(store, ctx.workspace);
+        const c = durationExceeded(existing, limitMinutes) ? await finish(store, systemContext(ctx.workspace), existing, "max_duration") : existing;
+        const p = await visibleParticipant(store, ctx, c, true);
+        if (!p) throw hidden();
+        const endpoints = await store.endpoints(ctx.workspace, id);
+        const participants = maySeeRoster(c, p) ? await store.participants(ctx.workspace, id) : [p];
+        const invitations = await store.invitations(ctx.workspace, id);
+        const listening = callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, id);
+        return { call: viewOf(c, listening, limitMinutes), participants: participants.filter(x => x.admission !== "waiting" || x.id === p.id || hosts(p.role)).map(x => participantView(x.id === p.id ? p : x, endpoints)),
+          invitations: invitations.filter(i => maySeeRoster(c, p) || i.invitee === p.user).map(invitationView),
+          you: { participant: p.id, role: p.role, actions: p.admission === "admitted" ? actionsOf(p.role, c.policy) : [] } };
+      });
+      return { ...snap, participants: await enrichParticipantViews(ctx.workspace, snap.participants, directory) };
+    },
     async revisit(ctx, origin) {
       await repository.atomically(ctx.workspace, async store => {
         const [c] = await store.callsOf(ctx.workspace, origin.type, origin.id, 1);

@@ -136,6 +136,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_driver_declare", "automation_driver_get", "automation_driver_list", "automation_driver_reportHandover",
     "automation_externalRef_get", "automation_externalRef_list", "automation_externalRef_refreshStatus", "automation_externalRef_resolveAnchor", "automation_externalRef_upsert",
     "automation_trace_list", "automation_trace_timeline",
+    // BP79: Outside connection health & circuit breakers + optional OTel GenAI telemetry for outside agents (model-free ready).
+    "automation_health_get", "automation_health_list", "automation_health_probe", "automation_health_recordObservation",
+    "automation_outsideAgents_telemetry_record", "automation_outsideAgents_telemetry_summary",
     // BP52 Step C: incoming-webhook flow starters with HMAC signature verification and secret rotation.
     "automation_webhook_create", "automation_webhook_get", "automation_webhook_list", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -294,6 +297,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_meeting_reviewdistribution", "copilot_meeting_distribute",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
+    // BP80: Model-free deterministic process context & completed-case examples for the secretary (`automation.flows`).
+    "copilot_process_context",
     // Times in natural language read under an explicit frame (G8).
     "copilot_time_resolve",
     // Drive-backed temporary upload folder for Copilot attachments.
@@ -362,6 +367,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_rationale_history", "decisions_rationale_record",
     // BP76: Lightweight post-decision reviews (decisions.core); types, completeness, holds, measures, and datasets are gated by decisions.governance / ai.operations under BP93.
     "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
+    // BP83-Lite: Lightweight decision time controls (deadline, option closing, validity windows, supersession, task links; decisions.core).
+    "decisions_time_checkDue", "decisions_time_get", "decisions_time_linkTask", "decisions_time_set",
+    // BP84-Lite: decisions_policy_* (`policies`, default OFF under BP93) is omitted until enabled.
     // BP92: decisions_extraction_inbox (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",

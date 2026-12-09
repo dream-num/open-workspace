@@ -34,6 +34,10 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   const salesUserId = salesSession.principal.user.id;
   expect(salesSession.modelsConfigured).toBe(false);
 
+  // BP93: Enable the `policies` Feature Suite (default OFF) for this test and restore in finally.
+  await call(admin, "admin.featureSuites.set", { suiteId: "policies", enabled: true });
+
+  try {
   // Set up Sales and Engineering departments; assign Bob -> Sales.
   const salesDept = await call<{ id: string }>(admin, "organization.department.create", {
     name: `BP84 Sales ${stamp}`,
@@ -172,4 +176,7 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   await expect(pinSection.getByTestId("policy-pin-chip")).toContainText("Sales Discount Policy v1");
   await expect(pinSection.getByTestId("policy-exception-chip")).toContainText("One-off exception");
   await expect(pinSection.getByTestId("policy-exception-reason")).toContainText("Strategic enterprise renewal");
+  } finally {
+    await call(admin, "admin.featureSuites.set", { suiteId: "policies", enabled: false }).catch(() => undefined);
+  }
 });

@@ -104,6 +104,10 @@ const ALWAYS_READY_IDS = [
   "models.disclosure.inspect",
   "models.disclosure.policy.get",
   "models.disclosure.audit.list",
+  "models.process.standards.export",
+  "models.process.standards.import",
+  "models.process.standards.listImports",
+  "copilot.process.context",
   pcIds.list,
   pcIds.get,
   pcIds.markOpened,
@@ -234,7 +238,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
       const catalog = (await api.call("GET", routes.capabilities, undefined, ada)).body as CatalogEntry[];
       const byId = new Map(catalog.map((entry) => [entry.id, entry]));
 
-      const gatedEntries = catalog.filter((entry) => GATED_PREFIXES.some((prefix) => entry.id.startsWith(prefix)));
+      const gatedEntries = catalog.filter(
+        (entry) =>
+          GATED_PREFIXES.some((prefix) => entry.id.startsWith(prefix)) &&
+          !entry.id.startsWith("models.process.standards."),
+      );
       assert.ok(gatedEntries.length >= 95, `expected >= 95 gated L/M/R/X/Skills/Briefing capabilities, found ${gatedEntries.length}`);
       const feedbackEntries = catalog.filter((entry) => entry.id.startsWith("copilot.feedback.") || entry.id.startsWith("copilot.feedbackRequest."));
       assert.ok(feedbackEntries.length >= 14, `expected >= 14 gated Requirement X feedback capabilities, found ${feedbackEntries.length}`);

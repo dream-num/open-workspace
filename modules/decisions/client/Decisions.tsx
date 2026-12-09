@@ -142,6 +142,7 @@ export default function Decisions({ app, route }: AppPageProps) {
   const modelsConfigured = useModelsConfigured();
   const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const extractionEnabled = useFeatureSuite(FEATURE_SUITES.aiExtraction);
+  const policiesEnabled = useFeatureSuite(FEATURE_SUITES.policies);
   const showInferredTab = governanceEnabled || extractionEnabled;
   const workspaceId = session?.principal?.workspace?.id ?? "default";
   const currentUserId = session?.principal?.user?.id;
@@ -171,15 +172,21 @@ export default function Decisions({ app, route }: AppPageProps) {
 
   useEffect(() => {
     if (parsed.section) {
-      setSection(parsed.section === "my-inferred" && !showInferredTab ? "all" : parsed.section);
+      if (parsed.section === "my-inferred" && !showInferredTab) {
+        setSection("all");
+      } else if (parsed.section === "policies" && !policiesEnabled) {
+        setSection("all");
+      } else {
+        setSection(parsed.section);
+      }
     }
-  }, [parsed.section, showInferredTab]);
+  }, [parsed.section, showInferredTab, policiesEnabled]);
 
   useEffect(() => {
-    if (section === "my-inferred" && !showInferredTab) {
+    if ((section === "my-inferred" && !showInferredTab) || (section === "policies" && !policiesEnabled)) {
       setSection("all");
     }
-  }, [section, showInferredTab]);
+  }, [section, showInferredTab, policiesEnabled]);
 
   useEffect(() => {
     if (parsed.openNew) {
@@ -359,18 +366,20 @@ export default function Decisions({ app, route }: AppPageProps) {
             <BookOpen size={18} aria-hidden />
             <span>{t("decisions.nav.precedents")}</span>
           </button>
-          <button
-            type="button"
-            className={!parsed.decisionId && section === "policies" ? "dc-active" : undefined}
-            data-testid="decisions-policies-tab"
-            onClick={() => {
-              setSection("policies");
-              if (parsed.decisionId) location.hash = "#/decisions/policies";
-            }}
-          >
-            <Lock size={18} aria-hidden />
-            <span>{t("decisions.nav.myPolicies")}</span>
-          </button>
+          {policiesEnabled && (
+            <button
+              type="button"
+              className={!parsed.decisionId && section === "policies" ? "dc-active" : undefined}
+              data-testid="decisions-policies-tab"
+              onClick={() => {
+                setSection("policies");
+                if (parsed.decisionId) location.hash = "#/decisions/policies";
+              }}
+            >
+              <Lock size={18} aria-hidden />
+              <span>{t("decisions.nav.myPolicies")}</span>
+            </button>
+          )}
         </nav>
 
         <main className="dc-panel">
@@ -398,7 +407,7 @@ export default function Decisions({ app, route }: AppPageProps) {
             />
           ) : section === "precedents" ? (
             <PrecedentSearchPanel locale={locale} />
-          ) : section === "policies" ? (
+          ) : section === "policies" && policiesEnabled ? (
             <MyPoliciesView locale={locale} initialPolicyId={parsed.policyId} />
           ) : section === "my-inferred" && showInferredTab ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
@@ -936,6 +945,7 @@ function DecisionDetailView({
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
   const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
+  const policiesEnabled = useFeatureSuite(FEATURE_SUITES.policies);
   const [detailTab, setDetailTab] = useState<"overview" | "brief" | "precedents">("overview");
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
@@ -2141,12 +2151,14 @@ function DecisionDetailView({
             </section>
           )}
 
-          <PolicyPinSection
-            decisionId={decision.id}
-            canEdit={canEditDecision && decision.state !== "withdrawn"}
-            locale={locale}
-            onChanged={() => void reload()}
-          />
+          {policiesEnabled && (
+            <PolicyPinSection
+              decisionId={decision.id}
+              canEdit={canEditDecision && decision.state !== "withdrawn"}
+              locale={locale}
+              onChanged={() => void reload()}
+            />
+          )}
 
           <DecisionReviewPanel
             decisionId={decision.id}

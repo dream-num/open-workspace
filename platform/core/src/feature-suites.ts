@@ -409,6 +409,15 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
     return "ai.extraction";
   }
   if (
+    capabilityId.startsWith("models.process.standards.")
+    || capabilityId === "copilot.process.context"
+    || capabilityId.startsWith("automation.")
+    || capabilityId.startsWith("approvals.")
+    || capabilityId.startsWith("forms.")
+  ) {
+    return "automation.flows";
+  }
+  if (
     capabilityId.startsWith("models.learning.")
     || capabilityId.startsWith("models.asset.")
     || capabilityId.startsWith("models.release.")
@@ -417,13 +426,6 @@ export function suiteForCapability(capabilityId: string): FeatureSuiteId | undef
     || capabilityId.startsWith("models.process.")
   ) {
     return "ai.operations";
-  }
-  if (
-    capabilityId.startsWith("automation.")
-    || capabilityId.startsWith("approvals.")
-    || capabilityId.startsWith("forms.")
-  ) {
-    return "automation.flows";
   }
   if (capabilityId.startsWith("decisions.") || capabilityId === "copilot.decisions.route") {
     return "decisions.core";

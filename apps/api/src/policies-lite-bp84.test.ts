@@ -162,6 +162,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // P.3 Model-free baseline verified.
     assert.equal(adminSession.modelsConfigured, false);
 
+    // BP93: Enable the `policies` Feature Suite (default OFF) before exercising BP84-Lite capabilities.
+    await okHttp("admin.featureSuites.set", { suiteId: "policies", enabled: true }, admin);
+
     // Verify all BP84-Lite capabilities exist in catalog with full 4-channel parity and ready state without a model.
     const catalog = (await call("GET", `${API}/capabilities`, undefined, admin)).body as CatalogEntry[];
     const expectedCaps = [
@@ -838,6 +841,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(pinWithdrawn.status, 409, "Withdrawn decision must refuse policy pinning");
 
+    // BP93: Enable `decisions.governance` before verifying legal-hold enforcement on policy pinning.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, admin);
     const heldDec = await okHttp<DecisionRecord>("decisions.decision.create", {
       question: "Legal hold discount decision?",
       ownerId: salesId,

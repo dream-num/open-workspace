@@ -243,6 +243,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       { id: "models.trace.list", input: {}, suite: "ai.operations" },
       { id: "models.task.list", input: {}, suite: "ai.operations" },
       { id: "models.process.list", input: {}, suite: "ai.operations" },
+      { id: "decisions.policy.inForce", input: {}, suite: "policies" },
+      { id: "decisions.policy.mine", input: {}, suite: "policies" },
     ];
     const catalog0 = await listHttpCatalog(admin);
     const mcp0 = await listMcpTools(memberAgent.headers, "decisions,authorization,knowledge,models");
@@ -261,9 +263,22 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(exportDownloadOff.status, 403, `Expected 403 on learning export download when ai.operations OFF, got ${exportDownloadOff.status}`);
     assert.equal((exportDownloadOff.body as { code?: string }).code, "not_enabled");
 
-    // Core decision capabilities ARE present by default in HTTP catalog & MCP tools/list.
+    // Core decision capabilities, BP83-Lite time capabilities, and BP80 model-free process standards ARE present by default in HTTP catalog & MCP tools/list.
     assert.equal(catalog0.has("decisions.decision.create"), true);
     assert.equal(mcp0.has(toolName("decisions.decision.create")), true);
+    assert.equal(catalog0.has("decisions.time.checkDue"), true);
+    assert.equal(mcp0.has(toolName("decisions.time.checkDue")), true);
+    assert.equal(catalog0.has("models.process.standards.listImports"), true);
+    assert.equal(catalog0.has("copilot.process.context"), true);
+
+    // Toggling `policies` ON unlocks `decisions.policy.*`, then toggling back OFF blocks it again.
+    await okHttp(FEATURE_SUITE_CAPABILITIES.set, { suiteId: "policies", enabled: true }, admin);
+    const policyOnRes = await okHttp<{ policies: unknown[] }>("decisions.policy.inForce", {}, admin);
+    assert.ok(Array.isArray(policyOnRes.policies));
+    await okHttp(FEATURE_SUITE_CAPABILITIES.set, { suiteId: "policies", enabled: false }, admin);
+    const policyOffAgain = await ws.capability("decisions.policy.inForce", {}, admin);
+    assert.equal(policyOffAgain.status, 403);
+    assert.equal((policyOffAgain.body as { code?: string }).code, "not_enabled");
     const created = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.create", {
       question: "Adopt lightweight decisions core?",
       options: [{ title: "Yes, keep defaults clean", summary: "Keep default UI lightweight" }],

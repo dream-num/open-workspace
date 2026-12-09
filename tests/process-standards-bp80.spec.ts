@@ -32,6 +32,8 @@ test("BP80: Admin exports for process analysis tools (OCEL 2.0, XES, partial BPM
   }) as { id: string };
 
   try {
+    // BP93: Enable `ai.operations` (default OFF) so Admin › Reporting › Processes is accessible.
+    await api("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/#/admin/p/models.processes");
 
@@ -141,6 +143,7 @@ test("BP80: Admin exports for process analysis tools (OCEL 2.0, XES, partial BPM
     await expect(partialNotice).toContainText(/Partial diagram export/i);
     await expect(partialNotice).toContainText(/process_slo_thresholds/i);
   } finally {
-    await request.post(`${SERVER}/workspace-api/capabilities/models.connection.delete`, { data: { id: stubConn.id } }).catch(() => undefined);
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
+    await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConn.id } }).catch(() => undefined);
   }
 });

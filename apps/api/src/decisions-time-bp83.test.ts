@@ -744,7 +744,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(withdrawnSet.status, 409, "withdrawn decision must reject decisions.time.set");
 
-    // Legal hold blocks `decisions.time.set`!
+    // Legal hold blocks `decisions.time.set`! (BP93: enable `decisions.governance` for legal-hold check.)
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, owner.headers);
     const heldDec = await okHttp<DecisionRecord>(
       "decisions.decision.create",
       {

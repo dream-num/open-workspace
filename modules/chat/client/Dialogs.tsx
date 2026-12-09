@@ -1,4 +1,4 @@
-import type { ChatPerson, ConversationView, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
+import type { ChatPerson, ConversationView, EphemeralPolicy, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
@@ -439,6 +439,170 @@ export function MakeSpaceDialog({ conversation, onClose, onDone }: { conversatio
       {error && <p className="ch-error" role="alert">{error}</p>}
       <div className="dialog-actions"><button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
         <button className="text-button" disabled={!name.trim()}>{t("chat.makeSpace")}</button></div>
+    </form>
+  </Dialog>;
+}
+
+/** Formats an ephemeral duration in seconds into a concise localized unit string. */
+export function formatEphemeralDuration(seconds: number, t: ReturnType<typeof useT>): string {
+  const safe = Math.max(0, Math.round(seconds));
+  if (safe >= 86_400 && safe % 86_400 === 0) return t("chat.ephemeral.unitDays", { count: safe / 86_400 });
+  if (safe >= 3600 && safe % 3600 === 0) return t("chat.ephemeral.unitHours", { count: safe / 3600 });
+  if (safe >= 60 && safe % 60 === 0) return t("chat.ephemeral.unitMinutes", { count: safe / 60 });
+  return t("chat.ephemeral.unitSeconds", { count: safe });
+}
+
+/** Starts a distinct 1:1 ephemeral plain-text conversation alongside any ordinary DM (CHAT-158). */
+export function NewEphemeralDialog({ me, policy, initialPerson, onClose, onMade }: {
+  me: string; policy: EphemeralPolicy; initialPerson?: ChatPerson; onClose: () => void; onMade: (conversation: ConversationView) => void;
+}) {
+  const t = useT();
+  const [people, setPeople] = useState<ChatPerson[]>(() => initialPerson ? [initialPerson] : []);
+  const [readSeconds, setReadSeconds] = useState(policy.defaultReadSeconds);
+  const [unreadSeconds, setUnreadSeconds] = useState(policy.defaultUnreadSeconds);
+  const [allowExternal, setAllowExternal] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void chatExternalPolicy().then((ext) => { if (live) setAllowExternal(ext.messaging !== "off"); });
+    return () => { live = false; };
+  }, []);
+  async function start(event: FormEvent) {
+    event.preventDefault();
+    const target = people[0];
+    if (!target) return;
+    setBusy(true);
+    setError("");
+    try {
+      onMade(await chatApi.createEphemeral({
+        person: target.id,
+        readSeconds: Math.round(Number(readSeconds)),
+        unreadSeconds: Math.round(Number(unreadSeconds)),
+      }));
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.ephemeral.dialogTitle")} onClose={onClose}>
+    <form onSubmit={start}>
+      <p className="ch-note">{t("chat.ephemeral.dialogLead")}</p>
+      <PeopleField
+        chosen={people}
+        onChange={(next) => setPeople(next.slice(-1))}
+        exclude={[me]}
+        allowExternal={allowExternal}
+        label={t("chat.ephemeral.personLabel")}
+      />
+      <label className="ch-label">
+        {t("chat.ephemeral.readTimerLabel")}
+        <input
+          type="number"
+          min={policy.minReadSeconds}
+          max={policy.maxReadSeconds}
+          step={1}
+          value={readSeconds}
+          onChange={(event) => setReadSeconds(Number(event.target.value))}
+          required
+        />
+        <small className="ch-note">{t("chat.ephemeral.rangeHint", {
+          min: formatEphemeralDuration(policy.minReadSeconds, t),
+          max: formatEphemeralDuration(policy.maxReadSeconds, t),
+          current: formatEphemeralDuration(readSeconds, t),
+        })}</small>
+      </label>
+      <label className="ch-label">
+        {t("chat.ephemeral.unreadLifetimeLabel")}
+        <input
+          type="number"
+          min={policy.minUnreadSeconds}
+          max={policy.maxUnreadSeconds}
+          step={1}
+          value={unreadSeconds}
+          onChange={(event) => setUnreadSeconds(Number(event.target.value))}
+          required
+        />
+        <small className="ch-note">{t("chat.ephemeral.rangeHint", {
+          min: formatEphemeralDuration(policy.minUnreadSeconds, t),
+          max: formatEphemeralDuration(policy.maxUnreadSeconds, t),
+          current: formatEphemeralDuration(unreadSeconds, t),
+        })}</small>
+      </label>
+      <p className="ch-note">{t("chat.ephemeral.bannerEndRights")} {t("chat.ephemeral.bannerLimits")}</p>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy || people.length !== 1}>{t("chat.start")}</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+/** Updates an ephemeral conversation's timers for future sends only; initiator only (CHAT-158). */
+export function EphemeralTimerDialog({ conversation, policy, onClose, onSaved }: {
+  conversation: ConversationView; policy: EphemeralPolicy; onClose: () => void; onSaved: (updated: ConversationView) => void;
+}) {
+  const t = useT();
+  const [readSeconds, setReadSeconds] = useState(conversation.ephemeral?.readSeconds ?? policy.defaultReadSeconds);
+  const [unreadSeconds, setUnreadSeconds] = useState(conversation.ephemeral?.unreadSeconds ?? policy.defaultUnreadSeconds);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await chatApi.setEphemeralTimer(conversation.id, Math.round(Number(readSeconds)), Math.round(Number(unreadSeconds)));
+      onSaved(updated);
+      onClose();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t("chat.ephemeral.timersTitle")} onClose={onClose}>
+    <form onSubmit={save}>
+      <p className="ch-note">{t("chat.ephemeral.timersNote")}</p>
+      <label className="ch-label">
+        {t("chat.ephemeral.readTimerLabel")}
+        <input
+          type="number"
+          min={policy.minReadSeconds}
+          max={policy.maxReadSeconds}
+          step={1}
+          value={readSeconds}
+          onChange={(event) => setReadSeconds(Number(event.target.value))}
+          required
+        />
+        <small className="ch-note">{t("chat.ephemeral.rangeHint", {
+          min: formatEphemeralDuration(policy.minReadSeconds, t),
+          max: formatEphemeralDuration(policy.maxReadSeconds, t),
+          current: formatEphemeralDuration(readSeconds, t),
+        })}</small>
+      </label>
+      <label className="ch-label">
+        {t("chat.ephemeral.unreadLifetimeLabel")}
+        <input
+          type="number"
+          min={policy.minUnreadSeconds}
+          max={policy.maxUnreadSeconds}
+          step={1}
+          value={unreadSeconds}
+          onChange={(event) => setUnreadSeconds(Number(event.target.value))}
+          required
+        />
+        <small className="ch-note">{t("chat.ephemeral.rangeHint", {
+          min: formatEphemeralDuration(policy.minUnreadSeconds, t),
+          max: formatEphemeralDuration(policy.maxUnreadSeconds, t),
+          current: formatEphemeralDuration(unreadSeconds, t),
+        })}</small>
+      </label>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy}>{t("chat.save")}</button>
+      </div>
     </form>
   </Dialog>;
 }

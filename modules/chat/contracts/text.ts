@@ -234,3 +234,24 @@ export function mentionsIn(text: string, picked: { ref: MentionRef; name: string
 export const mentionsFit = (text: string, mentions: Mention[]) =>
   mentions.every((mention) => Number.isInteger(mention.start) && Number.isInteger(mention.length) && mention.start >= 0 && mention.length > 0
     && mention.start + mention.length <= text.length);
+
+function inlineHasLink(nodes: readonly Inline[]): boolean {
+  for (const node of nodes) {
+    if (node.type === "link") return true;
+    if ("children" in node && inlineHasLink(node.children)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether the message text contains at least one parsed HTTP/HTTPS link outside code blocks, inline code and mentions
+ * (CHAT-070, CHAT-153). Reuses the canonical `blocks()` parser so search classification matches rendering exactly.
+ */
+export function hasLinks(text: string, mentions: Mention[] = [], everyone = false): boolean {
+  if (!text || (!text.includes("http://") && !text.includes("https://"))) return false;
+  for (const block of blocks(text, mentions, everyone)) {
+    if (block.type === "paragraph" && inlineHasLink(block.children)) return true;
+    if (block.type === "list" && block.items.some(inlineHasLink)) return true;
+  }
+  return false;
+}

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
-import { CONVERSATION, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
+import { CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
+import { classifyMessageContent, type FileClassificationMeta } from "./classification.ts";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
@@ -21,7 +22,11 @@ export interface ProjectionDeps {
   events?: Events;
   /** Whether a person of the organization is still in it, with their role: someone who left is told nothing. Read before the transaction (rolesBefore). */
   roles(workspace: string, users: string[]): Promise<Map<string, string>>;
+  /** Drive metadata resolved before the transaction for classifying attached files (CHAT-153). */
+  fileMeta?: ReadonlyMap<string, FileClassificationMeta>;
   now(): number;
+  /** Hours before ordinary messages accepted while conversation history is off expire; read before the transaction when historyEnabled === false. */
+  historyOffExpiryHours?: number;
 }
 
 /**
@@ -87,14 +92,34 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
+    const isEphemeral = conversation.kind === "ephemeral";
+    const classifiedAt = isEphemeral || event.message.files.length === 0 || deps.fileMeta !== undefined ? deps.now() : undefined;
+    const classified = !isEphemeral && classifiedAt !== undefined ? classifyMessageContent(event.message, deps.fileMeta) : undefined;
+    const historyOff = conversation.kind !== "self" && !isEphemeral && conversation.historyEnabled === false;
+    const expiryHours = deps.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS;
+    const ephemeralUnreadExpiresAt = isEphemeral && conversation.ephemeralConfig
+      ? event.at + conversation.ephemeralConfig.unreadSeconds * 1000
+      : undefined;
+    const expiresAt = ephemeralUnreadExpiresAt ?? (historyOff ? event.at + expiryHours * 3_600_000 : undefined);
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
+      historyEnabled: isEphemeral ? false : !historyOff,
+      ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(isEphemeral && classifiedAt !== undefined ? { classifiedAt } : {}),
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
-      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.links?.length ? { links: event.message.links } : {}), ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
+      ...(classified ? {
+        ...(classified.hasImage ? { hasImage: true } : {}),
+        ...(classified.hasVideo ? { hasVideo: true } : {}),
+        ...(classified.hasLink ? { hasLink: true } : {}),
+        ...(classified.hasFile ? { hasFile: true } : {}),
+        classifiedAt,
+      } : {}),
+      mentions, everyone: event.message.everyone, files: event.message.files, ...(!isEphemeral && event.message.links?.length ? { links: event.message.links } : {}), ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
-      ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
+      ...(!isEphemeral && event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(message);
     await store.putConversation({
@@ -141,7 +166,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
     }
-    if (!app && !namesAgent(context) && sender && event.message.picked) {
+    if (!app && !namesAgent(context) && sender && event.message.picked && conversation.kind !== "ephemeral") {
       const seen = new Set<string>();
       for (const { ref } of event.message.mentions) {
         if (ref.resource.type !== CONVERSATION || ref.resource.workspace !== workspace || ref.resource.id !== conversation.id
@@ -175,11 +200,25 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         || (await store.editState(workspace, target.id))?.retaining) return undefined;
     } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
-    const { links: _priorLinks, linkPreview: _oldPreview, ...targetBase } = target;
+    const editedAt = deps.now();
+    const editClassified = event.message.files.length === 0 || deps.fileMeta !== undefined
+      ? classifyMessageContent(event.message, deps.fileMeta)
+      : {
+        hasImage: Boolean(target.hasImage),
+        hasVideo: Boolean(target.hasVideo),
+        hasLink: hasLinks(event.message.text, event.message.mentions, event.message.everyone),
+        hasFile: Boolean(target.hasFile),
+      };
+    const { hasImage: _hi, hasVideo: _hv, hasLink: _hl, hasFile: _hf, classifiedAt: _ca, links: _priorLinks, linkPreview: _oldPreview, ...targetBase } = target;
     const edited: StoredMessage = {
       ...targetBase, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
+      ...(editClassified.hasImage ? { hasImage: true } : {}),
+      ...(editClassified.hasVideo ? { hasVideo: true } : {}),
+      ...(editClassified.hasLink ? { hasLink: true } : {}),
+      ...(editClassified.hasFile ? { hasFile: true } : {}),
+      ...(event.message.files.length === 0 || deps.fileMeta !== undefined || target.classifiedAt !== undefined ? { classifiedAt: editedAt } : {}),
       ...(event.message.links?.length ? { links: event.message.links } : {}),
       ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
@@ -191,7 +230,15 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     // The words of a voice message: from now on the text it has, found by search and read like any message's (VOI-033).
     const target = await store.messageByEvent(workspace, event.target);
     if (!target?.voice || target.removedAt || target.editEvent === event.eventId || (await store.editState(workspace, target.id))?.retaining) return undefined;
-    const transcribed: StoredMessage = { ...target, editEvent: event.eventId, voice: { ...target.voice, transcript: "ready", ...(event.language ? { language: event.language } : {}) } };
+    const transcribedLink = hasLinks(event.message.text, [], false);
+    const { hasLink: _prevLink, ...transcriptBase } = target;
+    const transcribed: StoredMessage = {
+      ...transcriptBase,
+      editEvent: event.eventId,
+      ...(transcribedLink ? { hasLink: true } : {}),
+      classifiedAt: deps.now(),
+      voice: { ...target.voice, transcript: "ready", ...(event.language ? { language: event.language } : {}) },
+    };
     await store.putMessage(transcribed);
     await publish("chat.message.transcribed", { conversation: conversation.id, message: target.id, thread: target.thread || null, state: "ready" }, conversation.id);
     return transcribed;
@@ -221,7 +268,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
   const removedKind: RemovalKind = kind ?? "remove";
   const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
-  const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, ...rest } = target;
+  const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, hasImage: _rhi, hasVideo: _rhv, hasLink: _rhl, hasFile: _rhf, classifiedAt: _rca, ...rest } = target;
   const removed: StoredMessage = {
     ...rest,
     removedAt: event.at,

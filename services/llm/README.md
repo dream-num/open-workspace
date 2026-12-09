@@ -30,7 +30,7 @@ npm pack ./services/llm/dist --offline --ignore-scripts
 Copy the private tarball and at least one GGUF file from the [pinned catalog](catalog.ts) to the destination host. Keep the catalog filenames. The server package supplies the installer. The destination needs its normal tar utility and the Node runtime included with the native workspace package.
 
 ```sh
-open-workspace add llm --package ./open-workspace-llm-service-0.1.0.tgz --assets ./model-assets --data ./workspace-data
+openworkspace add llm --package ./open-workspace-llm-service-0.1.0.tgz --assets ./model-assets --data ./workspace-data
 ```
 
 The installer verifies the chosen weights and opens them with the bundled native runtime before enrolling the `llm` node. Start or restart the workspace. The model endpoint listens on loopback port 3060 by default. Pass `--port` at enrollment to select another free port. Repeating the command with the same release and selected weights preserves the node. Use a new release when replacing its package or changing which weights are installed.

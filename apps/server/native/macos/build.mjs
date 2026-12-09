@@ -35,11 +35,11 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   try {
     const files = join(root, support, "Package");
     const version = await stageRuntime(join(files, "payload"), values.tarball, "darwin");
-    for (const name of ["service.mjs", "open-workspace"]) await copyFile(join(source, name), join(files, name));
-    await chmod(join(files, "open-workspace"), 0o755);
+    for (const name of ["service.mjs", "openworkspace"]) await copyFile(join(source, name), join(files, name));
+    await chmod(join(files, "openworkspace"), 0o755);
     const bin = join(root, "usr/local/bin");
     await mkdir(bin, { recursive: true });
-    await symlink(join(support, "Package/open-workspace"), join(bin, "open-workspace"));
+    await symlink(join(support, "Package/openworkspace"), join(bin, "openworkspace"));
     console.log(await packMac(root, resolve(values.output), version, values.revision));
   } finally { await rm(root, { recursive: true, force: true }); }
 }

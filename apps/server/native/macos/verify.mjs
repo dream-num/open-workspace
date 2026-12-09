@@ -11,7 +11,7 @@ const [mode, input] = process.argv.slice(2);
 if (mode !== "--disposable" || !input || process.platform !== "darwin" || process.getuid() !== 0) {
   throw new Error("Run as root on a disposable Mac: verify.mjs --disposable FILE.pkg");
 }
-const archive = resolve(input), domain = "system/org.open-workspace.server", command = "/usr/local/bin/open-workspace";
+const archive = resolve(input), domain = "system/org.open-workspace.server", command = "/usr/local/bin/openworkspace";
 const unit = "/Library/LaunchDaemons/org.open-workspace.server.plist", settings = join(support, "server.env"), data = join(support, "Data");
 for (const path of [support, unit, command]) await assert.rejects(access(path), { code: "ENOENT" });
 const work = await mkdtemp(join(tmpdir(), "ow-verify-macos-"));

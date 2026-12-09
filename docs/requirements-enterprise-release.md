@@ -101,7 +101,7 @@ The protocol leaves room for an app to register its key with its platform's atte
 Installing, upgrading, backing up, restoring and finding out why someone can or cannot open something each have a guide in `docs/guides/`, written for the customer's IT and tested by following it step by step on a clean machine, for SQLite and for PostgreSQL.
 
 **ENT-041 P0 One backup, consistent and checked**
-`open-workspace backup` (and its `pnpm` form until N0) takes, without stopping the server, the database, the originals, the collaboration content (snapshots and log), the deployment's configuration and the secret key, sealed, as one consistent set. It records the hash of every part, can be encrypted with a key the customer holds, and `backup verify` checks a set without restoring it.
+`openworkspace backup` (and its `pnpm` form until N0) takes, without stopping the server, the database, the originals, the collaboration content (snapshots and log), the deployment's configuration and the secret key, sealed, as one consistent set. It records the hash of every part, can be encrypted with a key the customer holds, and `backup verify` checks a set without restoring it.
 
 **ENT-042 P0 A journal kept outside the machine**
 Every revocation, unsharing, removal from a Team Drive, suspension, a browser revoked, an app's grant taken back, and the audit with them, is also written as it happens to a place outside the machine: a directory on another volume, syslog, or an S3-compatible bucket, as the deployment sets.

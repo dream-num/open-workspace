@@ -8,7 +8,7 @@ const user = "_openworkspace", record = "/Users/" + user, domain = "system/org.o
 const files = join(base, "Package"), data = join(base, "Data"), envFile = join(base, "server.env"), logFile = join(base, "service.log");
 const host = { ...hostService(), directory: join(base, "Service") };
 const current = join(host.directory, "current");
-const cli = "/usr/local/bin/open-workspace";
+const cli = "/usr/local/bin/openworkspace";
 if (process.getuid() !== 0) throw new Error("Run the native service installer or removal as an administrator.");
 
 const missing = error => { if (error.code !== "ENOENT") throw error; };
@@ -64,7 +64,7 @@ if (process.argv[2] === "install") {
   }
   await manageService(previous ? "upgrade" : "install", { bundle: join(files, "payload"), user, data, envFile, logFile }, host);
 } else if (process.argv[2] === "remove") {
-  if (await readlink(cli).catch(missing) !== join(files, "open-workspace")) throw new Error("A different command already owns " + cli + ".");
+  if (await readlink(cli).catch(missing) !== join(files, "openworkspace")) throw new Error("A different command already owns " + cli + ".");
   if (definition) {
     // The operator may already have booted out this job before removing the package.
     const loaded = await host.run("/bin/launchctl", ["print", domain]).then(() => true, error => {

@@ -239,7 +239,7 @@ for (const viewport of [
       await expect(mochiMsgNoPhoto).toBeVisible({ timeout: 20_000 });
       const mochiAvatarNoPhoto = mochiMsgNoPhoto.locator('[data-testid="agent-avatar"][data-composite="true"]');
       await expect(mochiAvatarNoPhoto.locator("img.ow-agent-avatar-img")).toHaveCount(0);
-      await expect(mochiAvatarNoPhoto.locator(".ow-agent-avatar-owner.ow-agent-avatar-departed")).toHaveText("A");
+      await expect(mochiAvatarNoPhoto.locator(".ow-agent-avatar-owner.ow-agent-avatar-departed")).toHaveAttribute("data-initial", "A");
 
       await gracePage.goto(`${origin}/#/chat/c/${space.id}`);
       const adaMsgNoPhoto = gracePage.locator(".ch-message").filter({ hasText: "Release checklist is ready." });

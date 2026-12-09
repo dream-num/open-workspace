@@ -101,7 +101,7 @@ export async function enrichParticipantViews(
         agent: {
           ...view.agent,
           ...(display.picture ? { ownerPicture: display.picture } : {}),
-          ownerState: display.state,
+          ...(display.state !== "active" ? { ownerState: display.state } : {}),
           ...(!view.agent.forName && display.state !== "erased" && display.name ? { forName: display.name } : {}),
         },
       };

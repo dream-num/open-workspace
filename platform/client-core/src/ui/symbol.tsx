@@ -1,20 +1,40 @@
-import type { LucideIcon } from "lucide-react";
-import { forwardRef, type SVGProps } from "react";
+import { forwardRef, type ForwardRefExoticComponent, type RefAttributes, type SVGProps } from "react";
+import { packIcon } from "../interface";
+import { resolveSymbolPath, type SymbolPaths } from "./symbolPaths";
 
-interface SymbolProps extends Omit<SVGProps<SVGSVGElement>, "ref"> { size?: number | string; absoluteStrokeWidth?: boolean }
+export type { SymbolPaths };
+export { resolveSymbolPath };
+
+export interface IconProps extends Omit<SVGProps<SVGSVGElement>, "ref"> {
+  size?: number | string;
+  /** Render the solid (FILL=1) variant when available (e.g. active navigation, starred, pinned, product marks). */
+  filled?: boolean;
+}
+
+export type IconComponent = ForwardRefExoticComponent<IconProps & RefAttributes<SVGSVGElement>>;
 
 /**
- * One icon of Material Symbols as a component. It takes what the lucide icons it replaced took, so the places
- * that draw icons did not change. A symbol is a filled shape: stroke widths do nothing, and `fill` chooses the
- * solid drawing where the icon has one.
+ * One Material Symbol as a React component, honoring optical size (opsz 20/24/48), active FILL=1 states,
+ * and optional overrides from the installed InterfacePack (`interfaces/google` defaults to Material Symbols).
  */
-export function symbol(outline: string, solid?: string): LucideIcon {
-  const Symbol = forwardRef<SVGSVGElement, SymbolProps>(function Symbol({ size = 24, fill, color, strokeWidth, absoluteStrokeWidth, ...rest }, ref) {
-    void strokeWidth; void absoluteStrokeWidth;
-    return <svg ref={ref} width={size} height={size} viewBox="0 -960 960 960" fill={color ?? "currentColor"}
-      aria-hidden={rest["aria-label"] ? undefined : true} {...rest}>
-      <path d={solid && fill && fill !== "none" ? solid : outline}/>
+export function symbol(paths: SymbolPaths): IconComponent {
+  const Symbol = forwardRef<SVGSVGElement, IconProps>(function Symbol({ size = 24, filled, fill, color, style, ...rest }, ref) {
+    const isFilled = Boolean(filled || (fill && fill !== "none"));
+    const Override = packIcon(paths.name);
+    if (Override) return <Override ref={ref} size={size} filled={isFilled} color={color} style={style} {...rest}/>;
+    return <svg
+      ref={ref}
+      width={size}
+      height={size}
+      viewBox="0 -960 960 960"
+      fill={color ?? "currentColor"}
+      style={style ? { flexShrink: 0, ...style } : { flexShrink: 0 }}
+      aria-hidden={rest["aria-label"] ? undefined : true}
+      {...rest}
+    >
+      <path d={resolveSymbolPath(paths, size, isFilled)}/>
     </svg>;
   });
-  return Symbol as unknown as LucideIcon;
+  Symbol.displayName = paths.name;
+  return Symbol;
 }

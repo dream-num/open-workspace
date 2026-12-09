@@ -308,7 +308,7 @@ export function FileApprovalsPanel({ file, canEdit, policy, refreshToken, onRequ
     </ul>}
 
     {data && data.versions.length > 0 && <div className="dr-versions-section">
-      <h4><History size={15}/>{t("drive.approvals.versionHistory")}</h4>
+      <h4><History size={16}/>{t("drive.approvals.versionHistory")}</h4>
       <ul className="dr-versions-list">
         {data.versions.map((ver) => <li key={ver.id} className="dr-version-item">
           <div className="dr-version-head">

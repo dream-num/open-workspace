@@ -580,14 +580,14 @@ function QaTab({ call, host }: { call: string; host: boolean }) {
         {q.answerText && <p className="ma-explanation">{q.answerText}</p>}
         <div className="ma-qa-foot">
           <button type="button" className={`ma-upvote ${q.upvotedByMe ? "on" : ""}`} aria-pressed={q.upvotedByMe} disabled={q.state === "hidden"} onClick={() => void toggleVote(q)} data-testid="qa-upvote">
-            <ArrowUp size={15}/><span>{q.upvotes}</span>
+            <ArrowUp size={16}/><span>{q.upvotes}</span>
           </button>
           {host && <div className="ma-qa-mod">
             {q.state === "open" && <button type="button" className="ma-text-btn" onClick={() => { setAnsweringId(answeringId === q.id ? undefined : q.id); setAnswerText(""); }}>
-              <Check size={15}/>{t("meet.interaction.qaMarkAnswered")}
+              <Check size={16}/>{t("meet.interaction.qaMarkAnswered")}
             </button>}
             <button type="button" className="ma-text-btn" onClick={() => void toggleHide(q)} aria-label={t(q.state === "hidden" ? "meet.interaction.qaRestore" : "meet.interaction.qaHide")}>
-              {q.state === "hidden" ? <Eye size={15}/> : <EyeOff size={15}/>}
+              {q.state === "hidden" ? <Eye size={16}/> : <EyeOff size={16}/>}
             </button>
           </div>}
         </div>
@@ -677,7 +677,7 @@ function BreakoutTab({ call, host, snapshot, breakout, onChanged }: {
           await callCapability("meet.breakout.broadcast", { call, text: broadcastText.trim() });
           setBroadcastText("");
         })}>
-          <Send size={15}/>{t("meet.interaction.broadcastSend")}
+          <Send size={16}/>{t("meet.interaction.broadcastSend")}
         </button>
       </div>
       <div className="ma-form-actions">
@@ -707,7 +707,7 @@ function BreakoutTab({ call, host, snapshot, breakout, onChanged }: {
         </p>
         {isOpen && breakout.myRoom === room.id && !host && <div className="ma-card-actions">
           <button type="button" className="ma-outline" disabled={busy} data-testid="breakout-help-btn" onClick={() => void run(() => callCapability("meet.breakout.help", { call, room: room.id }))}>
-            <Bell size={15}/>{t("meet.interaction.breakoutAskHelp")}
+            <Bell size={16}/>{t("meet.interaction.breakoutAskHelp")}
           </button>
         </div>}
       </article>)}

@@ -1,4 +1,4 @@
-import { FileText, FileType, Presentation, Sheet, TableProperties } from "lucide-react";
+import { Dataset, FileText, FileType, Sheet, Slideshow } from "@open-workspace/client-core/ui/icons";
 import type { AppManifest, FileKind } from "@open-workspace/client-core/apps";
 import { FileAppHome } from "@open-workspace/client-core/home";
 import { registerMessages } from "@open-workspace/client-core/i18n";
@@ -35,12 +35,12 @@ const products: Record<OfficeKind, Product> = {
     frame: "sheet", margins: true, cover: { unit: "sheet" }, converts: spreadsheets, convertsOnUpload: ["xlsx", "xls"],
   },
   slide: {
-    name: "Slides", label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#f4b400", icon: Presentation,
+    name: "Slides", label: "Presentation", plural: "Presentations", title: "Untitled presentation", color: "#f4b400", icon: Slideshow,
     frame: "slide", cover: { unit: "slide", whole: true }, converts: ["pptx", "ppt"], convertsOnUpload: ["pptx", "ppt"],
   },
   // The SDK calls these Bases and Boards; the names people see say what they are.
   base: {
-    name: "Smart Tables", label: "Smart table", plural: "Smart tables", title: "Untitled smart table", color: "#9334e6", icon: TableProperties,
+    name: "Smart Tables", label: "Smart table", plural: "Smart tables", title: "Untitled smart table", color: "#9334e6", icon: Dataset,
     frame: "sheet", margins: true, cover: { unit: "base" }, converts: spreadsheets,
   },
   // A board's background carries on around its cover; a slide sits on paper, with the frame's white above and below.

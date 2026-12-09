@@ -42,7 +42,7 @@ export function attachmentMeta(
 export function AttachmentIcon({ file, size = 20 }: { file: { name: string; kind: string; mediaType?: string }; size?: number }) {
   if (isDocument(file.kind)) return <ProductIcon kind={file.kind} size={size}/>;
   const Icon = uploadIcon({ name: file.name, mediaType: file.mediaType });
-  return <Icon size={size} strokeWidth={2} className={`cp-att-icon cp-att-tone-${uploadTone({ name: file.name, mediaType: file.mediaType })}`} aria-hidden/>;
+  return <Icon size={size} className={`cp-att-icon cp-att-tone-${uploadTone({ name: file.name, mediaType: file.mediaType })}`} aria-hidden/>;
 }
 
 /** Pending attachment cards rendered inside `.cp-composer` right above the textarea when files are staged. */

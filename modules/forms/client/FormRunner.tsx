@@ -407,7 +407,7 @@ export function FormRunner({
                 disabled={submitting || !form.acceptingResponses}
                 onClick={() => void handleSubmit()}
               >
-                <Send size={15} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
+                <Send size={16} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
               </button>
             )}
           </div>
@@ -809,7 +809,7 @@ function QuestionInputCard({
               aria-label={t("forms.runner.rateValue", { value: String(n) })}
               onClick={() => onChange(n)}
             >
-              <Star size={16} />
+              <Star size={16} filled={typeof value === "number" && value >= n} />
             </button>
           ))}
         </div>
@@ -886,7 +886,7 @@ function QuestionInputCard({
       {q.type === "file_upload" && (
         <div className="fm-col">
           <label className="fm-btn" style={{ width: "fit-content" }}>
-            <Upload size={15} /> {uploading ? t("forms.runner.uploading") : t("forms.runner.uploadFile")}
+            <Upload size={16} /> {uploading ? t("forms.runner.uploading") : t("forms.runner.uploadFile")}
             <input type="file" hidden disabled={uploading} onChange={(e) => onUpload(e.target.files)} />
           </label>
           {Array.isArray(value) && (value as FileUploadAnswerItem[]).map((item) => (

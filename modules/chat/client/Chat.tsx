@@ -164,7 +164,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {search && <button type="button" aria-label={t("chat.clearSearch")} title={t("chat.clearSearch")} onClick={() => setSearch("")}><X size={22}/></button>}
     </form> : <div/>}
     <div className="ch-bar-end">
-      {ready && <Popover className="ch-menu" label={t("chat.notificationSettings")} icon={paused ? <BellOff size={22}/> : <Bell size={22}/>}>
+      {ready && <Popover className="ch-menu" label={t("chat.notificationSettings")} icon={paused ? <BellOff size={22} filled/> : <Bell size={22}/>}>
         {paused ? <button type="button" onClick={() => pause(null)}>{t("chat.resumeNotifications")}</button> : <>
           <button type="button" onClick={() => pause(30)}>{t("chat.pauseFor", { minutes: 30 })}</button>
           <button type="button" onClick={() => pause(60)}>{t("chat.pauseFor", { minutes: 60 })}</button>
@@ -189,7 +189,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       {bar}
       <div className="ch-layout">
         <nav className="ch-drawer" aria-label={t("chat.navigation")}>
-          <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20}/><span>{t("chat.home")}</span></a>
+          <a className="ch-shortcut" href="#/chat" aria-current={place.view !== "agent" ? "page" : undefined}><House size={20} filled={place.view !== "agent"}/><span>{t("chat.home")}</span></a>
           {agentLink && <><h2>{t("chat.directMessages")}</h2>{agentLink}</>}
         </nav>
         {drawer && <div className="ch-scrim" onClick={() => setDrawer(false)}/>}
@@ -238,9 +238,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
           <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
           <a href="#/chat/browse">{t("chat.browseSpaces")}</a>
         </Popover>
-        {navLink("#/chat", t("chat.home"), <House size={20}/>, place.view === "home")}
+        {navLink("#/chat", t("chat.home"), <House size={20} filled={place.view === "home"}/>, place.view === "home")}
         {navLink("#/chat/mentions", t("chat.mentions"), <AtSign size={20}/>, place.view === "mentions")}
-        {navLink("#/chat/starred", t("chat.starred"), <Star size={20}/>, place.view === "starred")}
+        {navLink("#/chat/starred", t("chat.starred"), <Star size={20} filled={place.view === "starred"}/>, place.view === "starred")}
         {invitations.length > 0 && <section className="ch-invitations" aria-label={t("chat.invitations.title")}>
           <h2>{t("chat.invitations.title")}</h2>
           {invitationError && <p className="ch-error" role="alert">{invitationError}</p>}

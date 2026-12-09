@@ -332,27 +332,27 @@ export default function Contacts({ app, route }: AppPageProps) {
     <ProductBar app={app} search={{ label: t("contacts.search"), value: query, onChange: value => { setQuery(value); leaveDetail(); setError(""); } }}/>
     <main className="ct-layout">
       <nav className="ct-nav" aria-label={t("contacts.title")}>
-        <button className="ct-create" onClick={() => open("create")}><Plus size={22}/>{t("contacts.create")}</button>
+        <button className="ct-create" onClick={() => open("create")}><Plus size={24}/>{t("contacts.create")}</button>
         <button className={section === "contacts" && !activeLabelId ? "ct-home" : ""} onClick={() => { switchSection("contacts"); setQuery(""); }}>
-          <ContactIcon size={19}/>{t("contacts.title")}
+          <ContactIcon size={20} filled={section === "contacts" && !activeLabelId}/>{t("contacts.title")}
         </button>
         <button className={section === "other" ? "ct-home" : ""} onClick={() => switchSection("other")}>
-          <UserPlus size={19}/>{t("contacts.nav.other")}
+          <UserPlus size={20}/>{t("contacts.nav.other")}
         </button>
         <button className={section === "directory" ? "ct-home" : ""} onClick={() => switchSection("directory")}>
-          <Users size={19}/>{t("contacts.nav.directory")}
+          <Users size={20} filled={section === "directory"}/>{t("contacts.nav.directory")}
         </button>
         <button className={section === "external" ? "ct-home" : ""} onClick={() => switchSection("external")}>
-          <Building size={19}/>{t("contacts.nav.external")}
+          <Building size={20} filled={section === "external"}/>{t("contacts.nav.external")}
         </button>
         <button className={section === "mergeFix" ? "ct-home" : ""} onClick={() => switchSection("mergeFix")}>
-          <Merge size={19}/><span>{t("contacts.nav.mergeFix")}</span>
+          <Merge size={20}/><span>{t("contacts.nav.mergeFix")}</span>
           {duplicatePairs.length > 0 && <span className="ct-count-badge">{duplicatePairs.length}</span>}
         </button>
         <div className="ct-nav-divider" role="separator"/>
-        <button onClick={() => open("import")}><CloudUpload size={19}/>{t("contacts.import")}</button>
-        <button onClick={() => open("export")}><Download size={19}/>{t("contacts.export")}</button>
-        <button onClick={() => open("carddav")}><Smartphone size={19}/>{t("contacts.nav.carddav")}</button>
+        <button onClick={() => open("import")}><CloudUpload size={20}/>{t("contacts.import")}</button>
+        <button onClick={() => open("export")}><Download size={20}/>{t("contacts.export")}</button>
+        <button onClick={() => open("carddav")}><Smartphone size={20}/>{t("contacts.nav.carddav")}</button>
         <div className="ct-nav-divider" role="separator"/>
         <div className="ct-labels-head">
           <span>{t("contacts.labels.heading")}</span>
@@ -362,7 +362,7 @@ export default function Contacts({ app, route }: AppPageProps) {
         </div>
         {labels.map(label => <div key={label.id} className={`ct-label-nav-row${activeLabelId === label.id ? " active" : ""}`}>
           <button type="button" className={`ct-label-btn${activeLabelId === label.id ? " ct-home" : ""}`} onClick={() => switchSection("contacts", label.id)}>
-            <Tag size={16}/><span className="ct-label-text">{label.name}</span><span className="ct-label-count">{label.contactCount}</span>
+            <Tag size={16} filled={activeLabelId === label.id}/><span className="ct-label-text">{label.name}</span><span className="ct-label-count">{label.contactCount}</span>
           </button>
           <button type="button" className="ct-icon-btn small" aria-label={t("contacts.labels.rename")} onClick={() => open({ kind: "renameLabel", label })}><Pencil size={14}/></button>
           <button type="button" className="ct-icon-btn small" aria-label={t("contacts.labels.delete")} onClick={() => open({ kind: "deleteLabel", label })}><Trash2 size={14}/></button>
@@ -432,7 +432,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <span>{person.emails[0]}</span>
                 <span>{person.phones[0]?.value}</span>
               </button>)}
-            </div> : !loading && <div className="ct-empty"><ContactIcon size={44}/><h2>{t(query ? "contacts.noSearch" : "contacts.empty")}</h2>
+            </div> : !loading && <div className="ct-empty"><ContactIcon size={48}/><h2>{t(query ? "contacts.noSearch" : "contacts.empty")}</h2>
               {!query && <button onClick={() => open("create")}>{t("contacts.create")}</button>}</div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
             {page.next && <button disabled={loading} onClick={() => void more()}>{t("contacts.more")}</button>}
@@ -459,7 +459,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                   </button>
                 </div>
               </div>)}
-            </div> : !loading && <div className="ct-empty"><UserPlus size={44}/><h2>{t("contacts.other.empty")}</h2></div>}
+            </div> : !loading && <div className="ct-empty"><UserPlus size={48}/><h2>{t("contacts.other.empty")}</h2></div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
@@ -499,7 +499,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <span>{entry.email ?? ""}</span>
                 <span>{[entry.departmentPath, entry.title].filter(Boolean).join(" · ")}</span>
               </div>)}
-            </div> : !loading && <div className="ct-empty"><Users size={44}/><h2>{t("contacts.directory.empty")}</h2></div>}
+            </div> : !loading && <div className="ct-empty"><Users size={48}/><h2>{t("contacts.directory.empty")}</h2></div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
@@ -518,7 +518,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                 <span>{entry.emails[0] ?? ""}</span>
                 <span>{[entry.company, entry.title].filter(Boolean).join(" · ")}</span>
               </div>)}
-            </div> : !loading && <div className="ct-empty"><Building size={44}/><h2>{t("contacts.external.empty")}</h2></div>}
+            </div> : !loading && <div className="ct-empty"><Building size={48}/><h2>{t("contacts.external.empty")}</h2></div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
 
@@ -534,7 +534,7 @@ export default function Contacts({ app, route }: AppPageProps) {
                   <button type="button" className="ct-primary" disabled={busy} onClick={() => void mergePair(pair)}>{t("contacts.mergeFix.merge")}</button>
                 </div>
               </div>)}
-            </div> : !loading && <div className="ct-empty"><Merge size={44}/><h2>{t("contacts.mergeFix.empty")}</h2></div>}
+            </div> : !loading && <div className="ct-empty"><Merge size={48}/><h2>{t("contacts.mergeFix.empty")}</h2></div>}
             {loading && <p role="status">{t("contacts.loading")}</p>}
           </>}
         </>}

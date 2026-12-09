@@ -221,7 +221,7 @@ export default function SiteEditor({ file }: FileViewProps) {
             </select>
           </label>
           <button type="button" className={`ss-chip ${source !== undefined ? "on" : ""}`} aria-pressed={source !== undefined} disabled={!access?.canEdit || !pages.length}
-            onClick={() => source !== undefined ? setSource(undefined) : void openSource()}><FileCode size={18}/>{t("sites.editHtml")}</button>
+            onClick={() => source !== undefined ? setSource(undefined) : void openSource()}><FileCode size={18} filled={source !== undefined}/>{t("sites.editHtml")}</button>
         </div>
         {source !== undefined ? <div className="ss-source">
           <textarea value={source} spellCheck={false} aria-label={t("sites.htmlOf", { page })} onChange={(event) => setSource(event.target.value)}/>
@@ -248,7 +248,7 @@ export default function SiteEditor({ file }: FileViewProps) {
           <ul>
             {pages.map((path) => <li key={path} className={path === page ? "current" : undefined}>
               <button type="button" className="ss-page-open" onClick={() => { setPage(path); setSource(undefined); }}>
-                {path === "index.html" ? <House size={20}/> : <FileText size={20}/>}<span>{path}</span>
+                {path === "index.html" ? <House size={20} filled={path === page}/> : <FileText size={20} filled={path === page}/>}<span>{path}</span>
                 {inNavigation(path) && <small>{t("sites.inNavigation")}</small>}
               </button>
               <Popover className="ss-page-menu" label={t("sites.pageActions", { page: path })} icon={<EllipsisVertical size={20}/>}>

@@ -632,7 +632,7 @@ export function PresentationStage({ call, presenting, isPresenter, host, phone, 
           data-testid="presentation-toggle-notes"
           onClick={() => setShowNotes((v) => !v)}
         >
-          <StickyNote size={16}/>{t("meet.present.speakerNotes")}
+          <StickyNote size={16} filled={showNotes}/>{t("meet.present.speakerNotes")}
         </button>
       </div>
     )}

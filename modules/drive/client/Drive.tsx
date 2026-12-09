@@ -97,10 +97,10 @@ function FileMark({ file, size = 16 }: { file: WorkspaceFile; size?: number }) {
   if (isDocument(file.kind)) return <ProductIcon kind={file.kind} size={size}/>;
   if (file.kind === "upload") {
     const Icon = uploadIcon(file);
-    return <Icon size={size} strokeWidth={2} className={`dr-mark tone-${uploadTone(file)}`} aria-hidden/>;
+    return <Icon size={size} className={`dr-mark tone-${uploadTone(file)}`} aria-hidden/>;
   }
   const Icon = file.kind === "project" ? FolderKanban : Folder;
-  return <Icon size={size} className="dr-mark dr-mark-folder" fill={file.kind === "folder" ? "currentColor" : "none"} aria-hidden/>;
+  return <Icon size={size} className="dr-mark dr-mark-folder" filled aria-hidden/>;
 }
 
 // The type filter lists the kinds of file the installed apps make, then the media types and folders.
@@ -847,7 +847,7 @@ export function Drive({ route, files }: AppPageProps) {
       {active && <button type="button" className="dr-chip-clear" aria-label={t("drive.clearFilter", { name: label })} onClick={clear}><X size={16}/></button>}
     </span>;
   const typeEntries = typeFilters().map((entry): Item => ({ id: entry, label: t(typeName(entry)), checked: type === entry,
-    icon: entry === "folder" ? <Folder size={20} fill="currentColor"/> : entry === "image" ? <FileImage size={20} className="dr-mark tone-media"/>
+    icon: entry === "folder" ? <Folder size={20} filled/> : entry === "image" ? <FileImage size={20} className="dr-mark tone-media"/>
       : entry === "video" ? <FileVideo size={20} className="dr-mark tone-media"/> : entry === "audio" ? <FileAudio size={20} className="dr-mark tone-media"/>
         : <ProductIcon kind={entry} size={20}/>,
     run: () => setType(entry) }));
@@ -900,12 +900,12 @@ export function Drive({ route, files }: AppPageProps) {
               aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><ChevronRight size={14} className="ow-mirror"/></button>}
             <a href={`#/${target}`} aria-current={current ? "page" : undefined}
               {...(target === "files" ? dropTarget("files", null) : {})} data-drop={target === "files" && dropOn === "files" || undefined}>
-              <i/><Icon size={20}/><span>{t(drivePages[target])}</span></a>
+              <i/><Icon size={20} filled={current}/><span>{t(drivePages[target])}</span></a>
           </div>
           {target === "projects" && !collapsed && projects.map((entry) => <a key={entry.id} className="dr-nav-sub" href={filePath(entry)}
             aria-current={project?.id === entry.id ? "page" : undefined} title={entry.name}
             {...dropTarget(`nav:${entry.id}`, entry.id)} data-drop={dropOn === `nav:${entry.id}` || undefined}>
-            <i/><FolderKanban size={20}/><span><UserText>{entry.name}</UserText></span></a>)}
+            <i/><FolderKanban size={20} filled={project?.id === entry.id}/><span><UserText>{entry.name}</UserText></span></a>)}
         </>,
       };
     }),
@@ -1078,11 +1078,11 @@ export function Drive({ route, files }: AppPageProps) {
           <span>{t("drive.itemsStayInTheTrashUntil")}</span>
           <button type="button" onClick={() => setAction({ type: "purge", files: files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) })}>{t("drive.emptyTrash")}</button>
         </div>}
-        {missing ? <div className="dr-empty"><Folder size={48} strokeWidth={1.2}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
+        {missing ? <div className="dr-empty"><Folder size={48}/><strong>{t(page === "project" ? "drive.projectUnavailable" : "drive.folderUnavailable")}</strong>
           <a href={page === "project" ? "#/projects" : "#/files"}>{t(page === "project" ? "drive.backToProjects" : "drive.backToFiles")}</a></div>
           : order.length === 0 ? <div className={page === "projects" && !searching ? "dr-empty dr-empty-drives" : "dr-empty"}>
-            {trash ? <Trash2 size={48} strokeWidth={1.2}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200} strokeWidth={1}/>
-              : page === "shared" ? <Users size={48} strokeWidth={1.2}/> : <Folder size={48} strokeWidth={1.2}/>}
+            {trash ? <Trash2 size={48}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200}/>
+              : page === "shared" ? <Users size={48}/> : <Folder size={48}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
             {(searching || type || modified || labelFilter) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); }}>{t("drive.clearSearch")}</button>}
           </div>

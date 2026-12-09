@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { routes, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -206,10 +207,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(mirroredPayloads[0]!.body.pagePath, "#/decisions");
     assert.equal("reporterUserId" in mirroredPayloads[0]!.body, false, "webhook mirror must not send reporterUserId");
 
-    // Verify declared event carries ZERO PII
-    const ev = capturedEvents.find(
-      (e) => e.type === productFeedbackSubmittedEvent.type && (e.data as { id?: string }).id === anonIssue.id,
-    );
+    // Verify declared event carries ZERO PII (poll briefly for async PostgreSQL outbox confirmation)
+    let ev: EventEnvelope | undefined;
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      ev = capturedEvents.find(
+        (e) => e.type === productFeedbackSubmittedEvent.type && (e.data as { id?: string }).id === anonIssue.id,
+      );
+      if (ev) break;
+      await delay(25);
+    }
     assert.ok(ev, "admin.feedback.submitted event must be published");
     const evData = ev.data as Record<string, unknown>;
     assert.deepEqual(Object.keys(evData).sort(), [

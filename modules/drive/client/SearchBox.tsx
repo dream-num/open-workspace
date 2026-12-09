@@ -37,17 +37,21 @@ export interface SearchBoxProps {
   owner(file: WorkspaceFile): string;
   onSearch(query: FileQuery): void;
   onOpen(file: WorkspaceFile): void;
-  onChip(event: ReactMouseEvent, chip: SearchChip, base: FileQuery): void;
+  openChip?: SearchChip;
+  onChip(event: ReactMouseEvent, chip: SearchChip, base: FileQuery, close: () => void): void;
   onAdvanced(base: FileQuery): void;
 }
 
 type Option = { id: string; run: () => void };
 
 export function SearchBox(props: SearchBoxProps) {
-  const { value, onChange, inputRef, files, locale, scope, current, owners, mark, owner, onSearch, onOpen, onChip, onAdvanced } = props;
+  const { value, onChange, inputRef, files, locale, scope, current, owners, mark, owner, onSearch, onOpen, openChip, onChip, onAdvanced } = props;
   const t = useT();
   const id = useId();
   const wrap = useRef<HTMLDivElement>(null);
+  const prevChip = useRef<SearchChip | undefined>(undefined);
+  // Base UI restores focus to the input when a chip menu closes; ignore that focus right after a menu pick or Escape.
+  const suppressFocus = useRef(false);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const base = typedOver(value, current);
@@ -56,6 +60,24 @@ export function SearchBox(props: SearchBoxProps) {
   const recent = useMemo(() => open ? recentSearches(scope) : [], [open, scope]);
 
   useEffect(() => { setActive(-1); }, [open, value]);
+  // Close the card on a pointer press outside both the card and any chip menu opened from it.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (wrap.current?.contains(target) || target?.closest?.(".dr-menu-layer")) return;
+      setOpen(false); setActive(-1);
+    };
+    document.addEventListener("pointerdown", outside, true);
+    return () => document.removeEventListener("pointerdown", outside, true);
+  }, [open]);
+  // When a chip menu opened from the card closes without closing the card (e.g. Escape), keep focus in the search box.
+  useEffect(() => {
+    if (prevChip.current && !openChip && open && !wrap.current?.contains(document.activeElement)) {
+      inputRef.current?.focus();
+    }
+    prevChip.current = openChip;
+  }, [openChip, open, inputRef]);
 
   const suggested = useMemo(() => {
     if (!words.trim()) return [];
@@ -79,8 +101,16 @@ export function SearchBox(props: SearchBoxProps) {
   })() : undefined;
   const without = (word: string) => ({ ...base, words: base.words.filter((entry) => entry !== word) });
 
-  function run(query: FileQuery) {
+  function close() {
     setOpen(false); setActive(-1);
+  }
+  function closeQuietly() {
+    suppressFocus.current = true;
+    close();
+    window.setTimeout(() => { suppressFocus.current = false; }, 150);
+  }
+  function run(query: FileQuery) {
+    close();
     onSearch(query);
   }
   const options: Option[] = words.trim()
@@ -93,7 +123,7 @@ export function SearchBox(props: SearchBoxProps) {
     if (composing(event)) return;
     if (event.key === "Escape" && open) {
       event.preventDefault(); event.stopPropagation();
-      setOpen(false); setActive(-1);
+      closeQuietly();
       inputRef.current?.focus();
     }
   }
@@ -108,8 +138,9 @@ export function SearchBox(props: SearchBoxProps) {
     }
   }
 
-  const chip = (which: SearchChip, label: string) => <button type="button" className="dr-chip-button" aria-haspopup="menu"
-    onMouseDown={(event) => event.preventDefault()} onClick={(event) => { onChip(event, which, base); setOpen(false); setActive(-1); }}>
+  const chip = (which: SearchChip, label: string) => <button type="button" className={`dr-chip-button ${openChip === which ? "open" : ""}`}
+    aria-haspopup="menu" aria-expanded={openChip === which}
+    onMouseDown={(event) => event.preventDefault()} onClick={(event) => { setActive(-1); onChip(event, which, base, closeQuietly); }}>
     {label}<svg className="dr-caret" width={18} height={18} viewBox="0 0 18 18" aria-hidden><path d="M5 7.5l4 4 4-4z"/></svg>
   </button>;
   const smart = (key: string, label: string, query: FileQuery) => <button key={key} type="button" className="dr-chip-button dr-smart-chip"
@@ -117,7 +148,12 @@ export function SearchBox(props: SearchBoxProps) {
   const thisYear = new Date().getFullYear();
 
   return <div ref={wrap} className={`dr-search-wrap ${open ? "open" : ""}`} onKeyDown={wrapKeys}
-    onBlur={(event) => { if (!wrap.current?.contains(event.relatedTarget as Node)) { setOpen(false); setActive(-1); } }}>
+    onBlur={(event) => {
+      if (openChip) return;
+      const next = event.relatedTarget as HTMLElement | null;
+      if (wrap.current?.contains(next) || next?.closest?.(".dr-menu-layer")) return;
+      close();
+    }}>
     <form className="dr-search" role="search" onSubmit={(event) => {
       event.preventDefault();
       if (activeOption) activeOption.run();
@@ -126,7 +162,7 @@ export function SearchBox(props: SearchBoxProps) {
       <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
       <input ref={inputRef} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={value}
         aria-controls={hasOptions ? `${id}-list` : undefined} aria-activedescendant={activeOption?.id} autoComplete="off"
-        onFocus={() => setOpen(true)} onKeyDown={keys}
+        onFocus={() => { if (!suppressFocus.current) setOpen(true); }} onClick={() => setOpen(true)} onKeyDown={keys}
         onChange={(event) => { onChange(event.target.value); setOpen(true); setActive(-1); }}/>
       {value && <button type="button" aria-label={t("drive.clearSearch")} title={t("drive.clearSearch")}
         onClick={() => { onChange(""); inputRef.current?.focus(); }}><X size={24}/></button>}

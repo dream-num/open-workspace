@@ -203,6 +203,7 @@ export function Drive({ route, files }: AppPageProps) {
   const [selection, setSelection] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<OpenMenu>();
+  const [searchMenuChip, setSearchMenuChip] = useState<SearchChip>();
   const [action, setAction] = useState<Action>();
   const [contentQuery, setContentQuery] = useState<string>();
   // What the search page found inside files, for the words it was asked (knowledge.search); names are found here.
@@ -311,7 +312,7 @@ export function Drive({ route, files }: AppPageProps) {
   const wasSearching = useRef(false);
   useEffect(() => {
     const opened = searchOf(route);
-    setQuery(opened ? wordsText(opened) : ""); setDriveName(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
+    setQuery(opened ? wordsText(opened) : ""); setDriveName(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); setSelection([]); setMenu(undefined); setSearchMenuChip(undefined); setNavOpen(false);
     if (Boolean(opened) !== wasSearching.current || !opened) setSort({ key: opened ? "relevance" : "name", reverse: false });
     wasSearching.current = Boolean(opened);
     setManagedDrive(undefined);
@@ -962,11 +963,11 @@ export function Drive({ route, files }: AppPageProps) {
   ];
   const peopleName = (query: FileQuery) => !query.owner ? undefined : query.owner === "me" ? t(query.notOwner ? "drive.search.notOwnedByMe" : "drive.search.ownedByMe")
     : t(query.notOwner ? "drive.search.notOwnedBy" : "drive.search.ownedBy", { name: ownerName(query.owner) });
-  const modifiedEntries = (query: FileQuery, apply: (query: FileQuery) => void): Entry[] => {
+  const modifiedEntries = (query: FileQuery, apply: (query: FileQuery) => void, onCustom?: () => void): Entry[] => {
     const preset = presetOf(query);
     return [
       ...dateFilters.map((entry): Item => ({ id: entry, label: dateName(entry, t), checked: preset === entry, run: () => apply({ ...query, after: undefined, before: undefined, ...presetRange(entry) }) })),
-      { id: "custom", label: t("drive.search.customRange"), checked: preset === "custom", run: () => setCustomRange(query) },
+      { id: "custom", label: t("drive.search.customRange"), checked: preset === "custom", run: () => { onCustom?.(); setCustomRange(query); } },
     ];
   };
   const modifiedName = (query: FileQuery) => {
@@ -983,10 +984,12 @@ export function Drive({ route, files }: AppPageProps) {
     ...places.map((entry): Item => ({ id: entry, label: t(placeNames[entry]), checked: placeOf(query) === entry,
       run: () => go({ ...query, location: entry === "starred" || entry === "trashed" ? undefined : entry, starred: entry === "starred" || undefined, trashed: entry === "trashed" || undefined }) })),
   ];
-  function searchChip(event: ReactMouseEvent, which: SearchChip, base: FileQuery) {
+  function searchChip(event: ReactMouseEvent, which: SearchChip, base: FileQuery, close: () => void) {
     const box = event.currentTarget.getBoundingClientRect();
-    const entries = which === "type" ? typeEntriesFor(base.type, (entry) => runSearch({ ...base, type: entry }))
-      : which === "people" ? peopleEntries(base, runSearch) : modifiedEntries(base, runSearch);
+    const pick = (next: FileQuery) => { close(); runSearch(next); };
+    const entries = which === "type" ? typeEntriesFor(base.type, (entry) => pick({ ...base, type: entry }))
+      : which === "people" ? peopleEntries(base, pick) : modifiedEntries(base, pick, close);
+    setSearchMenuChip(which);
     setMenu({ x: box.left, y: box.bottom + 2, entries, label: t(which === "type" ? "drive.type" : which === "people" ? "drive.search.people" : "drive.modified") });
   }
   const titleOnly = Boolean(asked && asked.title.length && !asked.words.length);
@@ -1083,7 +1086,7 @@ export function Drive({ route, files }: AppPageProps) {
       <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
       <SearchBox value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
-        owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} onChip={searchChip}
+        owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
         onAdvanced={(base) => setAdvanced(base)}/>
       <div className="dr-bar-end">
         <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
@@ -1253,7 +1256,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={fileInput} type="file" multiple hidden aria-label={t("drive.fileUpload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
-    {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => setMenu(undefined)}/></Suspense>}
+    {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => { setMenu(undefined); setSearchMenuChip(undefined); }}/></Suspense>}
     {notice && <div className="dr-toast" role="status" data-testid="drive-toast"><span>{notice.text}</span>
       {notice.actions && notice.actions.length > 0 && <div className="dr-toast-actions">
         {notice.actions.map((toastAction) => (

@@ -38,6 +38,20 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await expect(card.getByRole("group", { name: "Search filters" }).getByRole("button")).toHaveText(["Type", "People", "Modified"]);
   await expect(card.getByRole("button", { name: "Advanced search" })).toBeVisible();
   await expect(card.getByRole("button", { name: /All results/ })).toBeDisabled();
+  // Opening a filter chip submenu from the search card keeps the search card open behind it.
+  await card.getByRole("button", { name: "Type", exact: true }).click();
+  await expect(page.getByRole("menu", { name: "Type" })).toBeVisible();
+  await expect(card).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: "Type" })).toHaveCount(0);
+  await expect(card).toBeVisible();
+  // Picking an option from the chip submenu navigates to results and closes both the menu and the search card.
+  await card.getByRole("button", { name: "Type", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "Spreadsheets" }).click();
+  await expect(page).toHaveURL(/#\/search\?q=type%3Aspreadsheet$/);
+  await expect(card).toHaveCount(0);
+  await page.goto("/#/files");
+  await box(page).click();
 
   // Typing suggests up to five files by name, the words in bold, without Trash; the list behind stays as it was.
   await box(page).fill("quart");

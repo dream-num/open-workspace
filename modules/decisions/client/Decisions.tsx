@@ -52,6 +52,8 @@ import { DecisionBriefPanel } from "./DecisionBriefPanel";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import { PrecedentSearchPanel } from "./PrecedentSearchPanel";
+import { ContextCompletenessCard } from "./ContextCompletenessCard";
+import { DecisionReviewPanel } from "./DecisionReviewPanel";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import { decisionBriefApi, type DecisionRationaleVersionView } from "./brief-api";
 import {
@@ -1062,7 +1064,9 @@ function DecisionDetailView({
     ),
   );
   const optionTitleById = new Map(decision.options.map((o) => [o.id, o.title]));
-  const completenessPercent = Math.round((decision.contextCompleteness?.score ?? 0) * 100);
+  const canReviewDecision = Boolean(
+    currentUserId && (decision.ownerId === currentUserId || decision.deciderIds.includes(currentUserId)),
+  );
   const agentBrief = (decision.fields?.agentBrief ?? undefined) as { summary?: string; aiGenerated?: boolean } | undefined;
   const proposedRationale = (decision.fields?.proposedRationale ?? undefined) as { text?: string; aiGenerated?: boolean } | undefined;
 
@@ -2079,27 +2083,17 @@ function DecisionDetailView({
             </section>
           )}
 
-          <section className="dc-section-box">
-            <h3>{t("decisions.detail.completeness")}</h3>
-            <div className="dc-meter" aria-hidden>
-              <span style={{ width: `${completenessPercent}%` }} />
-            </div>
-            <div className="dc-card-meta">
-              <strong>{t("decisions.detail.completenessScore", { percent: completenessPercent })}</strong>
-              <span>
-                {(decision.contextCompleteness?.score ?? 0) >= 0.75
-                  ? t("decisions.detail.readyToDecide")
-                  : t("decisions.detail.needsMoreContext")}
-              </span>
-            </div>
-            {decision.contextCompleteness && decision.contextCompleteness.knownGaps.length > 0 && (
-              <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                {decision.contextCompleteness.knownGaps.map((gap, idx) => (
-                  <li key={idx}>{t(`decisions.detail.gap.${gap.kind}`)}</li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <DecisionReviewPanel
+            decisionId={decision.id}
+            decisionState={decision.state}
+            canReview={canReviewDecision}
+            onReviewed={() => void reload()}
+          />
+
+          <ContextCompletenessCard
+            decisionId={decision.id}
+            refreshKey={decision.version}
+          />
 
           <section className="dc-section-box">
             <h3>{t("decisions.detail.meta")}</h3>

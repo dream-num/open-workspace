@@ -12,7 +12,8 @@
     "./evidence-service": "./evidence-service.ts",
     "./knowledge-decision-anchor": "./knowledge-decision-anchor.ts",
     "./stance-repository": "./stance-repository.ts",
-    "./brief-repository": "./brief-repository.ts"
+    "./brief-repository": "./brief-repository.ts",
+    "./governance-repository": "./governance-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

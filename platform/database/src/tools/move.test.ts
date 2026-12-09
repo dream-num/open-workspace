@@ -50,6 +50,7 @@ import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
+import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
@@ -965,6 +966,40 @@ async function seeded() {
     sourceEvidenceId: null, scope: "this_case_only", effectiveUntil: null, policyId: "pol-discount",
     createdAt: now + 10, createdBy: "u-ada", supersededAt: null,
   });
+  // BP76 decision governance tables (migrations 740-742): decision types, post-decision reviews, retention legal holds.
+  const decisionsGovernance = sqliteDecisionsGovernance(database);
+  await decisionsGovernance.upsertType({
+    id: "dtype-move-1", workspaceId: "default", slug: "customer_discount", name: "Customer discount",
+    description: "Standard customer discount approval type", examples: ["15% enterprise renewal discount"],
+    requiredMaterials: ["Quote sheet"], formTemplateId: "form-move-1", briefTemplate: "## Summary",
+    rationaleRequired: true, reviewPeriodDays: 30, defaultSensitivityLabelId: null, retentionRuleId: "ret-move-1",
+    executionTargetKind: "approval_template", executionTargetId: "tmpl-move-1",
+    outcomeSteps: [{ key: "approved", label: "Approved", order: 1 }, { key: "paid", label: "Paid", order: 2 }],
+    approvalTemplateId: "tmpl-move-1", starterKey: "customer_discount", enabled: true,
+    createdAt: now + 8, updatedAt: now + 8, updatedBy: "u-ada",
+  });
+  await decisionsGovernance.putReview({
+    id: "drev-move-1", workspaceId: "default", decisionId: "dec-move-1", dueAt: now + 30 * 86_400_000,
+    broughtForwardReason: null, status: "due", verdict: null, expectedSummary: "Expected Q1 revenue uplift",
+    actualSummary: "Quote accepted by customer", outcomeSnapshot: {
+      completedSteps: [{ stepKey: "approved", label: "Approved", gradedOutcome: "completed_in_business_terms" }],
+      failedSteps: [], pendingSteps: [], unknownSteps: [],
+      actionsSummary: { total: 1, businessCompleted: 1, inProgress: 0, failed: 0, unknown: 0 },
+      compiledAt: new Date(now + 9).toISOString(),
+    },
+    materialChanges: [], lessonsLearned: null, attentionItemId: "decisions.review.due:drev-move-1",
+    reviewedBy: null, reviewedAt: null, createdAt: now + 8, updatedAt: now + 9,
+  });
+  await decisionsGovernance.putRetentionHold({
+    id: "dhold-move-1", workspaceId: "default", decisionId: "dec-move-1", projectId: "project",
+    holdId: "hold-move-1", retentionRuleId: "ret-move-1",
+    pinnedMaterialVersions: [{
+      decisionId: "dec-move-1", materialId: "dmat-move-1", kind: "sheet", title: "Budget",
+      resourceType: "drive.file", resourceId: "sheet", revision: "1", knownAt: new Date(now + 5).toISOString(),
+    }],
+    reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
+    releasedAt: null, releasedBy: null,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1538,6 +1573,9 @@ function expectedTables() {
     { table: "decision_briefs", rows: 1 },
     { table: "decision_rationale_versions", rows: 1 },
     { table: "decision_conditions", rows: 1 },
+    { table: "decision_types", rows: 1 },
+    { table: "decision_reviews", rows: 1 },
+    { table: "decision_retention_holds", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -1779,6 +1817,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await briefsMoved.listBriefsForUser("default", "dec-move-1", "u-ada"), await briefsBefore.listBriefsForUser("default", "dec-move-1", "u-ada"));
   assert.deepEqual(await briefsMoved.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }));
   assert.deepEqual(await briefsMoved.listConditions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listConditions("default", "dec-move-1", { includeSuperseded: true }));
+  const [govBefore, govMoved] = [sqliteDecisionsGovernance(source), postgresDecisionsGovernance(target)];
+  assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
+  assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
+  assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

@@ -234,6 +234,20 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         inTrash: isTrashed(catalog, file),
       };
     },
+    async children(workspace, parentId) {
+      const catalog = await repository.catalog(workspace);
+      return catalog
+        .filter((entry) => entry.parentId === parentId && !isTrashed(catalog, entry))
+        .map((file) => {
+          const { owner, ownerName: _name, ...entry } = file;
+          const sharedDriveId = driveIdOf(catalog, file.id);
+          return {
+            ...entry,
+            ...(owner ? { owner } : {}),
+            ...(sharedDriveId ? { sharedDriveId } : {}),
+          };
+        });
+    },
     async trash(caller, id) {
       await access.check(caller, id, "trash");
       await repository.atomically(async (store) => {

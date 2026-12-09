@@ -1206,3 +1206,153 @@ test("Option A side panel: calm header Tools menu, resize/expand with Escape col
   await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
   await expect(settingsDialog).toHaveCount(0);
 });
+
+test("Drive-backed attachments: local PNG upload into Copilot temporary files, Drive picker reference, multimodal vision input, and copilot.upload.prepare over HTTP and MCP", async ({ page, request }) => {
+  const existingDoc = await tool(request, "office_document_create", {
+    kind: "doc",
+    name: "Launch Brief",
+    text: "Ship the Q4 attachment release on Friday.",
+  }) as { id: string };
+
+  await page.goto("/");
+  const side = await openPanel(page);
+
+  // Composer "+" menu offers local upload, Drive picker, and Skills.
+  const addButton = side.getByRole("button", { name: "Add to prompt", exact: true });
+  await addButton.click();
+  const addMenu = side.getByRole("menu", { name: "Add to prompt" });
+  await expect(addMenu).toBeVisible();
+  for (const label of ["Upload from computer", "Add from Drive", "Skills"]) {
+    await expect(addMenu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+  }
+  await addButton.click();
+  await expect(addMenu).toHaveCount(0);
+
+  // Uploading a valid 1x1 PNG creates "Copilot temporary files" via copilot.upload.prepare and renders a 56x56 thumbnail.
+  const tinyPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+    "base64",
+  );
+  const prepareResponse = page.waitForResponse(
+    (response) => response.url().endsWith("/capabilities/copilot.upload.prepare") && response.ok(),
+  );
+  await side.locator('input[type="file"]').setInputFiles({
+    name: "diagram.png",
+    mimeType: "image/png",
+    buffer: tinyPng,
+  });
+  const prepared = (await (await prepareResponse).json()) as { folder: string };
+  expect(prepared.folder).toBeTruthy();
+
+  const tray = side.locator(".cp-attachments-tray");
+  const thumb = tray.locator(".cp-att-thumb");
+  await expect(thumb).toBeVisible();
+  await expect(thumb).toHaveAttribute("data-state", "ready");
+  await expect(thumb).toHaveCSS("width", "56px");
+  await expect(thumb).toHaveCSS("height", "56px");
+  await expect(thumb.locator('img[alt="diagram.png"]')).toBeVisible();
+
+  type DriveEntry = { id: string; name: string; kind: string; parentId: string | null };
+  const afterUpload = (await tool(request, "drive_file_list", {})) as DriveEntry[];
+  const tempFolder = afterUpload.find(
+    (entry) => entry.kind === "folder" && entry.name === "Copilot temporary files" && entry.parentId === null,
+  );
+  expect(tempFolder?.id).toBe(prepared.folder);
+  const uploadedImage = afterUpload.find(
+    (entry) => entry.parentId === tempFolder!.id && entry.name === "diagram.png",
+  );
+  expect(uploadedImage).toMatchObject({ kind: "upload", name: "diagram.png" });
+
+  // Adding an existing Drive doc via "+" -> "Add from Drive" attaches a file card without duplicating it into the temp folder.
+  await addButton.click();
+  await side.getByRole("menu", { name: "Add to prompt" }).getByRole("menuitem", { name: "Add from Drive", exact: true }).click();
+  const picker = page.getByRole("dialog", { name: "Add from Drive" });
+  await expect(picker).toBeVisible();
+  const docRow = picker.locator(".cp-drive-picker-row", { hasText: "Launch Brief" });
+  await expect(docRow).toBeVisible();
+  await docRow.getByRole("checkbox").check();
+  await picker.getByRole("button", { name: "Add (1)", exact: true }).click();
+  await expect(picker).toHaveCount(0);
+
+  const fileCard = tray.locator(".cp-att-card", { hasText: "Launch Brief" });
+  await expect(fileCard).toBeVisible();
+  await expect(fileCard).toHaveAttribute("data-state", "ready");
+
+  const afterPick = (await tool(request, "drive_file_list", {})) as DriveEntry[];
+  expect(afterPick.filter((entry) => entry.parentId === tempFolder!.id).map((entry) => entry.id)).toEqual([uploadedImage!.id]);
+  expect(afterPick.find((entry) => entry.id === existingDoc.id)?.parentId).toBeNull();
+
+  // Submitting sends both attachment ids to copilot.run.start, renders clickable turn attachments, and passes vision + context to the model.
+  await script([{ text: "I reviewed the diagram image and Launch Brief." }]);
+  const startRequest = page.waitForRequest(
+    (req) => req.url().endsWith("/capabilities/copilot.run.start") && req.method() === "POST",
+  );
+  await composer(page).fill("Summarize the attached brief and diagram.");
+  await composer(page).press("Enter");
+  const startPayload = (await startRequest).postDataJSON() as { prompt: string; attachments?: string[] };
+  expect(startPayload.attachments).toEqual([uploadedImage!.id, existingDoc.id]);
+
+  const turn = side.locator(".cp-turn").first();
+  await expect(turn).toHaveAttribute("data-state", "done");
+  await expect(tray).toHaveCount(0);
+
+  const sentAttachments = turn.locator(".cp-turn-attachments");
+  const sentImage = sentAttachments.locator("a.cp-turn-att-image");
+  await expect(sentImage).toBeVisible();
+  await expect(sentImage).toHaveAttribute("href", `#/file/${uploadedImage!.id}`);
+  await expect(sentImage.locator('img[alt="diagram.png"]')).toBeVisible();
+
+  const sentCard = sentAttachments.locator("a.cp-turn-att-card", { hasText: "Launch Brief" });
+  await expect(sentCard).toBeVisible();
+  await expect(sentCard).toHaveAttribute("href", `#/file/${existingDoc.id}`);
+
+  const runId = await turn.getAttribute("data-run");
+  const readRun = (await capability(request, "copilot.run.read", { id: runId! })).body as {
+    run: { attachments?: { id: string; name: string; kind: string; mediaType?: string; state?: string }[] };
+  };
+  expect(readRun.run.attachments).toMatchObject([
+    { id: uploadedImage!.id, name: "diagram.png", kind: "upload", mediaType: "image/png", state: "ok" },
+    { id: existingDoc.id, name: "Launch Brief", kind: "doc", state: "ok" },
+  ]);
+
+  type StubChatRequest = {
+    path: string;
+    messages?: { role: string; content: string | { type: string; text?: string; image_url?: { url?: string } }[] }[];
+  };
+  const stubRequests = (await (await fetch(`http://127.0.0.1:${stub.port}/stub/requests`)).json()) as StubChatRequest[];
+  const chatRequest = stubRequests.find((entry) => entry.path === "/v1/chat/completions");
+  expect(chatRequest).toBeTruthy();
+  const systemMessage = chatRequest!.messages?.find((message) => message.role === "system");
+  const systemText = typeof systemMessage?.content === "string" ? systemMessage.content : "";
+  expect(systemText).toContain("diagram.png");
+  expect(systemText).toContain("Launch Brief");
+  expect(systemText).toContain('"inlineImage": true');
+  expect(systemText).toContain('"readTool": "office_doc_read"');
+
+  const userMessage = [...(chatRequest!.messages ?? [])].reverse().find((message) => message.role === "user");
+  expect(Array.isArray(userMessage?.content)).toBe(true);
+  const parts = userMessage!.content as { type: string; text?: string; image_url?: { url?: string } }[];
+  expect(parts.some((part) => part.type === "text" && part.text?.includes("Summarize the attached brief and diagram."))).toBe(true);
+  expect(parts.some((part) => part.type === "image_url" && Boolean(part.image_url?.url?.startsWith("data:image/png;base64,")))).toBe(true);
+
+  // copilot.upload.prepare is idempotent over HTTP and registered + callable on MCP.
+  const firstPrepare = await capability(request, "copilot.upload.prepare", {});
+  const secondPrepare = await capability(request, "copilot.upload.prepare", {});
+  expect(firstPrepare.status).toBe(200);
+  expect(secondPrepare.status).toBe(200);
+  expect(firstPrepare.body).toEqual({ folder: tempFolder!.id });
+  expect(secondPrepare.body).toEqual(firstPrepare.body);
+
+  const mcpTools: { name: string }[] = [];
+  let cursor: string | undefined;
+  do {
+    const listed = (await (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
+      headers: { Accept: "application/json, text/event-stream" },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} },
+    })).json()) as { result: { tools: { name: string }[]; nextCursor?: string } };
+    mcpTools.push(...listed.result.tools);
+    cursor = listed.result.nextCursor;
+  } while (cursor);
+  expect(mcpTools.some((entry) => entry.name === "copilot_upload_prepare")).toBe(true);
+  expect(await tool(request, "copilot_upload_prepare", {})).toEqual({ folder: tempFolder!.id });
+});

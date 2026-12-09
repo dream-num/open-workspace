@@ -5,6 +5,7 @@ import type { CallExits } from "@open-workspace/server-core/call-exits";
 import type { Calls } from "@open-workspace/server-core/calls";
 import { personalAgentSession, requirePrivateChat } from "./conversation.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { usedSkillSchema } from "@open-workspace/core/skills";
 import { knowledgePassageSchema } from "@open-workspace/core/knowledge";
 import { adminSurfaceContextSchema, CONTEXT_MAX_RESOURCES, contextEnvelopeSchema, type ContextEnvelope } from "@open-workspace/core/surface";
@@ -16,6 +17,7 @@ import type { Contexts } from "./context.ts";
 import type { Profiles, ProfileChange } from "./profile.ts";
 import { identityProposalSchema } from "./setup-conversation.ts";
 import { CHAT_USE, type Runs } from "./runs.ts";
+import { MAX_ATTACHMENTS } from "./attachments.ts";
 import type { RecordedMessage, voiceFiles } from "./voice-messages.ts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ReadAloud } from "./speech.ts";
@@ -121,12 +123,28 @@ const timeAsk = {
   },
 } satisfies Record<string, JsonSchema>;
 
+const runAttachment: JsonSchema = {
+  type: "object",
+  required: ["id", "name", "kind"],
+  additionalProperties: false,
+  description: "A Drive file attached to a Copilot turn for on-demand tool reading or vision input.",
+  properties: {
+    id: { type: "string", description: "The Drive file id of the attachment." },
+    name: { type: "string", description: "The display name of the attached file." },
+    kind: { type: "string", description: "The Drive file kind, such as doc, smartdoc, sheet, slide, board, base, or upload." },
+    mediaType: { type: "string", description: "The MIME media type for uploaded files, such as image/png or application/pdf." },
+    size: { type: "number", description: "File size in bytes when known." },
+    state: { type: "string", enum: ["ok", "trashed", "deleted", "restricted"], description: "Current availability of the attached file when reading historical turns." },
+  },
+};
+
 const run: JsonSchema = {
   type: "object", required: ["id", "session", "state", "prompt", "answer", "profileVersion", "provider", "use", "startedAt", "steps"],
   properties: {
     id: { type: "string" }, session: { type: "string", description: "The conversation it belongs to." }, state: { type: "string", enum: [...runStates] },
     sourceSelection, sourceCitations,
     voiceMessage: { type: "boolean", description: "True when the person can replay the original audio." },
+    attachments: { type: "array", items: runAttachment, description: "Drive files attached to this turn for on-demand tool reading or vision input." },
     prompt: { type: "string" }, input: { type: "string", enum: ["voice"], description: "voice when the person said the prompt; left out for a typed one." },
     answer: { type: "string", description: "The answer as far as it is written." }, target,
     context: { type: "object", description: "What Copilot saw when the run started.", properties: { moduleId: { type: "string" }, surfaceId: { type: "string" }, providerId: { type: "string" }, identityProposal: identityProposalSchema, slideParagraphs: { type: "array", items: { type: "array", items: { type: "string" } } }, sight: { type: "string", enum: ["content", "file", "page"] }, note: { type: "string" }, resources: { type: "array", items: ref } } },
@@ -184,9 +202,9 @@ const readAloudChoice: JsonSchema = {
 };
 const ownChoice = "Not a step of flows: whether answers are read aloud is a person's own choice for their ears.";
 
-export interface CapabilityParts { calls?: Calls; media?: Pick<CallExits, "tracks">; runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud }
+export interface CapabilityParts { calls?: Calls; media?: Pick<CallExits, "tracks">; runs: Runs; contexts: Contexts; profiles: Profiles; models: ModelService; readAloud: ReadAloud; prepareUpload?(context: ExecutionContext): Promise<{ folder: string }> }
 
-export function copilotCapabilities({ calls, media, runs, contexts, profiles, models, readAloud }: CapabilityParts): Capability[] {
+export function copilotCapabilities({ calls, media, runs, contexts, profiles, models, readAloud, prepareUpload }: CapabilityParts): Capability[] {
   const define = <Input>(definition: CapabilityDefinition, run: Capability<Input>["run"], extra: Partial<Capability<Input>> = {}) => ({ definition, run, ...extra }) as Capability;
   // Saved command results can include the task's private prompt, question and answer.
   const authorizeRunResult: NonNullable<Capability<{ id: string }>["authorizeResult"]> = async ({ id }, caller) => { await runs.read(id, caller); };
@@ -300,12 +318,37 @@ export function copilotCapabilities({ calls, media, runs, contexts, profiles, mo
           chatAction: { type: "string", enum: [...chatActions], description: "Read only the selected unencrypted Chat conversation or thread to summarize it or suggest a reply for personal review. summarizeChatWithDocuments includes readable Docs and Smart Docs attached to the selected conversation or thread. summarizeUnreadChat reads only the caller’s unread messages in the chosen Chat Home conversation. No message is posted." },
           mailAction: { type: "string", enum: [...mailActions], description: "Limit this run to reading the selected conversation, or also saving a new reply in its Drafts. Sending and other tools are unavailable." },
           skills: { type: "array", maxItems: 5, uniqueItems: true, items: { type: "string", maxLength: 100 }, description: "Skills of the caller's to apply, by id, as copilot.skill.list answers them; one off or not theirs is left out. A skill named in the prompt with @ and its name is applied too." },
+          attachments: {
+            type: "array", maxItems: MAX_ATTACHMENTS, uniqueItems: true,
+            items: { type: "string", minLength: 1, maxLength: 100 },
+            description: "Drive file ids attached to this turn (at most 10 unique readable, non-protected files). Document, spreadsheet, presentation, board, base, PDF, and text attachments are read on demand by tools; raster images are sent to vision-capable chat models. Cannot be combined with selected sources, app shortcuts, setup help, or mentions.",
+          },
           ...timeAsk,
           language: { type: "string", minLength: 2, maxLength: 64, description: "The language Copilot answers this task in, a BCP 47 tag such as de-DE. Left out: the profile's, else the person's message's." },
         },
       },
       output: run,
     }, (input, call) => runs.start(input, call), modelReady),
+
+    define({
+      ...command, id: "copilot.upload.prepare", idempotent: true,
+      channels: ["http", "mcp", "cli"],
+      leftOut: {
+        automation: "Preparing a personal Copilot temporary upload folder is for uploading attachments interactively before starting a Copilot turn, not a background flow step.",
+      },
+      acts: [{ act: "create", resource: "drive.folder" }],
+      description: "Returns the folder in the caller's personal Drive (Copilot temporary files) where files uploaded for Copilot turns are kept, creating it if needed. Files left untouched in this folder are moved to Drive Trash after 30 days; moving a file elsewhere in Drive keeps it permanently. Upload into the returned folder through Drive, then pass the file id in copilot.run.start attachments.",
+      input: { type: "object", additionalProperties: false, properties: {} },
+      output: {
+        type: "object", required: ["folder"], additionalProperties: false,
+        properties: {
+          folder: { type: "string", description: "The Drive folder id of the caller's Copilot temporary files folder." },
+        },
+      },
+    }, async (_input, call) => {
+      if (!prepareUpload) throw new WorkspaceError("unsupported", "Uploading files to Copilot needs Drive, which this server does not run.");
+      return prepareUpload(call);
+    }),
 
     define<{ id: string; after?: number }>({
       ...query, id: "copilot.run.read", acts: [{ act: "read", resource: "copilot.run" }],

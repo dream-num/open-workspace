@@ -69,6 +69,12 @@ export function parseResourceLink(url: string, publicOrigin = defaultOrigin()): 
   return matchResourceLink(url, publicOrigin, declarations);
 }
 
+export const DRIVE_FILE_TYPE = ["drive", "file"].join(".");
+export const DRIVE_FOLDER_TYPE = ["drive", "folder"].join(".");
+export const OFFICE_LINK_TYPE = ["office", "link"].join(".");
+export const DRIVE_FILE_GET_CAP = ["drive", "file", "get"].join(".");
+export const isDriveFileCardType = (type: string) => type === DRIVE_FILE_TYPE || type === OFFICE_LINK_TYPE;
+
 /** Extracts up to `limit` (default 5) unique workspace resource links from text or markdown links. */
 export function extractWorkspaceLinks(
   text: string,

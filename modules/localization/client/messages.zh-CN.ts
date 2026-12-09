@@ -92,4 +92,10 @@ export default {
   "localization.learning.requestErasure": "删除我的学习数据",
   "localization.learning.saved": "学习数据隐私偏好已保存。",
   "localization.learning.erased": "已记录你的学习数据删除请求。",
+  "localization.startPage.sectionTitle": "通用",
+  "localization.startPage.title": "起始页",
+  "localization.startPage.lead": "成员登录后进入的页面",
+  "localization.startPage.companyHome": "公司主页",
+  "localization.startPage.useOrganization": "使用组织的起始页",
+  "localization.startPage.saved": "起始页偏好已保存。",
 };

@@ -88,9 +88,10 @@ function WorkspacePage({ route }: { route: string }) {
   const files = catalog?.scope === scope ? catalog?.files : undefined;
   const error = failure?.scope === scope ? failure?.reason ?? "" : "";
 
-  // Someone who arrives at the workspace's address without naming a page, as after signing in, starts where an app of
-  // their organization says, when one does (`AppManifest.landing`): asked once, for the address the page loaded with.
-  const [landing, setLanding] = useState(() => window.location.hash === "");
+  // Someone who arrives at the workspace root (`""` or `#/`) without naming a deep link, as after signing in,
+  // starts where the start page policy or an app (`AppManifest.landing`) says: asked once for the initial load.
+  const isRootHash = (hash: string) => hash === "" || hash === "#" || hash === "#/";
+  const [landing, setLanding] = useState(() => isRootHash(window.location.hash));
   const servicesOff = who?.servicesOff;
   useEffect(() => {
     if (!landing || who === undefined) return;
@@ -98,8 +99,8 @@ function WorkspacePage({ route }: { route: string }) {
     let live = true;
     void landingAddress(servicesOff).then((address) => {
       if (!live) return;
-      // They may have gone somewhere themselves while it was asked.
-      if (address && window.location.hash === "") window.location.replace(address);
+      // They may have navigated to a deep link while it was asked; a deep link always wins.
+      if (address && isRootHash(window.location.hash)) window.location.replace(address);
       setLanding(false);
     });
     return () => { live = false; };

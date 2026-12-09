@@ -23,7 +23,7 @@ const own = (resource: ResourceRef, type: string) => resource.type === type && r
 const topicsAllowed = (space: StoredConversation, message: StoredMessage) => space.kind === "space" && !space.encrypted &&
   !space.allowsGuests && space.settings.knowledgeTopics === true && !message.app;
 const revisionOf = (message: StoredMessage, space: StoredConversation) => createHash("sha256")
-  .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null, ...(topicsAllowed(space, message) ? ["topics"] : [])])).digest("hex");
+  .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null, message.linkPreview?.title ?? null, ...(topicsAllowed(space, message) ? ["topics"] : [])])).digest("hex");
 const indexable = (message: StoredMessage | undefined): message is StoredMessage => Boolean(message && !message.removedAt && !message.notice);
 
 export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider,
@@ -66,7 +66,7 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
       const content = (await provider.read(resource.workspace, conversation.room, [event])).get(event);
       // The provider leaves out what it cannot give at the moment. Failing keeps what is indexed and lets the task try again.
       if (!content || (content.type !== "message" && content.type !== "edit" && content.type !== "transcript")) throw new Error("The message server did not give this message's text.");
-      const text = content.message.text.trim();
+      const text = [content.message.text.trim(), message.linkPreview?.title?.trim()].filter(Boolean).join("\n");
       return {
         resource, places: [ref(resource.workspace, CONVERSATION, conversation.id)], revision: revisionOf(message, conversation), updatedAt: message.editedAt ?? message.sentAt,
         ...(topicsAllowed(conversation, message) && { extraction: { subject: { type: "Message", resource }, points: new Map([["text", { kind: "Topic" as const }]]) } }),

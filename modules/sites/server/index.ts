@@ -16,6 +16,7 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, SettingError, type ServerModule } from "@open-workspace/server-core/module";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -30,6 +31,7 @@ import { homeCapabilities, homeEvents } from "./home.ts";
 import { siteKnowledge } from "./knowledge.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
+import { sitesResourceLinkResolver, sitesResourceLinks } from "./resource-links.ts";
 import { tickets as makeTickets } from "./tickets.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 
@@ -74,7 +76,8 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, RESOURCE_LINKS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    resourceLinks: [sitesResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
     privileges: [
       {
@@ -135,6 +138,11 @@ export const sites: ServerModule = {
     const tickets = async () => tokens;
 
     const access = siteAccess(documents, authorization, repository);
+    services.find(RESOURCE_LINKS)?.register(sitesResourceLinkResolver({
+      repository,
+      access,
+      memberships: services.find(MEMBERSHIPS),
+    }));
     const assets = siteAssets(documents, authorization, services.get(BLOB_STORAGE).area("blobs"), repository);
     async function publishing(caller: ExecutionContext, site: string) {
       await access.publish(caller, site);

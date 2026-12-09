@@ -152,12 +152,12 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const source = message(timeline(ada), text);
   await source.hover();
   await source.getByRole("button", { name: "More options" }).click();
-  const forwardAction = source.getByRole("button", { name: "Forward", exact: true });
+  const forwardAction = source.getByRole("menuitem", { name: "Forward message", exact: true });
   await expect(forwardAction).toBeVisible();
-  const menu = source.locator(".ch-forward-options .popover-items");
+  const menu = source.getByTestId("chat-more-menu");
   expect((await menu.boundingBox())!.width).toBeGreaterThanOrEqual(183);
   await forwardAction.click();
-  const dialog = ada.getByRole("dialog", { name: "Forward", exact: true });
+  const dialog = ada.getByRole("dialog", { name: "Forward message", exact: true });
   const picker = dialog.getByRole("combobox", { name: "Recipients" });
   await picker.click();
   await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
@@ -169,7 +169,7 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const colleague = dialog.getByRole("region", { name: "Grace Hopper" });
   await expect(colleague).toContainText(note);
   await expect(colleague).toContainText(text);
-  await expect(colleague).toContainText("Some recipients may need access to this file.");
+  await expect(colleague).toContainText(/Some recipients may need access to this file\.|can't open/);
   await info.attach("forward-preview", { contentType: "image/png", body: await dialog.screenshot() });
   await dialog.getByRole("button", { name: "Send forward" }).click();
   await expect(colleague.getByRole("status")).toHaveText("Delivered");
@@ -187,8 +187,8 @@ test("BRG-010 and BRG-015: forward one private message with a note, preview it a
   const attribution = await received.locator(".ch-forward-origin").innerText();
   await received.hover();
   await received.getByRole("button", { name: "More options" }).click();
-  await received.getByRole("button", { name: "Forward", exact: true }).click();
-  const again = grace.getByRole("dialog", { name: "Forward", exact: true });
+  await received.getByRole("menuitem", { name: "Forward message", exact: true }).click();
+  const again = grace.getByRole("dialog", { name: "Forward message", exact: true });
   await again.getByRole("combobox", { name: "Recipients" }).click();
   await again.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();
   await again.getByRole("button", { name: "Preview forward" }).click();

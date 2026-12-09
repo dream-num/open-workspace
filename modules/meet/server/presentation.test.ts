@@ -440,3 +440,88 @@ test("narrate concurrency and caller abort: superseding draft never clobbers rep
   assert.equal(sayCalls.length, 1, "caller-aborted draft never called meet.agent.say");
   assert.equal(service.port.get("ws-1", "call-1")?.narration?.active, false);
 });
+
+test("MP1 (AGH-136, AGH-137): effectiveRights reflects own Drive capabilities, temporary viewer, presenter viewOnly, org view_only, and activeMeetingTitle", async () => {
+  const h = harness();
+  let orgPolicy: "own" | "view_only" = "own";
+  const capsByUser: Record<string, {
+    canRead: boolean; canEdit: boolean; canComment: boolean; canManageAccess: boolean;
+    canCopy: boolean; canPrint: boolean; canDownload: boolean; canReadHistory: boolean;
+  } | undefined> = {
+    ada: { canRead: true, canEdit: true, canComment: true, canManageAccess: true, canCopy: true, canPrint: true, canDownload: true, canReadHistory: true },
+    bob: { canRead: true, canEdit: true, canComment: true, canManageAccess: false, canCopy: true, canPrint: false, canDownload: true, canReadHistory: true },
+    gus: undefined,
+  };
+  const docs = {
+    async find(caller: { user: string }, id: string) {
+      if (id !== "deck-1") return undefined;
+      return capsByUser[caller.user]?.canRead ? { id: "deck-1", name: "Q3 Deck", kind: "slide", parentId: null, createdAt: 1, modifiedAt: 1 } : undefined;
+    },
+    async capabilities(caller: { user: string }, id: string) {
+      if (id !== "deck-1") return undefined;
+      const c = capsByUser[caller.user];
+      if (!c) return undefined;
+      return {
+        ...c, canCreateChild: c.canEdit, canMove: c.canManageAccess, canTrash: c.canManageAccess, canDelete: c.canManageAccess,
+        canSeeAccess: true, canShare: c.canEdit, canDuplicate: c.canDownload, canExport: c.canDownload,
+      };
+    },
+  } as unknown as Documents;
+
+  const calls = {
+    async get(c: ExecutionContext, id: string) { return id === "call-1" && h.participants.has(c.actor.id) ? h.call : undefined; },
+    async participant(c: ExecutionContext, id: string) { return id === "call-1" ? h.participants.get(c.actor.id) : undefined; },
+    async participants(_ws: string, id: string) { return id === "call-1" ? [...h.participants.values()] : []; },
+  } as unknown as Calls;
+
+  const service = createPresentationService({
+    calls,
+    documents: () => docs,
+    followerRights: async () => orgPolicy,
+    callTitle: async () => "Q3 Planning Sync",
+  });
+
+  // Before starting: get returns followerRightsPolicy without effectiveRights.
+  const before = await service.get(h.ctx("bob"), { call: "call-1" });
+  assert.equal(before.followerRightsPolicy, "own");
+  assert.equal(before.effectiveRights, undefined);
+  assert.equal(await service.port.activeMeetingTitle?.("ws-1", "bob", "deck-1"), undefined);
+
+  // Ada starts normally -> Bob gets own editor rights, Gus gets temporary viewer rights.
+  await service.start(h.ctx("ada"), { call: "call-1", file: "deck-1" });
+  const bobOwn = await service.get(h.ctx("bob"), { call: "call-1" });
+  assert.deepEqual(bobOwn.effectiveRights, {
+    access: "own", role: "editor", canEdit: true, canComment: true,
+    canCopy: true, canPrint: false, canDownload: true, canViewHistory: true,
+  });
+  const gusTemp = await service.get(h.ctx("gus"), { call: "call-1" });
+  assert.deepEqual(gusTemp.effectiveRights, {
+    access: "temporary", role: "viewer", canEdit: false, canComment: false,
+    canCopy: false, canPrint: false, canDownload: false, canViewHistory: false,
+    viewOnlyReason: "temporary",
+  });
+  assert.equal(await service.port.activeMeetingTitle?.("ws-1", "bob", "deck-1"), "Q3 Planning Sync");
+  assert.equal(await service.port.activeMeetingTitle?.("ws-1", "outsider", "deck-1"), undefined);
+
+  // Presenter restarts with viewOnly: true -> Bob is forced view-only with reason "presenter", while preserving own copy/download/history.
+  const startedRo = await service.start(h.ctx("ada"), { call: "call-1", file: "deck-1", viewOnly: true });
+  assert.equal(startedRo.presentation.viewOnly, true);
+  const bobPresenterRo = await service.get(h.ctx("bob"), { call: "call-1" });
+  assert.equal(bobPresenterRo.effectiveRights?.access, "own");
+  assert.equal(bobPresenterRo.effectiveRights?.canEdit, false);
+  assert.equal(bobPresenterRo.effectiveRights?.canComment, false);
+  assert.equal(bobPresenterRo.effectiveRights?.canCopy, true);
+  assert.equal(bobPresenterRo.effectiveRights?.viewOnlyReason, "presenter");
+  // Presenter keeps their own rights.
+  const adaSelf = await service.get(h.ctx("ada"), { call: "call-1" });
+  assert.equal(adaSelf.effectiveRights?.canEdit, true);
+  assert.equal(adaSelf.effectiveRights?.viewOnlyReason, undefined);
+
+  // Organization sets view_only -> viewOnlyReason becomes "organization" and followerRightsPolicy is "view_only".
+  orgPolicy = "view_only";
+  const bobOrgRo = await service.get(h.ctx("bob"), { call: "call-1" });
+  assert.equal(bobOrgRo.followerRightsPolicy, "view_only");
+  assert.equal(bobOrgRo.effectiveRights?.viewOnlyReason, "organization");
+  assert.equal(bobOrgRo.effectiveRights?.canEdit, false);
+  assert.equal(bobOrgRo.effectiveRights?.canComment, false);
+});

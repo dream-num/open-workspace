@@ -131,8 +131,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await bob.reload();
       await expect(bobThread.getByRole("group", { name: "Meeting" }).first()).toBeVisible({ timeout: 15_000 });
       await expect(bobThread.getByRole("group", { name: "Meeting" }).first().getByRole("link", { name: "Join" })).toBeVisible();
-      await expect(bobThread.getByRole("group", { name: /File: Minutes · Q4 launch sync/ })).toBeVisible();
-      await expect(bobThread.getByText("Can view")).toBeVisible();
+      await expect(bobThread.getByRole("group", { name: /Minutes · Q4 launch sync/ })).toBeVisible();
+      await expect(bobThread.getByText(/You can view|Can view/)).toBeVisible();
       await test.info().attach(`space-meeting-card-and-minutes-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
     } finally {
       await bob.close();

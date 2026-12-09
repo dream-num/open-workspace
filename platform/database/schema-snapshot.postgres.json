@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 731,
-  "migrationCount": 302,
+  "lastMigrationId": 777,
+  "migrationCount": 305,
   "migrations": {
     "1": {
       "name": "files",
@@ -1210,9 +1210,21 @@
     "731": {
       "name": "decisions_stance_consulted_reminders",
       "sha256": "d39bac4e3d20d087c2800f55cfe4a5388b420bd5b6b1682f97f0c7bc4dacaafb"
+    },
+    "775": {
+      "name": "chat: store workspace resource links on messages (CHAT-130)",
+      "sha256": "b1ba2720acb52b1c9fdcd913126aa83831a92676290dbd58edd5b905c36c52b7"
+    },
+    "776": {
+      "name": "chat: outside link preview cache and message preview storage (LK4; CHAT-131 to CHAT-133)",
+      "sha256": "5688d99b06980a89a434f840f756c5f382eb6debd9a6afd41990f718cc388886"
+    },
+    "777": {
+      "name": "chat: private starred messages and explicit unread marks (CHAT-141, CHAT-142)",
+      "sha256": "076645dea261b09f55f0d2c5a685c9190ed587fa7965a19714e35ab118d39a17"
     }
   },
-  "migrationsHash": "ffc4ef524efe7f26f199d9cce3a6618729149fa2a52505332e86c3220e820df1",
+  "migrationsHash": "06712bd50a040e3619d3ab39abda4ffb22d2220b0a7a59d7509996dffb9c3b77",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11382,6 +11394,97 @@
       ],
       "uniqueConstraints": []
     },
+    "chat_link_previews": {
+      "columns": {
+        "description": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "favicon_url": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "fetched_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "image_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "site_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "title": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "url": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "url_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_link_previews_image": {
+          "definition": "CREATE INDEX chat_link_previews_image ON public.chat_link_previews USING btree (workspace_id, image_key) WHERE (image_key IS NOT NULL)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "url_hash"
+      ],
+      "uniqueConstraints": []
+    },
     "chat_members": {
       "columns": {
         "added_at": {
@@ -11614,6 +11717,13 @@
           "primaryKey": 2,
           "type": "text"
         },
+        "links": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "meeting": {
           "default": null,
           "generated": false,
@@ -11648,6 +11758,13 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "bigint"
+        },
+        "preview_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
         },
         "removed_at": {
           "default": null,
@@ -13427,6 +13544,13 @@
           "primaryKey": 2,
           "type": "text"
         },
+        "marked_unread": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
         "position": {
           "default": null,
           "generated": false,
@@ -13818,6 +13942,70 @@
       "primaryKey": [
         "workspace_id",
         "conversation_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_starred_messages": {
+      "columns": {
+        "conversation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "person_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "starred_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_starred_messages_person": {
+          "definition": "CREATE INDEX chat_starred_messages_person ON public.chat_starred_messages USING btree (workspace_id, person_id, starred_at DESC, message_id DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "person_id",
+        "message_id"
       ],
       "uniqueConstraints": []
     },

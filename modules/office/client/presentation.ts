@@ -173,6 +173,45 @@ export function normalizeCapturedOperation(
   return checked.ok ? checked.operation : undefined;
 }
 
+/**
+ * Decides whether a locally executed Univer command should detach a follower from live presenter tracking (AGH-136):
+ * detaches on local edits, comments, selections, scrolling, zoom, or slide/sheet/page changes — NEVER on remote
+ * collaboration events (`fromCollab`) and NEVER on pointer movement alone (`slides-ui.operation.set-pointer`).
+ */
+export function shouldDetachFollower(
+  kind: PresentableKind,
+  unitId: string,
+  command: Readonly<ICommandInfo>,
+  options?: IExecutionOptions,
+): boolean {
+  if (options?.fromCollab) return false;
+  if (command.id === "slides-ui.operation.set-pointer") return false;
+  const params = command.params && typeof command.params === "object" && !Array.isArray(command.params)
+    ? command.params as Record<string, unknown>
+    : undefined;
+  const matchesUnit = !params?.unitId || params.unitId === unitId;
+
+  if (command.type === CommandType.MUTATION) {
+    return matchesUnit;
+  }
+  if (command.type === CommandType.COMMAND) {
+    if (/(?:add|update|delete|reply|solve|unsolve)[-.]?comment|thread-comment\.(?:command|mutation)\./i.test(command.id)) {
+      return matchesUnit;
+    }
+    return false;
+  }
+  if (command.type === CommandType.OPERATION) {
+    if (command.id === "sheet.operation.set-selections" || command.id === "doc.operation.set-selections") {
+      return params?.unitId === unitId;
+    }
+    if (command.id === "slide.operation.select-elements" || command.id === "drawing.operation.set-focus") {
+      return matchesUnit;
+    }
+    return Boolean(normalizeCapturedOperation(kind, unitId, command.id, command.params));
+  }
+  return false;
+}
+
 /** Parses and validates operations carried in a trusted `liveshare.operation` collaboration event. */
 export function parseLiveShareOperations(
   kind: PresentableKind,
@@ -419,8 +458,8 @@ export function createPresentationBridge(
     apply,
     onLocalNavigation(listener) {
       const commandSub = commandService.onCommandExecuted((command: Readonly<ICommandInfo>, options?: IExecutionOptions) => {
-        if (options?.fromCollab || applying > 0 || command.type !== CommandType.OPERATION) return;
-        if (normalizeCapturedOperation(kind, unitId, command.id, command.params)) listener();
+        if (options?.fromCollab || applying > 0) return;
+        if (shouldDetachFollower(kind, unitId, command, options)) listener();
       });
       const stopDoc = kind === "doc" || kind === "smartdoc" ? watchDocScroll(() => listener()) : undefined;
       const stopPdf = kind === "pdf" ? watchPdfPage(() => listener()) : undefined;

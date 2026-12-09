@@ -6,7 +6,7 @@ import type {
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
-  StoredProviderEvent, StoredProviderMedia,
+  StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache, StoredStarredMessage,
 } from "./repository.ts";
 
 /*
@@ -60,6 +60,8 @@ interface Tables {
   providerCounters: Map<string, number>;
   providerEvents: Map<string, StoredProviderEvent>;
   providerMedia: Map<string, StoredProviderMedia>;
+  linkPreviews: Map<string, StoredLinkPreviewCache>;
+  starredMessages: Map<string, StoredStarredMessage>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -86,7 +88,7 @@ export function memoryChat(): ChatRepository {
     surveys: new Map(), surveyReceipts: new Set(), surveyResponses: new Map(),
     standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
     invitations: new Map(),
-    providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(),
+    providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(), linkPreviews: new Map(), starredMessages: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -97,10 +99,11 @@ export function memoryChat(): ChatRepository {
       const member = t().members.get(key(workspace, conversation, user));
       return member?.state === "active" ? member : undefined;
     };
-    const readOf = (workspace: string, user: string, conversation: string, thread: string) => t().reads.get(key(workspace, conversation, user, thread))?.position ?? 0;
+    const readEntryOf = (workspace: string, user: string, conversation: string, thread: string) => t().reads.get(key(workspace, conversation, user, thread));
+    const readOf = (workspace: string, user: string, conversation: string, thread: string) => readEntryOf(workspace, user, conversation, thread)?.position ?? 0;
     const mentionsOf = (message: StoredMessage, user: string) => message.mentions.includes(user) || message.everyone;
-    const unreadFor = (message: StoredMessage, user: string, read: number) =>
-      message.position > read && (message.app !== undefined || message.sender !== user) && !message.removedAt && !message.notice;
+    const unreadFor = (message: StoredMessage, user: string, read: number, markedUnread = false) =>
+      message.position > read && (markedUnread || message.app !== undefined || message.sender !== user) && !message.removedAt && !message.notice;
     const agentsOf = (workspace: string) => [...t().spaceAgents.values()].filter((entry) => entry.workspace === workspace);
     const repository: ChatRepository = {
       atomically: async (_organization, change) => change(repository),
@@ -534,11 +537,15 @@ export function memoryChat(): ChatRepository {
         const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active");
         return active.map((member) => {
           const messages = messagesOf(workspace).filter((entry) => entry.conversation === member.conversation && entry.position >= member.firstPosition);
-          const unread = messages.filter((entry) => !entry.thread && unreadFor(entry, user, readOf(workspace, user, member.conversation, ""))).length;
+          const mainRead = readEntryOf(workspace, user, member.conversation, "");
+          const unread = messages.filter((entry) => !entry.thread && unreadFor(entry, user, mainRead?.position ?? 0, Boolean(mainRead?.markedUnread))).length;
           const mentions = messages.filter((entry) => mentionsOf(entry, user) && unreadFor(entry, user, readOf(workspace, user, member.conversation, entry.thread))).length;
           const followed = [...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === member.conversation && entry.following);
-          const threadUnread = followed.filter((follow) => messages.some((entry) => entry.thread === follow.thread
-            && unreadFor(entry, user, readOf(workspace, user, member.conversation, follow.thread)))).length;
+          const threadUnread = followed.filter((follow) => {
+            const threadRead = readEntryOf(workspace, user, member.conversation, follow.thread);
+            return messages.some((entry) => entry.thread === follow.thread
+              && unreadFor(entry, user, threadRead?.position ?? 0, Boolean(threadRead?.markedUnread)));
+          }).length;
           return { conversation: member.conversation, unread, mentions, threadUnread };
         }).sort((left, right) => left.conversation < right.conversation ? -1 : 1);
       },
@@ -550,8 +557,8 @@ export function memoryChat(): ChatRepository {
       },
       async threadUnread(workspace, user, conversation, roots, from) {
         return roots.map((root) => {
-          const read = readOf(workspace, user, conversation, root);
-          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && entry.position >= from && unreadFor(entry, user, read));
+          const read = readEntryOf(workspace, user, conversation, root);
+          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && entry.position >= from && unreadFor(entry, user, read?.position ?? 0, Boolean(read?.markedUnread)));
           return { root, unread: replies.length, mentions: replies.filter((entry) => mentionsOf(entry, user)).length };
         });
       },
@@ -559,9 +566,41 @@ export function memoryChat(): ChatRepository {
       async putRead(entry) {
         const name = key(entry.workspace, entry.conversation, entry.user, entry.thread);
         const before = t().reads.get(name);
-        if (before && before.position >= entry.position) return false;
-        t().reads.set(name, copy(entry));
+        if (before && before.position >= entry.position && !(before.markedUnread && entry.position >= before.position)) return false;
+        const clean: ReadPosition = { workspace: entry.workspace, conversation: entry.conversation, user: entry.user, thread: entry.thread, position: entry.position, at: entry.at };
+        t().reads.set(name, copy(clean));
         return true;
+      },
+      async setRead(entry) {
+        const name = key(entry.workspace, entry.conversation, entry.user, entry.thread);
+        const before = t().reads.get(name);
+        const nextMarked = Boolean(entry.markedUnread);
+        if (before && before.position === entry.position && Boolean(before.markedUnread) === nextMarked) return false;
+        const stored: ReadPosition = {
+          workspace: entry.workspace, conversation: entry.conversation, user: entry.user, thread: entry.thread,
+          position: entry.position, at: entry.at, ...(nextMarked ? { markedUnread: true } : {}),
+        };
+        t().reads.set(name, copy(stored));
+        return true;
+      },
+      async starMessage(entry) {
+        const name = key(entry.workspace, entry.personId, entry.messageId);
+        if (t().starredMessages.has(name)) return false;
+        t().starredMessages.set(name, copy(entry));
+        return true;
+      },
+      async unstarMessage(workspace, personId, messageId) {
+        return t().starredMessages.delete(key(workspace, personId, messageId));
+      },
+      async starredMessageIds(workspace, personId, messageIds) {
+        return messageIds.filter((id) => t().starredMessages.has(key(workspace, personId, id)));
+      },
+      async starredMessages(workspace, personId, { beforeAt, beforeId, limit }) {
+        return copy([...t().starredMessages.values()]
+          .filter((entry) => entry.workspace === workspace && entry.personId === personId
+            && (beforeAt === undefined || entry.starredAt < beforeAt || (entry.starredAt === beforeAt && beforeId !== undefined && entry.messageId < beforeId)))
+          .sort((left, right) => right.starredAt - left.starredAt || (left.messageId < right.messageId ? 1 : left.messageId > right.messageId ? -1 : 0))
+          .slice(0, limit));
       },
       follows: async (workspace, user, conversation) => copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === conversation)),
       followers: async (workspace, conversation, thread) => copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.conversation === conversation && entry.thread === thread)),
@@ -743,6 +782,25 @@ export function memoryChat(): ChatRepository {
       },
       async putProviderMedia(entry) { t().providerMedia.set(key(entry.workspace, entry.id), copy(entry)); },
       providerMedia: async (workspace, id) => copy(t().providerMedia.get(key(workspace, id))),
+      linkPreviewCache: async (workspace, urlHash) => copy(t().linkPreviews.get(key(workspace, urlHash))),
+      async putLinkPreviewCache(entry) { t().linkPreviews.set(key(entry.workspace, entry.urlHash), copy(entry)); },
+      async deleteLinkPreviewCacheByImage(workspace, imageKey) {
+        const suffix = `/${imageKey}`;
+        for (const [k, entry] of t().linkPreviews.entries()) {
+          if (entry.workspace === workspace && (entry.imageKey === imageKey || entry.faviconUrl?.endsWith(suffix))) {
+            t().linkPreviews.delete(k);
+          }
+        }
+      },
+      linkPreviewImageReferences: async (workspace, imageKey) => {
+        const suffix = `/${imageKey}`;
+        let count = 0;
+        for (const entry of t().messages.values()) {
+          if (entry.workspace !== workspace || entry.removedAt !== undefined || !entry.linkPreview) continue;
+          if (entry.linkPreview.imageKey === imageKey || entry.linkPreview.faviconUrl?.endsWith(suffix)) count++;
+        }
+        return count;
+      },
     };
     return repository;
   }

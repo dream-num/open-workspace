@@ -706,28 +706,47 @@ const memberRow = (row: Row): StoredMember => ({
   clearedBeforePosition: Number(row.cleared_before_position ?? 0),
   changedAt: Number(row.changed_at),
 });
-const messageRow = (row: Row): StoredMessage => ({
-  workspace: String(row.workspace_id), conversation: String(row.conversation_id), id: String(row.id), eventId: String(row.event_id),
-  position: Number(row.position), thread: String(row.thread_id), sender: String(row.sender), sentAt: Number(row.sent_at),
-  ...(row.edited_at !== null ? { editedAt: Number(row.edited_at) } : {}), ...(row.edit_event !== null ? { editEvent: String(row.edit_event) } : {}),
-  ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
-  ...(row.removed_kind !== null && row.removed_kind !== undefined ? { removedKind: row.removed_kind as StoredMessage["removedKind"] } : {}),
-  ...(row.removed_mode !== null && row.removed_mode !== undefined ? { removedMode: row.removed_mode as StoredMessage["removedMode"] } : {}),
-  ...(row.history_enabled !== null && row.history_enabled !== undefined ? { historyEnabled: Boolean(Number(row.history_enabled)) } : {}),
-  ...(row.expires_at !== null && row.expires_at !== undefined ? { expiresAt: Number(row.expires_at) } : {}),
-  ...(row.unread_expires_at !== null && row.unread_expires_at !== undefined ? { unreadExpiresAt: Number(row.unread_expires_at) } : {}),
-  ...(row.read_triggered_at !== null && row.read_triggered_at !== undefined ? { readTriggeredAt: Number(row.read_triggered_at) } : {}),
-  ...(Number(row.has_image) ? { hasImage: true } : {}),
-  ...(Number(row.has_video) ? { hasVideo: true } : {}),
-  ...(Number(row.has_link) ? { hasLink: true } : {}),
-  ...(Number(row.has_file) ? { hasFile: true } : {}),
-  ...(row.classified_at !== null && row.classified_at !== undefined ? { classifiedAt: Number(row.classified_at) } : {}),
-  ...(row.app !== null ? { app: JSON.parse(String(row.app)) as StoredMessage["app"] } : {}),
-  ...(row.state_sequence != null ? { stateSequence: Number(row.state_sequence) } : {}),
-  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[], ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
-  ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
-  ...(row.voice !== null && row.voice !== undefined ? { voice: JSON.parse(String(row.voice)) as StoredVoice } : {}),
-});
+const parseStringArray = (raw: unknown): string[] => {
+  const text = String(raw);
+  return text === "[]" ? [] : JSON.parse(text) as string[];
+};
+const messageRow = (row: Row): StoredMessage => {
+  const message: StoredMessage = {
+    workspace: String(row.workspace_id),
+    conversation: String(row.conversation_id),
+    id: String(row.id),
+    eventId: String(row.event_id),
+    position: Number(row.position),
+    thread: String(row.thread_id),
+    sender: String(row.sender),
+    sentAt: Number(row.sent_at),
+    mentions: parseStringArray(row.mentions),
+    everyone: Boolean(Number(row.everyone)),
+    files: parseStringArray(row.files),
+  };
+  if (row.edited_at != null) message.editedAt = Number(row.edited_at);
+  if (row.edit_event != null) message.editEvent = String(row.edit_event);
+  if (row.removed_at != null) message.removedAt = Number(row.removed_at);
+  if (row.removed_by != null) message.removedBy = row.removed_by as StoredMessage["removedBy"];
+  if (row.removed_kind != null) message.removedKind = row.removed_kind as StoredMessage["removedKind"];
+  if (row.removed_mode != null) message.removedMode = row.removed_mode as StoredMessage["removedMode"];
+  if (row.history_enabled != null) message.historyEnabled = Boolean(Number(row.history_enabled));
+  if (row.expires_at != null) message.expiresAt = Number(row.expires_at);
+  if (row.unread_expires_at != null) message.unreadExpiresAt = Number(row.unread_expires_at);
+  if (row.read_triggered_at != null) message.readTriggeredAt = Number(row.read_triggered_at);
+  if (Number(row.has_image)) message.hasImage = true;
+  if (Number(row.has_video)) message.hasVideo = true;
+  if (Number(row.has_link)) message.hasLink = true;
+  if (Number(row.has_file)) message.hasFile = true;
+  if (row.classified_at != null) message.classifiedAt = Number(row.classified_at);
+  if (row.app != null) message.app = JSON.parse(String(row.app)) as StoredMessage["app"];
+  if (row.state_sequence != null) message.stateSequence = Number(row.state_sequence);
+  if (row.shared != null) message.shared = JSON.parse(String(row.shared)) as StoredMessage["shared"];
+  if (row.meeting != null) message.meeting = JSON.parse(String(row.meeting)) as MeetingCard;
+  if (row.notice != null) message.notice = JSON.parse(String(row.notice)) as Notice;
+  if (row.voice != null) message.voice = JSON.parse(String(row.voice)) as StoredVoice;
+  return message;
+};
 const reactionRow = (row: Row): StoredReaction => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
   emoji: String(row.emoji), eventId: String(row.event_id), at: Number(row.at),

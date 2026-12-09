@@ -94,8 +94,10 @@ import { registerChatAccess } from "./access.ts";
 import { chatCalls } from "./calls.ts";
 import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { chatAudience } from "./audience.ts";
+import { isMessageExpired } from "./lifecycle.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
+import { readableFloor } from "./lifecycle.ts";
 import { startConsumer } from "./consumer.ts";
 import { systemContext } from "./projection.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
@@ -118,6 +120,10 @@ import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /** How often retention is applied, per organization. */
 const RETENTION_MS = 60 * 60 * 1000;
+/** How often bounded classification backfill ticks in the background worker (CHAT-153). */
+const BACKFILL_MS = 60 * 1000;
+/** How often bounded due-time expiry cleanup runs for ephemeral and history-off messages (CL4, CL5). */
+const EXPIRY_SWEEP_MS = 30 * 1000;
 
 export const chat: ServerModule = {
   manifest: {
@@ -512,6 +518,12 @@ export const chat: ServerModule = {
         if (!await isOn(context.workspace)) return { woken: false };
         return managed.due(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
+    queue?.define({ kind: "chat.classification.backfill", queue: "chat.agents", description: "Classify a bounded batch of unclassified Chat messages for type-filtered search.", maxAttempts: 3,
+      async run(input: { limit?: number }, { context }) {
+        if (!await isOn(context.workspace)) return { processed: 0, remaining: false };
+        const limit = typeof input?.limit === "number" && input.limit > 0 ? Math.min(Math.floor(input.limit), 500) : 100;
+        return service.backfillClassifications(context.workspace, limit);
+      } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
     const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
@@ -833,10 +845,10 @@ export const chat: ServerModule = {
     }
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider, services.find(CAPABILITIES),
-      workspace => isOn(workspace, { fresh: true })));
+      workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
-    const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, run: working, log });
+    const consumer = startConsumer({ repository, provider, events, documents: services.find(DOCUMENTS), roles: service.rolesOf, historyOffExpiryHours: settings.historyOffExpiryHours, run: working, log });
 
     // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
     events?.subscribe({
@@ -850,6 +862,9 @@ export const chat: ServerModule = {
       },
     });
     let retention: NodeJS.Timeout | undefined;
+    let backfill: NodeJS.Timeout | undefined;
+    let expirySweep: NodeJS.Timeout | undefined;
+    let sweepingExpiry = false;
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
@@ -864,6 +879,28 @@ export const chat: ServerModule = {
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();
+      let backfilling = false;
+      backfill = setInterval(() => {
+        if (backfilling) return;
+        backfilling = true;
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) {
+            if (!await isOn(workspace).catch(() => false)) continue;
+            await service.backfillClassifications(workspace, 100).catch(log);
+          }
+        }).catch(log).finally(() => { backfilling = false; });
+      }, BACKFILL_MS);
+      backfill.unref();
+      expirySweep = setInterval(() => {
+        if (sweepingExpiry) return;
+        sweepingExpiry = true;
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) {
+            await service.expireDue(workspace, 200).catch(log);
+          }
+        }).catch(log).finally(() => { sweepingExpiry = false; });
+      }, EXPIRY_SWEEP_MS);
+      expirySweep.unref();
     }
     // Organization data export (Takeout; BP18, ADP-050): exports Chat conversations, memberships and messages.
     services.find(DATA_EXPORTERS)?.register({
@@ -883,17 +920,79 @@ export const chat: ServerModule = {
           if (page.length < 500) break;
           after = page[page.length - 1].id;
         }
+        const exportNow = Date.parse(time.now());
         const exportedConversations = [];
         const exportedMessages = [];
         for (const conv of conversations) {
           if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           if (isPersonal && conv.deletedAt !== undefined) continue;
+          // Routine exports exclude ephemeral conversations unless an active legal hold covers them (CHAT-161, CHAT-162).
+          if (conv.kind === "ephemeral") {
+            if (isPersonal) continue;
+            const retentionPort = services.find(RETENTION_PORT);
+            if (!retentionPort) continue;
+            const members = await repository.members(request.workspace, conv.id);
+            const participantIds = members.map((entry) => entry.user);
+            if (userFilter && !participantIds.some((userId) => userFilter.has(userId))) continue;
+            const asOf = Date.parse(time.now());
+            const exportCtx = systemContext(request.workspace);
+            let convExported = false;
+            let position = 0;
+            for (;;) {
+              if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+              const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
+              if (batch.length === 0) break;
+              position = batch[batch.length - 1].position;
+              const heldMessages = [];
+              for (const msg of batch) {
+                if (msg.notice) continue;
+                const decision = await retentionPort.canDeleteByPolicy(exportCtx, {
+                  app: "chat",
+                  resourceId: msg.id,
+                  containerId: conv.id,
+                  userIds: [...new Set([msg.sender, ...participantIds])],
+                  createdAt: msg.sentAt,
+                  asOf,
+                });
+                if (!decision.allowed && decision.blockedBy === "hold") heldMessages.push(msg);
+              }
+              if (heldMessages.length > 0) {
+                if (!convExported) {
+                  convExported = true;
+                  exportedConversations.push({
+                    id: conv.id, kind: conv.kind, name: conv.name,
+                    allowsGuests: conv.allowsGuests, discoverable: conv.discoverable,
+                    createdBy: conv.createdBy, createdAt: conv.createdAt, lastActivityAt: conv.lastActivityAt,
+                    members: members.map((entry) => ({
+                      user: entry.user, role: entry.role, state: entry.state, addedAt: entry.addedAt,
+                    })),
+                  });
+                }
+                const eventIds = conv.room ? heldMessages.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
+                const contents = conv.room && eventIds.length > 0
+                  ? await provider.read(request.workspace, conv.room, eventIds).catch(() => new Map())
+                  : new Map();
+                for (const msg of heldMessages) {
+                  const event = contents.get(msg.editEvent ?? msg.eventId);
+                  const text = event && "message" in event ? event.message.text : undefined;
+                  exportedMessages.push({
+                    id: msg.id, conversation: conv.id, position: msg.position,
+                    sender: msg.sender, sentAt: msg.sentAt,
+                    ...(msg.removedAt !== undefined ? { removedAt: msg.removedAt, removedBy: msg.removedBy } : {}),
+                    ...(text !== undefined ? { text } : {}),
+                  });
+                }
+              }
+              if (batch.length < 200) break;
+            }
+            continue;
+          }
           const members = await repository.members(request.workspace, conv.id);
           let minPosition = 0;
           if (isPersonal) {
             const activeCallerMembers = members.filter((entry) => entry.state === "active" && Boolean(userFilter?.has(entry.user)));
             if (activeCallerMembers.length === 0) continue;
-            minPosition = Math.max(0, ...activeCallerMembers.map((entry) => entry.firstPosition));
+            minPosition = Math.max(0, ...activeCallerMembers.map((entry) => readableFloor(entry)));
           } else if (userFilter && !members.some((entry) => userFilter.has(entry.user))) {
             continue;
           }
@@ -913,7 +1012,7 @@ export const chat: ServerModule = {
             const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
             if (batch.length === 0) break;
             position = batch[batch.length - 1].position;
-            const visibleBatch = isPersonal ? batch.filter((entry) => entry.position >= minPosition) : batch;
+            const visibleBatch = isPersonal ? batch.filter((entry) => entry.position >= minPosition && !isMessageExpired(entry, exportNow)) : batch;
             const live = visibleBatch.filter((entry) => !entry.removedAt);
             const eventIds = conv.room ? live.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
             const contents = conv.room && eventIds.length > 0
@@ -967,6 +1066,8 @@ export const chat: ServerModule = {
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);
+        if (backfill) clearInterval(backfill);
+        if (expirySweep) clearInterval(expirySweep);
         // A transcript being written is finished before the provider's sessions go.
         await service.settled();
         await consumer.stop();

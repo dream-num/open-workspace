@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
-  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type ThreadState, type TodoReminderCard,
+  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -39,8 +39,10 @@ import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
+import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
+import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -132,6 +134,18 @@ function formatRecallWindowError(minutes: number): string {
     return `Messages can be recalled within ${hours} ${hours === 1 ? "hour" : "hours"} of sending.`;
   }
   return `Messages can be recalled within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
+}
+
+function formatMessageWindowError(action: "edited" | "deleted", minutes: number): string {
+  if (minutes >= 2880 && minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return `Messages can be ${action} within ${days} days of sending.`;
+  }
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `Messages can be ${action} within ${hours} ${hours === 1 ? "hour" : "hours"} of sending.`;
+  }
+  return `Messages can be ${action} within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
 }
 const PAGE = 50;
 const MAX_PEOPLE = 50;
@@ -420,8 +434,34 @@ export function createChat(deps: ChatDeps) {
     const roles = await rolesOf(workspace, activeIds);
     return activeIds.some((user) => roles.get(user) === "guest");
   }
+  async function ephemeralPreservationConflict(
+    ctx: ExecutionContext,
+    input: { resourceId: string; containerId?: string; userIds: string[]; createdAt: number; asOf: number },
+  ): Promise<{ blockedBy: "hold" | "rule"; holdId?: string; ruleId?: string; reason: string } | undefined> {
+    if (!deps.retention) return undefined;
+    const decision = await deps.retention.canDeleteByPolicy(ctx, {
+      app: "chat",
+      resourceId: input.resourceId,
+      ...(input.containerId ? { containerId: input.containerId } : {}),
+      userIds: input.userIds,
+      createdAt: input.createdAt,
+      asOf: input.asOf,
+    });
+    if (decision.allowed) return undefined;
+    if (decision.blockedBy === "hold") {
+      return { blockedBy: "hold", holdId: decision.holdId, reason: decision.reason ?? "Blocked by an active legal hold." };
+    }
+    if (decision.blockedBy === "rule") {
+      const rule = decision.ruleId ? await deps.retention.getRule?.(ctx, decision.ruleId)?.catch(() => undefined) : undefined;
+      if (!rule || rule.action === "keep") {
+        return { blockedBy: "rule", ruleId: decision.ruleId, reason: decision.reason ?? "Blocked by an active retention keep rule." };
+      }
+    }
+    return undefined;
+  }
+
   async function directPeerState(workspace: string, conversation: StoredConversation, actorId: string): Promise<DirectoryMemberState | undefined> {
-    if (conversation.kind !== "direct") return undefined;
+    if (conversation.kind !== "direct" && conversation.kind !== "ephemeral") return undefined;
     const activeIds = await repository.activeMemberIds(workspace, conversation.id);
     const other = activeIds.find((user) => user !== actorId);
     if (!other) return undefined;
@@ -435,10 +475,34 @@ export function createChat(deps: ChatDeps) {
     }
     return undefined;
   }
+
+  async function checkPostPermission(context: ExecutionContext, conversation: StoredConversation): Promise<void> {
+    const { kind } = conversation;
+    if (kind === "space" || kind === "self") return;
+    if (kind === "ephemeral") {
+      if (conversation.ephemeralEndedAt !== undefined) {
+        throw new WorkspaceError("forbidden", "This ephemeral conversation has ended.");
+      }
+      const enabled = await settings.value<boolean>(context.workspace, "chat.ephemeral.enabled");
+      if (!enabled) {
+        throw new WorkspaceError("forbidden", "Your organization has turned off ephemeral conversations.");
+      }
+    }
+    if (kind === "direct" || kind === "ephemeral") {
+      const peerState = await directPeerState(context.workspace, conversation, context.actor.id);
+      if (peerState === "departed" || peerState === "erased") {
+        throw new WorkspaceError("forbidden", "Cannot send messages to a departed member.");
+      }
+    }
+    const externalMessaging = await settings.value<string>(context.workspace, "chat.externalMessaging");
+    if (externalMessaging === "off" && await hasExternalMember(context.workspace, conversation.id)) {
+      throw new WorkspaceError("forbidden", "Your organization does not allow direct or group messages with external people.");
+    }
+  }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
-    const policies = await settings.policies(context.workspace);
+    const policies = await settings.permissionPolicies(context.workspace);
     const needsExternalCheck = knownExternal === undefined && (
-      ((conversation.kind === "direct" || conversation.kind === "group") && policies.externalMessaging === "off")
+      ((conversation.kind === "direct" || conversation.kind === "group" || conversation.kind === "ephemeral") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
     );
     const [guests, calls, voice, agentsAvailable, hasExternal, peerState] = await Promise.all([
@@ -458,7 +522,10 @@ export function createChat(deps: ChatDeps) {
       externalFileSharing: policies.externalFileSharing,
       thirdPartyApps: policies.thirdPartyApps,
       historyDefaultLocked: policies.historyDefaultLocked,
+      historyToggleAllowedBy: policies.historyToggleAllowedBy,
+      isAdmin: administers(context.role) || context.scopes.includes("admin"),
       hasExternal,
+      ephemeralEnabled: policies.ephemeralEnabled,
       peerDeparted: peerState === "departed" || peerState === "erased",
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
@@ -513,15 +580,27 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
-    const [unread, guests, history, voice, calls, policies, takeBack] = await Promise.all([
-      repository.unread(workspace, context.actor.id),
+    const at = now();
+    const [unread, guests, history, voice, calls, policies] = await Promise.all([
+      repository.unread(workspace, context.actor.id, at),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
       callsFor(context),
       settings.policies(workspace),
-      settings.takeBack(workspace),
     ]);
+    const takeBack: TakeBackPolicy = {
+      mode: policies.messageTakeBack,
+      windowMinutes: policies.recallWindowMinutes,
+      reedit: policies.recallReedit,
+      reeditMinutes: policies.recallReeditMinutes,
+    };
+    const messageWindows: MessageEditDeletePolicy = {
+      editEnabled: policies.messageEditEnabled ?? true,
+      editWindowMinutes: policies.messageEditWindowMinutes ?? 0,
+      deleteEnabled: policies.messageDeleteEnabled ?? true,
+      deleteWindowMinutes: policies.messageDeleteWindowMinutes ?? 0,
+    };
     // A space shows its agent in its header and its list (AGH-203); other conversations have none.
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
     const [agents, agentsAvailable] = spaces.length && deps.spaceAgents
@@ -541,7 +620,7 @@ export function createChat(deps: ChatDeps) {
       const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id || (peerDeparted && user === peerId));
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
       for (const user of shown) profileIds.add(user);
-      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
+      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: readableFloor(member), limit: 3, order: "desc", now: at }))
         .find((entry) => !entry.notice) : undefined;
       if (last && !last.app) profileIds.add(last.sender);
       if (last?.app?.personalFace && last.app.requester) profileIds.add(last.app.requester);
@@ -557,7 +636,7 @@ export function createChat(deps: ChatDeps) {
     // Batch-resolve first file/link card of each conversation's latest message for per-reader CHAT-138 previews.
     const cardTargets: { conversationId: string; item: ResourceLinkResolveItem; fileId?: string }[] = [];
     for (const { conversation, last } of previews) {
-      if (!last || last.removedAt) continue;
+      if (!last || last.removedAt || conversation.kind === "ephemeral") continue;
       if (last.files.length > 0) {
         const fileId = last.files[0]!;
         cardTargets.push({ conversationId: conversation.id, item: { ref: { workspace, type: "drive.file", id: fileId } }, fileId });
@@ -593,18 +672,25 @@ export function createChat(deps: ChatDeps) {
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, last, peerState, peerDeparted } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
+      const isEphemeral = conversation.kind === "ephemeral";
+      const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
       let lastView: ConversationView["last"];
-      if (last) {
-        const cardPreview = cardPreviewByConv.get(conversation.id);
-        if (cardPreview) {
-          lastView = {
-            id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt,
-            snippet: cardPreview.snippet, card: cardPreview.card,
-            ...(last.voice && !last.removedAt ? { voice: true } : {}),
-          };
+      if (last && !ephemeralEnded) {
+        if (isEphemeral) {
+          // Never leak ephemeral message text or card previews into conversation list previews (CHAT-161).
+          lastView = last.removedAt ? undefined : { id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt, snippet: "" };
         } else {
-          const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
-          lastView = { id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+          const cardPreview = cardPreviewByConv.get(conversation.id);
+          if (cardPreview) {
+            lastView = {
+              id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt,
+              snippet: cardPreview.snippet, card: cardPreview.card,
+              ...(last.voice && !last.removedAt ? { voice: true } : {}),
+            };
+          } else {
+            const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
+            lastView = { id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+          }
         }
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
@@ -616,24 +702,44 @@ export function createChat(deps: ChatDeps) {
         externalFileSharing: policies.externalFileSharing,
         thirdPartyApps: policies.thirdPartyApps,
         historyDefaultLocked: policies.historyDefaultLocked,
+        historyToggleAllowedBy: policies.historyToggleAllowedBy,
+        isAdmin: administers(context.role) || context.scopes.includes("admin"),
         hasExternal: external,
+        ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
         peerDeparted,
       };
+      const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
+        initiator: conversation.ephemeralConfig.initiator,
+        readSeconds: conversation.ephemeralConfig.readSeconds,
+        unreadSeconds: conversation.ephemeralConfig.unreadSeconds,
+        canEnd: "both",
+        ...(conversation.ephemeralEndedAt !== undefined ? { endedAt: conversation.ephemeralEndedAt } : {}),
+        ...(conversation.ephemeralEndedBy !== undefined ? { endedBy: conversation.ephemeralEndedBy } : {}),
+      } : undefined;
       const mainRead = reads.find((entry) => entry.thread === "");
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         ...(conversation.encrypted ? { encrypted: true } : {}),
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
-        historyEnabled: conversation.historyEnabled ?? true,
-        historyLocked: policies.historyDefaultLocked,
-        settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
-        unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
+        historyEnabled: isEphemeral ? false : (conversation.historyEnabled ?? true),
+        historyLocked: isEphemeral ? true : policies.historyDefaultLocked,
+        ...(!isEphemeral && policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
+        settings: conversation.settings, starred: member.starred,
+        pinned: Boolean(member.pinnedAt),
+        ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
+        ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
+        muted: member.muted, notify: member.notify,
+        unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
+        threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
+        mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
         readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
         takeBack,
+        messageWindows,
+        ...(ephemeralView ? { ephemeral: ephemeralView } : {}),
         ...(peerDeparted ? { peerDeparted: true, peerState } : {}),
       });
     }
@@ -667,12 +773,15 @@ export function createChat(deps: ChatDeps) {
       const entry = await documents.entry(context.workspace, id);
       if (!entry) { cards.set(id, { id, state: "deleted" }); continue; }
       if (!can?.canRead) { cards.set(id, { id, state: "restricted" }); continue; }
-      const trashed = !(await documents.find(caller, id));
+      const visible = await documents.find(caller, id);
+      if (!visible) { cards.set(id, { id, state: "trashed" }); continue; }
       const aiDisclosure = disclosures.get(id);
+      const preview = visible.preview?.startsWith("data:image/") ? visible.preview : undefined;
       cards.set(id, {
-        id, state: trashed ? "trashed" : "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
+        id, state: "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
         ...(entry.size !== undefined ? { size: entry.size } : {}), canShare: Boolean(can.canShare),
         ...(aiDisclosure?.containsAiGenerated ? { aiDisclosure } : {}),
+        ...(preview ? { preview } : {}),
       });
     }
     return cards;
@@ -685,8 +794,9 @@ export function createChat(deps: ChatDeps) {
   async function messageQuotes(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, eventIds: string[]) {
     const quotes = new Map<string, MessageQuote>();
     if (!eventIds.length || !conversation.room) return quotes;
+    const at = now();
     let sources = (await repository.messagesByEvents(context.workspace, eventIds)).filter(source =>
-      source.conversation === conversation.id && source.position >= member.firstPosition && !source.removedAt && !source.notice);
+      source.conversation === conversation.id && canReadMessage(member, source, at) && !source.notice);
     if (agentCall(context) || context.flowStep) {
       // A grant on one message alone must not open the message it happens to quote.
       const checks = await Promise.all(sources.map(source => deps.registry?.check("chat.message.get", { conversation: conversation.id, message: source.id }, context)));
@@ -710,10 +820,22 @@ export function createChat(deps: ChatDeps) {
     return quotes;
   }
 
-  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
-    if (!stored.length) return [];
+  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, rawStored: StoredMessage[]): Promise<ChatMessage[]> {
+    if (!rawStored.length) return [];
+    if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) return [];
     const { workspace } = context;
-    const readable = stored.filter((message) => !message.removedAt && !message.notice);
+    const at = now();
+    const stored = rawStored.filter((message) => {
+      if (message.notice) return true;
+      if (message.removedAt !== undefined) {
+        if (conversation.kind === "ephemeral" && message.removedBy === "expiry") return false;
+        return !isMessageExpired(message, at);
+      }
+      return !isMessageExpired(message, at);
+    });
+    if (!stored.length) return [];
+    const floor = readableFloor(member);
+    const readable = stored.filter((message) => !message.removedAt && !message.notice && !isMessageExpired(message, at));
     const contents = conversation.room
       ? await provider.read(workspace, conversation.room, readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId])).catch(() => new Map<string, ProviderEvent>())
       : new Map<string, ProviderEvent>();
@@ -735,8 +857,8 @@ export function createChat(deps: ChatDeps) {
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
     const [threads, unread, follows, reactions, quotes, starredIds] = await Promise.all([
-      repository.threads(workspace, conversation.id, roots, member.firstPosition),
-      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
+      repository.threads(workspace, conversation.id, roots, floor, at),
+      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, floor, at),
       repository.follows(workspace, context.actor.id, conversation.id),
       repository.reactions(workspace, stored.map((message) => message.id)),
       messageQuotes(context, conversation, member, [...new Set(quoteIds)]),
@@ -755,7 +877,7 @@ export function createChat(deps: ChatDeps) {
     // Resolve every file and workspace link on this page in ONE batch through RESOURCE_LINKS (CHAT-129, CHAT-134).
     const resolvedFileCards = new Map<string, ResolvedCard>();
     const resolvedLinkCards = new Map<string, ResolvedCard[]>();
-    if (deps.resourceLinks) {
+    if (deps.resourceLinks && conversation.kind !== "ephemeral") {
       const batchItems: ResourceLinkResolveItem[] = [];
       const fileSlots = new Map<string, number>();
       const linkSlots: { messageId: string; index: number }[] = [];
@@ -849,6 +971,17 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(!removed && message.linkPreview ? { linkPreview: message.linkPreview } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
+        ...(!removed && message.expiresAt !== undefined ? { expiresAt: message.expiresAt } : {}),
+        ...(!removed && message.readTriggeredAt !== undefined ? { readTriggeredAt: message.readTriggeredAt } : {}),
+        ...(!removed && conversation.kind === "ephemeral" && message.expiresAt !== undefined && message.unreadExpiresAt !== undefined ? {
+          ephemeral: {
+            readSeconds: conversation.ephemeralConfig?.readSeconds ?? Math.max(1, Math.round((message.expiresAt - (message.readTriggeredAt ?? message.sentAt)) / 1000)),
+            unreadSeconds: Math.max(1, Math.round((message.unreadExpiresAt - message.sentAt) / 1000)),
+            unreadExpiresAt: message.unreadExpiresAt,
+            ...(message.readTriggeredAt !== undefined ? { readTriggeredAt: message.readTriggeredAt } : {}),
+            expiresAt: message.expiresAt,
+          },
+        } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
         // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
@@ -867,8 +1000,10 @@ export function createChat(deps: ChatDeps) {
   }
 
   async function oneMessage(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string) {
+    if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) throw messageNotFound();
     const message = await repository.message(context.workspace, id);
-    if (!message || message.conversation !== conversation.id || message.position < member.firstPosition) throw messageNotFound();
+    if (!message || message.conversation !== conversation.id || message.position < readableFloor(member) || isMessageExpired(message, now())) throw messageNotFound();
+    if (conversation.kind === "ephemeral" && message.removedBy === "expiry") throw messageNotFound();
     return message;
   }
 
@@ -887,8 +1022,9 @@ export function createChat(deps: ChatDeps) {
     const wanted = grant.count ?? 1;
     let counted = 0;
     let before: number | undefined;
+    const at = now();
     for (;;) {
-      const page = await store.timeline(conversation.workspace, conversation.id, { thread: "", from: 0, limit: 200, order: "desc", ...(before !== undefined ? { before } : {}) });
+      const page = await store.timeline(conversation.workspace, conversation.id, { thread: "", from: 0, limit: 200, order: "desc", now: at, ...(before !== undefined ? { before } : {}) });
       for (const message of page) {
         if (message.notice) continue;
         if (++counted === wanted) return message.position;
@@ -1038,9 +1174,25 @@ export function createChat(deps: ChatDeps) {
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal, kind?: RemovalKind, mode?: MessageTakeBackMode) {
     const { workspace } = conversation;
+    const fileMeta = (event.type === "message" || event.type === "edit") && event.message.files.length > 0 && documents
+      ? await resolveFileMeta(documents, workspace, event.message.files)
+      : undefined;
+    // Ordinary sends with history on incur zero extra settings reads; only history-off sends read the expiry hours.
+    const historyOffExpiryHours = event.type === "message"
+      && conversation.kind !== "self"
+      && conversation.kind !== "ephemeral"
+      && conversation.historyEnabled === false
+      ? await settings.historyOffExpiryHours(workspace)
+      : undefined;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
-      return project(store, { events, roles, now }, fresh, event, context, removal, kind, mode);
+      return project(store, {
+        events,
+        roles,
+        ...(fileMeta ? { fileMeta } : {}),
+        now,
+        ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}),
+      }, fresh, event, context, removal, kind, mode);
     });
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
@@ -1228,6 +1380,148 @@ export function createChat(deps: ChatDeps) {
     return `self:${key ? createHmac("sha256", key).update(`chat.self\u0000${workspace}\u0000${user}`).digest("base64url").slice(0, 32) : randomUUID()}`;
   }
 
+  /**
+   * Batched due-time expiry sweep for messages with an explicit `expiresAt` deadline (history-off / ephemeral;
+   * CHAT-157, CHAT-162). Checks `RETENTION_PORT.canDeleteByPolicy` before any destructive provider redaction,
+   * runs provider calls outside DB transactions, tombstones the row with `removedBy: "expiry"` so replay/retry
+   * can never resurrect removed content, emits `chat.message.removed`, and records audited policy deletion.
+   */
+  async function runExpireDue(
+    workspace: string,
+    limit = 100,
+    options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number },
+  ): Promise<{ result: RetentionSweepResult; evaluated: Set<string> }> {
+    const ctx = options?.context ?? systemContext(workspace);
+    const asOf = options?.asOf ?? now();
+    const dryRun = Boolean(options?.dryRun);
+    const evaluated = new Set<string>();
+    const due = await repository.dueForExpiry(workspace, asOf, Math.max(0, limit));
+    let checked = 0;
+    let removed = 0;
+    let preservedByHold = 0;
+    let preservedByRule = 0;
+    const convCache = new Map<string, StoredConversation | undefined>();
+    const membersCache = new Map<string, string[]>();
+    for (const message of due) {
+      if (message.notice || !isDueForRemoval(message, asOf)) continue;
+      evaluated.add(message.id);
+      let ruleId: string | undefined;
+      let deletionReason: string | undefined;
+      if (deps.retention) {
+        if (!membersCache.has(message.conversation)) {
+          membersCache.set(message.conversation, await repository.activeMemberIds(workspace, message.conversation));
+        }
+        const participants = [...new Set([message.sender, ...(membersCache.get(message.conversation) ?? [])])];
+        const decision = await deps.retention.canDeleteByPolicy(ctx, {
+          app: "chat",
+          resourceId: message.id,
+          containerId: message.conversation,
+          userIds: participants,
+          createdAt: message.sentAt,
+          asOf,
+        });
+        if (!decision.allowed) {
+          if (decision.blockedBy === "hold") {
+            checked++;
+            preservedByHold++;
+            continue;
+          }
+          const rule = decision.ruleId ? await deps.retention.getRule?.(ctx, decision.ruleId)?.catch(() => undefined) : undefined;
+          if (!rule || rule.action === "keep") {
+            checked++;
+            preservedByRule++;
+            continue;
+          }
+        } else {
+          ruleId = decision.ruleId;
+          deletionReason = decision.reason;
+        }
+      }
+      checked++;
+      if (dryRun) {
+        removed++;
+        continue;
+      }
+      if (!convCache.has(message.conversation)) {
+        convCache.set(message.conversation, await repository.conversation(workspace, message.conversation));
+      }
+      const conversation = convCache.get(message.conversation);
+      const state = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.message(workspace, message.id);
+        if (!fresh || fresh.removedAt !== undefined) return undefined;
+        const edit = await store.editState(workspace, message.id);
+        if (edit && !edit.retaining) await store.putEditState(workspace, message.id, { ...edit, retaining: true });
+        return edit;
+      });
+      if (!state) continue;
+      if (conversation?.room) {
+        const roomId = conversation.room;
+        const edits = new Set<string>();
+        for (const transaction of state.pending) {
+          edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
+        }
+        for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
+        if (message.editEvent) edits.add(message.editEvent);
+        for (const event of [...edits, message.eventId]) {
+          await provider.redact(workspace, roomId, event, "Removed by conversation expiry timer.");
+        }
+      }
+      const marked = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.message(workspace, message.id);
+        if (!fresh || fresh.removedAt !== undefined) return false;
+        const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, ...rest } = fresh;
+        const tombstone: StoredMessage = {
+          ...rest,
+          removedAt: asOf,
+          removedBy: "expiry",
+          removedKind: "remove",
+          removedMode: "remove",
+          mentions: [],
+          everyone: false,
+          files: [],
+          hasImage: false,
+          hasVideo: false,
+          hasLink: false,
+          hasFile: false,
+        };
+        await store.putMessage(tombstone);
+        await store.putEditState(workspace, fresh.id, { retaining: false, pending: [] });
+        if (!fresh.notice) {
+          await events?.publish(
+            ctx,
+            "chat.message.removed",
+            { conversation: fresh.conversation, message: fresh.id, thread: fresh.thread || null, by: "expiry", kind: "remove" },
+            { subject: fresh.conversation },
+          );
+        }
+        return true;
+      });
+      if (marked) {
+        removed++;
+        if (message.linkPreview) {
+          await deps.linkPreviews?.()?.cleanupUnreferenced(workspace, message.linkPreview).catch(() => undefined);
+        }
+        if (message.voice && message.voice.size > 0) {
+          await deps.storageQuota?.addUsageDelta(workspace, "chat", "user", message.sender, -message.voice.size, -1).catch(() => undefined);
+        }
+        if (!message.notice && deps.retention) {
+          await deps.retention.recordPolicyDeletion(ctx, {
+            app: "chat",
+            resourceType: "chat.message",
+            resourceId: message.id,
+            ...(ruleId ? { ruleId } : {}),
+            count: 1,
+            reason: deletionReason || "Removed by Chat history-off / expiry deadline.",
+          });
+        }
+      }
+    }
+    return {
+      result: { dryRun, checked, removed, preservedByHold, preservedByRule, asOf },
+      evaluated,
+    };
+  }
+
   // ---------------------------------------------------------------------------------------------------------------
   // What the capabilities call.
 
@@ -1306,11 +1600,19 @@ export function createChat(deps: ChatDeps) {
         if (filter.starred && !member.starred) continue;
         rows.push({ conversation, member });
       }
-      // The conversation with oneself is listed once it holds anything, and first (BRG-012).
+      // The conversation with oneself is listed once it holds anything, and first (BRG-012);
+      // then personally pinned conversations (pinnedAt DESC, independent of starred; CHAT-154);
+      // then unpinned conversations (lastActivityAt DESC, id ASC).
       const views = await conversationViews(context, rows.filter(({ conversation }) => conversation.kind !== "self" || conversation.lastPosition > 0));
       const own = (view: ConversationView) => view.kind === "self" ? 0 : 1;
+      const pinRank = (view: ConversationView) => view.pinned ? 0 : 1;
       return views.filter((view) => !filter.unread || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0)
-        .sort((left, right) => own(left) - own(right) || right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
+        .sort((left, right) =>
+          own(left) - own(right)
+          || pinRank(left) - pinRank(right)
+          || (left.pinned && right.pinned ? (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) : 0)
+          || right.lastActivityAt - left.lastActivityAt
+          || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
     },
 
     async conversation(context: ExecutionContext, id: string) {
@@ -1340,6 +1642,7 @@ export function createChat(deps: ChatDeps) {
       const role = await callerRole(context);
       if (!conversationKinds.includes(input.kind)) throw new WorkspaceError("invalid_input", "A conversation is direct, group or space.");
       if (input.kind === "self") throw new WorkspaceError("invalid_input", "Your conversation with yourself is opened with chat.conversation.self, not made.");
+      if (input.kind === "ephemeral") throw new WorkspaceError("invalid_input", "An ephemeral conversation is created with chat.ephemeral.create, not chat.conversation.create.");
       const others = [...new Set(input.people.filter((user) => user !== context.actor.id))];
       const roles = await rolesOf(workspace, others);
       const missing = others.filter((user) => !roles.has(user));
@@ -1385,7 +1688,10 @@ export function createChat(deps: ChatDeps) {
               workspace, conversation: existing.id, user: context.actor.id, role: "member", state: "active",
               firstPosition: mine?.firstPosition ?? 0, history: mine?.history ?? { mode: "all" },
               addedBy: context.actor.id, addedAt: at, notify: mine?.notify ?? "default",
-              muted: mine?.muted ?? false, starred: mine?.starred ?? false, changedAt: at,
+              muted: mine?.muted ?? false, starred: mine?.starred ?? false,
+              ...(mine?.pinnedAt !== undefined ? { pinnedAt: mine.pinnedAt } : {}),
+              clearedBeforePosition: mine?.clearedBeforePosition ?? 0,
+              changedAt: at,
             };
             const otherUser = others[0];
             const otherMember = existingMembers.find((entry) => entry.user === otherUser);
@@ -1398,7 +1704,10 @@ export function createChat(deps: ChatDeps) {
                 workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
                 firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
                 addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
-                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false,
+                ...(otherMember?.pinnedAt !== undefined ? { pinnedAt: otherMember.pinnedAt } : {}),
+                clearedBeforePosition: otherMember?.clearedBeforePosition ?? 0,
+                changedAt: at,
               });
             }
             const nextMembers = [
@@ -1436,7 +1745,10 @@ export function createChat(deps: ChatDeps) {
                 workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
                 firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
                 addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
-                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false,
+                ...(otherMember?.pinnedAt !== undefined ? { pinnedAt: otherMember.pinnedAt } : {}),
+                clearedBeforePosition: otherMember?.clearedBeforePosition ?? 0,
+                changedAt: at,
               };
               const nextMembers = [...existingMembers.filter((entry) => entry.user !== otherUser), rejoined];
               await carryMembers(existing, nextMembers);
@@ -1484,8 +1796,16 @@ export function createChat(deps: ChatDeps) {
         for (const guest of guestsAmong) await checkExternalGuest(workspace, guest, "space");
       }
       const defaultHistory = policies.historyDefault === "on";
-      if (input.historyEnabled !== undefined && input.historyEnabled !== defaultHistory && policies.historyDefaultLocked) {
-        throw new WorkspaceError("forbidden", "Your organization has locked conversation history.");
+      if (input.historyEnabled !== undefined && input.historyEnabled !== defaultHistory) {
+        if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't change conversation history.");
+        if (policies.historyDefaultLocked) throw new WorkspaceError("forbidden", "Your organization has locked conversation history.");
+        const isAdmin = administers(role) || context.scopes.includes("admin");
+        if (policies.historyToggleAllowedBy === "admins" && !isAdmin) {
+          throw new WorkspaceError("forbidden", "Only organization administrators can change conversation history.");
+        }
+        if (policies.historyToggleAllowedBy === "managers" && !isAdmin && input.kind !== "space") {
+          throw new WorkspaceError("forbidden", "Only space managers or organization administrators can change conversation history.");
+        }
       }
       const historyEnabled = input.historyEnabled ?? defaultHistory;
       const at = now();
@@ -1976,11 +2296,12 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
       await callerRole(context);
+      const at = now();
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
-          await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > now() ? input.pausedUntil : undefined);
+          await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > at ? input.pausedUntil : undefined);
           await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
         });
       }
@@ -2000,13 +2321,25 @@ export function createChat(deps: ChatDeps) {
       }
       if (input.conversation) {
         const { member } = await within(context, input.conversation);
-        const changed: StoredMember = {
-          ...member, ...(input.starred !== undefined ? { starred: input.starred } : {}), ...(input.muted !== undefined ? { muted: input.muted } : {}),
-          ...(input.notify !== undefined ? { notify: input.notify } : {}), changedAt: now(),
-        };
+        const hasMemberFields = input.starred !== undefined || input.muted !== undefined || input.notify !== undefined;
         await repository.atomically(context.workspace, async (store) => {
-          await store.putMember(changed);
-          await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
+          if (hasMemberFields) {
+            const changed: StoredMember = {
+              ...member,
+              ...(input.starred !== undefined ? { starred: input.starred } : {}),
+              ...(input.muted !== undefined ? { muted: input.muted } : {}),
+              ...(input.notify !== undefined ? { notify: input.notify } : {}),
+              changedAt: at,
+            };
+            await store.putMember(changed);
+          }
+          if (input.pinned !== undefined) {
+            const pinnedAt = input.pinned ? (member.pinnedAt ?? at) : null;
+            await store.setPin(context.workspace, member.conversation, context.actor.id, pinnedAt, at);
+          }
+          if (hasMemberFields || input.pinned !== undefined) {
+            await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
+          }
         });
       }
       const [pausedUntil, linkPref, quickReactions] = await Promise.all([
@@ -2017,39 +2350,77 @@ export function createChat(deps: ChatDeps) {
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions };
     },
 
+    /** Server-side personal history clear for the caller alone (CHAT-155): monotonic position floor + live inbox sync. */
+    async clearHistory(context: ExecutionContext, conversationId: string) {
+      const { conversation } = await within(context, conversationId);
+      const at = now();
+      const clearedBeforePosition = await repository.atomically(context.workspace, async (store) => {
+        // Capture the highest position across both the main timeline and any thread replies.
+        let latest = conversation.lastPosition;
+        for (;;) {
+          const after = await store.messagesAfter(context.workspace, latest, 500, conversation.id);
+          if (!after.length) break;
+          latest = after[after.length - 1].position;
+          if (after.length < 500) break;
+        }
+        const floor = await store.clearHistory(context.workspace, conversation.id, context.actor.id, latest, at);
+        // Mark the caller's pending notifications at or before the cleared floor as read across timeline and threads.
+        const threads = new Set<string>([""]);
+        const pending = await store.notifications(context.workspace, context.actor.id, { limit: 500 });
+        for (const entry of pending) {
+          if (entry.conversation === conversation.id && entry.position <= floor && !entry.readAt) {
+            threads.add(entry.thread);
+          }
+        }
+        for (const thread of threads) {
+          await store.readNotifications(context.workspace, context.actor.id, conversation.id, thread, floor, at);
+        }
+        await publish(context, "chat.conversation.cleared", { conversation: conversation.id, clearedBeforePosition: floor }, context.actor.id);
+        return floor;
+      });
+      return { conversation: conversation.id, clearedBeforePosition };
+    },
+
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
-      if ((input.forAssistant || context.actor.agent) && conversation.encrypted) {
-        throw new WorkspaceError("forbidden", "An end-to-end encrypted conversation cannot be read by an assistant.");
+      if ((input.forAssistant || context.actor.agent || context.channel === "automation") && (conversation.encrypted || conversation.kind === "ephemeral")) {
+        throw new WorkspaceError("forbidden", conversation.kind === "ephemeral"
+          ? "An ephemeral conversation cannot be read by an assistant or automated flow."
+          : "An end-to-end encrypted conversation cannot be read by an assistant.");
+      }
+      const at = now();
+      const floor = readableFloor(member);
+      if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) {
+        return { messages: [], older: false, newer: false, firstPosition: floor };
       }
       const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
       if (input.unreadOnly) {
         if (input.thread !== undefined || input.around !== undefined || input.before !== undefined || input.after !== undefined)
           throw new WorkspaceError("invalid_input", "Read unread messages from the conversation without a thread or page position.");
-        const scan = () => repository.unreadMessages(context.workspace, context.actor.id, conversation.id, member.firstPosition, limit + 1);
+        const scan = () => repository.unreadMessages(context.workspace, context.actor.id, conversation.id, floor, limit + 1, at);
         const rows = await scan();
         const messages = await messageViews(context, conversation, member, rows.slice(0, limit));
         const current = await within(context, input.conversation);
-        if (current.member.firstPosition !== member.firstPosition || (input.forAssistant || context.actor.agent) && current.conversation.encrypted)
+        if (readableFloor(current.member) !== floor || (input.forAssistant || context.actor.agent || context.channel === "automation") && (current.conversation.encrypted || current.conversation.kind === "ephemeral"))
           throw new WorkspaceError("forbidden", "The selected unread history is no longer available.");
         const latest = await scan();
         if (rows.some((row, index) => latest[index]?.id !== row.id || latest[index]?.editEvent !== row.editEvent))
           throw new WorkspaceError("conflict", "The unread messages changed. Select the conversation again.");
-        return { messages, older: false, newer: rows.length > limit, firstPosition: member.firstPosition };
+        return { messages, older: false, newer: rows.length > limit, firstPosition: floor };
       }
       const thread = input.thread ?? "";
       let root: ChatMessage | undefined;
       if (thread) {
         const stored = await repository.message(context.workspace, thread);
         if (!stored || stored.conversation !== conversation.id || stored.thread) throw new WorkspaceError("not_found", "There is no such thread.");
-        // A root from before what the reader was given is not shown; its later replies are (CHAT-004).
-        if (stored.position >= member.firstPosition) [root] = await messageViews(context, conversation, member, [stored]);
+        // A root from before what the reader was given or already expired is not shown; its later replies are (CHAT-004, CHAT-150).
+        if (stored.position >= floor && !isMessageExpired(stored, at)) [root] = await messageViews(context, conversation, member, [stored]);
       }
       let stored: StoredMessage[];
       let older = false;
       let newer = false;
       const page = (query: { before?: number; after?: number; limit: number; order: "asc" | "desc" }) =>
-        repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, ...query });
+        repository.timeline(context.workspace, conversation.id, { thread, from: floor, now: at, ...query });
       if (input.around) {
         const target = await oneMessage(context, conversation, member, input.around);
         if (target.thread !== thread) throw messageNotFound();
@@ -2069,21 +2440,22 @@ export function createChat(deps: ChatDeps) {
         stored = found.slice(0, limit).reverse();
         newer = input.before !== undefined;
       }
-      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: member.firstPosition };
+      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: floor };
     },
 
     async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
       const recheck = input.forAssistant || context.actor.agent || context.channel === "automation";
-      if (recheck && conversation.encrypted) throw messageNotFound();
+      if (recheck && (conversation.encrypted || conversation.kind === "ephemeral")) throw messageNotFound();
       const stored = await oneMessage(context, conversation, member, input.message);
       const [view] = await messageViews(context, conversation, member, [stored]);
+      if (!view) throw messageNotFound();
       if (recheck) {
         // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
         const reader = await currentReader(context);
         if (!reader || context.actor.kind === "person" && !memberships) throw notFound();
         const current = await within(reader, input.conversation);
-        if (current.conversation.encrypted || current.conversation.room !== conversation.room) throw messageNotFound();
+        if (current.conversation.encrypted || current.conversation.kind === "ephemeral" || current.conversation.room !== conversation.room) throw messageNotFound();
         const latest = await oneMessage(reader, current.conversation, current.member, input.message);
         if (latest.removedAt !== stored.removedAt) throw messageNotFound();
         if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
@@ -2094,7 +2466,7 @@ export function createChat(deps: ChatDeps) {
           const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
           if (kind) {
             const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
-              thread, from: current.member.firstPosition, after: latest.position, author: reader.actor.id, limit: 1, order: "desc",
+              thread, from: readableFloor(current.member), after: latest.position, author: reader.actor.id, limit: 1, order: "desc", now: now(),
             })).length > 0;
             const answered = await replied(root) || kind === "direct" && !latest.thread && await replied("");
             view.assistantRelation = { kind, answered };
@@ -2114,18 +2486,28 @@ export function createChat(deps: ChatDeps) {
         }
         throw error;
       }
-      const { member } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
+      const at = now();
+      const floor = readableFloor(member);
+      if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) {
+        return {
+          conversation: "ok" as const,
+          thread: input.thread ? "missing" as const : "none" as const,
+          message: input.message ? "missing" as const : "none" as const,
+          ...(input.thread || input.message ? { reason: "This ephemeral conversation has ended." } : {}),
+        };
+      }
       const inspect = async (id?: string) => {
         if (!id) return { state: "none" as const };
         const found = await repository.message(context.workspace, id);
-        if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return { state: "missing" as const };
+        if (!found || found.conversation !== input.conversation || found.position < floor || isMessageExpired(found, at) || found.removedBy === "expiry") return { state: "missing" as const };
         return { state: found.removedAt ? "removed" as const : "ok" as const, found };
       };
       const threadInfo = await inspect(input.thread);
       let thread = threadInfo.state;
       // A removed root leaves a readable thread as long as a reply survives within this member's history.
       if (thread === "removed" && input.thread) {
-        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], member.firstPosition);
+        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], floor, at);
         if (replies.length) thread = "ok";
       }
       const messageInfo = await inspect(input.message);
@@ -2150,7 +2532,42 @@ export function createChat(deps: ChatDeps) {
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
-      must((await permissions(context, conversation, member)).post);
+      if (conversation.kind === "ephemeral") {
+        if (conversation.ephemeralEndedAt !== undefined) {
+          throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+        }
+        const ephemeralPolicy = await settings.ephemeral(context.workspace);
+        if (!ephemeralPolicy.enabled) {
+          throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+        }
+        if (input.files?.length) throw new WorkspaceError("forbidden", "Files and attachments aren't allowed in ephemeral conversations.");
+        if (input.links?.length) throw new WorkspaceError("forbidden", "Resource cards aren't allowed in ephemeral conversations.");
+        if (input.linkPreview) throw new WorkspaceError("forbidden", "Link previews aren't allowed in ephemeral conversations.");
+        if (input.meeting) throw new WorkspaceError("forbidden", "Meetings aren't allowed in ephemeral conversations.");
+        if (input.thread) throw new WorkspaceError("forbidden", "Threads aren't allowed in ephemeral conversations.");
+        if (input.quote) throw new WorkspaceError("forbidden", "Quoted replies aren't allowed in ephemeral conversations.");
+        if (input.everyone) throw new WorkspaceError("forbidden", "Mentioning everyone isn't allowed in ephemeral conversations.");
+        if (input.share) throw new WorkspaceError("forbidden", "File sharing isn't allowed in ephemeral conversations.");
+        if (input.mentions?.some((entry) => entry.ref.kind !== "person")) {
+          throw new WorkspaceError("forbidden", "Apps, connectors, groups, and agents can't be mentioned in ephemeral conversations.");
+        }
+        if (!(input.text ?? "").trim()) throw new WorkspaceError("invalid_input", "Ephemeral messages require plain text.");
+        const participants = [...new Set([context.actor.id, ...(await repository.activeMemberIds(context.workspace, conversation.id))])];
+        const at = now();
+        const conflict = await ephemeralPreservationConflict(context, {
+          resourceId: input.id ?? "ephemeral-send",
+          containerId: conversation.id,
+          userIds: participants,
+          createdAt: at,
+          asOf: at,
+        });
+        if (conflict) {
+          throw new WorkspaceError("precondition_failed", conflict.reason, {
+            detail: { reason: "legal_hold_conflict", blockedBy: conflict.blockedBy },
+          });
+        }
+      }
+      await checkPostPermission(context, conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
@@ -2161,14 +2578,18 @@ export function createChat(deps: ChatDeps) {
       const existing = await repository.message(context.workspace, id);
       if (existing) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        if (existing.removedAt !== undefined || isMessageExpired(existing, now())) {
+          throw new WorkspaceError("not_found", "That message has already expired or been removed.");
+        }
         return service.message(context, { conversation: conversation.id, message: id });
       }
       limitRate(context, await settings.perMinute(context.workspace));
       const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
-      const linksEnabled = await settings.linkCardsWorkspace(context.workspace);
-      const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, linksEnabled);
+      const links = conversation.kind === "ephemeral"
+        ? []
+        : normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, await settings.linkCardsWorkspace(context.workspace));
       let linkPreview: OutsideLinkPreview | undefined;
-      if (input.linkPreview && deps.linkPreviews) {
+      if (conversation.kind !== "ephemeral" && input.linkPreview && deps.linkPreviews) {
         const previewSvc = deps.linkPreviews();
         if (previewSvc) {
           const activeIds = await repository.activeMemberIds(context.workspace, conversation.id);
@@ -2275,6 +2696,9 @@ export function createChat(deps: ChatDeps) {
      */
     async sendVoice(context: ExecutionContext, input: RecordingInput & { conversation: string; thread?: string; quote?: string; id?: string }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Voice messages aren't available in ephemeral conversations.");
+      }
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       const existing = await repository.message(context.workspace, id);
       if (existing) {
@@ -2331,11 +2755,28 @@ export function createChat(deps: ChatDeps) {
 
     async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[]; linkPreview?: OutsideLinkPreview | null }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Messages in an ephemeral conversation cannot be edited.");
+      }
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
-      must((await permissions(context, conversation, member)).post);
+      await checkPostPermission(context, conversation);
+      // CHAT-156: enforce independent admin edit switch and age window on authors' own ordinary messages.
+      const windows = await settings.messageWindows(context.workspace);
+      if (!windows.editEnabled) {
+        throw new WorkspaceError("forbidden", "Your organization does not allow editing sent messages.", {
+          detail: { reason: "edit_disabled" },
+          retryable: false,
+        });
+      }
+      if (windows.editWindowMinutes > 0 && now() - stored.sentAt > windows.editWindowMinutes * 60_000) {
+        throw new WorkspaceError("precondition_failed", formatMessageWindowError("edited", windows.editWindowMinutes), {
+          detail: { reason: "edit_window_passed", windowMinutes: windows.editWindowMinutes },
+          retryable: false,
+        });
+      }
       const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) }, { checkFiles: false });
       const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, await settings.linkCardsWorkspace(context.workspace));
       const previousPreview = stored.linkPreview;
@@ -2369,11 +2810,14 @@ export function createChat(deps: ChatDeps) {
         await store.putEditState(context.workspace, stored.id, { ...state, pending: [...state.pending, transaction] });
       });
       const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, transaction);
-      const roles = await rolesBefore(repository, rolesOf, context.workspace, [conversation.id]);
+      const [roles, fileMeta] = await Promise.all([
+        rolesBefore(repository, rolesOf, context.workspace, [conversation.id]),
+        message.files.length > 0 && documents ? resolveFileMeta(documents, context.workspace, message.files) : Promise.resolve(undefined),
+      ]);
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
         if (!state || state.retaining) throw messageNotFound();
-        await project(store, { events, roles, now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
+        await project(store, { events, roles, ...(fileMeta ? { fileMeta } : {}), now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
           sender: context.actor.id, type: "edit", target: stored.eventId, message }, context);
         await store.putEditState(context.workspace, stored.id, { ...state, pending: state.pending.filter((id) => id !== transaction) });
       });
@@ -2446,34 +2890,60 @@ export function createChat(deps: ChatDeps) {
           mode: stored.removedKind === "recall" ? "recall" : "remove",
         };
       }
+      const isEphemeral = conversation.kind === "ephemeral";
       if (!by) {
         if (own) {
-          if (policy.mode === "recall") {
-            const ageMs = now() - stored.sentAt;
-            const windowMs = policy.windowMinutes * 60_000;
-            if (ageMs > windowMs) {
+          if (isEphemeral) {
+            by = "author";
+          } else {
+            // CHAT-156: enforce independent admin delete switch and age window on authors' own ordinary messages,
+            // while preserving window-free moderation for space managers and organization administrators.
+            const windows = await settings.messageWindows(context.workspace);
+            if (!windows.deleteEnabled) {
               if (isSpaceManager && !isUndo && !isAgentCaller) {
                 by = "manager";
               } else {
-                throw new WorkspaceError("precondition_failed", formatRecallWindowError(policy.windowMinutes), {
-                  detail: { reason: "recall_window_passed", windowMinutes: policy.windowMinutes },
+                throw new WorkspaceError("forbidden", "Your organization does not allow deleting sent messages.", {
+                  detail: { reason: "delete_disabled" },
                   retryable: false,
                 });
+              }
+            } else if (windows.deleteWindowMinutes > 0 && now() - stored.sentAt > windows.deleteWindowMinutes * 60_000) {
+              if (isSpaceManager && !isUndo && !isAgentCaller) {
+                by = "manager";
+              } else {
+                throw new WorkspaceError("precondition_failed", formatMessageWindowError("deleted", windows.deleteWindowMinutes), {
+                  detail: { reason: "delete_window_passed", windowMinutes: windows.deleteWindowMinutes },
+                  retryable: false,
+                });
+              }
+            } else if (policy.mode === "recall") {
+              const ageMs = now() - stored.sentAt;
+              const windowMs = policy.windowMinutes * 60_000;
+              if (ageMs > windowMs) {
+                if (isSpaceManager && !isUndo && !isAgentCaller) {
+                  by = "manager";
+                } else {
+                  throw new WorkspaceError("precondition_failed", formatRecallWindowError(policy.windowMinutes), {
+                    detail: { reason: "recall_window_passed", windowMinutes: policy.windowMinutes },
+                    retryable: false,
+                  });
+                }
+              } else {
+                by = "author";
               }
             } else {
               by = "author";
             }
-          } else {
-            by = "author";
           }
         } else {
           by = "manager";
         }
       }
-      const kind: RemovalKind = policy.mode === "recall" && by === "author" ? "recall" : "remove";
-      const mode: MessageTakeBackMode = policy.mode;
+      const kind: RemovalKind = !isEphemeral && policy.mode === "recall" && by === "author" ? "recall" : "remove";
+      const mode: MessageTakeBackMode = isEphemeral ? "remove" : policy.mode;
       let recalledText: RecalledText | undefined;
-      if (kind === "recall" && by === "author" && policy.reedit && !stored.voice && !stored.app) {
+      if (!isEphemeral && kind === "recall" && by === "author" && policy.reedit && !stored.voice && !stored.app) {
         const eventId = stored.editEvent ?? stored.eventId;
         const fetched = await provider.read(context.workspace, room(conversation), [eventId]).catch(() => new Map<string, ProviderEvent>());
         const record = contentOf(fetched.get(eventId));
@@ -2491,12 +2961,27 @@ export function createChat(deps: ChatDeps) {
           }
         }
       }
-      await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
-      // Any replacement event (edited text or a voice message's transcript) goes with the message.
-      if (stored.editEvent) {
-        await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
+      const at = now();
+      let preserveProviderRecord = false;
+      if (isEphemeral) {
+        const participants = [...new Set([stored.sender, ...(await repository.activeMemberIds(context.workspace, conversation.id))])];
+        const conflict = await ephemeralPreservationConflict(context, {
+          resourceId: stored.id,
+          containerId: conversation.id,
+          userIds: participants,
+          createdAt: stored.sentAt,
+          asOf: at,
+        });
+        preserveProviderRecord = Boolean(conflict);
       }
-      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
+      if (!preserveProviderRecord) {
+        await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
+        // Any replacement event (edited text or a voice message's transcript) goes with the message.
+        if (stored.editEvent) {
+          await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
+        }
+      }
+      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at, sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
       if (stored.linkPreview) {
         await deps.linkPreviews?.()?.cleanupUnreferenced(context.workspace, stored.linkPreview).catch(() => undefined);
       }
@@ -2552,7 +3037,7 @@ export function createChat(deps: ChatDeps) {
         if (stored.thread !== thread) throw new WorkspaceError("invalid_input", thread ? "That message is not a reply in this thread." : "That message is in a thread: name the thread.");
         position = stored.position;
       } else {
-        const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, limit: 1, order: "desc" });
+        const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: readableFloor(member), limit: 1, order: "desc", now: now() });
         position = latest?.position ?? 0;
       }
       const moved = await repository.atomically(context.workspace, async (store) => {
@@ -2591,6 +3076,7 @@ export function createChat(deps: ChatDeps) {
     /** Privately stars a message for the caller alone (CHAT-142). */
     async starMessage(context: ExecutionContext, input: { conversation: string; message: string }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") throw new WorkspaceError("forbidden", "Messages in ephemeral conversations can't be starred.");
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
       const starredAt = now();
@@ -2661,7 +3147,7 @@ export function createChat(deps: ChatDeps) {
           }
           if (!access) continue;
           const stored = await repository.message(context.workspace, row.messageId);
-          if (!stored || stored.conversation !== access.conversation.id || stored.position < access.member.firstPosition || stored.removedAt || stored.notice) continue;
+          if (!stored || stored.conversation !== access.conversation.id || !canReadMessage(access.member, stored, now()) || stored.removedAt || stored.notice) continue;
           const [view] = await messageViews(context, access.conversation, access.member, [stored]);
           if (!view || view.removed) continue;
           results.push({ conversation: access.conversation.id, conversationName: access.title, message: { ...view, starred: true }, starredAt: row.starredAt });
@@ -2687,6 +3173,7 @@ export function createChat(deps: ChatDeps) {
         throw new WorkspaceError("not_configured", "Forward to inbox requires Mail with a workspace mailbox.");
       }
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") throw new WorkspaceError("forbidden", "Messages in ephemeral conversations can't be forwarded.");
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
       const [view] = await messageViews(context, conversation, member, [stored]);
@@ -2720,6 +3207,7 @@ export function createChat(deps: ChatDeps) {
         throw new WorkspaceError("not_enabled", "Tasks is not installed or enabled.");
       }
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") throw new WorkspaceError("forbidden", "Messages in ephemeral conversations can't be added to tasks.");
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
       const [view] = await messageViews(context, conversation, member, [stored]);
@@ -2787,22 +3275,24 @@ export function createChat(deps: ChatDeps) {
     async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number }) {
       const filter = input.filter ?? "all";
       const limit = Math.min(input.limit ?? 30, 100);
+      const at = now();
       const roots: { conversation: string; root: string; source?: string }[] = [];
       if (filter === "awaitingReply") {
-        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit));
+        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit, at));
       } else if (filter === "following") {
         for (const follow of await repository.followed(context.workspace, context.actor.id, 200)) {
           if (!input.conversation || follow.conversation === input.conversation) roots.push({ conversation: follow.conversation, root: follow.thread });
         }
       } else if (filter === "mentions") {
-        for (const message of await repository.mentioning(context.workspace, context.actor.id, { limit: 200 })) {
+        for (const message of await repository.mentioning(context.workspace, context.actor.id, { limit: 200, now: at })) {
           if (message.thread && (!input.conversation || message.conversation === input.conversation)) roots.push({ conversation: message.conversation, root: message.thread });
         }
       } else {
         if (!input.conversation) throw new WorkspaceError("invalid_input", "Name the conversation, or filter by following or mentions.");
         const { conversation, member } = await within(context, input.conversation);
-        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 500, order: "desc" });
-        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), member.firstPosition);
+        const floor = readableFloor(member);
+        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: floor, limit: 500, order: "desc", now: at });
+        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), floor, at);
         for (const stat of stats.sort((left, right) => right.lastPosition - left.lastPosition)) roots.push({ conversation: conversation.id, root: stat.root });
       }
       const seen = new Set<string>();
@@ -2820,7 +3310,7 @@ export function createChat(deps: ChatDeps) {
           }
           const { conversation, member } = await within(context, id);
           const stored = await repository.message(context.workspace, root);
-          if (!stored || stored.position < member.firstPosition) continue;
+          if (!stored || stored.position < readableFloor(member) || isMessageExpired(stored, at)) continue;
           out.push(...await messageViews(context, conversation, member, [stored]));
         } catch (error) {
           if (!(error instanceof WorkspaceError)) throw error;
@@ -2830,7 +3320,7 @@ export function createChat(deps: ChatDeps) {
     },
 
     async mentions(context: ExecutionContext, input: { before?: number; limit?: number }) {
-      const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100), now: now() });
       const out: ChatMessage[] = [];
       for (const message of found) {
         try {
@@ -2846,19 +3336,22 @@ export function createChat(deps: ChatDeps) {
     async notifications(context: ExecutionContext, input: { before?: number; limit?: number }): Promise<ChatNotification[]> {
       await callerRole(context);
       const found = await repository.notifications(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
-      // A notification of a conversation the person no longer reads says nothing more (CHAT-034).
+      // A notification of a conversation the person no longer reads, or from before their personal clear floor, says nothing more (CHAT-034, CHAT-155).
       const kept: typeof found = [];
+      const ephemeralConversations = new Set<string>();
       for (const entry of found) {
-        const reachable = await within(context, entry.conversation).then(() => true, () => false);
-        if (!reachable) continue;
+        const access = await within(context, entry.conversation).catch(() => undefined);
+        if (!access || entry.position < readableFloor(access.member)) continue;
+        if (access.conversation.kind === "ephemeral") ephemeralConversations.add(entry.conversation);
         kept.push(entry);
       }
       if (!kept.length) return [];
+      const at = now();
       const msgs = await repository.messagesById(context.workspace, [...new Set(kept.map((entry) => entry.message))]);
       const msgById = new Map(msgs.map((msg) => [msg.id, msg]));
       const cardItems: { msgId: string; item: ResourceLinkResolveItem; fileId?: string }[] = [];
       for (const msg of msgs) {
-        if (msg.removedAt) continue;
+        if (msg.removedAt || isMessageExpired(msg, at) || ephemeralConversations.has(msg.conversation)) continue;
         if (msg.files.length > 0) {
           cardItems.push({ msgId: msg.id, item: { ref: { workspace: context.workspace, type: "drive.file", id: msg.files[0]! } }, fileId: msg.files[0]! });
         } else if (msg.links && msg.links.length > 0) {
@@ -2901,11 +3394,13 @@ export function createChat(deps: ChatDeps) {
       await callerRole(context);
       const entry = await repository.notification(context.workspace, id);
       if (!entry || entry.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such notification.");
+      const access = await within(context, entry.conversation).catch(() => undefined);
+      if (!access || entry.position < readableFloor(access.member)) throw new WorkspaceError("not_found", "This notification can no longer be opened.");
       const where = await service.locate(context, { conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message });
       if (where.conversation !== "ok") throw new WorkspaceError("not_found", "This notification can no longer be opened.");
       const msg = await repository.message(context.workspace, entry.message);
       let cardPreview: ReturnType<typeof formatCardPreview> | undefined;
-      if (msg && !msg.removedAt && (msg.files.length > 0 || (msg.links?.length ?? 0) > 0)) {
+      if (access.conversation.kind !== "ephemeral" && msg && !msg.removedAt && !isMessageExpired(msg, now()) && (msg.files.length > 0 || (msg.links?.length ?? 0) > 0)) {
         const readerLocale = (await deps.localization?.(context.workspace, context.actor.id).catch(() => undefined))?.uiLocale ?? "en-US";
         const item: ResourceLinkResolveItem = msg.files.length > 0
           ? { ref: { workspace: context.workspace, type: "drive.file", id: msg.files[0]! } }
@@ -2933,7 +3428,7 @@ export function createChat(deps: ChatDeps) {
 
     async files(context: ExecutionContext, input: { conversation: string; before?: number; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
-      const found = await repository.withFiles(context.workspace, conversation.id, { from: member.firstPosition, ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const found = await repository.withFiles(context.workspace, conversation.id, { from: readableFloor(member), ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100), now: now() });
       const cards = await cardsFor(context, found.flatMap((message) => message.files));
       const people = await peopleOf(context.workspace, found.map((message) => message.sender));
       return found.flatMap((message) => message.files.map((file) => ({
@@ -2943,7 +3438,8 @@ export function createChat(deps: ChatDeps) {
 
     /** Before a card is sent (CHAT-041, CHAT-063): who in the conversation cannot open each file, and whether the sender may grant it. */
     async checkFiles(context: ExecutionContext, input: { conversation: string; files: string[] }) {
-      const { conversation } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") must((await permissions(context, conversation, member)).shareFiles);
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active" && member.user !== context.actor.id);
       const roles = await rolesOf(context.workspace, members.map((member) => member.user));
       const people = await peopleOf(context.workspace, members.map((member) => member.user));
@@ -3083,15 +3579,30 @@ export function createChat(deps: ChatDeps) {
     },
 
     /**
-     * Applies the retention and message expiry settings of an organization (CHAT-071, CHT-BP-003):
-     * first consumer of BP21 `RETENTION_PORT`. Every candidate message is checked via
-     * `RETENTION_PORT.canDeleteByPolicy` before redaction/deletion; active legal holds and keep rules
-     * always preserve messages, and allowed deletions call `RETENTION_PORT.recordPolicyDeletion`.
+     * Expires up to `limit` messages whose explicit `expiresAt` deadline has arrived (CHAT-157, CHAT-162).
+     * Honors active legal holds and keep rules via `RETENTION_PORT` before destructive provider redaction.
+     */
+    async expireDue(
+      workspace: string,
+      limitOrOptions: number | { dryRun?: boolean; context?: ExecutionContext; asOf?: number; limit?: number } = 100,
+      maybeOptions?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number },
+    ): Promise<RetentionSweepResult> {
+      const limit = typeof limitOrOptions === "number" ? limitOrOptions : (limitOrOptions.limit ?? 200);
+      const options = typeof limitOrOptions === "number" ? maybeOptions : limitOrOptions;
+      return (await runExpireDue(workspace, limit, options)).result;
+    },
+
+    /**
+     * Applies due-time message expiry and the retention/message expiry settings of an organization
+     * (CHAT-071, CHAT-157, CHT-BP-003): first consumer of BP21 `RETENTION_PORT`. Every candidate message is
+     * checked via `RETENTION_PORT.canDeleteByPolicy` before redaction/deletion; active legal holds and keep
+     * rules always preserve messages, and allowed deletions call `RETENTION_PORT.recordPolicyDeletion`.
      */
     async retain(workspace: string, options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number }): Promise<RetentionSweepResult> {
       const ctx = options?.context ?? systemContext(workspace);
       const asOf = options?.asOf ?? now();
       const dryRun = Boolean(options?.dryRun);
+      const { result: dueResult, evaluated: handledByDue } = await runExpireDue(workspace, 200, { dryRun, context: ctx, asOf });
       const { directDays, spaceDays, messageExpiryDays } = await settings.retention(workspace);
       const DAY_MS = 24 * 60 * 60 * 1000;
       const expireRules: { id: string; scope?: string; retentionDays: number }[] = [];
@@ -3115,10 +3626,10 @@ export function createChat(deps: ChatDeps) {
         (!rule.scope || rule.scope === message.conversation || rule.scope === message.id)
         && message.sentAt < asOf - rule.retentionDays * DAY_MS,
       );
-      let checked = 0;
-      let removed = 0;
-      let preservedByHold = 0;
-      let preservedByRule = 0;
+      let checked = dueResult.checked;
+      let removed = dueResult.removed;
+      let preservedByHold = dueResult.preservedByHold;
+      let preservedByRule = dueResult.preservedByRule;
       for (const [kinds, kindDays] of [
         [["direct", "group", "self"], directDays],
         [["space"], spaceDays],
@@ -3133,6 +3644,7 @@ export function createChat(deps: ChatDeps) {
           if (!expired.length) break;
           afterPosition = expired[expired.length - 1].position;
           for (const message of expired) {
+            if (handledByDue.has(message.id)) continue;
             const expiredByChatSetting = settingDays > 0 && message.sentAt < asOf - settingDays * DAY_MS;
             const alreadyRetaining = !expiredByChatSetting && Boolean((await repository.editState(workspace, message.id))?.retaining);
             if (!expiredByChatSetting && !alreadyRetaining) {
@@ -3219,7 +3731,289 @@ export function createChat(deps: ChatDeps) {
           if (expired.length < 200) break;
         }
       }
-      return { dryRun, checked, removed, preservedByHold, preservedByRule, asOf };
+      return {
+        dryRun,
+        checked,
+        removed,
+        preservedByHold,
+        preservedByRule,
+        asOf,
+      };
+    },
+
+    /** Starts a distinct 1:1 ephemeral plain-text conversation alongside the pair's ordinary DM (CHAT-158). */
+    async createEphemeral(context: ExecutionContext, input: { person: string; readSeconds?: number; unreadSeconds?: number }): Promise<ConversationView> {
+      const { workspace } = context;
+      const role = await callerRole(context);
+      const ephemeralPolicy = await settings.ephemeral(workspace);
+      if (!ephemeralPolicy.enabled) {
+        throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+      }
+      const person = input.person.trim();
+      if (!person || person === context.actor.id) {
+        throw new WorkspaceError("invalid_input", "Choose another person to start an ephemeral conversation with.");
+      }
+      const roles = await rolesOf(workspace, [person]);
+      const otherRole = roles.get(person);
+      if (!otherRole) {
+        const display = (await ownerDisplaysOf(workspace, [person])).get(person);
+        if (display?.state === "departed" || display?.state === "erased") {
+          throw new WorkspaceError("forbidden", "Cannot start a conversation with a departed member.");
+        }
+        throw new WorkspaceError("invalid_input", "That person is not an active member of this organization.");
+      }
+      const guests = await guestRules(workspace);
+      if (role === "guest" && (!guests.directMessages || otherRole === "guest")) {
+        throw new WorkspaceError("forbidden", "Guests can't start ephemeral conversations here.");
+      }
+      if (role === "guest") await checkExternalGuest(workspace, context.actor.id, "direct");
+      if (otherRole === "guest") await checkExternalGuest(workspace, person, "direct");
+
+      const readSeconds = input.readSeconds ?? ephemeralPolicy.defaultReadSeconds;
+      const unreadSeconds = input.unreadSeconds ?? ephemeralPolicy.defaultUnreadSeconds;
+      const timerError = validateEphemeralTimers(ephemeralPolicy, readSeconds, unreadSeconds);
+      if (timerError) throw new WorkspaceError("invalid_input", timerError);
+
+      const at = now();
+      const conflict = await ephemeralPreservationConflict(context, {
+        resourceId: "ephemeral-create",
+        userIds: [context.actor.id, person],
+        createdAt: at,
+        asOf: at,
+      });
+      if (conflict) {
+        throw new WorkspaceError("precondition_failed", conflict.reason, {
+          detail: { reason: "legal_hold_conflict", blockedBy: conflict.blockedBy },
+        });
+      }
+
+      const id = randomUUID();
+      const conversation: StoredConversation = {
+        workspace,
+        id,
+        kind: "ephemeral",
+        name: "",
+        allowsGuests: false,
+        discoverable: false,
+        historyEnabled: false,
+        ephemeralConfig: { initiator: context.actor.id, readSeconds, unreadSeconds },
+        settings: defaultSpaceSettings,
+        createdBy: context.actor.id,
+        createdAt: at,
+        changedAt: at,
+        lastPosition: 0,
+        lastActivityAt: at,
+        version: 1,
+      };
+      const members: StoredMember[] = [context.actor.id, person].map((user) => ({
+        workspace,
+        conversation: id,
+        user,
+        role: "member",
+        state: "active",
+        firstPosition: 0,
+        history: { mode: "all" },
+        addedBy: context.actor.id,
+        addedAt: at,
+        notify: "default",
+        muted: false,
+        starred: false,
+        changedAt: at,
+      }));
+      conversation.room = await provider.createRoom(workspace, { id, kind: "ephemeral", name: "" }, await providerMembers(workspace, members));
+      await repository.atomically(workspace, async (store) => {
+        await store.putConversation(conversation);
+        for (const member of members) await store.putMember(member);
+        await publish(context, "chat.conversation.created", { conversation: id, kind: "ephemeral" }, id);
+        for (const member of members) {
+          await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
+          await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
+        }
+      });
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id } });
+      return service.conversation(context, id);
+    },
+
+    /** Updates an ephemeral conversation's timers for future sends only; initiator only (CHAT-158). */
+    async setEphemeralTimer(context: ExecutionContext, input: { conversation: string; readSeconds: number; unreadSeconds: number }): Promise<ConversationView> {
+      const { workspace } = context;
+      const { conversation } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral" || !conversation.ephemeralConfig) {
+        throw new WorkspaceError("invalid_input", "Timers can only be changed in an ephemeral conversation.");
+      }
+      if (conversation.ephemeralEndedAt !== undefined) {
+        throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+      }
+      if (conversation.ephemeralConfig.initiator !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "Only the person who started this ephemeral conversation can change its timers.");
+      }
+      const ephemeralPolicy = await settings.ephemeral(workspace);
+      if (!ephemeralPolicy.enabled) {
+        throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+      }
+      const timerError = validateEphemeralTimers(ephemeralPolicy, input.readSeconds, input.unreadSeconds);
+      if (timerError) throw new WorkspaceError("invalid_input", timerError);
+
+      const at = now();
+      const nextConfig = {
+        initiator: conversation.ephemeralConfig.initiator,
+        readSeconds: input.readSeconds,
+        unreadSeconds: input.unreadSeconds,
+      };
+      await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt) throw notFound();
+        if (fresh.ephemeralEndedAt !== undefined) throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+        await store.updateEphemeralTimer(workspace, conversation.id, nextConfig, at);
+        await publish(context, "chat.ephemeral.timer.changed", {
+          conversation: conversation.id,
+          readSeconds: nextConfig.readSeconds,
+          unreadSeconds: nextConfig.unreadSeconds,
+          changedBy: context.actor.id,
+        }, conversation.id);
+        await notice(store, context, fresh, {
+          kind: "ephemeral_timer",
+          by: context.actor.id,
+          readSeconds: nextConfig.readSeconds,
+          unreadSeconds: nextConfig.unreadSeconds,
+        });
+      });
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id: conversation.id } });
+      return service.conversation(context, conversation.id);
+    },
+
+    /**
+     * Confirms first visible display of specific incoming ephemeral messages by the recipient (CHAT-159).
+     * Atomically sets readTriggeredAt = now and expiresAt = min(unreadExpiresAt, now + readSeconds * 1000).
+     * Sender views and repeat recipient displays never start or extend the countdown.
+     */
+    async displayEphemeral(context: ExecutionContext, input: { conversation: string; messages: string[] }): Promise<{ updated: { id: string; expiresAt: number; readTriggeredAt: number }[] }> {
+      const { workspace } = context;
+      const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral" || !conversation.ephemeralConfig) {
+        throw new WorkspaceError("invalid_input", "Display confirmation is only for ephemeral conversations.");
+      }
+      if (conversation.ephemeralEndedAt !== undefined) return { updated: [] };
+      const uniqueIds = [...new Set(input.messages.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 200);
+      if (!uniqueIds.length) return { updated: [] };
+
+      const at = now();
+      const floor = readableFloor(member);
+      const found = await repository.messagesById(workspace, uniqueIds);
+      const eligibleIds = found
+        .filter((stored) =>
+          stored.conversation === conversation.id
+          && !stored.notice
+          && !stored.app
+          && stored.sender !== context.actor.id
+          && stored.position >= floor
+          && stored.removedAt === undefined
+          && stored.readTriggeredAt === undefined
+          && (stored.expiresAt === undefined || stored.expiresAt > at))
+        .map((stored) => stored.id);
+      if (!eligibleIds.length) return { updated: [] };
+
+      const updated = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt || fresh.ephemeralEndedAt !== undefined || !fresh.ephemeralConfig) return [];
+        const rows = await store.triggerEphemeralRead(workspace, conversation.id, eligibleIds, at, fresh.ephemeralConfig.readSeconds);
+        for (const entry of rows) {
+          await publish(context, "chat.ephemeral.displayed", {
+            conversation: conversation.id,
+            message: entry.id,
+            expiresAt: entry.expiresAt,
+          }, conversation.id);
+        }
+        return rows;
+      });
+      return { updated };
+    },
+
+    /**
+     * Explicitly ends an ephemeral conversation for both participants (CHAT-160).
+     * Allowed for either active participant even after an administrator turns ephemeral chat off.
+     */
+    async endEphemeral(context: ExecutionContext, input: { conversation: string }): Promise<{ conversation: string; endedAt: number; endedBy: string }> {
+      const { workspace } = context;
+      const { conversation } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral") {
+        throw new WorkspaceError("invalid_input", "Only ephemeral conversations can be ended for both participants.");
+      }
+      const at = now();
+      const ended = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt) throw notFound();
+        if (fresh.ephemeralEndedAt !== undefined) {
+          return { endedAt: fresh.ephemeralEndedAt, endedBy: fresh.ephemeralEndedBy ?? context.actor.id };
+        }
+        await store.endEphemeral(workspace, conversation.id, context.actor.id, at);
+        await publish(context, "chat.ephemeral.ended", {
+          conversation: conversation.id,
+          endedBy: context.actor.id,
+        }, conversation.id);
+        return { endedAt: at, endedBy: context.actor.id };
+      });
+      const participants = await repository.activeMemberIds(workspace, conversation.id);
+      const roomId = conversation.room;
+      let position = 0;
+      for (;;) {
+        const batch = await repository.messagesAfter(workspace, position, 200, conversation.id);
+        if (!batch.length) break;
+        position = batch[batch.length - 1].position;
+        for (const msg of batch) {
+          if (msg.notice || msg.removedAt !== undefined) continue;
+          const userIds = [...new Set([msg.sender, ...participants])];
+          const conflict = await ephemeralPreservationConflict(context, {
+            resourceId: msg.id,
+            containerId: conversation.id,
+            userIds,
+            createdAt: msg.sentAt,
+            asOf: at,
+          });
+          if (conflict) {
+            await repository.atomically(workspace, async (store) => {
+              const fresh = await store.message(workspace, msg.id);
+              if (!fresh || fresh.removedAt !== undefined) return;
+              const nextExpires = fresh.expiresAt !== undefined ? Math.min(fresh.expiresAt, at) : at;
+              if (fresh.expiresAt !== nextExpires) await store.putMessage({ ...fresh, expiresAt: nextExpires });
+            });
+            continue;
+          }
+          if (roomId) {
+            const edits = await provider.edits(workspace, roomId, msg.eventId).catch(() => [] as string[]);
+            const toRedact = new Set<string>([msg.eventId, ...edits, ...(msg.editEvent ? [msg.editEvent] : [])]);
+            for (const eventId of toRedact) {
+              await provider.redact(workspace, roomId, eventId, "Ephemeral conversation ended.");
+            }
+          }
+          await repository.atomically(workspace, async (store) => {
+            const fresh = await store.message(workspace, msg.id);
+            if (!fresh || fresh.removedAt !== undefined) return;
+            const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = fresh;
+            await store.putMessage({
+              ...rest,
+              expiresAt: fresh.expiresAt !== undefined ? Math.min(fresh.expiresAt, at) : at,
+              removedAt: at,
+              removedBy: "expiry",
+              removedKind: "remove",
+              removedMode: "remove",
+              mentions: [],
+              everyone: false,
+              files: [],
+            });
+            await publish(context, "chat.message.removed", {
+              conversation: conversation.id,
+              message: fresh.id,
+              thread: fresh.thread || null,
+              by: "expiry",
+              kind: "remove",
+            }, conversation.id);
+          });
+        }
+        if (batch.length < 200) break;
+      }
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id: conversation.id } });
+      return { conversation: conversation.id, endedAt: ended.endedAt, endedBy: ended.endedBy };
     },
 
     /** Someone who left the organization, or a guest when guests are turned off, is out of every conversation (CHAT-005, CHAT-066). */
@@ -3227,7 +4021,7 @@ export function createChat(deps: ChatDeps) {
       const context = systemContext(workspace);
       for (const member of (await repository.memberships(workspace, user)).filter((entry) => entry.state === "active")) {
         const conversation = await repository.conversation(workspace, member.conversation);
-        if (conversation && !conversation.deletedAt && conversation.kind !== "direct" && conversation.kind !== "self") await removePerson(context, conversation, user, reason);
+        if (conversation && !conversation.deletedAt && conversation.kind !== "direct" && conversation.kind !== "self" && conversation.kind !== "ephemeral") await removePerson(context, conversation, user, reason);
       }
       await provider.revoke(workspace, user);
     },
@@ -3253,9 +4047,9 @@ export function createChat(deps: ChatDeps) {
       const role = (await memberships.roles(workspace, [requester])).get(requester);
       if (!role || role === "guest") return;
       const entry = await repository.conversationMembership(workspace, input.conversation, requester);
-      if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || !entry.conversation.room) return;
+      if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || entry.conversation.kind === "ephemeral" || !entry.conversation.room) return;
       const root = await repository.message(workspace, input.thread);
-      if (!root || root.conversation !== input.conversation || root.position < entry.member.firstPosition || root.thread || root.notice || root.removedAt) return;
+      if (!root || root.conversation !== input.conversation || !canReadMessage(entry.member, root, now()) || root.thread || root.notice) return;
       const connector = await deps.connectors.get(workspace, requester, "chat", input.connector);
       if (connector) return { conversation: entry.conversation, root, connector };
     },
@@ -3361,12 +4155,75 @@ export function createChat(deps: ChatDeps) {
       };
     },
 
+    /**
+     * Bounded, resumable classification backfill for pre-existing messages whose `classified_at` is null (CHAT-153).
+     * Never runs on the timeline read path; each invocation classifies at most `limit` rows in batch.
+     */
+    async backfillClassifications(workspace: string, limit = 100): Promise<{ processed: number; remaining: boolean }> {
+      const batch = await repository.unclassifiedMessages(workspace, limit);
+      if (!batch.length) return { processed: 0, remaining: false };
+      const byConversation = new Map<string, StoredMessage[]>();
+      for (const message of batch) {
+        const list = byConversation.get(message.conversation) ?? [];
+        list.push(message);
+        byConversation.set(message.conversation, list);
+      }
+      const allFiles = batch.flatMap((message) => message.files);
+      const fileMeta = allFiles.length > 0 ? await resolveFileMeta(documents, workspace, allFiles) : new Map();
+      const contents = new Map<string, ProviderEvent>();
+      const failedConversations = new Set<string>();
+      const ephemeralConversations = new Set<string>();
+      for (const [conversationId, messages] of byConversation) {
+        const conversation = await repository.conversation(workspace, conversationId);
+        if (conversation?.kind === "ephemeral") {
+          ephemeralConversations.add(conversationId);
+          continue;
+        }
+        if (!conversation?.room) continue;
+        const eventIds = messages.map((message) => message.editEvent ?? message.eventId);
+        try {
+          const read = await provider.read(workspace, conversation.room, eventIds);
+          for (const [eventId, event] of read) contents.set(eventId, event);
+        } catch (error) {
+          deps.log?.(error);
+          failedConversations.add(conversationId);
+        }
+      }
+      const at = now();
+      const updates: { id: string; hasImage: boolean; hasVideo: boolean; hasLink: boolean; hasFile: boolean; classifiedAt: number }[] = [];
+      for (const message of batch) {
+        if (failedConversations.has(message.conversation)) continue;
+        if (ephemeralConversations.has(message.conversation)) {
+          updates.push({ id: message.id, hasImage: false, hasVideo: false, hasLink: false, hasFile: false, classifiedAt: at });
+          continue;
+        }
+        const record = contentOf(contents.get(message.editEvent ?? message.eventId));
+        const classified = classifyMessageContent(
+          {
+            text: record?.text ?? "",
+            mentions: record?.mentions ?? [],
+            everyone: record?.everyone ?? message.everyone,
+            files: message.files,
+          },
+          fileMeta,
+        );
+        updates.push({ id: message.id, ...classified, classifiedAt: at });
+      }
+      if (updates.length) {
+        await repository.atomically(workspace, async (store) => {
+          await store.setMessageClassifications(workspace, updates);
+        });
+      }
+      return { processed: updates.length, remaining: batch.length === limit };
+    },
+
     projectSent,
     textOf,
     messageViews,
     appAudience,
     currentReader,
     within,
+    now,
   };
   return service;
 }

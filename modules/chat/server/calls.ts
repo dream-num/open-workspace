@@ -45,7 +45,7 @@ export function chatCalls(deps: {
       const refuse = { outcome: "deny" as const, role: "participant" as const, reason: "Only the conversation's members join its calls.", source: "conversation.member" };
       // RTC asks inside its own transaction, where Chat's store answers `conversation` and `memberships` only.
       const conversation = await repository.conversation(context.workspace, which.id);
-      if (!conversation || conversation.deletedAt) return refuse;
+      if (!conversation || conversation.deletedAt || conversation.kind === "ephemeral") return refuse;
       const member = (await repository.memberships(context.workspace, context.actor.id)).find((entry) => entry.conversation === which.id && entry.state === "active");
       if (!member) return refuse;
       const guest = context.role === "guest";
@@ -112,6 +112,9 @@ export function chatCalls(deps: {
   return {
     async start(context, id) {
       const { conversation } = await chat.within(context, id);
+      if (conversation.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Calls aren't available in ephemeral conversations.");
+      }
       // One call at a time in a conversation: starting again answers the one that runs.
       const running = await calls.running(context.workspace, origin(conversation.id));
       if (running) return { call: running, message: callCard(running.id) };

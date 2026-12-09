@@ -396,6 +396,10 @@ export function spaceSurveys(deps: SurveysDeps) {
       createdBy = under.record.agent?.id ?? context.actor.id;
       createdByAgent = true;
     } else {
+      const { conversation: targetConv } = await chat.within(context, conversationId);
+      if (targetConv.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Surveys aren't available in ephemeral conversations.");
+      }
       const sent = await chat.send(context, { conversation: conversationId, ...(thread ? { thread } : {}), text: surveyText });
       messageId = sent.id;
       createdBy = context.actor.id;

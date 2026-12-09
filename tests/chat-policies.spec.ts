@@ -83,7 +83,7 @@ test.describe("BP33 Chat policies on accounts server", () => {
 
       await openConversation(ada, room.id);
       await expect(ada.getByText("History is off", { exact: true })).toBeVisible();
-      await expect(ada.getByText("History is off for this conversation.")).toBeVisible();
+      await expect(ada.getByText("History is off — new messages expire after 24 hours")).toBeVisible();
       await ada.getByRole("button", { name: "More options" }).click();
       const turnOnBtn = ada.getByRole("button", { name: "Turn history on" });
       await expect(turnOnBtn).toBeDisabled();

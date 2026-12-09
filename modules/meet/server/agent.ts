@@ -632,9 +632,11 @@ export function meetAgent(options: MeetAgentOptions) {
     const delegation = await delegations.appoint(as, { place: { type: CALL_RESOURCE, id: call.id }, role: "host", appointedBy: meeting.host, source, ...lists,
       agent: { kind: "personal", id: account.id, name: account.name, person: meeting.host }, expiresAt: now() + minutes * 60_000 });
     const face = (await options.feed?.()?.identity?.(as.workspace, meeting.host).catch(() => undefined))?.face;
+    const hostName = (await options.memberships?.people(as.workspace, [meeting.host]).catch(() => []))?.[0]?.name
+      ?? (meeting.host === as.actor.id ? as.actor.name : undefined);
     try {
       // The roster reads "Mochi · Ada's agent": a client that knows no kind still sees whose agent it is (AGH-100).
-      await agents.join(as, call.id, delegation, { id: account.id, name: account.label, of: meeting.host, hosting: true, role: "host", appointedBy: meeting.host, ...(face && { face }) });
+      await agents.join(as, call.id, delegation, { id: account.id, name: account.label, of: meeting.host, ...(hostName ? { forName: hostName } : {}), hosting: true, role: "host", appointedBy: meeting.host, ...(face && { face }) });
     } catch (error) {
       // An appointment whose agent could not join is none: it is taken back, and nothing stays that could act.
       if (before?.delegation !== delegation.id) await delegations.end(as, delegation.id, "stopped").catch((failure) => log(failure, "Taking back an appointment whose agent could not join failed"));

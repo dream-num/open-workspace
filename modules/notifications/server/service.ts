@@ -230,6 +230,34 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
       } catch (error) { log(error); }
     }
     const senders = await personalSenders(stored, options.personalIdentity, options.requests);
+    let recipientOwner: NonNullable<NotificationView["personalAgent"]>["owner"];
+    if (senders.size > 0 && stored[0] && options.memberships) {
+      const ownerId = stored[0].user;
+      try {
+        const display = options.memberships.memberDisplay
+          ? (await options.memberships.memberDisplay(workspace, [ownerId]).catch(() => undefined))?.get(ownerId)
+          : undefined;
+        if (display) {
+          recipientOwner = {
+            kind: "person",
+            id: ownerId,
+            ...(display.name ? { name: display.name } : {}),
+            ...(display.picture ? { picture: display.picture } : {}),
+            state: display.state,
+          };
+        } else {
+          const [member] = await options.memberships.people(workspace, [ownerId]);
+          if (member) {
+            recipientOwner = {
+              kind: "person",
+              id: ownerId,
+              ...(member.name ? { name: member.name } : {}),
+              ...(member.picture ? { picture: member.picture } : {}),
+            };
+          }
+        }
+      } catch (error) { log(error); }
+    }
     const attentionItems = attentionHook
       ? new Map(
           (await Promise.all(stored.map(async (entry) => [entry.id, await repository.getAttentionItem(workspace, entry.id)] as const)))
@@ -237,7 +265,10 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         )
       : undefined;
     return stored.map((entry) => {
-      const personalAgent = senders.get(entry.id);
+      const rawPersonalAgent = senders.get(entry.id);
+      const personalAgent = rawPersonalAgent
+        ? { ...rawPersonalAgent, ...(recipientOwner ? { owner: recipientOwner } : {}) }
+        : undefined;
       const title = personalAgent ? { ...entry.title, params: { ...entry.title.params, [entry.app === "requests" ? "who" : "agent"]: personalAgent.name } } : entry.title;
       const attn = attentionItems?.get(entry.id);
       const safeLink = safeAttentionHref(entry.link);
@@ -369,9 +400,9 @@ export function createNotifications(options: ServiceOptions): NotificationsServi
         }
       }
       if (view.personalAgent) {
-        const { face, state } = view.personalAgent;
+        const { id, name, face, state } = view.personalAgent;
         const image = face && agentArtworkUrl(options.origin?.(), face, state);
-        payload.personalAgent = { ...view.personalAgent, ...(image && { image }) };
+        payload.personalAgent = { id, name, ...(face && { face }), state, ...(image && { image }) };
       }
       const deliveryKey = input.escalation ? `escalate:${input.escalation}:${stored.id}` : stored.id;
       const message: PushMessage = {

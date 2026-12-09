@@ -5,8 +5,8 @@ import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
-import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById } from "@open-workspace/client-core/apps";
+import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
@@ -32,9 +32,21 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
 
-export function Avatar({ person, size = 32, state }: { person: ChatPerson & { kind?: string; face?: AgentFace }; size?: number; state?: FaceState }) {
-  const Face = person.face && appById("copilot")?.AgentFace;
-  if (Face && person.face) return <Face face={person.face} seed={person.id} label={person.name} size={size} state={state}/>;
+export function Avatar({ person, size = 32, state }: {
+  person: ChatPerson & { kind?: string; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean; of?: string };
+  size?: number;
+  state?: FaceState;
+}) {
+  const isAgentKind = person.kind === "app" || person.kind === "agent" || person.kind === "organizationAgent";
+  if (isAgentKind && (person.face || person.personalAgent || person.organizationAgent || person.owner)) {
+    const resolvedOwner: AgentOwnerBadge | undefined = person.owner
+      ?? (person.organizationAgent || person.kind === "organizationAgent"
+        ? { kind: "organization" }
+        : person.personalAgent && person.of
+          ? { kind: "person", name: person.of }
+          : undefined);
+    return <AgentAvatar agentId={person.id} agentName={person.name} face={person.face} state={state} size={size} owner={resolvedOwner}/>;
+  }
   return person.kind !== "app" && person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
     : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{[...(person.name.trim() || "?")][0].toUpperCase()}</span>;
 }

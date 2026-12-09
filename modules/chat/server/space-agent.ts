@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { CONVERSATION, type AgentNotice, type ChatPerson, type ConversationAgent } from "@open-workspace/chat-contracts";
-import type { AgentFace } from "@open-workspace/core/agent-face";
+import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { delegationListProblems, namesAgent, personInPerson, RULING_ORDER, startingLists, type AgentDelegation, type DelegatedAgent, type DelegationEnd, type DelegationLists, type ListedRuling } from "@open-workspace/core/agent-delegation";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -99,7 +99,7 @@ export interface SpaceAgentDeps {
   skills?(): Pick<Skills, "forRole" | "roleOptions"> | undefined;
   documents?: Documents;
   authorization?: Authorization;
-  memberships?: Pick<Memberships, "people" | "groupsOf" | "groupExists">;
+  memberships?: Pick<Memberships, "people" | "memberDisplay" | "groupsOf" | "groupExists">;
   notifications?: Pick<Notifications, "notify">;
   /** Called after an appointment, update, or mode change commits so dependent schedules register synchronously. */
   onChanged?(workspace: string, conversation: string): Promise<void>;
@@ -384,12 +384,41 @@ export function spaceAgents(deps: SpaceAgentDeps) {
     }
     if (!records.length) return found;
     const persons = [...new Set(records.flatMap((record) => record.agent.person ?? []))];
-    const people = new Map<string, ChatPerson>((persons.length ? await deps.memberships?.people(context.workspace, persons) ?? [] : []).map((person) => [person.id, { id: person.id, name: person.name }]));
+    const [personRows, displays] = await Promise.all([
+      persons.length ? deps.memberships?.people(context.workspace, persons) ?? [] : [],
+      persons.length && deps.memberships?.memberDisplay ? deps.memberships.memberDisplay(context.workspace, persons).catch(() => new Map()) : new Map(),
+    ]);
+    const people = new Map<string, ChatPerson>(personRows.map((person) => [person.id, {
+      id: person.id,
+      name: person.name,
+      ...(person.picture ? { picture: person.picture } : {}),
+    }]));
     for (const record of records) {
       const { agent } = record;
       const face = await faceOf(context.workspace, agent);
+      let owner: AgentOwnerBadge;
+      let ofPerson: ChatPerson | undefined;
+      if (agent.kind === "organization") {
+        owner = { kind: "organization" };
+      } else if (agent.person) {
+        const display = displays.get(agent.person);
+        const profile = people.get(agent.person);
+        ofPerson = display
+          ? { id: agent.person, name: display.name, ...(display.picture ? { picture: display.picture } : {}) }
+          : (profile ?? { id: agent.person, name: agent.person });
+        owner = {
+          kind: "person",
+          id: agent.person,
+          ...(ofPerson.name ? { name: ofPerson.name } : {}),
+          ...(ofPerson.picture ? { picture: ofPerson.picture } : {}),
+          ...(display ? { state: display.state } : {}),
+        };
+      } else {
+        owner = { kind: "person" };
+      }
       found.set(record.conversation, {
-        kind: agent.kind, id: agent.id, name: agent.name, ...(agent.person ? { of: people.get(agent.person) ?? { id: agent.person, name: agent.person } } : {}),
+        kind: agent.kind, id: agent.id, name: agent.name, ...(ofPerson ? { of: ofPerson } : {}),
+        owner,
         ...(face ? { face } : {}), mode: record.mode, ...(record.duties.includes("summaries") ? { summaries: true as const } : {}),
         ...(record.duties.includes("todos") ? { todos: true as const } : {}),
         ...(record.duties.includes("meetings") ? { meetings: true as const } : {}),

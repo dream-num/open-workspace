@@ -128,7 +128,8 @@ export interface StoredMessage {
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
-export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number }
+export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number; markedUnread?: boolean }
+export interface StoredStarredMessage { workspace: string; personId: string; messageId: string; conversationId: string; starredAt: number }
 export interface Follow { workspace: string; conversation: string; thread: string; user: string; following: boolean; at: number }
 export interface StoredNotification {
   workspace: string; id: string; user: string; conversation: string; thread: string; message: string; position: number;
@@ -736,6 +737,14 @@ export interface ChatRepository {
   reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
   /** Moves a read position forward. Answers whether it moved. */
   putRead(entry: ReadPosition): Promise<boolean>;
+  /** Sets a read position explicitly (allowing moving backward when marking as unread; CHAT-141). Answers whether it changed. */
+  setRead(entry: ReadPosition): Promise<boolean>;
+
+  /** Private per-person starred messages (CHAT-142). */
+  starMessage(entry: StoredStarredMessage): Promise<boolean>;
+  unstarMessage(workspace: string, personId: string, messageId: string): Promise<boolean>;
+  starredMessageIds(workspace: string, personId: string, messageIds: readonly string[]): Promise<string[]>;
+  starredMessages(workspace: string, personId: string, query: { beforeAt?: number; beforeId?: string; limit: number }): Promise<StoredStarredMessage[]>;
 
   follows(workspace: string, user: string, conversation: string): Promise<Follow[]>;
   followers(workspace: string, conversation: string, thread: string): Promise<Follow[]>;

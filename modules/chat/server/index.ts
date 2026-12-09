@@ -54,6 +54,7 @@ import {
   type CommitmentTask, type ReminderTask, type SpaceTodosDeps, type WeeklyTodosTask,
 } from "./space-todos.ts";
 import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
+import { INBOX_FORWARD } from "@open-workspace/server-core/inbox-forward";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService } from "@open-workspace/intl/time";
@@ -120,7 +121,7 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...INBOX_FORWARD, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     privileges: [
       {
@@ -299,6 +300,10 @@ export const chat: ServerModule = {
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
+      configuration,
+      inboxForward: () => services.find(INBOX_FORWARD),
+      spaceTodos: () => services.find(SPACE_TODOS),
+      origin: () => config.url ? new URL(config.url).origin : `http://localhost:${config.port}`,
       now: () => Date.parse(time.now()),
     });
     // App posts and queued mentions enter through ports, outside the capability pipeline's module check.

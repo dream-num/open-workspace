@@ -205,7 +205,13 @@ export const todos: ServerModule = {
         return service.meetingTodos.status?.(workspace, id);
       },
     });
-    services.provide(SPACE_TODOS, service.spaceTodos);
+    services.provide(SPACE_TODOS, {
+      ...service.spaceTodos,
+      async createFromSource(context, input) {
+        if (!await server.isOn(context.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Tasks is turned off.");
+        return service.spaceTodos.createFromSource!(context, input);
+      },
+    });
     services.provide(APPROVAL_TODOS_PORT, {
       async upsertApprovalTodo(context, input) {
         const todoRepo = services.get(TODO_REPOSITORY);

@@ -74,4 +74,8 @@ export default {
     label: "撤回后重新编辑时限（分钟）",
     description: "撤回文字消息后客户端提供重新编辑的分钟数（1 至 60，默认 5 分钟）。",
   },
+  "chat.quickReactions": {
+    label: "快捷回应表情",
+    description: "消息悬浮工具栏上显示的最近使用的 3 个表情，未满 3 个时由默认表情补足。",
+  },
 } satisfies Record<string, SettingTranslation>;

@@ -21,7 +21,7 @@ import type { LocalizationService } from "@open-workspace/server-core/localizati
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
-import type { SpaceTodoItem, SpaceTodoProposal, SpaceTodos } from "@open-workspace/server-core/space-todos";
+import type { CreateTaskFromSourceInput, SpaceTodoItem, SpaceTodoProposal, SpaceTodos } from "@open-workspace/server-core/space-todos";
 import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
 import { meetingTodos } from "./meeting-todos.ts";
 import { requireAccepted, type DelegateInput, type ReviewInput, type todoAgentWork } from "./agent-work.ts";
@@ -1170,6 +1170,59 @@ export function todoService(options: {
       if (!record) return undefined;
       const known = await names(workspace, [record.owner]);
       return toSpaceItem(record, timeZone, known, "read");
+    },
+    async createFromSource(context, input: CreateTaskFromSourceInput) {
+      if (context.actor.kind !== "person") {
+        throw new WorkspaceError("forbidden", "A to-do is a person's: an agent or a program makes one for the person it acts for.");
+      }
+      const title = input.title.trim().replace(/\s+/g, " ").slice(0, 120);
+      if (!title) invalid("A to-do needs a title.");
+      const { list } = await requireList(context, primaryList(context.actor.id), "write");
+      const rawNotes = (input.notes ?? "").trim();
+      const rawLink = (input.link ?? "").trim();
+      const notes = rawLink
+        ? rawNotes
+          ? rawNotes.includes(rawLink) ? rawNotes : `${rawNotes}\n\n${rawLink}`
+          : rawLink
+        : rawNotes || undefined;
+      const source: TodoSource = input.source.type === "chat.conversation" && input.source.source?.id
+        ? {
+            type: "chat.conversation",
+            id: input.source.id,
+            anchor: {
+              kind: "message",
+              id: input.source.source.id,
+              ...(input.source.source.connection ? { thread: input.source.source.connection } : {}),
+            },
+          }
+        : { type: input.source.type, id: input.source.id };
+      const stamp = now();
+      const made = await repository.atomically(async (store) => {
+        await keptList(store, list);
+        const record: TodoRecord = {
+          id: randomUUID(),
+          workspace: context.workspace,
+          list: list.id,
+          owner: context.actor.id,
+          title,
+          ...(notes ? { notes } : {}),
+          state: "open",
+          busy: false,
+          starred: false,
+          position: await positionIn(store, { workspace: context.workspace, list: list.id, owner: context.actor.id }),
+          related: [],
+          membersCanEdit: false,
+          source,
+          createdBy: creatorOf(context),
+          version: 1,
+          createdAt: stamp,
+          updatedAt: stamp,
+        };
+        await store.putTodo(record);
+        await publish(context, todoEvents.created.type, record, { state: record.state, by: record.createdBy.kind });
+        return record;
+      });
+      return { id: made.id, list: made.list, title: made.title };
     },
   };
 

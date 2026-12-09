@@ -266,6 +266,9 @@ export interface ChatApprovalCard {
   decidedByName?: string;
 }
 
+/** Google Chat's default three quick-reaction emoji used until a person fills their recent-3 list (CHAT-139). */
+export const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
+
 export interface ChatMessage {
   /** Returned for an assistant read when the message concerns the reader. */
   assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
@@ -319,6 +322,16 @@ export interface ChatMessage {
   approvalCard?: ChatApprovalCard;
   /** True when authored by a secretary/agent or AI assistant (BP65 W.1). */
   aiGenerated?: boolean;
+  /** True when privately starred by the current caller (CHAT-142). */
+  starred?: boolean;
+}
+
+/** One privately starred message returned by `chat.starred.list`, newest first (CHAT-142). */
+export interface StarredMessageView {
+  conversation: string;
+  conversationName: string;
+  message: ChatMessage;
+  starredAt: number;
 }
 
 /**
@@ -588,6 +601,8 @@ export interface ConversationView {
   /** Unread messages that mention the caller, in the timeline and in threads. */
   mentions: number;
   readPosition: number;
+  /** True when the caller explicitly marked a message in this conversation as unread (CHAT-141). */
+  markedUnread?: boolean;
   createdAt: number;
   lastActivityAt: number;
   /** The latest message of the main timeline; `voice` when it is a voice message, whose snippet is empty until its transcript is ready. */
@@ -839,6 +854,8 @@ export const chatEvents: EventDefinition[] = [
     { conversation, message, call: id("The call, as rtc.call.get reads it."), state: { type: "string", enum: ["active", "ended"] } }),
   inboxEvent("chat.read.changed", "The person read a conversation's main timeline or a thread up to a message, on one of their devices.",
     { conversation, thread }),
+  inboxEvent("chat.message.starred", "The person privately starred or unstarred a Chat message.",
+    { conversation, message, starred: { type: "boolean", description: "Whether the message is now starred by the caller." } }),
   inboxEvent("chat.notification.created", "Something in Chat should reach the person: a direct message, a mention, a reply in a thread they follow, or any message where they chose All. K3 delivers it to their phone.",
     { notification: id("The notification, as chat.notification.list gives it."), conversation, thread, message, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] } }),
   inboxEvent("chat.preference.changed", "The person starred, muted or chose what notifies them in a conversation, followed or unfollowed a thread, or paused notifications.",

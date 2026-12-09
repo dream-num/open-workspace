@@ -1,4 +1,4 @@
-import { CONVERSATION, chatRoute, type ChatMessage, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { CONVERSATION, chatRoute, type ChatMessage, type ChatPerson, type ConversationView, type StarredMessageView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -7,7 +7,7 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { MessageSquare, Search, StarFilled } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -98,6 +98,55 @@ function Found({ message, conversations, me }: { message: ChatMessage; conversat
       </span>
     </a>
   </li>;
+}
+
+export function StarredView({ conversations, me, refreshKey }: { conversations: ConversationView[] | undefined; me: string; refreshKey: number }) {
+  const t = useT();
+  const locale = useLocale();
+  const [starredMessages, setStarredMessages] = useState<StarredMessageView[]>();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let live = true;
+    void chatApi.starredMessages({ limit: 50 }).then(
+      (page) => { if (live) { setStarredMessages(page.messages); setError(""); } },
+      (failure) => { if (live) { setStarredMessages([]); setError(errorText(failure)); } },
+    );
+    return () => { live = false; };
+  }, [refreshKey, conversations?.length]);
+  const starredConversations = (conversations ?? []).filter((view) => view.starred);
+  function unstar(entry: StarredMessageView) {
+    setStarredMessages((current) => current?.filter((item) => item.message.id !== entry.message.id));
+    void chatApi.unstarMessage(entry.conversation, entry.message.id).catch((failure) => setError(errorText(failure)));
+  }
+  return <section className="ch-panel ch-list ch-starred-view" aria-label={t("chat.starred")}>
+    <header className="ch-list-head"><h1>{t("chat.starred")}</h1></header>
+    {error && <p className="ch-error" role="alert">{error}</p>}
+    <div className="ch-starred-section" data-testid="chat-starred-messages">
+      <h2 className="ch-section-title">{t("chat.starredMessages")}</h2>
+      {!starredMessages ? <p role="status">{t("chat.loading")}</p>
+        : !starredMessages.length ? <p className="ch-empty">{t("chat.noStarredMessages")}</p>
+        : <ul className="ch-rows" aria-label={t("chat.starredMessages")}>
+          {starredMessages.map((entry) => <li key={entry.message.id} className="ch-starred-msg-row">
+            <a className="ch-found" href={`#${chatRoute({ conversation: entry.conversation, ...(entry.message.thread ? { thread: entry.message.thread } : {}), message: entry.message.id })}`}>
+              <Avatar person={entry.message.sender} size={32}/>
+              <span>
+                <span className="ch-found-where">{entry.conversationName}{entry.message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
+                <strong><AuthorName author={entry.message.sender}/></strong> <time>{formatActivity(entry.message.sentAt, locale)}</time>
+                <span className="ch-found-text">{snippet(entry.message.text, 240)}</span>
+              </span>
+            </a>
+            <button type="button" className="ch-icon-button ch-unstar-btn" aria-label={t("chat.message.unstar")} title={t("chat.message.unstar")}
+              onClick={() => unstar(entry)}><StarFilled size={18}/></button>
+          </li>)}
+        </ul>}
+    </div>
+    <div className="ch-starred-section" data-testid="chat-starred-conversations">
+      <h2 className="ch-section-title">{t("chat.starredConversations")}</h2>
+      {!conversations ? <p role="status">{t("chat.loading")}</p>
+        : !starredConversations.length ? <p className="ch-empty">{t("chat.noStarred")}</p>
+        : <ul className="ch-rows" aria-label={t("chat.starredConversations")}>{starredConversations.map((view) => <ConversationRow key={view.id} view={view} me={me}/>)}</ul>}
+    </div>
+  </section>;
 }
 
 export function MentionsList({ conversations, me }: { conversations: ConversationView[]; me: string }) {

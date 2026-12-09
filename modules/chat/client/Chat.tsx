@@ -1,4 +1,4 @@
-import { chatPlace, chatRoute, type ChatInvitationView, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { chatPlace, chatRoute, DEFAULT_QUICK_REACTIONS, type ChatInvitationView, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -19,7 +19,7 @@ import { FindChatDialog, NewConversationDialog, NewSpaceDialog } from "./Dialogs
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
-import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./Views";
+import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView, StarredView } from "./Views";
 
 /*
  * Chat as Google Chat lays it out (docs/ui/chat.md): a bar with the product, the search field, the launcher and the
@@ -28,7 +28,7 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./
  * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
  */
 
-type Status = { configured: boolean; ready: boolean; reason?: string } | { missing: string };
+type Status = { configured: boolean; ready: boolean; reason?: string; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] } | { missing: string };
 
 export default function Chat({ app, route, files }: AppPageProps) {
   const t = useT();
@@ -51,14 +51,24 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
   const [membershipVersion, setMembershipVersion] = useState(0);
+  const [starredVersion, setStarredVersion] = useState(0);
+  const [quickReactions, setQuickReactions] = useState<string[]>([...DEFAULT_QUICK_REACTIONS]);
   const currentRef = useRef(current);
   currentRef.current = current;
 
   useEffect(() => {
-    void chatApi.status().then(setStatus, (failure) => setStatus({ missing: failure instanceof CapabilityRefusal && failure.code !== "not_found" ? failure.message : t("chat.notOnServer") }));
+    void chatApi.status().then((answer) => {
+      setStatus(answer);
+      if (answer.quickReactions?.length) setQuickReactions(answer.quickReactions.slice(0, 3));
+    }, (failure) => setStatus({ missing: failure instanceof CapabilityRefusal && failure.code !== "not_found" ? failure.message : t("chat.notOnServer") }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const ready = status && "configured" in status && status.configured;
+  const hasMailbox = Boolean(status && "hasMailbox" in status && status.hasMailbox);
+  const hasTasks = Boolean(status && "hasTasks" in status && status.hasTasks);
+  const onQuickReactionUsed = useCallback((emoji: string) => {
+    setQuickReactions((current) => [emoji, ...current.filter((item) => item !== emoji)].slice(0, 3));
+  }, []);
   // Translation is offered only where a translator serves Chat (CAT-46); the answer belongs to the account it was read for.
   const [translation, setTranslation] = useState<{ scope: string; status: TranslationStatus }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -73,7 +83,15 @@ export default function Chat({ app, route, files }: AppPageProps) {
     void chatApi.conversations().then(setConversations, () => setConversations([]));
     void chatApi.invitations().then(setInvitations, () => setInvitations([]));
   }, []);
-  useEffect(() => { if (ready) { load(); void chatApi.preference({}).then((answer) => setPausedUntil(answer.pausedUntil), () => {}); } }, [ready, load]);
+  useEffect(() => {
+    if (ready) {
+      load();
+      void chatApi.preference({}).then((answer) => {
+        setPausedUntil(answer.pausedUntil);
+        if (answer.quickReactions?.length) setQuickReactions(answer.quickReactions.slice(0, 3));
+      }, () => {});
+    }
+  }, [ready, load]);
 
   // Many events come together: the lists are read again once for them.
   const soon = useRef<number>(undefined);
@@ -88,6 +106,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
     if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
       // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
       setMembershipVersion((version) => version + 1);
+    }
+    if (type === "message.starred" || type === "preference.changed") {
+      setStarredVersion((version) => version + 1);
     }
     if (type === "notification.created") void notify(event);
   }, () => {
@@ -253,9 +274,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          quickReactions={quickReactions} onQuickReactionUsed={onQuickReactionUsed} hasMailbox={hasMailbox} hasTasks={hasTasks}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
-          : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>
+          : place.view === "starred" ? <StarredView conversations={conversations} me={me} refreshKey={starredVersion}/>
           : place.view === "browse" ? <BrowseSpaces onJoined={(id) => { load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>
           : place.view === "search" ? <SearchView key={route} place={place} conversations={conversations ?? []} me={me} people={people}/>
           : <><HomeList conversations={conversations} me={me} title={t("chat.home")}/><EmptyPanel text={t("chat.noConversationOpen")}/></>}

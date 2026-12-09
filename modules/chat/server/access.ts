@@ -2,6 +2,7 @@ import { CONVERSATION, CONVERSATION_SUBJECT, INBOX } from "@open-workspace/chat-
 import { rank, roles, type Role } from "@open-workspace/core/access";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
+import { readableFloor } from "./lifecycle.ts";
 import type { ChatRepository } from "./repository.ts";
 import { admitsGuests, permissionsOf } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -54,7 +55,7 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
         const root = await repository.message(workspace, id);
         if (!root || root.thread || root.notice || root.removedAt) continue;
         const entry = await repository.conversationMembership(workspace, root.conversation, user);
-        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || root.position < entry.member.firstPosition) continue;
+        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || root.position < readableFloor(entry.member)) continue;
         if (role === "guest" && !admitsGuests(entry.conversation)) continue;
         const { post } = permissionsOf(entry.conversation, entry.member, role, guests);
         placements.set(id, { owner: "", parents: [root.conversation], boundary: { id: root.conversation, role: post.allowed ? "commenter" : "viewer" } });

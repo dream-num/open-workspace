@@ -31,6 +31,7 @@ import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
+import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
 import { canReadMessage, isMessageExpired, readableFloor } from "./lifecycle.ts";
@@ -111,6 +112,18 @@ function formatRecallWindowError(minutes: number): string {
     return `Messages can be recalled within ${hours} ${hours === 1 ? "hour" : "hours"} of sending.`;
   }
   return `Messages can be recalled within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
+}
+
+function formatMessageWindowError(action: "edited" | "deleted", minutes: number): string {
+  if (minutes >= 2880 && minutes % 1440 === 0) {
+    const days = minutes / 1440;
+    return `Messages can be ${action} within ${days} days of sending.`;
+  }
+  if (minutes >= 60 && minutes % 60 === 0) {
+    const hours = minutes / 60;
+    return `Messages can be ${action} within ${hours} ${hours === 1 ? "hour" : "hours"} of sending.`;
+  }
+  return `Messages can be ${action} within ${minutes} ${minutes === 1 ? "minute" : "minutes"} of sending.`;
 }
 const PAGE = 50;
 const MAX_PEOPLE = 50;
@@ -351,7 +364,7 @@ export function createChat(deps: ChatDeps) {
     if (!rows.length) return [];
     const { workspace } = context;
     const at = now();
-    const [unread, guests, history, voice, calls, policies, takeBack] = await Promise.all([
+    const [unread, guests, history, voice, calls, policies, takeBack, messageWindows] = await Promise.all([
       repository.unread(workspace, context.actor.id, at),
       guestRules(workspace),
       settings.history(workspace),
@@ -359,6 +372,7 @@ export function createChat(deps: ChatDeps) {
       callsFor(context),
       settings.policies(workspace),
       settings.takeBack(workspace),
+      settings.messageWindows(workspace),
     ]);
     // A space shows its agent in its header and its list (AGH-203); other conversations have none.
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
@@ -407,7 +421,8 @@ export function createChat(deps: ChatDeps) {
         historyEnabled: conversation.historyEnabled ?? true,
         historyLocked: policies.historyDefaultLocked,
         settings: conversation.settings, starred: member.starred,
-        ...(member.pinnedAt !== undefined ? { pinned: true, pinnedAt: member.pinnedAt } : {}),
+        pinned: Boolean(member.pinnedAt),
+        ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
         ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
         muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
@@ -416,6 +431,7 @@ export function createChat(deps: ChatDeps) {
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
         takeBack,
+        messageWindows,
       });
     }
     return views;
@@ -770,9 +786,12 @@ export function createChat(deps: ChatDeps) {
 
   async function projectSent(context: ExecutionContext, conversation: StoredConversation, event: ProviderEvent, removal?: Removal, kind?: RemovalKind, mode?: MessageTakeBackMode) {
     const { workspace } = conversation;
+    const fileMeta = (event.type === "message" || event.type === "edit") && event.message.files.length > 0 && documents
+      ? await resolveFileMeta(documents, workspace, event.message.files)
+      : undefined;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
-      return project(store, { events, roles, now }, fresh, event, context, removal, kind, mode);
+      return project(store, { events, roles, ...(fileMeta ? { fileMeta } : {}), now }, fresh, event, context, removal, kind, mode);
     });
     if (event.type === "message" && conversation.kind === "space" && !event.message.root && !event.message.everyone) {
       // Most space messages notify mentions and people who opted into All. Check just their organization roles before
@@ -1038,11 +1057,19 @@ export function createChat(deps: ChatDeps) {
         if (filter.starred && !member.starred) continue;
         rows.push({ conversation, member });
       }
-      // The conversation with oneself is listed once it holds anything, and first (BRG-012).
+      // The conversation with oneself is listed once it holds anything, and first (BRG-012);
+      // then personally pinned conversations (pinnedAt DESC, independent of starred; CHAT-154);
+      // then unpinned conversations (lastActivityAt DESC, id ASC).
       const views = await conversationViews(context, rows.filter(({ conversation }) => conversation.kind !== "self" || conversation.lastPosition > 0));
       const own = (view: ConversationView) => view.kind === "self" ? 0 : 1;
+      const pinRank = (view: ConversationView) => view.pinned ? 0 : 1;
       return views.filter((view) => !filter.unread || view.unread > 0 || view.threadUnread > 0 || view.mentions > 0)
-        .sort((left, right) => own(left) - own(right) || right.lastActivityAt - left.lastActivityAt || (left.id < right.id ? -1 : 1));
+        .sort((left, right) =>
+          own(left) - own(right)
+          || pinRank(left) - pinRank(right)
+          || (left.pinned && right.pinned ? (right.pinnedAt ?? 0) - (left.pinnedAt ?? 0) : 0)
+          || right.lastActivityAt - left.lastActivityAt
+          || (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
     },
 
     async conversation(context: ExecutionContext, id: string) {
@@ -1656,27 +1683,71 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) {
       await callerRole(context);
+      const at = now();
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
-          await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > now() ? input.pausedUntil : undefined);
+          await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > at ? input.pausedUntil : undefined);
           await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
         });
       }
       if (input.conversation) {
         const { member } = await within(context, input.conversation);
-        const changed: StoredMember = {
-          ...member, ...(input.starred !== undefined ? { starred: input.starred } : {}), ...(input.muted !== undefined ? { muted: input.muted } : {}),
-          ...(input.notify !== undefined ? { notify: input.notify } : {}), changedAt: now(),
-        };
+        const hasMemberFields = input.starred !== undefined || input.muted !== undefined || input.notify !== undefined;
         await repository.atomically(context.workspace, async (store) => {
-          await store.putMember(changed);
-          await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
+          if (hasMemberFields) {
+            const changed: StoredMember = {
+              ...member,
+              ...(input.starred !== undefined ? { starred: input.starred } : {}),
+              ...(input.muted !== undefined ? { muted: input.muted } : {}),
+              ...(input.notify !== undefined ? { notify: input.notify } : {}),
+              changedAt: at,
+            };
+            await store.putMember(changed);
+          }
+          if (input.pinned !== undefined) {
+            const pinnedAt = input.pinned ? (member.pinnedAt ?? at) : null;
+            await store.setPin(context.workspace, member.conversation, context.actor.id, pinnedAt, at);
+          }
+          if (hasMemberFields || input.pinned !== undefined) {
+            await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
+          }
         });
       }
       const pausedUntil = await repository.pausedUntil(context.workspace, context.actor.id);
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null };
+    },
+
+    /** Server-side personal history clear for the caller alone (CHAT-155): monotonic position floor + live inbox sync. */
+    async clearHistory(context: ExecutionContext, conversationId: string) {
+      const { conversation } = await within(context, conversationId);
+      const at = now();
+      const clearedBeforePosition = await repository.atomically(context.workspace, async (store) => {
+        // Capture the highest position across both the main timeline and any thread replies.
+        let latest = conversation.lastPosition;
+        for (;;) {
+          const after = await store.messagesAfter(context.workspace, latest, 500, conversation.id);
+          if (!after.length) break;
+          latest = after[after.length - 1].position;
+          if (after.length < 500) break;
+        }
+        const floor = await store.clearHistory(context.workspace, conversation.id, context.actor.id, latest, at);
+        // Mark the caller's pending notifications at or before the cleared floor as read across timeline and threads.
+        const threads = new Set<string>([""]);
+        const pending = await store.notifications(context.workspace, context.actor.id, { limit: 500 });
+        for (const entry of pending) {
+          if (entry.conversation === conversation.id && entry.position <= floor && !entry.readAt) {
+            threads.add(entry.thread);
+          }
+        }
+        for (const thread of threads) {
+          await store.readNotifications(context.workspace, context.actor.id, conversation.id, thread, floor, at);
+        }
+        await publish(context, "chat.conversation.cleared", { conversation: conversation.id, clearedBeforePosition: floor }, context.actor.id);
+        return floor;
+      });
+      return { conversation: conversation.id, clearedBeforePosition };
     },
 
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
@@ -1981,6 +2052,20 @@ export function createChat(deps: ChatDeps) {
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
       must((await permissions(context, conversation, member)).post);
+      // CHAT-156: enforce independent admin edit switch and age window on authors' own ordinary messages.
+      const windows = await settings.messageWindows(context.workspace);
+      if (!windows.editEnabled) {
+        throw new WorkspaceError("forbidden", "Your organization does not allow editing sent messages.", {
+          detail: { reason: "edit_disabled" },
+          retryable: false,
+        });
+      }
+      if (windows.editWindowMinutes > 0 && now() - stored.sentAt > windows.editWindowMinutes * 60_000) {
+        throw new WorkspaceError("precondition_failed", formatMessageWindowError("edited", windows.editWindowMinutes), {
+          detail: { reason: "edit_window_passed", windowMinutes: windows.editWindowMinutes },
+          retryable: false,
+        });
+      }
       const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) }, { checkFiles: false });
       const message: ProviderMessage = { id: stored.id, ...draft };
       const transaction = `edit-${randomUUID()}`;
@@ -1990,11 +2075,14 @@ export function createChat(deps: ChatDeps) {
         await store.putEditState(context.workspace, stored.id, { ...state, pending: [...state.pending, transaction] });
       });
       const sent = await provider.edit(context.workspace, room(conversation), context.actor.id, stored.eventId, message, transaction);
-      const roles = await rolesBefore(repository, rolesOf, context.workspace, [conversation.id]);
+      const [roles, fileMeta] = await Promise.all([
+        rolesBefore(repository, rolesOf, context.workspace, [conversation.id]),
+        message.files.length > 0 && documents ? resolveFileMeta(documents, context.workspace, message.files) : Promise.resolve(undefined),
+      ]);
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
         if (!state || state.retaining) throw messageNotFound();
-        await project(store, { events, roles, now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
+        await project(store, { events, roles, ...(fileMeta ? { fileMeta } : {}), now }, conversation, { room: room(conversation), eventId: sent.eventId, at: sent.at,
           sender: context.actor.id, type: "edit", target: stored.eventId, message }, context);
         await store.putEditState(context.workspace, stored.id, { ...state, pending: state.pending.filter((id) => id !== transaction) });
       });
@@ -2066,7 +2154,28 @@ export function createChat(deps: ChatDeps) {
       }
       if (!by) {
         if (own) {
-          if (policy.mode === "recall") {
+          // CHAT-156: enforce independent admin delete switch and age window on authors' own ordinary messages,
+          // while preserving window-free moderation for space managers and organization administrators.
+          const windows = await settings.messageWindows(context.workspace);
+          if (!windows.deleteEnabled) {
+            if (isSpaceManager && !isUndo && !isAgentCaller) {
+              by = "manager";
+            } else {
+              throw new WorkspaceError("forbidden", "Your organization does not allow deleting sent messages.", {
+                detail: { reason: "delete_disabled" },
+                retryable: false,
+              });
+            }
+          } else if (windows.deleteWindowMinutes > 0 && now() - stored.sentAt > windows.deleteWindowMinutes * 60_000) {
+            if (isSpaceManager && !isUndo && !isAgentCaller) {
+              by = "manager";
+            } else {
+              throw new WorkspaceError("precondition_failed", formatMessageWindowError("deleted", windows.deleteWindowMinutes), {
+                detail: { reason: "delete_window_passed", windowMinutes: windows.deleteWindowMinutes },
+                retryable: false,
+              });
+            }
+          } else if (policy.mode === "recall") {
             const ageMs = now() - stored.sentAt;
             const windowMs = policy.windowMinutes * 60_000;
             if (ageMs > windowMs) {
@@ -2259,11 +2368,11 @@ export function createChat(deps: ChatDeps) {
     async notifications(context: ExecutionContext, input: { before?: number; limit?: number }): Promise<ChatNotification[]> {
       await callerRole(context);
       const found = await repository.notifications(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
-      // A notification of a conversation the person no longer reads says nothing more (CHAT-034).
+      // A notification of a conversation the person no longer reads, or from before their personal clear floor, says nothing more (CHAT-034, CHAT-155).
       const shown: ChatNotification[] = [];
       for (const entry of found) {
-        const reachable = await within(context, entry.conversation).then(() => true, () => false);
-        if (!reachable) continue;
+        const access = await within(context, entry.conversation).catch(() => undefined);
+        if (!access || entry.position < readableFloor(access.member)) continue;
         shown.push({ id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) });
       }
       return shown;
@@ -2273,6 +2382,8 @@ export function createChat(deps: ChatDeps) {
       await callerRole(context);
       const entry = await repository.notification(context.workspace, id);
       if (!entry || entry.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such notification.");
+      const access = await within(context, entry.conversation).catch(() => undefined);
+      if (!access || entry.position < readableFloor(access.member)) throw new WorkspaceError("not_found", "This notification can no longer be opened.");
       const where = await service.locate(context, { conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message });
       if (where.conversation !== "ok") throw new WorkspaceError("not_found", "This notification can no longer be opened.");
       return { id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) };
@@ -2632,6 +2743,59 @@ export function createChat(deps: ChatDeps) {
         removed: synced.removed,
         invited: pending,
       };
+    },
+
+    /**
+     * Bounded, resumable classification backfill for pre-existing messages whose `classified_at` is null (CHAT-153).
+     * Never runs on the timeline read path; each invocation classifies at most `limit` rows in batch.
+     */
+    async backfillClassifications(workspace: string, limit = 100): Promise<{ processed: number; remaining: boolean }> {
+      const batch = await repository.unclassifiedMessages(workspace, limit);
+      if (!batch.length) return { processed: 0, remaining: false };
+      const byConversation = new Map<string, StoredMessage[]>();
+      for (const message of batch) {
+        const list = byConversation.get(message.conversation) ?? [];
+        list.push(message);
+        byConversation.set(message.conversation, list);
+      }
+      const allFiles = batch.flatMap((message) => message.files);
+      const fileMeta = allFiles.length > 0 ? await resolveFileMeta(documents, workspace, allFiles) : new Map();
+      const contents = new Map<string, ProviderEvent>();
+      const failedConversations = new Set<string>();
+      for (const [conversationId, messages] of byConversation) {
+        const conversation = await repository.conversation(workspace, conversationId);
+        if (!conversation?.room) continue;
+        const eventIds = messages.map((message) => message.editEvent ?? message.eventId);
+        try {
+          const read = await provider.read(workspace, conversation.room, eventIds);
+          for (const [eventId, event] of read) contents.set(eventId, event);
+        } catch (error) {
+          deps.log?.(error);
+          failedConversations.add(conversationId);
+        }
+      }
+      const at = now();
+      const updates: { id: string; hasImage: boolean; hasVideo: boolean; hasLink: boolean; hasFile: boolean; classifiedAt: number }[] = [];
+      for (const message of batch) {
+        if (failedConversations.has(message.conversation)) continue;
+        const record = contentOf(contents.get(message.editEvent ?? message.eventId));
+        const classified = classifyMessageContent(
+          {
+            text: record?.text ?? "",
+            mentions: record?.mentions ?? [],
+            everyone: record?.everyone ?? message.everyone,
+            files: message.files,
+          },
+          fileMeta,
+        );
+        updates.push({ id: message.id, ...classified, classifiedAt: at });
+      }
+      if (updates.length) {
+        await repository.atomically(workspace, async (store) => {
+          await store.setMessageClassifications(workspace, updates);
+        });
+      }
+      return { processed: updates.length, remaining: batch.length === limit };
     },
 
     projectSent,

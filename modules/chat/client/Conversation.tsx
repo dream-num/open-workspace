@@ -11,7 +11,7 @@ import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/loca
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
 import {
-  ArrowLeft, Bell, BellOff, Bookmark, Check, EllipsisVertical, File, ListChecks, MessageCircleReply, Phone, Search, Sparkles, Star, StarFilled, UserPlus, Users, X,
+  ArrowLeft, Bell, BellOff, Bookmark, Check, EllipsisVertical, File, ListChecks, MessageCircleReply, Phone, Pin, PinOff, Search, Sparkles, Star, StarFilled, Trash2, UserPlus, Users, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -247,7 +247,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       [loadStanceProposals],
     ),
   );
-  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
+  const [dialog, setDialog] = useState<"members" | "add" | "settings" | "forwardRules" | "leave" | "delete" | "clear" | "space" | "agent" | "arrangeMeeting" | "createPoll" | "createSurvey" | "standup">();
   const [side, setSide] = useState<"threads" | "files" | "tasks" | "pins" | "summary">();
   const [summaryAvail, setSummaryAvail] = useState<Availability | null>();
   const [offline, setOffline] = useState(() => typeof navigator !== "undefined" && !navigator.onLine);
@@ -535,9 +535,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     // The types are named without the module's prefix, which the page's message ids share.
     const kind = event.type.slice(event.module.length + 1);
     if (kind === "policy.changed") { void refreshView(); return; }
-    const data = event.data as { conversation?: string; message?: string; thread?: string | null; member?: boolean };
+    const data = event.data as { conversation?: string; message?: string; thread?: string | null; member?: boolean; clearedBeforePosition?: number };
     if (data.conversation !== id) return;
     switch (kind) {
+      case "conversation.cleared": {
+        const floor = data.clearedBeforePosition ?? 0;
+        setMessages((current) => current.filter((entry) => entry.position > floor));
+        setReplies((current) => current.filter((entry) => entry.position > floor));
+        setRoot((current) => (current && current.position > floor ? current : undefined));
+        setOlder(false);
+        setEditing((current) => (current && current.position > floor ? current : undefined));
+        setThreadEditing((current) => (current && current.position > floor ? current : undefined));
+        void refreshView();
+        onChanged();
+        break;
+      }
       case "message.created":
         if (!data.thread) mainArrivals.current?.changed();
         else {
@@ -797,6 +809,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </Popover>
         <Popover className="ch-menu" label={t("chat.moreOptions")} icon={<EllipsisVertical size={20}/>}>
           {view.mentionableOrganizationAgents?.map(agent => <button type="button" key={agent.id} onClick={() => askRoute(agent.id)}><span aria-hidden><Avatar person={agent} size={20}/></span>{t(view.settings.agentMessageAnswers ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</button>)}
+          {view.kind !== "self" && <button type="button" onClick={() => void chatApi.preference({ conversation: id, pinned: !view.pinned }).then(() => { void refreshView(); onChanged(); }, (failure) => setError(errorText(failure)))}>
+            {view.pinned ? <PinOff size={18}/> : <Pin size={18}/>}{t(view.pinned ? "chat.unpinConversation" : "chat.pinConversation")}
+          </button>}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
           {view.kind !== "self" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
@@ -816,6 +831,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
             <button type="button" onClick={() => setDialog("standup")}>{t("chat.standup.title")}</button>}
           {view.kind === "group" && <button type="button" onClick={() => setDialog("space")}>{t("chat.makeSpace")}</button>}
           <button type="button" disabled={!view.may.enableApps.allowed} title={refused(view.may.enableApps)}>{t("chat.appsAndIntegrations")}</button>
+          <button type="button" onClick={() => setDialog("clear")}><Trash2 size={18}/>{t("chat.clearHistory.action")}</button>
           {view.may.leave.allowed && <button type="button" onClick={() => setDialog("leave")}>{t("chat.leave")}</button>}
           {view.kind === "space" && <button type="button" disabled={!view.may.deleteSpace.allowed} title={refused(view.may.deleteSpace)} onClick={() => setDialog("delete")}>{t("chat.deleteSpace")}</button>}
         </Popover>
@@ -921,6 +937,21 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "add" && <AddPeopleDialog conversation={view} me={me} onClose={() => setDialog(undefined)} onDone={() => { setDialog(undefined); void refreshView(); mainArrivals.current?.changed(); }}/>}
     {dialog === "settings" && <SpaceSettingsDialog conversation={view} onAgent={() => setDialog("agent")} onForwardRules={() => setDialog("forwardRules")} onClose={() => setDialog(undefined)} onChanged={() => { void refreshView(); onChanged(); }}/>}
     {dialog === "space" && <MakeSpaceDialog conversation={view} onClose={() => setDialog(undefined)} onDone={() => { void refreshView(); onChanged(); }}/>}
+    {dialog === "clear" && <ConfirmDialog title={t("chat.clearHistory.title", { name })} text={t("chat.clearHistory.text")} action={t("chat.clearHistory.confirm")} onClose={() => setDialog(undefined)}
+      onConfirm={async () => {
+        const res = await chatApi.clearHistory(id);
+        const floor = res.clearedBeforePosition;
+        setMessages((current) => current.filter((entry) => entry.position > floor));
+        setReplies((current) => current.filter((entry) => entry.position > floor));
+        setRoot((current) => (current && current.position > floor ? current : undefined));
+        setOpenThread(undefined);
+        setOlder(false);
+        setEditing(undefined);
+        setThreadEditing(undefined);
+        setDialog(undefined);
+        void refreshView();
+        onChanged();
+      }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}

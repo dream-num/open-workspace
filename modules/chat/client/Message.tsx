@@ -375,6 +375,16 @@ function formatRecallReason(windowMinutes: number, t: ReturnType<typeof useT>): 
   return t("chat.recall.expiredMinutes", { count: windowMinutes });
 }
 
+function formatMessageWindowReason(action: "edit" | "delete", windowMinutes: number, t: ReturnType<typeof useT>): string {
+  if (windowMinutes >= 2880 && windowMinutes % 1440 === 0) {
+    return t(`chat.${action}.expiredDays`, { count: windowMinutes / 1440 });
+  }
+  if (windowMinutes >= 60 && windowMinutes < 2880 && windowMinutes % 60 === 0) {
+    return t(`chat.${action}.expiredHours`, { count: windowMinutes / 60 });
+  }
+  return t(`chat.${action}.expiredMinutes`, { count: windowMinutes });
+}
+
 interface MessageProps {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void;
@@ -442,22 +452,30 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   const [reacting, setReacting] = useState(false);
   const effectiveTakeBack = takeBack ?? conversation.takeBack;
+  const messageWindows = conversation.messageWindows;
   const nonMessageCard = Boolean(message.notice || message.approvalCard || message.meetingProposal);
   const recallDeadline = effectiveTakeBack?.mode === "recall" ? message.sentAt + effectiveTakeBack.windowMinutes * 60_000 : undefined;
+  const editDeadline = messageWindows && messageWindows.editEnabled && messageWindows.editWindowMinutes > 0
+    ? message.sentAt + messageWindows.editWindowMinutes * 60_000 : undefined;
+  const deleteDeadline = messageWindows && messageWindows.deleteEnabled && messageWindows.deleteWindowMinutes > 0
+    ? message.sentAt + messageWindows.deleteWindowMinutes * 60_000 : undefined;
   const [now, setNow] = useState(() => Date.now());
+  const nextDeadline = [recallDeadline, editDeadline, deleteDeadline]
+    .filter((deadline): deadline is number => deadline !== undefined && deadline >= now)
+    .sort((left, right) => left - right)[0];
   useEffect(() => {
-    if (recallDeadline === undefined || !mine || Boolean(message.removed) || nonMessageCard) return;
+    if (nextDeadline === undefined || !mine || Boolean(message.removed) || nonMessageCard) return;
     const current = Date.now();
-    const remaining = recallDeadline - current;
+    const remaining = nextDeadline - current;
     if (remaining <= 0) {
-      if (now <= recallDeadline) setNow(current);
+      setNow(current);
       return;
     }
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining + 250, 2_147_000_000));
     return () => window.clearTimeout(timer);
-  }, [recallDeadline, mine, message.removed, nonMessageCard, now]);
+  }, [nextDeadline, mine, message.removed, nonMessageCard]);
   const refreshClock = () => {
-    if (recallDeadline !== undefined && now <= recallDeadline) setNow(Date.now());
+    if (nextDeadline !== undefined) setNow(Date.now());
   };
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
@@ -470,6 +488,16 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const isOwnRecall = message.removed?.kind === "recall" && isOwnMessageSender(message.sender, me);
   const recallExpired = recallDeadline !== undefined && now > recallDeadline;
   const recallReason = effectiveTakeBack?.mode === "recall" ? formatRecallReason(effectiveTakeBack.windowMinutes, t) : undefined;
+  const editDisabledReason = messageWindows && !messageWindows.editEnabled
+    ? t("chat.edit.disabled")
+    : editDeadline !== undefined && now > editDeadline && messageWindows
+      ? formatMessageWindowReason("edit", messageWindows.editWindowMinutes, t)
+      : undefined;
+  const deleteDisabledReason = messageWindows && !messageWindows.deleteEnabled
+    ? t("chat.delete.disabled")
+    : deleteDeadline !== undefined && now > deleteDeadline && messageWindows
+      ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
+      : undefined;
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
     tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
     onMouseEnter={refreshClock} onFocus={refreshClock}>
@@ -532,18 +560,30 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
         onClick={() => void translate()}><Globe size={18}/></button>}
       {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
-      {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
+      {mine && actions.edit && !message.voice && (editDisabledReason
+        ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
+        : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
       {!nonMessageCard && actions.remove && (effectiveTakeBack?.mode === "recall" ? (
         mine ? (
-          !recallExpired
+          !deleteDisabledReason && !recallExpired
             ? <button type="button" aria-label={t("chat.recall")} title={t("chat.recall")} onClick={() => actions.remove!(message)}><Undo2 size={18}/></button>
             : manager
               ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-              : <button type="button" disabled aria-label={t("chat.recall")} title={recallReason} aria-description={recallReason}><Undo2 size={18}/></button>
+              : <button type="button" disabled aria-label={t("chat.recall")} title={deleteDisabledReason ?? recallReason} aria-description={deleteDisabledReason ?? recallReason}><Undo2 size={18}/></button>
         ) : manager
           ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
           : null
-      ) : (mine || manager) && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>)}
+      ) : (
+        mine ? (
+          !deleteDisabledReason
+            ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
+            : manager
+              ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
+              : <button type="button" disabled aria-label={t("chat.remove")} title={deleteDisabledReason} aria-description={deleteDisabledReason}><Trash2 size={18}/></button>
+        ) : manager
+          ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
+          : null
+      ))}
       {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
         {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
         {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}

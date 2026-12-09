@@ -86,6 +86,11 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-found > span { display: flex; flex-direction: column; min-width: 0; }
 .ch-found-where { font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-found-text { overflow: hidden; text-overflow: ellipsis; }
+.ch-search-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 24px 12px; }
+.ch-search-chip { display: inline-flex; align-items: center; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.ch-search-chip:hover { background: var(--ow-color-state-hover); }
+.ch-search-chip.active, .ch-search-chip[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ch-pin-badge { display: inline-flex; align-items: center; flex: 0 0 auto; color: var(--ow-color-primary); }
 .ch-search-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 24px 16px; }
 .ch-search-form input:not([type="checkbox"]):not([type="radio"]), .ch-search-form select, .ch-search-field, .ch-label input:not([type="checkbox"]):not([type="radio"]), .ch-label select { height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background-color: var(--ow-color-surface); font: inherit; color: var(--ow-color-on-surface); }
 .ch-search-form label { display: inline-flex; align-items: center; gap: 6px; }
@@ -742,8 +747,8 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-policy-note { margin: 0; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
 .ch-policy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ch-bridge-warning { border-inline-start: 3px solid var(--ow-color-outline); }
-.ch-takeback-group { margin: 0; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ch-takeback-group legend { padding-inline: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.ch-takeback-group, .ch-windows-group { margin: 0; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ch-takeback-group legend, .ch-windows-group legend { padding-inline: 6px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ch-takeback-options { display: flex; flex-direction: column; gap: 10px; }
 .ch-takeback-option { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); cursor: pointer; }
 .ch-takeback-option:has(input:checked) { border-color: var(--ow-color-primary); background: color-mix(in srgb, var(--ow-color-primary-container) 35%, var(--ow-color-surface)); }
@@ -768,7 +773,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 @media (max-width: 600px) {
   .ch-policy-grid { grid-template-columns: 1fr; }
   .ch-policy-actions .ad-button, .ch-invitation-actions .text-button { min-height: var(--ow-control-height-48); }
-  .ch-takeback-group { padding: 12px; }
+  .ch-takeback-group, .ch-windows-group { padding: 12px; }
   .ch-takeback-reedit-minutes { padding-inline-start: 0; }
   .ch-takeback-window-inputs input, .ch-takeback-window-inputs select, .ch-takeback-reedit-minutes input { min-height: var(--ow-control-height-48); }
   .ch-reedit { padding: 4px 6px; }

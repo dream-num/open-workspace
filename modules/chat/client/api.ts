@@ -1,7 +1,7 @@
 import type {
   CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, MessageTakeBackMode, PinView,
-  RemoveMessageResult, RetentionSweepResult, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
+  RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { RoleSkillSummary } from "@open-workspace/core/skills";
@@ -119,6 +119,10 @@ export const chatApi = {
     recallWindowMinutes: number;
     recallReedit: boolean;
     recallReeditMinutes: number;
+    messageEditEnabled: boolean;
+    messageEditWindowMinutes: number;
+    messageDeleteEnabled: boolean;
+    messageDeleteWindowMinutes: number;
   }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
   retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
   summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>
@@ -141,18 +145,19 @@ export const chatApi = {
   pendingRequests: () => callCapability<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"], limit: 50 }),
   decideRequest: (id: string, decision: "approve" | "decline", reason?: string) => callCapability<WorkspaceRequest>("workspace.request.decide", { id, decision, ...(reason ? { reason } : {}) }),
   leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
+  clearHistory: (conversation: string) => callCapability<{ conversation: string; clearedBeforePosition: number }>("chat.conversation.clear", { conversation }),
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
   removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) =>
+  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) =>
     callCapability<{ pausedUntil: number | null }>("chat.preference.update", input),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
   message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
-  search: (input: { query: string; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
+  search: (input: { query?: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
     callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
   send: (conversation: string, draft: Draft, expectedWorkspace: string, expectedUser: string) =>
     callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),

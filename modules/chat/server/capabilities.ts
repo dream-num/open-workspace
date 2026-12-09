@@ -4,7 +4,7 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
-  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, removalKinds, thirdPartyAppsPolicies, threadTaskSchema,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -74,7 +74,10 @@ const conversation: JsonSchema = {
         standups: { const: true, description: "Its duty of daily stand-ups is on: the agent asks participants on working days and posts the compiled digest." } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" }, joinApproval: { type: "boolean" } } },
-    starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+    starred: { type: "boolean" }, pinned: { type: "boolean", description: "Whether the caller pinned this conversation, independent of starring." },
+    pinnedAt: { type: "integer", description: "When the caller pinned this conversation, in milliseconds since 1970." },
+    clearedBeforePosition: { type: "integer", description: "Monotonic personal clear floor: messages at or before this position are hidden for this reader." },
+    muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
     last: { type: "object", properties: { id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, snippet: { type: "string" }, voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." } } },
@@ -95,11 +98,22 @@ const conversation: JsonSchema = {
         reeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
       },
     },
+    messageWindows: {
+      type: "object",
+      required: ["editEnabled", "editWindowMinutes", "deleteEnabled", "deleteWindowMinutes"],
+      description: "Independent organization switches and age windows for authors editing and deleting ordinary messages.",
+      properties: {
+        editEnabled: { type: "boolean" },
+        editWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+        deleteEnabled: { type: "boolean" },
+        deleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+      },
+    },
   },
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"],
+  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
@@ -117,6 +131,10 @@ const chatPolicySchema: JsonSchema = {
     recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080 },
     recallReedit: { type: "boolean" },
     recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
+    messageEditEnabled: { type: "boolean" },
+    messageEditWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+    messageDeleteEnabled: { type: "boolean" },
+    messageDeleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
   },
 };
 const chatInvitationSchema: JsonSchema = {
@@ -447,6 +465,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       description: "Leaves a group conversation or a space: its messages and notifications stop reaching the caller. A space left without a manager gets its earliest member who is not a guest.",
       input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "member"], properties: { conversation: { type: "string" }, member: { type: "boolean" } } },
     }, (input, context) => chat.leave(context, id(input))),
+    command({
+      id: "chat.conversation.clear", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Clears the caller's own visible history in a conversation up to its latest message position across all of their devices, without affecting other members. Subsequent new messages appear normally.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "clearedBeforePosition"], properties: { conversation: { type: "string" }, clearedBeforePosition: { type: "integer", minimum: 0 } } },
+    }, (input, context) => chat.clearHistory(context, id(input))),
     query({
       id: "chat.member.list",
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
@@ -478,13 +503,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
-      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; or a pause of every Chat notification until a time (null ends it).",
+      description: "Sets the caller's own preferences: a conversation starred, pinned (independently of starring), muted, or notifying All, the default (mentions and followed threads) or None; or a pause of every Chat notification until a time (null ends it).",
       input: object({
-        conversation: conversationId, starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+        conversation: conversationId, starred: { type: "boolean" }, pinned: { type: "boolean", description: "Pin or unpin this conversation at the top of your list, independently of starring." },
+        muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
       }),
       output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -514,13 +540,15 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
     }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
     query({
-      id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words, and optionally one conversation, a sender, and dates. Only what the caller may read now is returned; `cursor` reads on.",
+      id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words and/or content type (text, image, video, link, file), and optionally one conversation, a sender, and dates. Supply a non-empty query, a type, or both. Only what the caller may read now is returned; `cursor` reads on.",
       acts: [{ act: "read", resource: "chat.message" }],
       input: object({
-        query: { type: "string", minLength: 1 }, conversation: conversationId, sender: string("Only messages by this user id."),
+        query: { type: "string", description: "Words to search for. May be omitted when `type` is provided for type-only browsing." },
+        type: { type: "string", enum: [...searchMessageTypes], description: "Content type filter: text, image, video, link, or file." },
+        conversation: conversationId, sender: string("Only messages by this user id."),
         after: { type: "integer", description: "Sent at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Sent before this time." },
         cursor: string("Where the previous answer said to go on."), limit: { type: "integer", minimum: 1, maximum: 50 },
-      }, ["query"]),
+      }),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
     posting(command({
@@ -795,6 +823,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080, description: "Minutes after sending within which an author may recall a message (2 to 10080, default 1440). Organization-wide only." },
         recallReedit: { type: "boolean", description: "Whether authors may re-edit recalled text messages in the client composer. Organization-wide only." },
         recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60, description: "Minutes after recalling during which re-edit is offered (1 to 60, default 5). Organization-wide only." },
+        messageEditEnabled: { type: "boolean", description: "Whether authors may edit their own ordinary messages (default true). Organization-wide only." },
+        messageEditWindowMinutes: { type: "integer", minimum: 0, maximum: 10080, description: "Minutes after sending within which an author may edit their own ordinary message; 0 = unlimited (default 0). Organization-wide only." },
+        messageDeleteEnabled: { type: "boolean", description: "Whether authors may delete/remove their own ordinary messages (default true). Organization-wide only." },
+        messageDeleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080, description: "Minutes after sending within which an author may delete/remove their own ordinary message; 0 = unlimited (default 0). Organization-wide only." },
       }),
       output: chatPolicySchema,
     }, async (input, context) => {
@@ -802,6 +834,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       const departmentId = typeof input.departmentId === "string" ? input.departmentId.trim() : undefined;
       if (departmentId && ["messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"].some((field) => input[field] !== undefined)) {
         throw new WorkspaceError("invalid_input", "Message take-back policy is set for the whole organization, not per department.");
+      }
+      if (departmentId && ["messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"].some((field) => input[field] !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Message edit and delete policies are set for the whole organization, not per department.");
       }
       if (departmentId && deps.memberships?.departmentExists && !(await deps.memberships.departmentExists(context.workspace, departmentId))) {
         throw new WorkspaceError("not_found", "This department is unavailable.");
@@ -821,6 +856,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["recallWindowMinutes", "chat.recallWindowMinutes"],
         ["recallReedit", "chat.recallReedit"],
         ["recallReeditMinutes", "chat.recallReeditMinutes"],
+        ["messageEditEnabled", "chat.messageEditEnabled"],
+        ["messageEditWindowMinutes", "chat.messageEditWindowMinutes"],
+        ["messageDeleteEnabled", "chat.messageDeleteEnabled"],
+        ["messageDeleteWindowMinutes", "chat.messageDeleteWindowMinutes"],
       ];
       const scope = departmentId ? "department" as const : "organization" as const;
       const place = departmentId ? { organization: context.workspace, department: departmentId } : { organization: context.workspace };

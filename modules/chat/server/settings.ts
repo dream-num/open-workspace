@@ -2,7 +2,7 @@ import {
   forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
   historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
-  type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
+  type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
 import type { Role } from "@open-workspace/core/access";
@@ -147,6 +147,15 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether an author may restore recalled text into the composer for a brief window after recalling a text message (CHAT-112, CHAT-114)." }),
   setting({ key: "chat.recallReeditMinutes", scopes: [...organization], type: "integer", default: 5, minimum: 1, maximum: 60, label: "Re-edit window after recall (minutes)",
     description: "How many minutes after recalling a message the author's client offers to re-edit its text (1 to 60, default 5; CHAT-112)." }),
+  // CHAT-156: independent admin edit and delete switches and age windows for authors' own ordinary messages.
+  setting({ key: "chat.messageEditEnabled", scopes: [...organization], type: "boolean", default: true, label: "Allow authors to edit messages",
+    description: "Whether authors may edit their own ordinary messages after sending (default true; CHAT-156)." }),
+  setting({ key: "chat.messageEditWindowMinutes", scopes: [...organization], type: "integer", default: 0, minimum: 0, maximum: 10080, label: "Message edit window (minutes)",
+    description: "How many minutes after sending an author may edit their own ordinary message; 0 means unlimited, up to 10080 (7 days; CHAT-156)." }),
+  setting({ key: "chat.messageDeleteEnabled", scopes: [...organization], type: "boolean", default: true, label: "Allow authors to delete messages",
+    description: "Whether authors may delete or remove their own ordinary messages after sending (default true). Space managers and administrators keep window-free moderation (CHAT-156)." }),
+  setting({ key: "chat.messageDeleteWindowMinutes", scopes: [...organization], type: "integer", default: 0, minimum: 0, maximum: 10080, label: "Message delete window (minutes)",
+    description: "How many minutes after sending an author may delete or remove their own ordinary message; 0 means unlimited, up to 10080 (7 days). Space managers and administrators keep window-free moderation (CHAT-156)." }),
 ];
 
 /** How a module reads a setting for an organization or department. */
@@ -238,6 +247,15 @@ export function chatSettingsOf(reader: SettingsReader) {
       ]);
       return { mode, windowMinutes, reedit, reeditMinutes };
     },
+    async messageWindows(workspace: string): Promise<MessageEditDeletePolicy> {
+      const [editEnabled, editWindowMinutes, deleteEnabled, deleteWindowMinutes] = await Promise.all([
+        value<boolean>(workspace, "chat.messageEditEnabled"),
+        value<number>(workspace, "chat.messageEditWindowMinutes"),
+        value<boolean>(workspace, "chat.messageDeleteEnabled"),
+        value<number>(workspace, "chat.messageDeleteWindowMinutes"),
+      ]);
+      return { editEnabled, editWindowMinutes, deleteEnabled, deleteWindowMinutes };
+    },
     async policies(workspace: string, departmentId?: string): Promise<ChatPolicyView> {
       const place = departmentId ? { organization: workspace, department: departmentId } : { organization: workspace };
       const atValue = async <T extends ConfigValue>(key: string) =>
@@ -246,6 +264,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
+        messageEditEnabled, messageEditWindowMinutes, messageDeleteEnabled, messageDeleteWindowMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -264,6 +283,10 @@ export function chatSettingsOf(reader: SettingsReader) {
         value<number>(workspace, "chat.recallWindowMinutes"),
         value<boolean>(workspace, "chat.recallReedit"),
         value<number>(workspace, "chat.recallReeditMinutes"),
+        value<boolean>(workspace, "chat.messageEditEnabled"),
+        value<number>(workspace, "chat.messageEditWindowMinutes"),
+        value<boolean>(workspace, "chat.messageDeleteEnabled"),
+        value<number>(workspace, "chat.messageDeleteWindowMinutes"),
       ]);
       return {
         historyDefault,
@@ -282,6 +305,10 @@ export function chatSettingsOf(reader: SettingsReader) {
         recallWindowMinutes,
         recallReedit,
         recallReeditMinutes,
+        messageEditEnabled,
+        messageEditWindowMinutes,
+        messageDeleteEnabled,
+        messageDeleteWindowMinutes,
       };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),

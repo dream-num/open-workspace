@@ -40,6 +40,7 @@ import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evid
 import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY } from "@open-workspace/server-core/trace-propagation";
+import { OUTSIDE_HEALTH_TELEMETRY_REPOSITORY } from "@open-workspace/server-core/outside-health-telemetry";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CALENDAR_COEXISTENCE_REPOSITORY } from "@open-workspace/calendar-server/coexistence-repository";
@@ -591,6 +592,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(FEATURE_SUITES, featureSuites)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(CROSS_SYSTEM_TRACES_REPOSITORY, database.crossSystemTraces)
+    .bind(OUTSIDE_HEALTH_TELEMETRY_REPOSITORY, database.outsideHealthTelemetry)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CALENDAR_COEXISTENCE_REPOSITORY, database.calendarCoexistence)

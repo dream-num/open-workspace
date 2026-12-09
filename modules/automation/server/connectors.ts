@@ -44,6 +44,7 @@ import type { OutsideTransport } from "./outside.ts";
 import { createOutsideConnectionsPort } from "./outside-connections-port.ts";
 import type { AutomationRepository, Connector, ConnectorLink, DocumentRun } from "./repository.ts";
 import type { EngineStep, EngineStepInput, EngineStepResult } from "./runner.ts";
+import type { OutsideHealthService } from "./outside-health.ts";
 import type { StepFinding, StepVerifier } from "./verify.ts";
 
 /*
@@ -302,6 +303,7 @@ export interface ConnectorsOptions {
   origin(): string;
   transport?: OutsideTransport;
   traces?: CrossSystemTracesRepository;
+  outsideHealth?: () => OutsideHealthService | undefined;
   now?(): number;
 }
 
@@ -491,7 +493,12 @@ export function startConnectors(options: ConnectorsOptions) {
         return { header: "authorization", value: `Bearer ${next.access}` };
       } catch (error) {
         if (error instanceof RetryLater) throw error;
-        void context;
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connector.id,
+          ok: false,
+          credentialIssueKind: "oauth_refresh_error",
+          error: error instanceof Error ? error.message : String(error),
+        }).catch(() => undefined);
         throw new Lapsed(`${connector.name} did not renew the sign-in: ${error instanceof Error ? error.message : String(error)}`, link);
       }
     }
@@ -1179,16 +1186,43 @@ export function startConnectors(options: ConnectorsOptions) {
     }
   }
 
-  /** A flow's step through a connector, as the engine runs it: it waits for a sign-in or an administrator, and goes on. */
+  /** A flow's step through a connector, as the engine runs it: it waits for a sign-in, an open circuit breaker, or an administrator, and goes on. */
   const step = (kind: Kind): EngineStep => async (given: EngineStepInput): Promise<EngineStepResult> => {
     const { run, context } = given;
     const input = given.input as CallInput;
     const flow = await repository.documentFlow(run.workspace, run.flow);
+    const connector = await repository.connector(run.workspace, input.connector);
+    const breakerGate = connector
+      ? await options.outsideHealth?.()?.checkBeforeFlowCall(run.workspace, connector.id, connector.name, run.id, run.task)
+      : undefined;
+    if (breakerGate && !breakerGate.allow) {
+      return { waiting: breakerGate.wait };
+    }
     const body = (given.task as { with?: { arguments?: unknown } } | undefined)?.with?.arguments;
     const kinds = dataKinds(given.definition, given.pointer, body);
+    const callStarted = now();
     try {
-      return { output: await call(context, kind, input, { flow: run.flow, flowName: flow?.name ?? run.flow, run: run.id }, kinds) };
+      const output = await call(context, kind, input, { flow: run.flow, flowName: flow?.name ?? run.flow, run: run.id }, kinds);
+      if (connector) {
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connector.id,
+          ok: !(output as { failed?: boolean })?.failed,
+          latencyMs: Math.max(0, now() - callStarted),
+          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+        }).catch(() => undefined);
+      }
+      return { output };
     } catch (error) {
+      if (connector && !(error instanceof Held)) {
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connector.id,
+          ok: false,
+          latencyMs: Math.max(0, now() - callStarted),
+          error: error instanceof Error ? error.message : String(error),
+          ...(error instanceof Lapsed ? { credentialIssueKind: "refused_signin" as const } : {}),
+          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+        }).catch(() => undefined);
+      }
       if (error instanceof Lapsed) {
         const whose = error.link.kind === "personal" ? `${run.actor.name} signs in to it again in Settings › Connections` : "an administrator signs the organization's integration account in again";
         return {

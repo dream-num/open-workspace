@@ -169,6 +169,7 @@
     "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./outside-connections": "./src/outside-connections.ts",
+    "./outside-health-telemetry": "./src/outside-health-telemetry.ts",
     "./decisions": "./src/decisions.ts",
     "./resource-links": "./src/resource-links.ts",
     "./inbox-forward": "./src/inbox-forward.ts"

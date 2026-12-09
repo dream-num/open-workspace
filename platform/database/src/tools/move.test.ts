@@ -55,6 +55,7 @@ import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidenc
 import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
+import { postgresOutsideHealthTelemetry, sqliteOutsideHealthTelemetry } from "../outside-health-telemetry.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -945,6 +946,34 @@ async function seeded() {
     handoverState: "completed_reported", completedAt: now + 500, completionReceipt: { purchaseOrderId: "PO-99" },
     createdAt: now, updatedAt: now + 500,
   });
+  // BP79 outside connection health, breaker held runs, and optional OTel GenAI telemetry (migrations 805-806).
+  const outsideHealth = sqliteOutsideHealthTelemetry(database);
+  await outsideHealth.upsertHealth({
+    workspaceId: "default", connectionId: "crm-conn-1", breakerState: "open", failureThreshold: 3, openDurationMs: 60_000,
+    consecutiveFailures: 3, rollingSuccessCount: 12, rollingErrorCount: 3, rollingLatencySumMs: 4200, rollingLatencyCount: 15,
+    credentialIssueKind: "oauth_refresh_error", credentialIssueAt: now + 100, overdueCallbackCount: 2, syncLagMs: 1500,
+    stewardUserIds: ["u-ada"], stewardGroupIds: ["sales"],
+    outsideContact: { name: "Vendor NOC", email: "noc@vendor.example", note: "Manual escalation only" },
+    activeIncidentId: "inc-move-1", openedAt: now + 200, nextProbeAt: now + 60_200, lastError: "503 upstream",
+    lastCheckedAt: now + 200, updatedAt: now + 200,
+  });
+  await outsideHealth.addHeldRun({
+    id: "held-move-1", workspaceId: "default", connectionId: "crm-conn-1", flowRunId: "run-move-1",
+    taskId: "task-move-1", reason: "Circuit breaker open for CRM", heldAt: now + 250,
+  });
+  await outsideHealth.putAgentTelemetry({
+    id: "oat-move-1", workspaceId: "default", agentId: "outside-agent-1", grantId: "grant", actorUserId: "u-ada",
+    decisionId: "dec-move-1", correlationId: "corr-move-1", channel: "mcp", operationName: "drive.file.list",
+    status: "ok", gradedOutcome: "completed_in_business_terms", feedbackVerdict: "positive",
+    telemetryPresent: true, telemetryLabel: "otel_genai", genAiSystem: "openai", genAiRequestModel: "gpt-4o",
+    genAiInputTokens: 320, genAiOutputTokens: 140, genAiCostUsd: 0.0042, durationMs: 410, recordedAt: now + 300,
+    metadata: { source: "move-test" },
+  });
+  await outsideHealth.putAgentTelemetry({
+    id: "oat-move-2", workspaceId: "default", agentId: "outside-agent-2", channel: "a2a", operationName: "crm.sync",
+    status: "ok", gradedOutcome: "unknown", telemetryPresent: false, telemetryLabel: "no internal telemetry",
+    recordedAt: now + 310,
+  });
   // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
   const decisionStances = sqliteDecisionStances(database);
   await decisionStances.putProposal({
@@ -1641,6 +1670,9 @@ function expectedTables() {
     { table: "cross_system_trace_spans", rows: 1 },
     { table: "external_record_references", rows: 1 },
     { table: "declared_process_drivers", rows: 1 },
+    { table: "outside_connection_health", rows: 1 },
+    { table: "outside_breaker_held_runs", rows: 1 },
+    { table: "outside_agent_telemetry", rows: 2 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1875,6 +1907,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await tracesMoved.listSpans("default"), await tracesBefore.listSpans("default"));
   assert.deepEqual(await tracesMoved.listExternalReferences("default"), await tracesBefore.listExternalReferences("default"));
   assert.deepEqual(await tracesMoved.listDrivers("default"), await tracesBefore.listDrivers("default"));
+  const [ohtBefore, ohtMoved] = [sqliteOutsideHealthTelemetry(source), postgresOutsideHealthTelemetry(target)];
+  assert.deepEqual(await ohtMoved.listHealth("default"), await ohtBefore.listHealth("default"));
+  assert.deepEqual(await ohtMoved.listHeldRuns("default"), await ohtBefore.listHeldRuns("default"));
+  assert.deepEqual(await ohtMoved.listAgentTelemetry("default"), await ohtBefore.listAgentTelemetry("default"));
   const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));

@@ -8,6 +8,7 @@
   "exports": {
     "./open": "./src/open.ts",
     "./operations": "./src/operations.ts",
+    "./decisions-evidence": "./src/decisions-evidence.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/approvals": "./src/postgres/approvals.ts",

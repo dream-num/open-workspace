@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 711,
-  "migrationCount": 292,
+  "lastMigrationId": 717,
+  "migrationCount": 295,
   "migrations": {
     "1": {
       "name": "files",
@@ -1170,9 +1170,21 @@
     "711": {
       "name": "member external calendar accounts and minimal busy-span cache (BP81)",
       "sha256": "72922fdfccf3882862d4fdf10e4044daf778895fe77b4ecc62fcd19440a1ea56"
+    },
+    "715": {
+      "name": "decisions_evidence_core",
+      "sha256": "59e2350e59fb48336a4c5490d423012ec41dbe5275035a41ed60699f5806a6d8"
+    },
+    "716": {
+      "name": "decisions_evidence_indexes",
+      "sha256": "c19a4e8b862d7235ba9439f4cca42616017489bd0c298e903388648b396f8788"
+    },
+    "717": {
+      "name": "decisions_evidence_option_links_and_labels",
+      "sha256": "3a923155270e32edb158d94cd90d50baebe4cd42f6cdff0646db12abaa6550d2"
     }
   },
-  "migrationsHash": "73999c7f060dd221be3f5d333474a367a78d5291406c7fc8e6eac5acc9e48f63",
+  "migrationsHash": "14c6af59492a03da11632a6ed5187419d77949af2d62ba135f40970206fea248",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -16165,6 +16177,270 @@
       ],
       "uniqueConstraints": []
     },
+    "decision_evidence": {
+      "columns": {
+        "anchor_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "assertion": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "author_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "author_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "basis_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "conditions_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "confirmed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "confirmed_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "graded_outcome": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "metadata_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "option_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "option_version": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "outcome_step_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "provenance_json": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "quote_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "recorded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "rejected_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "rejected_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "scope": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "stance": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "summary": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "superseded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "superseded_by_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "valid_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "valid_to": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "decision_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decisions",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "decision_evidence_author_assertion": {
+          "definition": "CREATE INDEX decision_evidence_author_assertion ON public.decision_evidence USING btree (workspace_id, author_id, assertion, superseded_at)",
+          "unique": false
+        },
+        "decision_evidence_kind": {
+          "definition": "CREATE INDEX decision_evidence_kind ON public.decision_evidence USING btree (workspace_id, decision_id, kind)",
+          "unique": false
+        },
+        "decision_evidence_option_version": {
+          "definition": "CREATE INDEX decision_evidence_option_version ON public.decision_evidence USING btree (workspace_id, decision_id, option_id, option_version)",
+          "unique": false
+        },
+        "decision_evidence_record_interval": {
+          "definition": "CREATE INDEX decision_evidence_record_interval ON public.decision_evidence USING btree (workspace_id, decision_id, recorded_at, superseded_at)",
+          "unique": false
+        },
+        "decision_evidence_superseded_by": {
+          "definition": "CREATE INDEX decision_evidence_superseded_by ON public.decision_evidence USING btree (workspace_id, superseded_by_id)",
+          "unique": false
+        },
+        "decision_evidence_valid_interval": {
+          "definition": "CREATE INDEX decision_evidence_valid_interval ON public.decision_evidence USING btree (workspace_id, decision_id, valid_from, valid_to)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "decision_materials": {
       "columns": {
         "added_at": {
@@ -16440,6 +16716,10 @@
       "indexes": {
         "decision_option_versions_decision": {
           "definition": "CREATE INDEX decision_option_versions_decision ON public.decision_option_versions USING btree (workspace_id, decision_id, version)",
+          "unique": false
+        },
+        "decision_option_versions_evidence": {
+          "definition": "CREATE INDEX decision_option_versions_evidence ON public.decision_option_versions USING btree (workspace_id, proposed_by_evidence_id)",
           "unique": false
         },
         "decision_option_versions_lookup": {
@@ -16776,6 +17056,158 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "decision_recommendation_labels": {
+      "columns": {
+        "adoption_label": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "by_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "by_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "chosen_option_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "chosen_version": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "decided_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "on_behalf_of": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "option_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "preference_pair_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "recommendation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "recommended_version": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "recorded_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "decision_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "decisions",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "decision_recommendation_labels_decision": {
+          "definition": "CREATE INDEX decision_recommendation_labels_decision ON public.decision_recommendation_labels USING btree (workspace_id, decision_id, decided_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "decision_id",
+          "recommendation_id"
+        ]
+      ]
     },
     "decision_source_links": {
       "columns": {

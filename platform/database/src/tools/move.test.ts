@@ -46,6 +46,7 @@ import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
+import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -801,6 +802,35 @@ async function seeded() {
     materials: [{ kind: "minutes", title: "Meeting minutes", knownAt: decNowIso }],
     confirmAsDecided: true, createdBy: "u-ada", createdAt: now + 5, updatedAt: now + 5,
   });
+  // BP89 decision evidence & recommendation labels tables (migrations 715-717).
+  const decisionEvidence = sqliteDecisionEvidence(database);
+  await decisionEvidence.insertEvidence({
+    id: "dev-move-1", workspaceId: "default", decisionId: "dec-move-1", kind: "position",
+    stance: "agree_with_conditions", optionId: "dopt-move-1", optionVersion: 2,
+    anchor: {
+      resource: { workspace: "default", type: "drive.file", id: "sheet" },
+      anchor: { kind: "comment", subUnitId: "sheet-1", threadId: "th-1", commentId: "cm-1", quote: { exact: "85% is fine, this order only" } },
+      revision: "rev-1",
+    },
+    quote: { exact: "85% is fine, this order only" },
+    authorId: "u-grace", authorKind: "person", validFrom: now + 5, validTo: null, recordedAt: now + 5, supersededAt: null,
+    assertion: "stated", conditions: ["This order only", "Full year paid in advance"], scope: "this_case_only",
+    provenance: {
+      wasAttributedTo: "u-grace",
+      wasGeneratedBy: { kind: "person_act", actorId: "u-grace" },
+      wasDerivedFrom: [],
+      generatedAtTime: new Date(now + 5).toISOString(),
+      assertion: "stated",
+    },
+    summary: "Manager agreed with prepayment condition.",
+  });
+  await decisionEvidence.putRecommendationLabel({
+    id: "drl-move-1", workspaceId: "default", decisionId: "dec-move-1", recommendationId: "rec-move-1",
+    optionId: "dopt-move-1", recommendedVersion: 1, chosenOptionId: "dopt-move-1", chosenVersion: 2,
+    adoptionLabel: "modified_then_adopted",
+    preferencePair: { optionId: "dopt-move-1", recommendedVersion: 1, finalVersion: 2, proposingEvidenceId: "dev-move-1" },
+    byId: "agent:sales", byKind: "agent", onBehalfOf: "u-ada", decidedAt: now + 6, recordedAt: now + 6,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1365,6 +1395,8 @@ function expectedTables() {
     { table: "decision_actions", rows: 1 },
     { table: "decision_source_links", rows: 1 },
     { table: "decision_proposals", rows: 1 },
+    { table: "decision_evidence", rows: 1 },
+    { table: "decision_recommendation_labels", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1588,6 +1620,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await decisionsMoved.listActions("default", "dec-move-1"), await decisionsBefore.listActions("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listSourceLinksForDecision("default", "dec-move-1"), await decisionsBefore.listSourceLinksForDecision("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listProposals("default"), await decisionsBefore.listProposals("default"));
+  const [evidenceBefore, evidenceMoved] = [sqliteDecisionEvidence(source), postgresDecisionEvidence(target)];
+  assert.deepEqual(await evidenceMoved.listEvidence("default", "dec-move-1"), await evidenceBefore.listEvidence("default", "dec-move-1"));
+  assert.deepEqual(await evidenceMoved.listRecommendationLabels("default", "dec-move-1"), await evidenceBefore.listRecommendationLabels("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

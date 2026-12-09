@@ -14,10 +14,10 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 test("Acceptance #6: baseline anchor three-piece check and E.12 legacy guard pass (exit 0)", () => {
   const result = verifyAnchors({ root });
   assert.equal(result.ok, true, result.problems.join("\n"));
-  assert.equal(result.verifiedKinds.length, 17);
-  assert.equal(result.pendingKinds.length, 2);
+  assert.equal(result.verifiedKinds.length, 18);
+  assert.equal(result.pendingKinds.length, 1);
   assert.equal(result.legacyCount, 10);
-  for (const kind of ["mailPart", "transcriptSegment", "calendarEvent", "task"]) {
+  for (const kind of ["mailPart", "transcriptSegment", "calendarEvent", "task", "decision"]) {
     assert.ok(result.verifiedKinds.includes(kind), `Expected ${kind} to be verified`);
   }
 
@@ -26,9 +26,9 @@ test("Acceptance #6: baseline anchor three-piece check and E.12 legacy guard pas
     ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", "scripts/anchors.mjs"],
     { cwd: root, encoding: "utf8" },
   );
-  assert.match(stdout, /Anchors hold: 17 verified kinds/);
+  assert.match(stdout, /Anchors hold: 18 verified kinds/);
+  assert.match(stdout, /1 declared\/producer pending/);
   assert.match(stdout, /outsideRecord \(BP78\): declared, producer pending/);
-  assert.match(stdout, /decision \(BP89\): declared, producer pending/);
   assert.match(stdout, /10\/10 legacy citation shapes/);
 });
 

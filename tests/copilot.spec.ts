@@ -1346,7 +1346,7 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   const mcpTools: { name: string }[] = [];
   let cursor: string | undefined;
   do {
-    const listed = (await (await request.post(`${SERVER}/workspace-api/mcp`, {
+    const listed = (await (await request.post(`${SERVER}/workspace-api/mcp?toolsets=all`, {
       headers: { Accept: "application/json, text/event-stream" },
       data: { jsonrpc: "2.0", id: 1, method: "tools/list", params: cursor ? { cursor } : {} },
     })).json()) as { result: { tools: { name: string }[]; nextCursor?: string } };

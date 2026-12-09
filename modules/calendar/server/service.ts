@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { namesAgent, personInPerson } from "@open-workspace/core/agent-delegation";
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
+import type { ExternalWriteOutcome } from "@open-workspace/calendar-contracts/coexistence";
 import type { CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -53,6 +54,7 @@ interface EventInput {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
   attendees?: string[]; resources?: string[]; eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string;
   attachments?: { type: string; id: string }[]; agenda?: CalendarEventAgenda; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
+  writeToExternal?: boolean; externalAccountId?: string;
 }
 
 function invalid(message: string, guidance?: ConstructorParameters<typeof WorkspaceError>[2]): never {
@@ -109,6 +111,8 @@ export function eventCapabilities(options: {
   meetAttendeeSync?: () => MeetAttendeeSync | undefined;
   addressBook?: () => AddressBookPort | undefined;
   addressBookDirectory?: () => AddressBookDirectoryPort | undefined;
+  /** Optional write-back to a connected outside calendar when `writeToExternal: true` (BP81; CL.1). */
+  writeExternalEvent?: (context: ExecutionContext, record: EventRecord, externalAccountId?: string) => Promise<ExternalWriteOutcome>;
 }): Capability[] {
   const { repository, access, events, time, memberships, busySources = [], invitations } = options;
   const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
@@ -579,7 +583,13 @@ export function eventCapabilities(options: {
         }
       }
     }
-    return saved ? eventView(context, record, { level: "write", invited: false }) : undefined;
+    if (!saved) return undefined;
+    const view = await eventView(context, record, { level: "write", invited: false });
+    if (input.writeToExternal && options.writeExternalEvent) {
+      const externalSync = await options.writeExternalEvent(context, record, input.externalAccountId);
+      return { ...view, externalSync };
+    }
+    return view;
   }
   return [
     ...personalScheduling(time, async (ctx, from, to, zone, store) => {

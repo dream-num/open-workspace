@@ -13,7 +13,7 @@ import { AlignLeft, Bell, Building, CalendarDays, Clock3, Globe, Lock, Monitor, 
 import type { DstPolicy, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
 import { addDays, createTimeService, dateOf, epochMilliseconds, icalendarDstPolicy, timeOf } from "@open-workspace/intl/time";
-import { CalendarRefusal, calendarApi, members, type AiScheduleSuggestion, type CalendarView, type EventKind, type EventView, type Member, type Occurrence, type ResourceView, type Scope, type TimeInput, type Visibility } from "./api";
+import { CalendarRefusal, calendarApi, members, type AiScheduleSuggestion, type CalendarExternalAccountView, type CalendarView, type EventKind, type EventView, type Member, type Occurrence, type ResourceView, type Scope, type TimeInput, type Visibility } from "./api";
 import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/scheduling";
 import { AiScheduleAssistant } from "./AiScheduleAssistant";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
@@ -141,6 +141,8 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [selectedResources, setSelectedResources] = useState<string[]>(() => (event?.resources ?? []).map((r) => r.id));
   const [availableResources, setAvailableResources] = useState<ResourceView[]>([]);
   const [resourceChoice, setResourceChoice] = useState("");
+  const [writableExternalAccounts, setWritableExternalAccounts] = useState<CalendarExternalAccountView[]>([]);
+  const [writeToExternal, setWriteToExternal] = useState(false);
   const [showAi, setShowAi] = useState(false);
   const [directory, setDirectory] = useState<Member[]>([]);
   const [problem, setProblem] = useState<string>();
@@ -153,6 +155,15 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [meetingCode, setMeetingCode] = useState<string | null>();
   const createdMeeting = useRef<string | undefined>(undefined);
   useEffect(() => { void members().then(setDirectory); }, []);
+  useEffect(() => {
+    if (event) return;
+    let active = true;
+    void calendarApi.externalAccounts().then(
+      (list) => { if (active) setWritableExternalAccounts(list.filter((acct) => acct.canWrite)); },
+      () => { if (active) setWritableExternalAccounts([]); },
+    );
+    return () => { active = false; };
+  }, [event]);
   useEffect(() => {
     let active = true;
     const rangeParams: { from?: string; to?: string; excludeEventId?: string } = { ...(event ? { excludeEventId: event.id } : {}) };
@@ -296,7 +307,7 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
       if (!event) {
         const ti = timeInput();
         const attachments = await resolveAttachments(ti);
-        await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
+        await calendarApi.create({ ...details(), ...(attachments ? { attachments } : {}), ...(reminder !== null && { reminderMinutes: reminder }), ...(writeToExternal && writableExternalAccounts.length > 0 ? { writeToExternal: true, externalAccountId: writableExternalAccounts[0].id } : {}), time: ti, ...(calendar ? { calendar } : {}), ...(rule ? { recurrence: rule } : {}) });
       } else if (onlyReminder) {
         await calendarApi.reminder(event.id, reminder);
       } else {
@@ -533,6 +544,14 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
           {(["default", "public", "private"] as const).map((entry) => <option key={entry} value={entry}>{t(`calendar.visibility.${entry}`)}</option>)}
         </select>
       </div>
+      {!event && writableExternalAccounts.length > 0 && (
+        <div className="cal-row"><Globe size={20} aria-hidden/>
+          <label className="cal-coex-check">
+            <input type="checkbox" checked={writeToExternal} onChange={(e) => setWriteToExternal(e.target.checked)}/>
+            <span>{t("calendar.coex.alsoWriteExternal", { label: writableExternalAccounts[0].externalAccountLabel })}</span>
+          </label>
+        </div>
+      )}
       {problem && !choices && <p className="cal-problem" role="alert">{problem}</p>}
       <div className="cal-dialog-actions">
         <button type="submit" className="cal-filled" disabled={saving || !calendar}>{t("calendar.save")}</button>

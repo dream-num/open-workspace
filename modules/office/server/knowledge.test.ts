@@ -9,17 +9,17 @@ test("Office exposes saved visible text with revision-relative locations for doc
   const doc = officePassages("doc", { locale: "zhCN", body: { dataStream: "合同更新\r第二段\r\n" },
     headers: { brand: { body: { dataStream: "公司\r\n" } } } });
   assert.deepEqual(doc.map(p => [p.language, p.text, p.anchor]), [
-    ["zh-CN", "合同更新", { kind: "paragraph", start: 0 }],
-    ["zh-CN", "第二段", { kind: "paragraph", start: 5 }],
-    ["zh-CN", "公司", { kind: "paragraph", start: 0, segmentId: "brand" }],
+    ["zh-CN", "合同更新", { kind: "paragraph", start: 0, quote: { exact: "合同更新", suffix: "\n第二段" } }],
+    ["zh-CN", "第二段", { kind: "paragraph", start: 5, quote: { exact: "第二段", prefix: "合同更新\n" } }],
+    ["zh-CN", "公司", { kind: "paragraph", start: 0, segmentId: "brand", quote: { exact: "公司" } }],
   ]);
   const sheet = officePassages("sheet", { locale: "jaJP", sheetOrder: ["s"], sheets: { s: { cellData: { 6: {
     3: { p: { body: { dataStream: "契約更新\r\n" } } }, 4: { f: "=B1", v: 42 },
   } } } } });
   assert.deepEqual(sheet.map(p => [p.language, p.text, p.anchor]), [
-    ["ja-JP", "契約更新", { kind: "cell", sheetId: "s", row: 6, column: 3 }],
-    ["ja-JP", "42", { kind: "cell", sheetId: "s", row: 6, column: 4 }],
-    ["ja-JP", "=B1", { kind: "cell", sheetId: "s", row: 6, column: 4 }],
+    ["ja-JP", "契約更新", { kind: "cell", sheetId: "s", row: 6, column: 3, quote: { exact: "契約更新" } }],
+    ["ja-JP", "42", { kind: "cell", sheetId: "s", row: 6, column: 4, quote: { exact: "42" } }],
+    ["ja-JP", "=B1", { kind: "cell", sheetId: "s", row: 6, column: 4, quote: { exact: "=B1" } }],
   ]);
   const deck = officePassages("slide", { slideOrder: ["p"], slides: { p: { elementOrder: ["box"], elements: {
     box: { id: "box", type: PageElementTypeEnum.Text, text: "Renewal schedule" },
@@ -74,7 +74,10 @@ test("Office projects same-workbook charts and named ranges, comments, records a
   const passages = officePassages("sheet", saved);
   assert.deepEqual(passages.filter(p => p.field === "chart").map(p => [p.anchor, p.text]), [[{ kind: "chart", sheetId: "s", chartId: "c" }, "Quarterly result\nBudget!A1:B2\nMonth\nRevenue"]]);
   assert.deepEqual(passages.find(p => p.field === "namedRange")?.anchor, { kind: "range", sheetId: "s", ...range });
-  assert.deepEqual(passages.filter(p => p.field === "comment").map(p => p.anchor), ["r", "reply"].map(commentId => ({ kind: "comment", subUnitId: "s", threadId: "t", commentId })));
+  assert.deepEqual(passages.filter(p => p.field === "comment").map(p => p.anchor), [
+    { kind: "comment", subUnitId: "s", threadId: "t", commentId: "r", quote: { exact: "Reviewed total" } },
+    { kind: "comment", subUnitId: "s", threadId: "t", commentId: "reply", quote: { exact: "Approved amount" } },
+  ]);
   assert.deepEqual(passages.filter(p => p.field === "formula").map(p => p.text), ["=B3+B4"]);
   assert.ok(!passages.some(p => p.text.includes("not shown") || p.text.includes("external") || p.text.includes("internal")));
   const base = officePassages("base", { tableOrder: ["clients"], tables: { clients: { fieldOrder: ["name", "file"],

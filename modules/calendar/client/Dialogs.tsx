@@ -71,8 +71,8 @@ function PersonalBrief({ occurrence }: { occurrence: Occurrence }) {
     <a href={`#/file/${encodeURIComponent(file)}`}>{t("calendar.privateMeetingBrief")}</a></div> : null;
 }
 
-export function EventDetails({ occurrence, anchor, calendars, zone, onClose, onEdit, onDeleted }: {
-  occurrence: Occurrence; anchor?: AnchorRect; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+export function EventDetails({ occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
+  occurrence: Occurrence; anchor?: AnchorRect; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -172,7 +172,7 @@ export function EventDetails({ occurrence, anchor, calendars, zone, onClose, onE
   const responseOf = (personId: string) =>
     event?.responses?.find((entry) => entry.person === personId && entry.recurrenceId === occurrence.recurrenceId)
     ?? event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId);
-  const body = <>
+  const body = <div data-anchor-highlight={highlighted ? "true" : undefined} data-event-id={occurrence.event} data-calendar-id={occurrence.calendar} data-occurrence-start={occurrence.start}>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
       {occurrence.canEdit && <button type="button" className="cal-round" aria-label={t("calendar.deleteEvent")} title={t("calendar.deleteEvent")}
@@ -274,17 +274,18 @@ export function EventDetails({ occurrence, anchor, calendars, zone, onClose, onE
     {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
       onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope, choice === "agent" ? updateText : undefined); }}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
-  </>;
+  </div>;
+  const detailsClass = highlighted ? "cal-details cal-anchor-detail" : "cal-details";
   if (floating) {
     const place = pos ?? (anchor
       ? anchoredPopoverPosition(anchor, 496, 340, { width: window.innerWidth, height: window.innerHeight })
       : { left: 16, top: 80 });
-    return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className="cal-floating-popover cal-details"
+    return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className={`cal-floating-popover ${detailsClass}`}
       style={{ left: place.left, top: place.top }}>
       {body}
     </div>;
   }
-  return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>{body}</Modal>;
+  return <Modal className={detailsClass} labelledBy={heading} onClose={onClose}>{body}</Modal>;
 }
 
 const levels: AccessLevel[] = ["freeBusy", "read", "write", "manage"];

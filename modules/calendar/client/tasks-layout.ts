@@ -12,11 +12,33 @@ import type { Todo } from "./todos";
 
 const DAY = 86_400_000;
 
-/** `#/calendar/tasks` and `#/calendar/tasks/item/<id>`: the Tasks view and a to-do opened in it. */
-export function tasksPlace(route: string): { item?: string } | undefined {
-  const parts = route.split("?")[0].split("/");
+function safeDecodeURIComponent(raw: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(raw).trim();
+    return decoded ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `#/calendar/tasks` and `#/calendar/tasks/item/<id>`: the Tasks view and a to-do opened in it, with optional anchor parameters. */
+export function tasksPlace(route: string): { item?: string; list?: string; anchor?: boolean; passage?: string } | undefined {
+  const [path, query = ""] = route.split("?", 2);
+  const parts = path.split("/");
   if (parts[2] !== "tasks") return undefined;
-  return parts[3] === "item" && parts[4] ? { item: decodeURIComponent(parts[4]) } : {};
+  const params = query ? new URLSearchParams(query) : undefined;
+  const item = parts[3] === "item" && parts[4]
+    ? safeDecodeURIComponent(parts[4])
+    : params?.get("task")?.trim() || undefined;
+  const list = params?.get("list")?.trim() || undefined;
+  const passage = params?.get("passage")?.trim() || undefined;
+  const anchor = params?.get("anchor") === "1" || Boolean(list && item) || Boolean(passage);
+  return {
+    ...(item ? { item } : {}),
+    ...(list ? { list } : {}),
+    ...(anchor ? { anchor: true } : {}),
+    ...(passage ? { passage } : {}),
+  };
 }
 
 /** Extracts a compact, navigable selection anchor string from Univer Docs, Slides, or Sheets surface selections (Part T). */

@@ -1,12 +1,25 @@
-import { createHash } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { decodeCursor, encodeCursor } from "@open-workspace/intl/paging";
-import type { Mailbox, MailMessage, MailPage } from "@open-workspace/mail-contracts";
+import {
+  buildMailPartAnchor,
+  extractMailMessageParagraphs,
+  type Mailbox,
+  type MailMessage,
+  type MailPage,
+} from "@open-workspace/mail-contracts";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { NativeKnowledgeHit, NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
-import { peopleAtAddresses, productMatcher, productPassages, productRead, searchCursor } from "@open-workspace/server-core/knowledge-query";
+import {
+  peopleAtAddresses,
+  productMatcher,
+  productPassages,
+  productRead,
+  searchCursor,
+  type ProductPassageField,
+} from "@open-workspace/server-core/knowledge-query";
 import type { AccountAddresses, Memberships } from "@open-workspace/server-core/memberships";
+import { mailMessageRevision } from "./anchors.ts";
 
 const type = "mail.message";
 export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAddresses, members?: Memberships): NativeKnowledgeSource {
@@ -17,10 +30,40 @@ export function mailKnowledge(registry: CapabilityRegistry, verified?: AccountAd
     const bcc = row.folders.includes("sent") ? row.bcc : [];
     const addresses = [...new Set([row.from, ...row.to, ...row.cc, ...bcc].map(input => (/<([^<>]+)>/.exec(input)?.[1] ?? input).trim().toLowerCase()))];
     const people = await peopleAtAddresses(context.workspace, addresses, verified, members);
-    const revision = createHash("sha256").update(JSON.stringify([row.subject, row.text, row.from, row.to, row.cc, bcc, row.receivedAt])).digest("hex");
+    const revision = mailMessageRevision(row);
+    const { parts, paragraphs } = extractMailMessageParagraphs(row);
+    const fields: ProductPassageField[] = [
+      ["subject", row.subject],
+      ["sender", row.from],
+      ["recipients", [...row.to, ...row.cc].join(", ")],
+    ];
+    for (const paragraph of paragraphs) {
+      const partText = parts.get(paragraph.mimePart) ?? paragraph.text;
+      fields.push([
+        `part:${paragraph.mimePart}:${paragraph.index}`,
+        paragraph.text,
+        ({ start, text }) => (start === 0 && text === paragraph.text
+          ? {
+              kind: "mailPart",
+              mailboxId: mailbox,
+              messageId: message,
+              mimePart: paragraph.mimePart,
+              startOffset: paragraph.startOffset,
+              quote: paragraph.quote,
+            }
+          : buildMailPartAnchor({
+              mailboxId: mailbox,
+              messageId: message,
+              mimePart: paragraph.mimePart,
+              partText,
+              startOffset: paragraph.startOffset + start,
+              text,
+            })),
+      ]);
+    }
     return productPassages({ context, type, id: JSON.stringify([mailbox, message]), revision, at: row.receivedAt,
       places: [{ type: "mail.mailbox", id: mailbox }], href: `#/mail/${encodeURIComponent(mailbox)}/all/${encodeURIComponent(message)}`, people,
-      fields: [["subject", row.subject], ["sender", row.from], ["recipients", [...row.to, ...row.cc].join(", ")], ["body", row.text]] });
+      fields });
   }
   return {
     module: "mail", placeTypes: ["mail.mailbox"],

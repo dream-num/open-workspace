@@ -381,6 +381,8 @@ audio.mr-player { background: transparent; }
 .mr-transcript .mr-passages li { margin: 0; padding: 10px 14px; border-inline-start: 4px solid transparent; }
 .mr-passages li + li { border-block-start: 1px solid var(--ow-color-divider-soft); }
 .mr-transcript .mr-passages li[data-current] { background: var(--ow-color-primary-container); border-inline-start-color: var(--ow-color-primary); }
+.mr-transcript .mr-passages li[data-anchor-highlight="true"] { background: var(--ow-color-warning-container); border-inline-start-color: var(--ow-color-primary); }
+.mr-anchor-notice { margin-block: 0 12px; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-14); }
 .mr-passage-head { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 .mr-passage-head strong { color: var(--ow-color-on-primary-container); }
 .mr-passage-head button, .mr-original { padding: 4px; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; cursor: pointer; }

@@ -1,16 +1,34 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import type { PassageAnchor } from "@open-workspace/core/knowledge";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { NativeKnowledgeSource } from "@open-workspace/server-core/knowledge";
 import { productPage, productPassages, productRead } from "@open-workspace/server-core/knowledge-query";
 import { LIST, TODO, type TodoView } from "./definitions.ts";
 
+export type TaskAnchor = Extract<PassageAnchor, { kind: "task" }>;
+
+/** Constructs a canonical `task` `PassageAnchor` for a readable task item & list (Z.17 E.8, E.9). */
+export function buildTaskAnchor(todo: Pick<TodoView, "id" | "list">): TaskAnchor | undefined {
+  const listId = todo.list.trim();
+  const taskId = todo.id.trim();
+  if (!listId || !taskId) return undefined;
+  return {
+    kind: "task",
+    listId,
+    taskId,
+  };
+}
+
 export function todoKnowledge(registry: CapabilityRegistry): NativeKnowledgeSource {
   function passages(context: ExecutionContext, todo: TodoView) {
     if (todo.state === "dismissed") return [];
+    const anchor = buildTaskAnchor(todo);
+    if (!anchor) return [];
     return productPassages({ context, type: TODO, id: todo.id, revision: String(todo.version), at: Date.parse(todo.updatedAt),
       places: [{ type: LIST, id: todo.list }], href: "#/calendar/tasks/item/" + encodeURIComponent(todo.id),
       people: [todo.owner.id, ...(todo.assignedTo ? [todo.assignedTo.id] : []), ...(todo.assignedBy ? [todo.assignedBy.id] : []),
-        ...todo.related.map(person => person.id)], fields: [["title", todo.title], ["notes", todo.notes]] });
+        ...todo.related.map(person => person.id)], fields: [["title", todo.title], ["notes", todo.notes]] })
+      .map(hit => ({ ...hit, anchor }));
   }
   return {
     module: "todos", placeTypes: [LIST],

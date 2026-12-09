@@ -6,7 +6,7 @@ import { meetingTime, recordingTimeLabel, type ReplayClocks } from "./recording-
 const playback = (id: string, name: string, download = false) =>
   `/workspace-api/recording/recordings/${encodeURIComponent(id)}/objects/${encodeURIComponent(name)}${download ? "?download=1" : ""}`;
 
-export interface RecordingPosition { object: string; seconds?: number }
+export interface RecordingPosition { object: string; seconds?: number; autoplay?: boolean }
 
 /** The joined file of each source, or its surviving segments. A passage can also point at one exact original segment. */
 export function RecordingPlayer({ recording, clocks, position, onSelect, onMedia, preload = "none" }: {
@@ -26,7 +26,10 @@ export function RecordingPlayer({ recording, clocks, position, onSelect, onMedia
   useEffect(() => {
     const element = media.current, seconds = position?.seconds;
     if (!element || position?.object !== object?.name || seconds === undefined) return;
-    const seek = () => { element.currentTime = seconds; void element.play().catch(() => {}); };
+    const seek = () => {
+      element.currentTime = seconds;
+      if (position?.autoplay !== false) void element.play().catch(() => {});
+    };
     if (element.readyState >= 1) seek();
     else {
       element.addEventListener("loadedmetadata", seek, { once: true });
@@ -55,6 +58,7 @@ export function RecordingPlayer({ recording, clocks, position, onSelect, onMedia
   }
   const player = {
     ref: attach, className: "mr-player", controls: true, preload, src: playback(recording.id, object.name), "data-object": object.name,
+    "data-anchor-seconds": position?.seconds !== undefined ? String(position.seconds) : undefined,
     "aria-label": t("meet.recording.play"),
     onTimeUpdate: showClock, onSeeking: showClock, onSeeked: showClock, onLoadedMetadata: showClock, onError: () => setAt(undefined),
   };

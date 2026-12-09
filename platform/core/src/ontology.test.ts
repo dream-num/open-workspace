@@ -22,8 +22,8 @@ const good: KnowledgeDeclaration = {
 
 test("the core ontology names the types and relations of the requirements, each with its meaning, mapped to schema.org where it has them (KNO-010)", () => {
   assert.deepEqual(coreTypes.map(type => type.id), ["Person", "Group", "Organization", "Agent", "Document", "Folder", "Drive", "Site", "Conversation", "Message", "Mail",
-    "Meeting", "Event", "Todo", "ActionItem", "Decision", "Project", "Customer", "Topic"]);
-  assert.deepEqual(coreRelations.map(relation => relation.id), ["memberOf", "authorOf", "mentions", "about", "decidedIn", "owns", "assignedTo", "partOf", "followsFrom"]);
+    "Meeting", "Event", "Todo", "ActionItem", "Decision", "Project", "Customer", "Topic", "Policy"]);
+  assert.deepEqual(coreRelations.map(relation => relation.id), ["memberOf", "authorOf", "mentions", "about", "decidedIn", "owns", "assignedTo", "partOf", "followsFrom", "appliesTo", "supersedes"]);
   for (const entry of [...coreTypes, ...coreRelations]) assert.ok(entry.description.length > 15, entry.id);
   for (const type of coreTypes) assert.ok(type.properties?.some(property => property.id === "name"), type.id);
   assert.deepEqual(coreTypes.filter(type => type.properties?.some(property => property.id === "due")).map(type => type.id), ["Todo", "ActionItem"]);

@@ -226,6 +226,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const eveId = await idOf(eve);
     const frankId = await idOf(frank);
 
+    // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights & without_review.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+
     // -------------------------------------------------------------------------
     // 1. Model-free baseline (Part P.3) & HTTP + MCP capability discovery
     // -------------------------------------------------------------------------

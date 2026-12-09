@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
@@ -9,6 +10,7 @@ import {
   RotateCw,
   X,
 } from "@open-workspace/client-core/ui/icons";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   GRADED_OUTCOME_STATES,
   STAGE_TIME_CLASSES,
@@ -85,6 +87,7 @@ export interface OutcomeLadderPanelProps {
 
 export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdated }: OutcomeLadderPanelProps) {
   const t = useT();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [ladder, setLadder] = useState<DecisionOutcomeLadderResult>();
   const [liveSnapshots, setLiveSnapshots] = useState<HistorySnapshot[]>([]);
   const [stageSummary, setStageSummary] = useState<ProcessStageSummary>();
@@ -265,6 +268,43 @@ export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdat
   const stageTotalMs = stageSummary?.totalDurationMs ?? 0;
   const hasStages = (stageSummary?.totalStages ?? 0) > 0;
   const hasGradedOutcomes = (outcomeSummary?.totalOutcomes ?? 0) > 0;
+
+  // Lightweight Decisions Core default: concise 1-line execution/outcome status summary (BP93).
+  if (!governanceEnabled) {
+    if (loading && !ladder) return null;
+    const latestReached = [...(ladder?.steps ?? [])].reverse().find((step) => step.status === "reached");
+    return (
+      <section className="dc-section-box" data-testid="outcome-status-compact">
+        <div className="dc-row" style={{ justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <div className="dc-chip-row">
+            <strong>{t("decisions.outcome.heading")}</strong>
+            {ladder ? (
+              <>
+                <span className="dc-pill dc-state-decided">
+                  {t("decisions.outcome.completionCount", {
+                    reached: ladder.summary.reachedCount,
+                    total: ladder.summary.knownStepsCount,
+                  })}
+                </span>
+                {latestReached && (
+                  <span className="dc-pill">
+                    {stepLabel(latestReached)}
+                  </span>
+                )}
+                {ladder.summary.withdrawnCount > 0 && (
+                  <span className="dc-pill dc-state-withdrawn">
+                    {t("decisions.outcome.withdrawnCount", { count: ladder.summary.withdrawnCount })}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="dc-muted">{t("decisions.outcome.lead")}</span>
+            )}
+          </div>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="dc-section-box" data-testid="outcome-ladder-panel">

@@ -75,6 +75,7 @@ export const coreTypes: readonly OntologyType[] = [
   type("Project", "Work several people share over time, with a goal.", "Project"),
   type("Customer", "A company or a person the organization sells to."),
   type("Topic", "A subject people write about that fits no other type."),
+  type("Policy", "An approved rule or policy in force with effective dates for an organization, department, or decision type."),
 ];
 
 const acting = ["Person", "Group", "Agent"];
@@ -93,6 +94,10 @@ export const coreRelations: readonly OntologyRelation[] = [
   relation("assignedTo", "The first, something to do, is the second's to do.", { from: ["Todo", "ActionItem"], to: acting }),
   relation("partOf", "The first is a part of the second: a message of a conversation, a file of a folder, a decision of a project.", {}, { sameAs: schema("isPartOf") }),
   relation("followsFrom", "The first came out of the second: an action item out of a meeting, a document out of another.", {}, { sameAs: schema("isBasedOn") }),
+  relation("appliesTo", "The first, a policy, applies to the second: an organization, a department, a group, or a decision type.",
+    { from: ["Policy"] }),
+  relation("supersedes", "The first, a policy, supersedes an earlier version of the same policy.",
+    { from: ["Policy"], to: ["Policy"] }),
 ];
 
 /** Where a fact takes one of its two ends from. */

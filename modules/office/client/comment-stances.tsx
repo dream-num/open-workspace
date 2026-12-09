@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { useSession } from "@open-workspace/client-core/account";
+import { useFeatureSuite, useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
@@ -13,6 +13,7 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import { errorText } from "@open-workspace/client-core/shell";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
@@ -52,6 +53,7 @@ export function OfficeCommentStanceOverlay({
 }) {
   const t = useT();
   const session = useSession();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const workspace = session?.principal?.workspace?.id ?? "default";
   const evidencePickerReady = useSyncExternalStore(
     subscribeDecisionEvidencePicker,
@@ -69,6 +71,10 @@ export function OfficeCommentStanceOverlay({
   const [error, setError] = useState("");
 
   const loadProposals = useCallback(async () => {
+    if (!governanceEnabled) {
+      setTargets(new Map());
+      return;
+    }
     try {
       const res = await fetch(
         `${API}/decisions/stance-proposals?sourceKind=office_comment&sourcePrefix=${encodeURIComponent(`${fileId}:`)}`,
@@ -101,7 +107,7 @@ export function OfficeCommentStanceOverlay({
     } catch {
       // Decisions module unavailable; ordinary comments show nothing new.
     }
-  }, [fileId]);
+  }, [fileId, governanceEnabled]);
 
   useEffect(() => {
     if (!initialTargets) void loadProposals();
@@ -130,8 +136,11 @@ export function OfficeCommentStanceOverlay({
 
   if (!activeComment) return null;
 
+  const effectiveCanPropose = canPropose && governanceEnabled;
   const sourceId = `${fileId}:${activeComment.subUnitId}:${activeComment.threadId}`;
-  const linkedTarget = targets.get(sourceId) ?? targets.get(`${fileId}:${activeComment.threadId}`);
+  const linkedTarget = governanceEnabled
+    ? (targets.get(sourceId) ?? targets.get(`${fileId}:${activeComment.threadId}`))
+    : undefined;
 
   async function openPicker() {
     setPickerOpen(true);
@@ -215,7 +224,7 @@ export function OfficeCommentStanceOverlay({
     }
   }
 
-  if (!linkedTarget && !canPropose && !evidencePickerReady) return null;
+  if (!linkedTarget && !effectiveCanPropose && !evidencePickerReady) return null;
 
   function openCommentAsEvidence() {
     if (!activeComment) return;
@@ -329,7 +338,7 @@ export function OfficeCommentStanceOverlay({
               {t("office.comment.useAsEvidence")}
             </button>
           )}
-          {canPropose && (
+          {effectiveCanPropose && (
             <button
               type="button"
               className="text-button"

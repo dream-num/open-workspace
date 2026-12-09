@@ -88,6 +88,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const aliceId = aliceSession.principal!.user.id;
     const daveId = daveSession.principal!.user.id;
 
+    // BP93: Enable `decisions.governance` (default OFF) before exercising BP74 decision rights & BP90 stances.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, bob);
+
     // 1. BP74: Configure unified decision-rights rule dynamically resolving Carol (decider) & Alice (consulted)
     //    for `customer-discount` decisions with amount >= 10,000 USD.
     await okHttp(

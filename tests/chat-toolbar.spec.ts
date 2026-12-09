@@ -91,6 +91,7 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
       await expect(moreMenu).toBeVisible();
 
       const menuLabels = await moreMenu.getByRole("menuitem").allTextContents();
+      // BP93: "Propose for decision…" is gated by `decisions.governance` (default OFF).
       expect(menuLabels).toEqual([
         "Quote in reply",
         "Forward message",
@@ -100,7 +101,6 @@ test.describe("Chat message toolbar and More menu (LK5: CHAT-139 to CHAT-146)", 
         "Add to Tasks",
         "Copy message link",
         "Mark as a decision",
-        "Propose for decision…",
         "Use as evidence…",
         "Delete",
       ]);

@@ -4,6 +4,7 @@ import type { PlatformDelivery, PlatformFailure, PlatformFeedback, PlatformMenti
 import type { ChannelWriteProof } from "@open-workspace/core/chat-platform-targets";
 import { chatEventsRoute, chatPlatformEvents } from "@open-workspace/core/chat-platform-installations";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import { isWorkspaceError } from "@open-workspace/core/errors";
 import type { ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { LocalizationService } from "@open-workspace/server-core/localization";
 import type { ChatPrivateInbox } from "@open-workspace/server-core/chat-targets";
@@ -300,12 +301,18 @@ export function chatPlatformReceiver(chat: ChatPlatformServices, url: string | u
       return { status: 200 };
     }
     if (result.stanceDispatch && result.row) {
-      await reach.onStance?.({
-        row: result.row,
-        stance: result.stanceDispatch.stance,
-        account: result.stanceDispatch.account,
-        requestId: via.requestId,
-      }).catch(() => undefined);
+      try {
+        await reach.onStance?.({
+          row: result.row,
+          stance: result.stanceDispatch.stance,
+          account: result.stanceDispatch.account,
+          requestId: via.requestId,
+        });
+      } catch (error) {
+        if (isWorkspaceError(error) && error.code === "not_enabled") {
+          return { status: 403, body: error.toBody() };
+        }
+      }
       return { status: 200 };
     }
     if (result.check && result.row) {

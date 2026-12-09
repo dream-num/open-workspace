@@ -104,6 +104,9 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
   };
 
   const admin = await signIn("admin_one", "owner", true);
+  // BP93: Enable `decisions.governance` and `ai.operations` (default OFF) for BP76 governance & dataset export tests.
+  await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, admin.headers);
+  await okHttp("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, admin.headers);
 
   return { harness, okHttp, callMcp, signIn, admin };
 }

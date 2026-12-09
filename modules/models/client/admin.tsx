@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { registerMessages } from "@open-workspace/client-core/i18n";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { platformSteps } from "@open-workspace/core/setup";
 
 registerMessages("models", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
@@ -23,6 +24,6 @@ export const modelsPages: AdminPage[] = [
     id: "models.disclosure", section: "apps", name: "AI disclosure", messages: "models", order: 31, Page: lazy(() => import("./AiDisclosurePage")),
   },
   {
-    id: "models.processes", section: "reporting", name: "Processes", messages: "models", order: 25, requiresModel: true, Page: lazy(() => import("./ProcessesPage")),
+    id: "models.processes", section: "reporting", name: "Processes", messages: "models", order: 25, requiresModel: true, requiresSuite: FEATURE_SUITES.aiOperations, Page: lazy(() => import("./ProcessesPage")),
   },
 ];

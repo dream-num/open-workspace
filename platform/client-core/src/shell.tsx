@@ -3,7 +3,7 @@ import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPan
 import { ArrowLeft, ChevronRight, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
-import { sessionScope, useSession } from "./account";
+import { isSuiteEnabled, sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
@@ -165,7 +165,7 @@ function LauncherApps({ current }: { current: string }) {
     }
     return () => { live = false; };
   }, []);
-  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured)) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured)) && (!app.requiresSuite || isSuiteEnabled(who, app.requiresSuite)) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && Boolean(delegated?.scopes.length || delegated?.roleAssignments.length))))));
   // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();

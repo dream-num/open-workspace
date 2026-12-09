@@ -15,6 +15,7 @@
     "./aiops": "./src/aiops.ts",
     "./outcomes-stages": "./src/outcomes-stages.ts",
     "./trace-propagation": "./src/trace-propagation.ts",
+    "./process-standards": "./src/process-standards.ts",
     "./address-book": "./src/address-book.ts",
     "./approvals": "./src/approvals.ts",
     "./handovers": "./src/handovers.ts",
@@ -82,6 +83,7 @@
     "./events/live": "./src/events/live.ts",
     "./events/repository": "./src/events/repository.ts",
     "./events/testing": "./src/events/testing.ts",
+    "./feature-suites": "./src/feature-suites.ts",
     "./glossaries": "./src/glossaries.ts",
     "./language-packs": "./src/language-packs.ts",
     "./host": "./src/host.ts",
@@ -168,6 +170,7 @@
     "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./outside-connections": "./src/outside-connections.ts",
+    "./outside-health-telemetry": "./src/outside-health-telemetry.ts",
     "./decisions": "./src/decisions.ts",
     "./resource-links": "./src/resource-links.ts",
     "./inbox-forward": "./src/inbox-forward.ts"

@@ -1,4 +1,5 @@
 import type { Scope } from "./api.ts";
+import type { FeatureSuiteId } from "./feature-suites.ts";
 
 /*
  * A capability is something a module offers to the outside: a query or a command, described once and served
@@ -13,8 +14,8 @@ export type JsonSchema = { [keyword: string]: unknown };
 /** The ways in that can serve a capability. */
 export type Channel = "http" | "mcp" | "cli" | "automation";
 
-/** Modules use dotted noun/verb IDs. Spec-defined names include knowledge.search/answer, admin.me/whoCan, admin.context.explainSetting, authorization.review.byPerson/bySubject, authorization.decisionRights.*, copilot.feedbackRequest.*, calendar.externalAccount.*, automation.externalRef.*, automation.driver.reportHandover, decisions.recommend/decide/rights.whoDecides/agent.listUnreviewed/precedent.exceptionCount/outcome.recordStep/withdrawStep/type.seedStarters/review.triggerDue, and models.learning.datasets.decisionTraces.preview/export. */
-export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|admin\.(?:me|whoCan|context\.explainSetting)|authorization\.review\.(?:byPerson|bySubject)|authorization\.decisionRights\.(?:list|get|upsert|delete|exportCsv|importCsv|delegation\.(?:grant|list|revoke))|copilot\.feedbackRequest\.(?:create|list|get|stop|next|dismiss)|calendar\.externalAccount\.(?:list|connect|update|disconnect|sync)|automation\.(?:externalRef\.(?:upsert|get|list|refreshStatus|resolveAnchor)|driver\.reportHandover)|decisions\.(?:recommend|decide|rights\.whoDecides|agent\.listUnreviewed|precedent\.exceptionCount|outcome\.(?:recordStep|withdrawStep)|type\.seedStarters|review\.triggerDue)|models\.learning\.datasets\.decisionTraces\.(?:preview|export)|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** Modules use dotted noun/verb IDs. Spec-defined names include knowledge.search/answer, admin.me/whoCan/context.explainSetting/featureSuites.list/set, authorization.review.byPerson/bySubject, authorization.decisionRights.*, copilot.feedbackRequest.*, calendar.externalAccount.*, automation.externalRef.*, automation.driver.reportHandover, automation.health.*, automation.outsideAgents.telemetry.*, decisions.recommend/decide/rights.whoDecides/agent.listUnreviewed/precedent.exceptionCount/outcome.recordStep/withdrawStep/type.seedStarters/review.triggerDue/time.checkDue/time.linkTask/policy.*, models.learning.datasets.decisionTraces.preview/export, and models.process.standards.listImports. */
+export const CAPABILITY_ID = /^(?:knowledge\.(?:search|answer)|admin\.(?:me|whoCan|context\.explainSetting|featureSuites\.(?:list|set))|authorization\.review\.(?:byPerson|bySubject)|authorization\.decisionRights\.(?:list|get|upsert|delete|exportCsv|importCsv|delegation\.(?:grant|list|revoke))|copilot\.feedbackRequest\.(?:create|list|get|stop|next|dismiss)|calendar\.externalAccount\.(?:list|connect|update|disconnect|sync)|automation\.(?:externalRef\.(?:upsert|get|list|refreshStatus|resolveAnchor)|driver\.reportHandover|health\.(?:get|list|configureSteward|recordObservation|probe|resetBreaker)|outsideAgents\.telemetry\.(?:record|summary))|decisions\.(?:recommend|decide|rights\.whoDecides|agent\.listUnreviewed|precedent\.exceptionCount|outcome\.(?:recordStep|withdrawStep)|type\.seedStarters|review\.triggerDue|time\.(?:checkDue|linkTask)|policy\.(?:createDraft|updateDraft|approveAndLock|inForce|markOpened|pinToDecision|recordException|listPins|answerForDate))|models\.learning\.datasets\.decisionTraces\.(?:preview|export)|models\.process\.standards\.listImports|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /** The module's description of one grantable act. Undo names the capability that reverses it. */
 export interface CapabilityAct {
@@ -123,6 +124,8 @@ export interface CapabilityDefinition {
   channels: readonly Channel[];
   /** Additional groups used to discover this capability over MCP. Access is checked by the registry. */
   toolsets?: readonly string[];
+  /** Optional workspace Feature Suite that gates this capability across HTTP, MCP, CLI, Flows, and Copilot (BP93). */
+  suite?: FeatureSuiteId;
   /** What the caller must be allowed. Actions on resources come with authorization (W5). */
   acts: readonly CapabilityAct[];
   requires: { scopes: readonly Scope[] };

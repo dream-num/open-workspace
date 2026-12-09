@@ -25,6 +25,7 @@ import { contextFor, type Capability } from "@open-workspace/server-core/capabil
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
 import { createZipArchive } from "@open-workspace/server-core/data-export";
 import type { Events } from "@open-workspace/server-core/events";
+import { suiteDisabledReason, type FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 import type { KnowledgeErasurePort } from "@open-workspace/server-core/knowledge";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { DecisionTraceExportPort } from "@open-workspace/server-core/decisions";
@@ -86,6 +87,7 @@ export interface LearningServiceOptions {
   audit: AuditRepository;
   events?: Events;
   notifications?: Notifications;
+  featureSuites?: FeatureSuitesService;
   adminPrivileges?: AdminPrivilegeService;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
@@ -542,7 +544,7 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
 }
 
 export function createLearningService(options: LearningServiceOptions): LearningService {
-  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, adminPrivileges, minimumGroupSize, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, roleModelForUse, evaluateModel, runsQueues, testing } = options;
+  const { repository, modelsRepository, secrets, tasks, audit, events, notifications, featureSuites, adminPrivileges, minimumGroupSize, memberships, retention, ontology, governance, blobs, s3Uploader, declaredUses, roleModelForUse, evaluateModel, runsQueues, testing } = options;
   const now = options.now ?? Date.now;
   const providerFor = options.providerFor ?? sdkProvider;
 
@@ -3270,6 +3272,9 @@ export function createLearningService(options: LearningServiceOptions): Learning
       }
       if (!await hasLearningAdmin(execContext)) {
         return reply.code(403).send({ code: "forbidden", message: "Only an organization administrator can download learning dataset packages." });
+      }
+      if (featureSuites && !(await featureSuites.isEnabled(workspace, "ai.operations"))) {
+        return reply.code(403).send({ code: "not_enabled", message: suiteDisabledReason("ai.operations") });
       }
       if (!blobs) {
         return reply.code(503).send({ code: "not_configured", message: "Export blob storage is not configured." });

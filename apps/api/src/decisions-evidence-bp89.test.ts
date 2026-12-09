@@ -500,6 +500,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const manager = await person("bob", "member", "default");
     const restrictedMember = await person("dana", "member", "default");
     const outsiderOrgB = await person("cara", "owner", "org-b");
+    // BP93: Enable `decisions.governance` (default OFF) before testing `decisions.evidence.explain` & `decisions.evidence.mine`.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, salesLead);
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, outsiderOrgB);
 
     const salesSession = (await call("GET", "/workspace-api/session", undefined, salesLead)).body as Session;
     const managerSession = (await call("GET", "/workspace-api/session", undefined, manager)).body as Session;

@@ -1,6 +1,8 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import type { EvidenceKind } from "@open-workspace/core/decisions";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
+import { isCurrentSuiteEnabled, subscribeSession } from "./account.ts";
 
 /*
  * Optional client-core contribution hook for "Use as evidence" (E.15, BP91).
@@ -47,19 +49,21 @@ export function registerDecisionEvidencePicker(handler: DecisionEvidencePickerHa
 }
 
 export function hasDecisionEvidencePicker(): boolean {
-  return pickerHandler !== undefined;
+  return pickerHandler !== undefined && isCurrentSuiteEnabled(FEATURE_SUITES.decisionsCore);
 }
 
 export function subscribeDecisionEvidencePicker(listener: () => void): () => void {
   listeners.add(listener);
+  const unsubSession = subscribeSession(listener);
   return () => {
     listeners.delete(listener);
+    unsubSession();
   };
 }
 
-/** Opens the registered evidence picker for `target`. Safely guards async rejections and returns `false` when unregistered. */
+/** Opens the registered evidence picker for `target`. Safely guards async rejections and returns `false` when unregistered or disabled. */
 export function openDecisionEvidencePicker(target: DecisionEvidenceMenuTarget): boolean {
-  if (!pickerHandler) return false;
+  if (!hasDecisionEvidencePicker() || !pickerHandler) return false;
   try {
     void Promise.resolve(pickerHandler(target)).catch(() => undefined);
   } catch {

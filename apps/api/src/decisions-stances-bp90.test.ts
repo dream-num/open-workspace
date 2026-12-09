@@ -268,6 +268,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const chatOnlyInfo = await sessionIdOf(chatOnlyMember);
     const decisionOnlyInfo = await sessionIdOf(decisionOnlyMember);
 
+    // BP93: Enable `decisions.governance` (default OFF) before testing BP90 one-action stances & decision rights.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+
     // =========================================================================
     // 1. DEC-AT-115: Model-free parity (P.3) — zero models configured,
     //    all 5 decisions.stance.* capabilities ready in HTTP catalog & MCP!
@@ -1366,6 +1369,10 @@ test("BP90 live cross-track integration: mirrors stances to DECISION_EVIDENCE_PO
   const dynamicDeciderName = vpSession.principal!.user.name;
   const dynamicConsultedId = finSession.principal!.user.id;
   const dynamicDriverId = driverSession.principal!.user.id;
+
+  // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights & BP90 stances.
+  const enableGov = await ws.capability("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
+  assert.equal(enableGov.status, 200, JSON.stringify(enableGov.body));
 
   // Create a live BP74 decision-rights rule triggered by amount >= 10,000 USD!
   const ruleRes = await ws.capability(

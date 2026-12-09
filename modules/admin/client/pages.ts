@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { AdminPage } from "@open-workspace/client-core/admin";
 import { dataExportSettingKeys } from "@open-workspace/core/data-export";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 
 /**
  * The console's own contributed pages (platform/client-core/src/admin.ts). They load when opened.
@@ -11,7 +12,7 @@ export const reportPages: AdminPage[] = [
   // Organization trend summary, app adoption & member/admin activity reports (BP16).
   { id: "console.reports", section: "reporting", name: "Reports", messages: "admin", order: 20, Page: lazy(() => import("./org-reports")) },
   // Aggregate S.1-protected decision value measures by type & department (BP76; Z.9, Z.11).
-  { id: "decisions.reporting", section: "reporting", name: "Decisions", messages: "admin", order: 25, Page: lazy(() => import("./AdminDecisionsReporting")) },
+  { id: "decisions.reporting", section: "reporting", name: "Decisions", messages: "admin", order: 25, requiresSuite: FEATURE_SUITES.decisionsGovernance, Page: lazy(() => import("./AdminDecisionsReporting")) },
   // Security posture recommendations & score dashboard (BP31).
   { id: "console.posture", section: "security", name: "Security posture", messages: "admin", order: 12, Page: lazy(() => import("./posture")) },
   // Security alerts & triage console (BP16, Alert Center).
@@ -28,6 +29,8 @@ export const reportPages: AdminPage[] = [
   { id: "console.storage", section: "billing", name: "Storage", messages: "admin", order: 20, Page: lazy(() => import("./storage")) },
   // The region module's pages (G9). The first takes the place the console kept for it and stands above the module's
   // settings, which are the residency policy; the second is the deployment's administrators'.
+  // Workspace Feature Suites progressive capability controls (BP93).
+  { id: "workspace.featureSuites", section: "account", name: "Feature suites", messages: "admin", order: 12, Page: lazy(() => import("./AdminFeatureSuites")) },
   { id: "console.startPage", section: "account", name: "Start page", messages: "admin", order: 16, Page: lazy(() => import("./start-page")) },
   { id: "region.settings", section: "account", name: "Data regions", messages: "admin", order: 40, Page: lazy(() => import("./regions")) },
   // The RTC module's page (R8), which has no client side either: how calls are set up, above its settings.
@@ -36,10 +39,10 @@ export const reportPages: AdminPage[] = [
   // leaves, above the outbound module's settings, and the notices administrators send.
   { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, Page: lazy(() => import("./mail-sending")) },
   // Decision types, 11 starter templates & BP21 legal holds (BP76; Z.9, Z.10).
-  { id: "decisions.apps", section: "apps", name: "Decisions", messages: "admin", order: 37, Page: lazy(() => import("./AdminDecisions")) },
+  { id: "decisions.apps", section: "apps", name: "Decisions", messages: "admin", order: 37, requiresSuite: FEATURE_SUITES.decisionsGovernance, Page: lazy(() => import("./AdminDecisions")) },
   { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
   // Unified authorization decision rights matrix & "Who decides this?" tester (BP74; Z.3, Z.3a, ADR 0086).
-  { id: "authorization.decisionRights", section: "directory", name: "Decision rights", messages: "admin", order: 33, Page: lazy(() => import("./AdminDecisionRights")) },
+  { id: "authorization.decisionRights", section: "directory", name: "Decision rights", messages: "admin", order: 33, requiresSuite: FEATURE_SUITES.decisionsGovernance, Page: lazy(() => import("./AdminDecisionRights")) },
   { id: "console.https", section: "account", name: "HTTPS and device trust", messages: "admin", order: 44, deployment: true, Page: lazy(() => import("./public-https")) },
   // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
   { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },

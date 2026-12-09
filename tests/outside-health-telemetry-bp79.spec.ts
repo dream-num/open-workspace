@@ -17,6 +17,8 @@ async function capability<T = unknown>(request: APIRequestContext, id: string, i
   return response.json() as Promise<T>;
 }
 
+test.use({ locale: "en-US" });
+
 test.describe("Outside path health, circuit breakers & outside-agent telemetry (BP79)", () => {
   test.beforeEach(startEmpty);
 

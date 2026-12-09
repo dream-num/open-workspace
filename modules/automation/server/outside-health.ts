@@ -120,6 +120,10 @@ export interface OutsideHealthServiceOptions {
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   memberships?: Pick<Memberships, "groupsOf" | "listMembersForReview">;
   runner?: () => { wake(workspace: string, run: string): Promise<unknown> } | undefined;
+  canProbeConnection?: (
+    workspaceId: string,
+    connectionId: string,
+  ) => Promise<{ probeable: true } | { probeable: false; code: "not_enabled" | "not_configured"; reason: string }>;
   probeConnection?: (
     workspaceId: string,
     connectionId: string,
@@ -214,6 +218,7 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
   async function isStewardOf(context: ExecutionContext, health: OutsideConnectionHealth | undefined): Promise<boolean> {
     if (!health) return false;
     if (context.role === "guest" || context.actor.kind === "service") return false;
+    if (context.delegation && !context.delegation.administer) return false;
     if (health.stewardUserIds.includes(context.actor.id)) return true;
     if (health.stewardGroupIds.length > 0 && memberships?.groupsOf) {
       const userGroups = await memberships.groupsOf(context.workspace, context.actor.id).catch((): string[] => []);
@@ -226,20 +231,35 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
     workspaceId: string,
     health: OutsideConnectionHealth,
   ): Promise<{ userIds: string[]; stewards: { userId: string; name?: string }[] }> {
-    const idSet = new Set(health.stewardUserIds.filter((id) => id.trim().length > 0));
+    const idSet = new Set<string>();
     const nameById = new Map<string, string>();
-    if (memberships?.listMembersForReview) {
-      const members = await memberships.listMembersForReview(workspaceId).catch(() => []);
+    const members = memberships?.listMembersForReview
+      ? await memberships.listMembersForReview(workspaceId).catch(() => undefined)
+      : undefined;
+    if (members !== undefined) {
+      const activeIds = new Set<string>();
       for (const m of members) {
-        if (m.state === "active") nameById.set(m.userId, m.name);
+        if (m.state === "active") {
+          activeIds.add(m.userId);
+          nameById.set(m.userId, m.name);
+        }
       }
-      if (health.stewardGroupIds.length > 0 && memberships.groupsOf) {
+      for (const uid of health.stewardUserIds) {
+        const trimmed = uid.trim();
+        if (trimmed && activeIds.has(trimmed)) idSet.add(trimmed);
+      }
+      if (health.stewardGroupIds.length > 0 && memberships?.groupsOf) {
         const groupSet = new Set(health.stewardGroupIds);
         for (const m of members) {
           if (m.state !== "active" || idSet.has(m.userId)) continue;
           const groups = await memberships.groupsOf(workspaceId, m.userId).catch((): string[] => []);
           if (groups.some((gid) => groupSet.has(gid))) idSet.add(m.userId);
         }
+      }
+    } else {
+      for (const uid of health.stewardUserIds) {
+        const trimmed = uid.trim();
+        if (trimmed) idSet.add(trimmed);
       }
     }
     const userIds = [...idSet];
@@ -304,17 +324,18 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
     return view;
   }
 
-  /** Resumes every held run for a recovered connection via `runner.wake`. */
+  /** Resumes every held run for a recovered connection via `runner.wake` (deduplicated by `flowRunId`). */
   async function resumeHeldRuns(workspaceId: string, connectionId: string, at: number): Promise<number> {
     const claimed = await repository.claimResumableHeldRuns(workspaceId, connectionId, at);
     if (!claimed.length) return 0;
+    const uniqueRunIds = [...new Set(claimed.map((held) => held.flowRunId))];
     const runner = options.runner?.();
     if (runner) {
-      for (const held of claimed) {
-        await runner.wake(workspaceId, held.flowRunId).catch(() => undefined);
+      for (const flowRunId of uniqueRunIds) {
+        await runner.wake(workspaceId, flowRunId).catch(() => undefined);
       }
     }
-    return claimed.length;
+    return uniqueRunIds.length;
   }
 
   /**
@@ -530,32 +551,25 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
     runId: string,
     taskId?: string,
   ): Promise<{ allow: true; isProbe: boolean } | { allow: false; wait: EngineWait }> {
-    const health = await repository.getHealth(workspaceId, connectionId);
-    if (!health || health.breakerState === "closed") {
-      return { allow: true, isProbe: false };
-    }
     const at = now();
-    if (health.breakerState === "open" && (health.nextProbeAt === undefined || at >= health.nextProbeAt)) {
-      const claimed = await repository.transitionToHalfOpenAtomic(workspaceId, connectionId, at, false);
-      if (claimed.transitioned) {
-        return { allow: true, isProbe: true };
-      }
-    }
     const reason = `Circuit breaker is open for ${connectionName}; flow run is held until the connection recovers.`;
-    await repository.addHeldRun({
-      id: randomUUID(),
+    const gate = await repository.evaluateFlowGateAtomic({
       workspaceId,
       connectionId,
+      heldRunId: randomUUID(),
       flowRunId: runId,
       ...(taskId ? { taskId } : {}),
       reason,
-      heldAt: at,
+      at,
     });
+    if (gate.allow) {
+      return { allow: true, isProbe: gate.isProbe };
+    }
     const wait: EngineWait = {
       for: "breaker",
       connection: connectionId,
       reason,
-      ...(health.nextProbeAt !== undefined ? { until: health.nextProbeAt } : {}),
+      ...(gate.nextProbeAt !== undefined ? { until: gate.nextProbeAt } : {}),
       came: async () => {
         const current = await repository.getHealth(workspaceId, connectionId);
         return !current || current.breakerState === "closed";
@@ -597,10 +611,11 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
     const canViewOps = await canViewOpsIncidents(context);
     const canViewAll = canManage || canViewOps;
 
+    const limit = Math.max(1, Math.min(500, input.limit ?? 200));
     const stored = await repository.listHealth(context.workspace, {
       ...(input.breakerState ? { breakerState: input.breakerState } : {}),
       ...(input.credentialIssueKind ? { credentialIssueKind: input.credentialIssueKind } : {}),
-      limit: input.limit ?? 200,
+      limit,
     });
 
     let records: OutsideConnectionHealth[];
@@ -616,6 +631,7 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
           }
         }
       }
+      records = records.slice(0, limit);
     } else {
       const mine: OutsideConnectionHealth[] = [];
       for (const h of stored) {
@@ -627,7 +643,7 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
           "Listing outside connection health requires automation.connections.manage, ops incident view privilege, or steward assignment.",
         );
       }
-      records = mine;
+      records = mine.slice(0, limit);
     }
 
     const [metaMap, heldMap] = await Promise.all([
@@ -741,24 +757,100 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
       );
     }
 
-    const at = now();
-    if (existing?.breakerState === "open") {
-      // Manual admin/steward probe or scheduled probe once openDurationMs elapsed transitions atomically to half_open.
-      await repository.transitionToHalfOpenAtomic(context.workspace, connectionId, at, input.force !== false);
+    const useSimulated = Boolean(testing && input.simulatedOutcome);
+    if (!useSimulated) {
+      if (!options.probeConnection) {
+        throw new WorkspaceError(
+          "not_configured",
+          `Connection ${connectionId} has no live probeable endpoint configured.`,
+        );
+      }
+      if (options.canProbeConnection) {
+        const probeability = await options.canProbeConnection(context.workspace, connectionId);
+        if (!probeability.probeable) {
+          throw new WorkspaceError(probeability.code, probeability.reason);
+        }
+      }
     }
 
+    const canViewOps = await canViewOpsIncidents(context);
+    const force = input.force !== false;
+    const at = now();
+    let transitionedToHalfOpen = false;
+    if (existing?.breakerState === "open") {
+      // Manual admin/steward probe or scheduled probe once openDurationMs elapsed transitions atomically to half_open.
+      const transition = await repository.transitionToHalfOpenAtomic(context.workspace, connectionId, at, force);
+      if (!transition.transitioned) {
+        const current = transition.health ?? existing;
+        if (current.breakerState === "closed") {
+          return {
+            ok: true,
+            resumedRunsCount: 0,
+            health: await toView(current, canViewOps),
+          };
+        }
+        return {
+          ok: false,
+          error: current.breakerState === "half_open"
+            ? "A recovery probe is already in flight for this connection."
+            : "Circuit breaker cooldown has not elapsed yet; pass force: true to probe early.",
+          resumedRunsCount: 0,
+          health: await toView(current, canViewOps),
+        };
+      }
+      transitionedToHalfOpen = true;
+    } else if (existing?.breakerState === "half_open" && !force) {
+      return {
+        ok: false,
+        error: "A recovery probe is already in flight for this connection.",
+        resumedRunsCount: 0,
+        health: await toView(existing, canViewOps),
+      };
+    }
+
+    const probeStartedAt = now();
     let probeResult: ProbeConnectionResult | undefined;
-    if (testing && input.simulatedOutcome) {
+    if (useSimulated) {
       probeResult = {
         ok: input.simulatedOutcome === "ok",
         latencyMs: input.simulatedLatencyMs ?? 25,
         ...(input.simulatedOutcome === "error" ? { error: input.simulatedError ?? "Simulated probe failure." } : { status: 200 }),
       };
     } else if (options.probeConnection) {
-      probeResult = await options.probeConnection(context.workspace, connectionId, context);
+      try {
+        probeResult = await options.probeConnection(context.workspace, connectionId, context);
+      } catch (err) {
+        // Ensure half_open NEVER strands if the probe transport throws unexpectedly.
+        if (err instanceof WorkspaceError) {
+          if (transitionedToHalfOpen) {
+            await recordInternalObservation(context, {
+              connectionId,
+              ok: false,
+              latencyMs: Math.max(0, now() - probeStartedAt),
+              error: err.message,
+              isProbe: true,
+            }).catch(() => undefined);
+          }
+          throw err;
+        }
+        probeResult = {
+          ok: false,
+          latencyMs: Math.max(0, now() - probeStartedAt),
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
     }
 
     if (!probeResult) {
+      if (transitionedToHalfOpen) {
+        await recordInternalObservation(context, {
+          connectionId,
+          ok: false,
+          latencyMs: Math.max(0, now() - probeStartedAt),
+          error: `Connection ${connectionId} has no live probeable endpoint configured.`,
+          isProbe: true,
+        }).catch(() => undefined);
+      }
       // When probing a connection id with no live HTTP/MCP transport (e.g. external webhook/sync connection),
       // default to refusing unless a live probe target exists (or testing simulatedOutcome was provided).
       throw new WorkspaceError(
@@ -775,7 +867,6 @@ export function createOutsideHealthService(options: OutsideHealthServiceOptions)
       ...(probeResult.credentialIssueKind ? { credentialIssueKind: probeResult.credentialIssueKind } : {}),
       isProbe: true,
     });
-    const canViewOps = await canViewOpsIncidents(context);
     return {
       ok: probeResult.ok,
       ...(probeResult.status !== undefined ? { status: probeResult.status } : {}),

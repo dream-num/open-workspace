@@ -512,12 +512,46 @@ export function startConnections(options: ConnectionsOptions) {
       const sent = input.body === undefined || input.body === null ? { callback }
         : typeof input.body === "object" && !Array.isArray(input.body) ? { ...input.body as Record<string, unknown>, callback } : input.body;
       const waitCallStart = now();
-      const answer = await outside.call(connection, operation, proof, {
-        id,
-        body: sent,
-        headers: { ...agentHeaders, ...outboundTrace.headers, [callbackHeaders.url]: url, [callbackHeaders.expires]: expires },
-        signal: given.signal,
-      });
+      let answer;
+      try {
+        answer = await outside.call(connection, operation, proof, {
+          id,
+          body: sent,
+          headers: { ...agentHeaders, ...outboundTrace.headers, [callbackHeaders.url]: url, [callbackHeaders.expires]: expires },
+          signal: given.signal,
+        });
+      } catch (err) {
+        const waitCallEnd = now();
+        await recordCrossSystemSpan(options.traces, events, context, {
+          traceId: outboundTrace.traceId,
+          spanId: outboundTrace.spanId,
+          ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+          correlationId: outboundTrace.correlationId,
+          traceparent: outboundTrace.traceparent,
+          direction: "outbound",
+          channel: "http",
+          operationName: `${connection.name}.${operation.name}`,
+          connectionId: connection.id,
+          flowRunId: run.id,
+          stageTimeClass: "outside_call",
+          failureClass: "outside_error",
+          status: "error",
+          startedAt: waitCallStart,
+          endedAt: waitCallEnd,
+          durationMs: Math.max(0, waitCallEnd - waitCallStart),
+          sourceResourceType: "automation.connection",
+          sourceResourceId: connection.id,
+          metadata: { flow: run.flow, stepKey: key, waitsForCallback: true },
+        }).catch(() => undefined);
+        await options.outsideHealth?.()?.recordInternalObservation(context, {
+          connectionId: connection.id,
+          ok: false,
+          latencyMs: Math.max(0, waitCallEnd - waitCallStart),
+          error: err instanceof Error ? err.message : String(err),
+          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+        }).catch(() => undefined);
+        throw err;
+      }
       const waitCallEnd = now();
       const refusal = refusalOf(connection, operation, answer);
       await options.outsideHealth?.()?.recordInternalObservation(context, {
@@ -614,7 +648,10 @@ export function startConnections(options: ConnectionsOptions) {
       const agentHeaders = outboundAgentHeaders(context);
       const started = now();
       let attempt = 0;
+      let probePending = Boolean(breakerGate?.isProbe);
       const ask = async (body: unknown, requestId: string): Promise<AgentAnswer> => {
+        const isProbeCall = probePending;
+        probePending = false;
         const a2aTrace = await resolveOutboundTrace(context, {
           repository: options.traces,
           allowRepositoryInheritance: true,
@@ -622,12 +659,46 @@ export function startConnections(options: ConnectionsOptions) {
           spanSeed: `a2a:${run.id}:${key}:${attempt}`,
         });
         const callStart = now();
-        const answer = await outside.call(connection, operation, proof, {
-          id: `${id}:${attempt++}`,
-          body,
-          headers: { ...agentHeaders, ...a2aTrace.headers, [A2A_HEADER]: A2A_VERSION },
-          signal: given.signal,
-        });
+        let answer;
+        try {
+          answer = await outside.call(connection, operation, proof, {
+            id: `${id}:${attempt++}`,
+            body,
+            headers: { ...agentHeaders, ...a2aTrace.headers, [A2A_HEADER]: A2A_VERSION },
+            signal: given.signal,
+          });
+        } catch (err) {
+          const callEnd = now();
+          await recordCrossSystemSpan(options.traces, events, context, {
+            traceId: a2aTrace.traceId,
+            spanId: a2aTrace.spanId,
+            ...(a2aTrace.parentSpanId ? { parentSpanId: a2aTrace.parentSpanId } : {}),
+            correlationId: a2aTrace.correlationId,
+            traceparent: a2aTrace.traceparent,
+            direction: "outbound",
+            channel: "a2a",
+            operationName: `a2a.${connection.name}.${operation.name}`,
+            connectionId: connection.id,
+            flowRunId: run.id,
+            stageTimeClass: "outside_call",
+            failureClass: "outside_error",
+            status: "error",
+            startedAt: callStart,
+            endedAt: callEnd,
+            durationMs: Math.max(0, callEnd - callStart),
+            sourceResourceType: "automation.connection",
+            sourceResourceId: connection.id,
+            metadata: { flow: run.flow, stepKey: key },
+          }).catch(() => undefined);
+          await options.outsideHealth?.()?.recordInternalObservation(context, {
+            connectionId: connection.id,
+            ok: false,
+            latencyMs: Math.max(0, callEnd - callStart),
+            error: err instanceof Error ? err.message : String(err),
+            ...(isProbeCall ? { isProbe: true } : {}),
+          }).catch(() => undefined);
+          throw err;
+        }
         const callEnd = now();
         const refusal = refusalOf(connection, operation, answer);
         await options.outsideHealth?.()?.recordInternalObservation(context, {
@@ -636,7 +707,7 @@ export function startConnections(options: ConnectionsOptions) {
           latencyMs: Math.max(0, callEnd - callStart),
           ...(refusal ? { error: refusal.message } : {}),
           ...(answer.status === 401 || answer.status === 403 ? { credentialIssueKind: "refused_signin" as const } : {}),
-          ...(breakerGate?.isProbe ? { isProbe: true } : {}),
+          ...(isProbeCall ? { isProbe: true } : {}),
         }).catch(() => undefined);
         await recordCrossSystemSpan(options.traces, events, context, {
           traceId: a2aTrace.traceId,
@@ -1125,10 +1196,30 @@ export function startConnections(options: ConnectionsOptions) {
     }, outsideRun),
   ];
 
+  /** Pre-checks whether a flow connection exists and is enabled before a breaker transitions to `half_open`. */
+  async function canProbe(
+    workspace: string,
+    connectionId: string,
+  ): Promise<{ probeable: true } | { probeable: false; code: "not_enabled" | "not_configured"; reason: string } | undefined> {
+    const connection = await repository.connection(workspace, connectionId);
+    if (!connection) return undefined;
+    if (!connection.enabled) {
+      return {
+        probeable: false,
+        code: "not_enabled",
+        reason: `The connection ${connection.name} is turned off and cannot be probed.`,
+      };
+    }
+    return { probeable: true };
+  }
+
   /** Executes a read-only live HTTP health probe for Y.6 `automation.health.probe` (returns undefined if connection not found here). */
   async function probe(workspace: string, connectionId: string, context: ExecutionContext): Promise<ProbeConnectionResult | undefined> {
     const connection = await repository.connection(workspace, connectionId);
     if (!connection) return undefined;
+    if (!connection.enabled) {
+      throw new WorkspaceError("not_enabled", `The connection ${connection.name} is turned off and cannot be probed.`);
+    }
     const named = connection.operations.find((entry) => entry.method === "GET");
     const operation: ConnectionOperation = named ?? { name: "probe", method: "GET", path: "", writes: false };
     const startedAt = now();
@@ -1151,7 +1242,7 @@ export function startConnections(options: ConnectionsOptions) {
   return {
     capabilities,
     steps: { [connectionSteps.call.id]: step(false), [connectionSteps.wait.id]: step(true), [agentSteps.send.id]: agent } as Readonly<Record<string, EngineStep>>,
-    receive, verifyStep, questions, probe,
+    receive, verifyStep, questions, canProbe, probe,
   };
 }
 

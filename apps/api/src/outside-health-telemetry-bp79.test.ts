@@ -119,7 +119,7 @@ const head = (name: string, title: string): FlowDocument["document"] => ({
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`${engine}: XSY-BP-AT-04 circuit breaker opens, holds runs, opens ONE ops-outside-connections incident without auto-emailing outside contact, and probe recovery resumes held runs`, async (context) => {
-    const { server, ok, tool, hedy, bob, charlie, adminApp } = await setupWorkspace(context, engine);
+    const { server, ok, tool, hedy, bob, charlie, adminApp, memberApp } = await setupWorkspace(context, engine);
     const service = await startMockOutsideService(context);
 
     // 1. Register two outside connections (ERP + Secondary) and configure Bob as steward of ERP with an outside contact.
@@ -175,6 +175,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await server.capability("automation.health.resetBreaker", { connectionId: erp.id }, bob)).status, 403);
     const bobList = await ok<{ connections: OutsideConnectionHealthView[] }>("automation.health.list", {}, bob);
     assert.deepEqual(bobList.connections.map((c) => c.connectionId), [erp.id]);
+
+    // Finding 5 regression: steward Bob's non-`administer` delegated token MUST be denied 403 on health endpoints!
+    assert.equal((await server.capability("automation.health.get", { connectionId: erp.id }, memberApp.headers)).status, 403);
+    assert.equal((await server.capability("automation.health.list", {}, memberApp.headers)).status, 403);
+    assert.equal((await server.capability("automation.health.probe", { connectionId: erp.id }, memberApp.headers)).status, 403);
+
+    // Finding 8 regression: listHealth honors `limit` even when unrecorded connections are appended!
+    const limitedList = await ok<{ connections: OutsideConnectionHealthView[] }>("automation.health.list", { limit: 1 }, hedy);
+    assert.equal(limitedList.connections.length, 1);
 
     // 3. Create and enable a flow calling ERP.
     const flow = await ok<FlowView>("automation.flow.create", {
@@ -271,6 +280,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const healthWhileHeld = await ok<OutsideConnectionHealthView>("automation.health.get", { connectionId: erp.id }, hedy);
     assert.equal(healthWhileHeld.heldRunsCount, 1);
 
+    // Finding 3 regression: `probe({ force: false })` before `nextProbeAt` MUST NOT probe external endpoint or strand half_open!
+    const callsBeforeSkippedProbe = service.calls.length;
+    const skippedProbe = await ok<{ ok: boolean; error?: string; health: OutsideConnectionHealthView }>(
+      "automation.health.probe",
+      { connectionId: erp.id, force: false },
+      bob,
+    );
+    assert.equal(skippedProbe.ok, false);
+    assert.match(skippedProbe.error ?? "", /cooldown/i);
+    assert.equal(skippedProbe.health.breakerState, "open");
+    assert.equal(service.calls.length, callsBeforeSkippedProbe, "force: false before nextProbeAt must not hit external endpoint");
+
     // 6. Outside service recovers -> steward Bob probes over HTTP -> breaker closes -> held run resumes & completes!
     service.setResponder((call) => {
       if (call.path.includes("/orders")) return { status: 200, body: { orderId: "ORD-100", status: "confirmed" } };
@@ -355,20 +376,171 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(resetRes.isError, undefined, resetRes.text);
     assert.equal(resetRes.value.health.breakerState, "closed");
+
+    // 8. Finding 2 + Finding 3 regressions:
+    //    - Disabled connection probe refused (403 not_enabled) WITHOUT stranding half_open.
+    //    - `admin.incident.remediate` on `ops-outside-connections` rejects mismatched connectionId,
+    //      and with empty `stepInput` runs `automation.health.probe`, closes the breaker, and resolves the incident!
+    await ok("automation.health.configureSteward", {
+      connectionId: secondary.id,
+      failureThreshold: 1,
+      openDurationMs: 60_000,
+    }, hedy);
+    const secTrip = await ok<{ health: OutsideConnectionHealthView; openedNow: boolean }>("automation.health.recordObservation", {
+      connectionId: secondary.id,
+      ok: false,
+      latencyMs: 500,
+      error: "HTTP 503 secondary outage",
+    }, hedy);
+    assert.equal(secTrip.openedNow, true);
+    assert.equal(secTrip.health.breakerState, "open");
+    const secIncidentId = secTrip.health.activeIncidentId!;
+    assert.ok(secIncidentId);
+
+    // Disable secondary connection -> probe must be refused with 403 and breaker MUST remain "open" (never "half_open")!
+    const secList1 = await ok<{ id: string; version: number }[]>("automation.admin.connection.list", {}, hedy);
+    const secFetched = secList1.find((c) => c.id === secondary.id)!;
+    await ok("automation.admin.connection.update", {
+      id: secondary.id,
+      expectedVersion: secFetched.version,
+      enabled: false,
+    }, hedy);
+    const disabledProbe = await server.capability("automation.health.probe", { connectionId: secondary.id, force: true }, hedy);
+    assert.equal(disabledProbe.status, 403, `Expected 403 for disabled connection probe, got ${disabledProbe.status}`);
+    const afterDisabledProbe = await ok<OutsideConnectionHealthView>("automation.health.get", { connectionId: secondary.id }, hedy);
+    assert.equal(afterDisabledProbe.breakerState, "open", "disabled probe refusal must never strand breaker in half_open");
+
+    // Re-enable secondary connection and test AIOps `admin.incident.remediate`!
+    const secList2 = await ok<{ id: string; version: number }[]>("automation.admin.connection.list", {}, hedy);
+    const secFetched2 = secList2.find((c) => c.id === secondary.id)!;
+    await ok("automation.admin.connection.update", {
+      id: secondary.id,
+      expectedVersion: secFetched2.version,
+      enabled: true,
+    }, hedy);
+    await ok("admin.incident.diagnose", { id: secIncidentId }, hedy);
+
+    // Mismatched connectionId in stepInput MUST be refused 403!
+    const mismatchRemediate = await server.capability("admin.incident.remediate", {
+      id: secIncidentId,
+      stepId: "outside-connections.probe-and-recover",
+      confirmed: true,
+      stepInput: { connectionId: erp.id },
+    }, hedy);
+    assert.equal(mismatchRemediate.status, 403, "mismatched connectionId on AIOps remediation must be refused");
+
+    // Empty stepInput MUST extract connectionId from incident evidence, run `automation.health.probe`, close breaker & resolve incident!
+    const remediated = await ok<{
+      incident: { id: string; state: string };
+      action: { stepId: string; verified: boolean; status: string };
+    }>("admin.incident.remediate", {
+      id: secIncidentId,
+      stepId: "outside-connections.probe-and-recover",
+      confirmed: true,
+    }, hedy);
+    assert.equal(remediated.action.stepId, "outside-connections.probe-and-recover");
+    assert.equal(remediated.action.verified, true);
+    assert.equal(remediated.incident.state, "resolved");
+    const secAfterRemediate = await ok<OutsideConnectionHealthView>("automation.health.get", { connectionId: secondary.id }, hedy);
+    assert.equal(secAfterRemediate.breakerState, "closed");
+
+    // 9. Finding 3 regression: transport error during `automation.connection.wait` half-open probe MUST return breaker to `open` (never stuck in `half_open`)!
+    const deadConn = await ok<{ id: string }>("automation.admin.connection.create", {
+      name: "Unreachable Wait Endpoint",
+      address: "http://127.0.0.1:1/api",
+      proof: { kind: "signed" },
+      operations: [{ name: "submit", method: "POST", path: "/submit" }],
+      users: { everyone: true },
+      data: { kinds: ["input"] },
+      approval: { firstUse: false },
+    }, hedy);
+    await ok("automation.health.configureSteward", {
+      connectionId: deadConn.id,
+      failureThreshold: 1,
+      openDurationMs: 100,
+    }, hedy);
+    const deadTrip = await ok<{ openedNow: boolean }>("automation.health.recordObservation", {
+      connectionId: deadConn.id,
+      ok: false,
+      error: "initial failure",
+    }, hedy);
+    assert.equal(deadTrip.openedNow, true);
+    // Wait for cooldown (100ms) so the flow step claims the half-open probe slot and hits transport error!
+    await new Promise((resolve) => setTimeout(resolve, 130));
+    const waitFlow = await ok<FlowView>("automation.flow.create", {
+      definition: {
+        document: head("dead-wait", "Dead Wait Flow"),
+        do: [{
+          ask: {
+            call: "automation.connection.wait:1@default",
+            with: { connection: deadConn.id, operation: "submit", body: { job: 1 } },
+          },
+        }],
+      },
+    }, hedy);
+    await ok("automation.flow.turnon", { id: waitFlow.id, revision: waitFlow.draftRevision }, hedy);
+    const deadRun = await ok<{ run: string }>("automation.flow.run", { id: waitFlow.id, mode: "live" }, hedy);
+    await until(
+      () => ok<FlowRunView>("automation.run.get", { id: deadRun.run }, hedy),
+      (view) => view.steps[0]?.state === "retrying" || view.state === "failed" || view.state === "waiting" || view.state === "done",
+    );
+    const deadHealth = await ok<OutsideConnectionHealthView>("automation.health.get", { connectionId: deadConn.id }, hedy);
+    assert.equal(deadHealth.breakerState, "open", "transport failure during wait half-open probe must return breaker to open, never half_open");
   });
 
   test(`${engine}: XSY-BP-007 outside agent telemetry with OTel GenAI _meta/headers vs "no internal telemetry", strict outcome/feedback evaluation, and P.3 model-free`, async (context) => {
-    const { server, ok, tool, hedy, charlie, adminApp, memberApp } = await setupWorkspace(context, engine);
+    const { server, ok, tool, hedy, bob, charlie, adminApp, memberApp } = await setupWorkspace(context, engine);
 
     // P.3 verification: ZERO workspace models configured!
     const modelConnections = await ok<unknown[]>("models.connection.list", {}, hedy);
     assert.equal(modelConnections.length, 0, "must operate with zero workspace models configured (P.3)");
 
+    // 0. Finding 6 regression: Unrelated MCP tool call with > 8 KB non-GenAI `_meta` MUST succeed cleanly,
+    //    while malformed `gen_ai: [...]` array `_meta` MUST be rejected!
+    const largeNonGenAiMcp = await tool<unknown>(
+      "automation_flow_list",
+      {},
+      adminApp.headers,
+      { progressToken: "unrelated-1", customLargePayload: "z".repeat(10_000) },
+    );
+    assert.equal(largeNonGenAiMcp.isError, undefined, `Large non-GenAI _meta must not break unrelated MCP calls: ${largeNonGenAiMcp.text}`);
+
+    const malformedGenAiArrayMcp = await tool<unknown>(
+      "automation_flow_list",
+      {},
+      adminApp.headers,
+      { gen_ai: ["bad-array"] },
+    );
+    assert.equal(malformedGenAiArrayMcp.isError, true, "Malformed gen_ai array in _meta must be rejected");
+
     // 1. Outside agent WITH OpenTelemetry GenAI semantic conventions via MCP `_meta`
+    //    Finding 1: delegated app (`memberApp`) MUST match its authenticated `memberApp.client` as `agentId`
+    //    and has `actorUserId` & `grantId` strictly server-bound!
+    const spoofAgentMcp = await tool<OutsideAgentTelemetryRecord>(
+      "automation_outsideAgents_telemetry_record",
+      { agentId: "spoofed-agent", operationName: "drive.file.list" },
+      memberApp.headers,
+    );
+    assert.equal(spoofAgentMcp.isError, true, "delegated app must not spoof another agentId");
+
+    const spoofGrantMcp = await tool<OutsideAgentTelemetryRecord>(
+      "automation_outsideAgents_telemetry_record",
+      { agentId: memberApp.client, grantId: "forged-grant", operationName: "drive.file.list" },
+      memberApp.headers,
+    );
+    assert.equal(spoofGrantMcp.isError, true, "delegated app must not spoof grantId");
+
+    const spoofActorMcp = await tool<OutsideAgentTelemetryRecord>(
+      "automation_outsideAgents_telemetry_record",
+      { agentId: memberApp.client, actorUserId: "hedy", operationName: "drive.file.list" },
+      memberApp.headers,
+    );
+    assert.equal(spoofActorMcp.isError, true, "delegated app must not spoof actorUserId");
+
     const mcpOtel = await tool<OutsideAgentTelemetryRecord>(
       "automation_outsideAgents_telemetry_record",
       {
-        agentId: "agent-otel-claude",
+        agentId: memberApp.client,
         operationName: "drive.file.list",
         channel: "mcp",
         status: "ok",
@@ -386,6 +558,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
       },
     );
     assert.equal(mcpOtel.isError, undefined, mcpOtel.text);
+    assert.equal(mcpOtel.value.agentId, memberApp.client);
+    assert.equal(mcpOtel.value.actorUserId, "bob");
+    assert.ok(mcpOtel.value.grantId, "server binds real grantId for delegated caller");
     assert.equal(mcpOtel.value.telemetryPresent, true);
     assert.equal(mcpOtel.value.telemetryLabel, "otel_genai");
     assert.equal(mcpOtel.value.genAiSystem, "anthropic");
@@ -394,11 +569,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(mcpOtel.value.genAiOutputTokens, 220);
     assert.equal(mcpOtel.value.genAiCostUsd, 0.0112);
 
-    // 2. Outside agent WITH OpenTelemetry GenAI via inbound HTTP `x-otel-genai-*` headers
+    // 2. Outside agent WITH OpenTelemetry GenAI via inbound HTTP `x-otel-genai-*` headers (admin writes for same agent)
     const httpOtelRes = await server.capability(
       "automation.outsideAgents.telemetry.record",
       {
-        agentId: "agent-otel-claude",
+        agentId: memberApp.client,
+        actorUserId: "hedy",
         operationName: "crm.quote.create",
         channel: "http",
         status: "ok",
@@ -424,6 +600,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // 3. Outside agent WITHOUT any internal telemetry (neither `_meta` nor headers)
     const noTel1 = await ok<OutsideAgentTelemetryRecord>("automation.outsideAgents.telemetry.record", {
       agentId: "agent-opaque-vendor",
+      actorUserId: "hedy",
       operationName: "erp.po.approve",
       channel: "a2a",
       status: "ok",
@@ -438,6 +615,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // Record an `unknown` graded outcome on the opaque agent -> must be strictly isolated from success rate!
     const noTelUnknown = await ok<OutsideAgentTelemetryRecord>("automation.outsideAgents.telemetry.record", {
       agentId: "agent-opaque-vendor",
+      actorUserId: "charlie",
       operationName: "erp.po.approve",
       channel: "a2a",
       status: "ok",
@@ -447,7 +625,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(noTelUnknown.telemetryPresent, false);
     assert.equal(noTelUnknown.telemetryLabel, "no internal telemetry");
 
-    // 4. Reject malformed and oversized OTel GenAI payloads cleanly (400 invalid_input)!
+    // 4. Reject malformed and oversized OTel GenAI payloads & oversized metadata cleanly (400 invalid_input)!
     const badTokens = await server.capability(
       "automation.outsideAgents.telemetry.record",
       {
@@ -477,15 +655,55 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(hugeMeta.status, 400);
 
-    // 5. Security: non-admin Charlie cannot view org-wide outside-agent summary.
+    const hugeMetadata = await server.capability(
+      "automation.outsideAgents.telemetry.record",
+      {
+        agentId: "agent-bad",
+        operationName: "test",
+        metadata: { blob: "b".repeat(10_000) },
+      },
+      hedy,
+    );
+    assert.equal(hugeMetadata.status, 400, "oversized metadata must be rejected");
+
+    // 5. Finding 1 security regressions:
+    //    - Non-admin regular member Charlie CANNOT forge org-wide telemetry or read org-wide summary!
+    //    - Read-only `admin.reports.read` / `models.trace.read` holder CAN read summary, CANNOT write org-wide telemetry!
+    assert.equal(
+      (await server.capability("automation.outsideAgents.telemetry.record", { agentId: "forged", operationName: "op" }, charlie)).status,
+      403,
+    );
     assert.equal((await server.capability("automation.outsideAgents.telemetry.summary", {}, charlie)).status, 403);
+
+    const opsViewer = await server.person("opsviewer", "member");
+    const opsViewRole = await ok<{ id: string }>("admin.role.create", {
+      name: "Read-Only Telemetry Viewer",
+      description: "Holds only read-only report/trace privileges",
+      privileges: ["admin.reports.read", "models.trace.read"],
+    }, hedy);
+    await ok("admin.role.assignment.assign", {
+      roleId: opsViewRole.id,
+      principalKind: "user",
+      principalId: "opsviewer",
+      scopeKind: "organization",
+    }, hedy);
+    assert.equal(
+      (await server.capability("automation.outsideAgents.telemetry.record", { agentId: "forged-by-viewer", operationName: "op" }, opsViewer)).status,
+      403,
+      "read-only viewer role must NOT write org-wide telemetry",
+    );
+    assert.equal(
+      (await server.capability("automation.outsideAgents.telemetry.summary", {}, opsViewer)).status,
+      200,
+      "read-only viewer role can read org-wide summary",
+    );
 
     // 6. Summary over HTTP & MCP: evaluates strictly on outcomes (isolating `unknown`) & feedback, NEVER penalizing missing telemetry!
     const summaryHttp = await ok<OutsideAgentTelemetrySummary>("automation.outsideAgents.telemetry.summary", {}, hedy);
     assert.equal(summaryHttp.modelFreeEvaluation, true);
     assert.equal(summaryHttp.totalCalls, 4);
 
-    const otelEntry = summaryHttp.agents.find((a) => a.agentId === "agent-otel-claude")!;
+    const otelEntry = summaryHttp.agents.find((a) => a.agentId === memberApp.client)!;
     assert.ok(otelEntry);
     assert.equal(otelEntry.telemetryLabel, "otel_genai");
     assert.equal(otelEntry.totalInputTokens, 1000);
@@ -519,5 +737,60 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(summaryMcp.isError, undefined, summaryMcp.text);
     assert.equal(summaryMcp.value.totalCalls, 4);
     assert.equal(summaryMcp.value.agents.length, 2);
+
+    // 7. Finding 4 regression: `departmentId` filter returns ONLY that department's rows when >= S.1 minimum group size,
+    //    and suppresses undersized departments cleanly!
+    await ok("admin.setting.change", { key: "organization.privacy.minimumGroupSize", value: 5, expectedVersion: 0 }, hedy);
+    const engDept = await ok<{ id: string }>("organization.department.create", { name: "Platform Engineering" }, hedy);
+    const finDept = await ok<{ id: string }>("organization.department.create", { name: "Finance Operations" }, hedy);
+    const legalDept = await ok<{ id: string }>("organization.department.create", { name: "Small Legal" }, hedy);
+
+    // Assign 5 members to Platform Engineering (including hedy) -> >= 5 (visible)
+    await ok("organization.member.departments.set", { userId: "hedy", primaryDepartmentId: engDept.id }, hedy);
+    for (let i = 1; i <= 4; i++) {
+      await server.person(`eng_member_${i}`, "member");
+      await ok("organization.member.departments.set", { userId: `eng_member_${i}`, primaryDepartmentId: engDept.id }, hedy);
+    }
+    // Assign 5 members to Finance Operations (including bob) -> >= 5 (visible, avoids complementary suppression of engDept)
+    await ok("organization.member.departments.set", { userId: "bob", primaryDepartmentId: finDept.id }, hedy);
+    for (let i = 1; i <= 4; i++) {
+      await server.person(`fin_member_${i}`, "member");
+      await ok("organization.member.departments.set", { userId: `fin_member_${i}`, primaryDepartmentId: finDept.id }, hedy);
+    }
+    // Assign 1 member (charlie) to Small Legal -> < 5 (suppressed!), plus 4 unassigned members so org remainder >= 5
+    // (avoiding S.1 complementary suppression of engDept/finDept while keeping legalDept suppressed).
+    await ok("organization.member.departments.set", { userId: "charlie", primaryDepartmentId: legalDept.id }, hedy);
+    for (let i = 1; i <= 4; i++) {
+      await server.person(`general_member_${i}`, "member");
+    }
+
+    // Platform Engineering summary must ONLY include hedy's 2 calls (1 on memberApp.client + 1 on agent-opaque-vendor),
+    // NOT bob's call (finDept) and NOT charlie's call (legalDept)!
+    const engSummary = await ok<OutsideAgentTelemetrySummary>(
+      "automation.outsideAgents.telemetry.summary",
+      { departmentId: engDept.id },
+      hedy,
+    );
+    assert.equal(engSummary.totalCalls, 2, `Expected only engDept rows (2), got ${engSummary.totalCalls}`);
+    assert.equal(engSummary.agents.find((a) => a.agentId === memberApp.client)?.totalCalls, 1);
+    assert.equal(engSummary.agents.find((a) => a.agentId === "agent-opaque-vendor")?.totalCalls, 1);
+
+    // Finance Operations summary must ONLY include bob's 1 call (memberApp.client)!
+    const finSummary = await ok<OutsideAgentTelemetrySummary>(
+      "automation.outsideAgents.telemetry.summary",
+      { departmentId: finDept.id },
+      hedy,
+    );
+    assert.equal(finSummary.totalCalls, 1, `Expected only finDept rows (1), got ${finSummary.totalCalls}`);
+    assert.deepEqual(finSummary.agents.map((a) => a.agentId), [memberApp.client]);
+
+    // Undersized Small Legal (< 5) MUST be suppressed by S.1 privacy!
+    const legalSummary = await ok<OutsideAgentTelemetrySummary>(
+      "automation.outsideAgents.telemetry.summary",
+      { departmentId: legalDept.id },
+      hedy,
+    );
+    assert.equal(legalSummary.totalCalls, 0);
+    assert.deepEqual(legalSummary.agents, []);
   });
 }

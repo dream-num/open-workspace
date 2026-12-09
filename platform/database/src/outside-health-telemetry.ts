@@ -581,6 +581,54 @@ export function sqliteOutsideHealthTelemetry(database: SqliteDatabase): OutsideH
       });
       return tx();
     },
+    evaluateFlowGateAtomic(input) {
+      const tx = database.transaction(() => {
+        const row = getHealthSql.get(input.workspaceId, input.connectionId) as HealthRow | undefined;
+        if (!row) return { allow: true as const, isProbe: false };
+        const existing = healthFromRow(row);
+        if (existing.breakerState === "closed") {
+          return { allow: true as const, isProbe: false };
+        }
+        if (existing.breakerState === "open" && (existing.nextProbeAt === undefined || input.at >= existing.nextProbeAt)) {
+          const res = transitionHalfOpenSql.run(input.at, input.at, input.workspaceId, input.connectionId, 0, input.at);
+          if (Number(res.changes ?? 0) > 0) {
+            return { allow: true as const, isProbe: true };
+          }
+        }
+        const active = findActiveHeldSql.get(input.workspaceId, input.connectionId, input.flowRunId) as HeldRunRow | undefined;
+        if (active) {
+          return {
+            allow: false as const,
+            heldRun: heldRunFromRow(active),
+            ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
+          };
+        }
+        insertHeldSql.run(
+          input.heldRunId,
+          input.workspaceId,
+          input.connectionId,
+          input.flowRunId,
+          input.taskId ?? null,
+          input.reason,
+          input.at,
+          null,
+        );
+        return {
+          allow: false as const,
+          heldRun: {
+            id: input.heldRunId,
+            workspaceId: input.workspaceId,
+            connectionId: input.connectionId,
+            flowRunId: input.flowRunId,
+            ...(input.taskId ? { taskId: input.taskId } : {}),
+            reason: input.reason,
+            heldAt: input.at,
+          },
+          ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
+        };
+      });
+      return tx();
+    },
     transitionToHalfOpenAtomic(workspaceId, connectionId, at, force = false) {
       const res = transitionHalfOpenSql.run(at, at, workspaceId, connectionId, force ? 1 : 0, at);
       const row = getHealthSql.get(workspaceId, connectionId) as HealthRow | undefined;
@@ -621,19 +669,22 @@ export function sqliteOutsideHealthTelemetry(database: SqliteDatabase): OutsideH
       setIncidentSql.run(incidentId, at, workspaceId, connectionId);
     },
     addHeldRun(record) {
-      const existing = findActiveHeldSql.get(record.workspaceId, record.connectionId, record.flowRunId) as HeldRunRow | undefined;
-      if (existing) return heldRunFromRow(existing);
-      insertHeldSql.run(
-        record.id,
-        record.workspaceId,
-        record.connectionId,
-        record.flowRunId,
-        record.taskId ?? null,
-        record.reason,
-        record.heldAt,
-        record.resumedAt ?? null,
-      );
-      return { ...record };
+      const tx = database.transaction(() => {
+        const existing = findActiveHeldSql.get(record.workspaceId, record.connectionId, record.flowRunId) as HeldRunRow | undefined;
+        if (existing) return heldRunFromRow(existing);
+        insertHeldSql.run(
+          record.id,
+          record.workspaceId,
+          record.connectionId,
+          record.flowRunId,
+          record.taskId ?? null,
+          record.reason,
+          record.heldAt,
+          record.resumedAt ?? null,
+        );
+        return { ...record };
+      });
+      return tx();
     },
     listHeldRuns(workspaceId, filter = {}) {
       const where = ["workspace_id = ?"];
@@ -764,6 +815,59 @@ export function postgresOutsideHealthTelemetry(database: PostgresDatabase): Outs
       const saved = (await on.query<HealthRow>(upsertPgSql, healthValues(computed.health))).rows[0];
       return { ...computed, health: healthFromRow(saved) };
     },
+    evaluateFlowGateAtomic: async (on, input) => {
+      const row = (await on.query<HealthRow>(
+        "SELECT * FROM outside_connection_health WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE",
+        [input.workspaceId, input.connectionId],
+      )).rows[0];
+      if (!row) return { allow: true as const, isProbe: false };
+      const existing = healthFromRow(row);
+      if (existing.breakerState === "closed") {
+        return { allow: true as const, isProbe: false };
+      }
+      if (existing.breakerState === "open" && (existing.nextProbeAt === undefined || input.at >= existing.nextProbeAt)) {
+        await on.query(
+          `UPDATE outside_connection_health
+           SET breaker_state = 'half_open', last_checked_at = $1, updated_at = $1
+           WHERE workspace_id = $2 AND connection_id = $3 AND breaker_state = 'open'`,
+          [input.at, input.workspaceId, input.connectionId],
+        );
+        return { allow: true as const, isProbe: true };
+      }
+      const active = (await on.query<HeldRunRow>(
+        `SELECT * FROM outside_breaker_held_runs
+         WHERE workspace_id = $1 AND connection_id = $2 AND flow_run_id = $3 AND resumed_at IS NULL
+         ORDER BY held_at ASC LIMIT 1`,
+        [input.workspaceId, input.connectionId, input.flowRunId],
+      )).rows[0];
+      if (active) {
+        return {
+          allow: false as const,
+          heldRun: heldRunFromRow(active),
+          ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
+        };
+      }
+      const inserted = (await on.query<HeldRunRow>(
+        `INSERT INTO outside_breaker_held_runs (
+           id, workspace_id, connection_id, flow_run_id, task_id, reason, held_at, resumed_at
+         ) VALUES (${ph(8)}) RETURNING *`,
+        [
+          input.heldRunId,
+          input.workspaceId,
+          input.connectionId,
+          input.flowRunId,
+          input.taskId ?? null,
+          input.reason,
+          input.at,
+          null,
+        ],
+      )).rows[0];
+      return {
+        allow: false as const,
+        heldRun: heldRunFromRow(inserted),
+        ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
+      };
+    },
     transitionToHalfOpenAtomic: async (on, workspaceId, connectionId, at, force = false) => {
       const res = await on.query<HealthRow>(
         `UPDATE outside_connection_health
@@ -821,6 +925,10 @@ export function postgresOutsideHealthTelemetry(database: PostgresDatabase): Outs
       );
     },
     addHeldRun: async (on, record) => {
+      await on.query(
+        "SELECT 1 FROM outside_connection_health WHERE workspace_id = $1 AND connection_id = $2 FOR UPDATE",
+        [record.workspaceId, record.connectionId],
+      );
       const existing = (await on.query<HeldRunRow>(
         `SELECT * FROM outside_breaker_held_runs
          WHERE workspace_id = $1 AND connection_id = $2 AND flow_run_id = $3 AND resumed_at IS NULL
@@ -920,7 +1028,9 @@ export function postgresOutsideHealthTelemetry(database: PostgresDatabase): Outs
     ...base,
     configureSteward: (input) => base.atomically((tx) => tx.configureSteward(input)),
     recordObservationAtomic: (input) => base.atomically((tx) => tx.recordObservationAtomic(input)),
+    evaluateFlowGateAtomic: (input) => base.atomically((tx) => tx.evaluateFlowGateAtomic(input)),
     closeBreakerAtomic: (workspaceId, connectionId, at, clearIncident) =>
       base.atomically((tx) => tx.closeBreakerAtomic(workspaceId, connectionId, at, clearIncident)),
+    addHeldRun: (record) => base.atomically((tx) => tx.addHeldRun(record)),
   };
 }

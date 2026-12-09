@@ -77,6 +77,20 @@ export interface OutsideAgentTelemetryFilter {
   limit?: number;
 }
 
+export interface EvaluateFlowGateInput {
+  workspaceId: string;
+  connectionId: string;
+  heldRunId: string;
+  flowRunId: string;
+  taskId?: string;
+  reason: string;
+  at: number;
+}
+
+export type EvaluateFlowGateResult =
+  | { allow: true; isProbe: boolean }
+  | { allow: false; heldRun: OutsideBreakerHeldRun; nextProbeAt?: number };
+
 export interface OutsideHealthTelemetryRepository {
   atomically<T>(work: (store: OutsideHealthTelemetryRepository) => Promise<T>): Promise<T>;
   getHealth(workspaceId: string, connectionId: string): Promise<OutsideConnectionHealth | undefined>;
@@ -84,6 +98,7 @@ export interface OutsideHealthTelemetryRepository {
   upsertHealth(record: OutsideConnectionHealth): Promise<OutsideConnectionHealth>;
   configureSteward(input: ConfigureStewardInput): Promise<OutsideConnectionHealth>;
   recordObservationAtomic(input: RecordObservationAtomicInput): Promise<RecordObservationAtomicResult>;
+  evaluateFlowGateAtomic(input: EvaluateFlowGateInput): Promise<EvaluateFlowGateResult>;
   transitionToHalfOpenAtomic(
     workspaceId: string,
     connectionId: string,
@@ -121,7 +136,7 @@ export function withInboundOtelGenAi(
   context: ExecutionContext,
   source: { headers?: Record<string, unknown>; meta?: unknown },
 ): ExecutionContext {
-  const extracted = extractOtelGenAiTelemetry(source);
+  const extracted = extractOtelGenAiTelemetry({ ...source, onlyIfGenAiPresent: true });
   if (!extracted.telemetryPresent) return context;
   return { ...context, otelGenAi: extracted };
 }
@@ -280,6 +295,51 @@ export function memoryOutsideHealthTelemetry(): OutsideHealthTelemetryRepository
         openedNow,
         closedNow,
         ...(previousIncidentId ? { previousIncidentId } : {}),
+      };
+    },
+    async evaluateFlowGateAtomic(input) {
+      const existing = healthMap.get(hKey(input.workspaceId, input.connectionId));
+      if (!existing || existing.breakerState === "closed") {
+        return { allow: true, isProbe: false };
+      }
+      if (existing.breakerState === "open" && (existing.nextProbeAt === undefined || input.at >= existing.nextProbeAt)) {
+        const next: OutsideConnectionHealth = {
+          ...cloneHealth(existing),
+          breakerState: "half_open",
+          lastCheckedAt: input.at,
+          updatedAt: input.at,
+        };
+        healthMap.set(hKey(input.workspaceId, input.connectionId), next);
+        return { allow: true, isProbe: true };
+      }
+      for (const active of heldRuns.values()) {
+        if (
+          active.workspaceId === input.workspaceId
+          && active.connectionId === input.connectionId
+          && active.flowRunId === input.flowRunId
+          && active.resumedAt === undefined
+        ) {
+          return {
+            allow: false,
+            heldRun: { ...active },
+            ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
+          };
+        }
+      }
+      const heldRun: OutsideBreakerHeldRun = {
+        id: input.heldRunId,
+        workspaceId: input.workspaceId,
+        connectionId: input.connectionId,
+        flowRunId: input.flowRunId,
+        ...(input.taskId ? { taskId: input.taskId } : {}),
+        reason: input.reason,
+        heldAt: input.at,
+      };
+      heldRuns.set(rKey(input.workspaceId, heldRun.id), heldRun);
+      return {
+        allow: false,
+        heldRun: { ...heldRun },
+        ...(existing.nextProbeAt !== undefined ? { nextProbeAt: existing.nextProbeAt } : {}),
       };
     },
     async transitionToHalfOpenAtomic(workspaceId, connectionId, at, force = false) {

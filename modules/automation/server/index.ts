@@ -821,6 +821,23 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       adminPrivileges,
       memberships: services.find(MEMBERSHIPS),
       runner: () => runner,
+      canProbeConnection: async (workspaceId, connectionId) => {
+        const flowCheck = await connections?.canProbe(workspaceId, connectionId);
+        if (flowCheck) return flowCheck;
+        const connector = await repository.connector(workspaceId, connectionId).catch(() => undefined);
+        if (connector && !connector.enabled) {
+          return {
+            probeable: false,
+            code: "not_enabled",
+            reason: `The connector ${connector.name} is turned off and cannot be probed.`,
+          };
+        }
+        return {
+          probeable: false,
+          code: "not_configured",
+          reason: `Connection ${connectionId} has no live probeable endpoint configured.`,
+        };
+      },
       probeConnection: (workspaceId, connectionId, ctx) => connections?.probe(workspaceId, connectionId, ctx) ?? Promise.resolve(undefined),
       testing: context.config.testing,
       now,

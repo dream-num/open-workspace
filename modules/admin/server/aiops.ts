@@ -1680,6 +1680,38 @@ export function aiopsService(options: AiopsServiceOptions): {
                 }
                 break;
               }
+              case "outside-connections.probe-and-recover": {
+                let incidentConnectionId: string | undefined;
+                for (let i = existing.evidence.length - 1; i >= 0; i -= 1) {
+                  const candidate = existing.evidence[i]?.details?.connectionId;
+                  if (typeof candidate === "string" && candidate.trim()) {
+                    incidentConnectionId = candidate.trim();
+                    break;
+                  }
+                }
+                const providedConnectionId = typeof stepInput.connectionId === "string" && stepInput.connectionId.trim()
+                  ? stepInput.connectionId.trim()
+                  : undefined;
+                if (incidentConnectionId && providedConnectionId && providedConnectionId !== incidentConnectionId) {
+                  throw new WorkspaceError(
+                    "forbidden",
+                    `Runbook step "${step.stepId}" may only probe connection "${incidentConnectionId}" for this incident, not "${providedConnectionId}".`,
+                  );
+                }
+                const targetConnectionId = incidentConnectionId ?? providedConnectionId;
+                if (!targetConnectionId) {
+                  executionError = "Incident evidence does not specify a connectionId to probe.";
+                } else {
+                  executionResult = await runInner("automation.health.probe", {
+                    connectionId: targetConnectionId,
+                    force: true,
+                    ...(testing === true && (stepInput.simulatedOutcome === "ok" || stepInput.simulatedOutcome === "error")
+                      ? { simulatedOutcome: stepInput.simulatedOutcome }
+                      : {}),
+                  });
+                }
+                break;
+              }
               case "models.switch-fallback": {
                 if (typeof stepInput.id === "string" && stepInput.id.trim()) {
                   executionResult = await runInner("models.connection.test", { id: stepInput.id.trim() });

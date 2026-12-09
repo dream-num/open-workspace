@@ -12,6 +12,7 @@ import {
 } from "@open-workspace/core/outcomes-stages";
 import {
   extractOtelGenAiTelemetry,
+  MAX_OTEL_GENAI_PAYLOAD_BYTES,
   NO_INTERNAL_TELEMETRY_LABEL,
   OTEL_GENAI_TELEMETRY_LABEL,
   OUTSIDE_AGENT_CHANNELS,
@@ -128,13 +129,38 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
         "models.process.manage",
         "admin.incidents.manage",
         "ops.aiops.view",
+        "admin.reports.read",
+        "models.trace.read",
       ]);
       return scope?.mode === "organization";
     }
     return administers(context.role) || context.scopes.includes("admin");
   }
 
-  async function requireDecisionRead(context: ExecutionContext, decisionId: string): Promise<void> {
+  async function hasOrgWritePrivilege(context: ExecutionContext): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    const svc = adminPrivileges?.();
+    if (svc) {
+      if (await svc.isUnrestrictedAdmin(context)) return true;
+      const scope = await svc.scopeForPrivileges(context, [
+        "automation.connections.manage",
+        "automation.flows.manage",
+        "models.process.manage",
+        "admin.incidents.manage",
+      ]);
+      return scope?.mode === "organization";
+    }
+    return administers(context.role) || context.scopes.includes("admin");
+  }
+
+  async function requireDecisionAccess(
+    context: ExecutionContext,
+    decisionId: string,
+    mode: "read" | "edit",
+  ): Promise<void> {
     const port = decisions?.();
     if (!port) {
       throw new WorkspaceError("forbidden", "Decision access verification is unavailable.");
@@ -142,6 +168,15 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
     const decision = await port.getDecision(context, decisionId);
     if (!decision) {
       throw new WorkspaceError("not_found", `Decision ${decisionId} was not found.`);
+    }
+    if (mode === "edit" && context.actor.kind !== "system") {
+      const uid = context.actor.id;
+      const canEdit = decision.ownerId === uid
+        || decision.deciderIds.includes(uid)
+        || decision.consultedIds.includes(uid);
+      if (!canEdit) {
+        throw new WorkspaceError("forbidden", "You do not have permission to record outside agent telemetry on this decision.");
+      }
     }
   }
 
@@ -155,10 +190,64 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
     if (!agentId) throw new WorkspaceError("invalid_input", "agentId is required.");
     if (!operationName) throw new WorkspaceError("invalid_input", "operationName is required.");
 
+    if (input.metadata !== undefined) {
+      if (typeof input.metadata !== "object" || input.metadata === null || Array.isArray(input.metadata)) {
+        throw new WorkspaceError("invalid_input", "metadata must be a JSON object.");
+      }
+      let serialized: string;
+      try {
+        serialized = JSON.stringify(input.metadata);
+      } catch {
+        throw new WorkspaceError("invalid_input", "metadata must be serializable JSON.");
+      }
+      if (Buffer.byteLength(serialized, "utf8") > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
+        throw new WorkspaceError(
+          "invalid_input",
+          `metadata exceeds maximum allowed size (${MAX_OTEL_GENAI_PAYLOAD_BYTES} bytes).`,
+        );
+      }
+    }
+
     const decisionId = input.decisionId?.trim() || undefined;
-    const isAdmin = await hasOrgReadPrivilege(context);
-    if (!isAdmin && decisionId) {
-      await requireDecisionRead(context, decisionId);
+    const canWriteOrg = await hasOrgWritePrivilege(context);
+    const isDelegatedOrAgent = Boolean(context.delegation) || context.actor.kind === "agent";
+
+    if (!canWriteOrg) {
+      const callerGrantId = input.grantId?.trim();
+      if (callerGrantId && callerGrantId !== context.delegation?.grant) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Callers without organization telemetry write privileges cannot specify or override grantId.",
+        );
+      }
+      const callerActorUserId = input.actorUserId?.trim();
+      if (callerActorUserId && callerActorUserId !== context.actor.id) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Callers without organization telemetry write privileges cannot specify or override actorUserId.",
+        );
+      }
+
+      if (isDelegatedOrAgent) {
+        const authenticatedAgentId = context.delegation ? context.delegation.client : context.actor.id;
+        if (agentId !== authenticatedAgentId) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Delegated or agent callers may only record telemetry for their own authenticated agent identity.",
+          );
+        }
+        if (decisionId) {
+          await requireDecisionAccess(context, decisionId, "edit");
+        }
+      } else {
+        if (!decisionId) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Recording organization-wide outside agent telemetry requires administrator or automation write privileges.",
+          );
+        }
+        await requireDecisionAccess(context, decisionId, "edit");
+      }
     }
 
     // Extract & validate optional OTel GenAI telemetry from explicit fields / body meta / body headers,
@@ -184,16 +273,19 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
       ?? (context.channel === "mcp" ? "mcp" : "http");
     const status: OutsideAgentStatus = input.status ?? "ok";
     const recordedAt = now();
+    const resolvedGrantId = canWriteOrg
+      ? (input.grantId?.trim() || context.delegation?.grant)
+      : context.delegation?.grant;
+    const resolvedActorUserId = canWriteOrg
+      ? (input.actorUserId?.trim() || (context.actor.kind === "person" ? context.actor.id : undefined))
+      : (context.actor.kind === "person" || context.actor.kind === "agent" ? context.actor.id : undefined);
+
     const record: OutsideAgentTelemetryRecord = {
       id: input.id?.trim() || randomUUID(),
       workspaceId: context.workspace,
       agentId,
-      ...(input.grantId?.trim() || context.delegation?.grant
-        ? { grantId: input.grantId?.trim() || context.delegation?.grant }
-        : {}),
-      ...(input.actorUserId?.trim() || (context.actor.kind === "person" ? context.actor.id : undefined)
-        ? { actorUserId: input.actorUserId?.trim() || context.actor.id }
-        : {}),
+      ...(resolvedGrantId ? { grantId: resolvedGrantId } : {}),
+      ...(resolvedActorUserId ? { actorUserId: resolvedActorUserId } : {}),
       ...(decisionId ? { decisionId } : {}),
       ...(input.correlationId?.trim() || context.correlationId
         ? { correlationId: input.correlationId?.trim() || context.correlationId }
@@ -228,7 +320,7 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
     const isAdmin = await hasOrgReadPrivilege(context);
 
     if (decisionId) {
-      if (!isAdmin) await requireDecisionRead(context, decisionId);
+      if (!isAdmin) await requireDecisionAccess(context, decisionId, "read");
     } else if (!isAdmin) {
       throw new WorkspaceError(
         "forbidden",
@@ -237,14 +329,16 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
     }
 
     // S.1 privacy: suppress undersized departments so individual employees are never exposed or ranked.
-    if (!decisionId && departmentId) {
+    let allowedDepartmentUsers: Set<string> | undefined;
+    if (departmentId) {
       const minGroupSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
       const privacy = await evaluateDepartmentPrivacy(memberships, context.workspace, minGroupSize);
       if (memberships?.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
         throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist or is archived.`);
       }
-      const headcount = privacy.usersByDept.get(departmentId)?.size ?? 0;
-      if (headcount < minGroupSize || privacy.suppressedDeptIds.has(departmentId)) {
+      const deptUsers = privacy.usersByDept.get(departmentId);
+      const headcount = deptUsers?.size ?? 0;
+      if (!deptUsers || headcount < minGroupSize || privacy.suppressedDeptIds.has(departmentId)) {
         return {
           workspaceId: context.workspace,
           modelFreeEvaluation: true,
@@ -252,9 +346,10 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
           agents: [],
         };
       }
+      allowedDepartmentUsers = deptUsers;
     }
 
-    const rows = await repository.listAgentTelemetry(context.workspace, {
+    const fetchedRows = await repository.listAgentTelemetry(context.workspace, {
       ...(input.agentId?.trim() ? { agentId: input.agentId.trim() } : {}),
       ...(decisionId ? { decisionId } : {}),
       ...(input.correlationId?.trim() ? { correlationId: input.correlationId.trim() } : {}),
@@ -264,6 +359,9 @@ export function createOutsideAgentTelemetryService(options: OutsideAgentTelemetr
       ...(input.untilMs !== undefined ? { untilMs: input.untilMs } : {}),
       limit: 5000,
     });
+    const rows = allowedDepartmentUsers
+      ? fetchedRows.filter((row) => row.actorUserId !== undefined && allowedDepartmentUsers.has(row.actorUserId))
+      : fetchedRows;
 
     interface Bucket {
       agentId: string;

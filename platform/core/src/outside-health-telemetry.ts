@@ -248,6 +248,58 @@ function readHeaderValue(headers: Record<string, unknown>, name: string): string
   return undefined;
 }
 
+const utf8Encoder = new TextEncoder();
+
+export function utf8ByteLength(value: string): number {
+  return utf8Encoder.encode(value).byteLength;
+}
+
+function isDirectGenAiKey(key: string): boolean {
+  return key === "gen_ai.system"
+    || key === "genAiSystem"
+    || key === "gen_ai.request.model"
+    || key === "genAiRequestModel"
+    || key === "gen_ai.usage.input_tokens"
+    || key === "genAiInputTokens"
+    || key === "gen_ai.usage.output_tokens"
+    || key === "genAiOutputTokens"
+    || key === "gen_ai.usage.cost"
+    || key === "gen_ai.usage.cost_usd"
+    || key === "genAiCostUsd"
+    || key.startsWith("gen_ai.")
+    || key === "gen_ai"
+    || key === "genai";
+}
+
+function hasGenAiTelemetryInObject(obj: Record<string, unknown>, depth = 0): boolean {
+  if (depth > 4) return false;
+  for (const [rawKey, value] of Object.entries(obj)) {
+    if (value === undefined || value === null) continue;
+    const key = rawKey.trim();
+    if (isDirectGenAiKey(key)) return true;
+    if ((key === "otel" || key === "telemetry") && typeof value === "object" && !Array.isArray(value)) {
+      if (hasGenAiTelemetryInObject(value as Record<string, unknown>, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
+function extractGenAiMetaSlice(obj: Record<string, unknown>): Record<string, unknown> {
+  const slice: Record<string, unknown> = {};
+  for (const [rawKey, value] of Object.entries(obj)) {
+    if (value === undefined || value === null) continue;
+    const key = rawKey.trim();
+    if (isDirectGenAiKey(key)) {
+      slice[key] = value;
+    } else if ((key === "otel" || key === "telemetry") && typeof value === "object" && !Array.isArray(value)) {
+      if (hasGenAiTelemetryInObject(value as Record<string, unknown>, 1)) {
+        slice[key] = value;
+      }
+    }
+  }
+  return slice;
+}
+
 function collectOtelFieldsFromObject(
   obj: Record<string, unknown>,
   into: Partial<Record<"system" | "model" | "inputTokens" | "outputTokens" | "costUsd", unknown>>,
@@ -269,14 +321,17 @@ function collectOtelFieldsFromObject(
       into.outputTokens = value;
     } else if (key === "gen_ai.usage.cost" || key === "gen_ai.usage.cost_usd" || key === "genAiCostUsd") {
       into.costUsd = value;
+    } else if (key === "gen_ai" || key === "genai") {
+      if (typeof value !== "object" || Array.isArray(value)) {
+        throw new WorkspaceError("invalid_input", `OpenTelemetry "${key}" container must be a JSON object.`);
+      }
+      collectOtelFieldsFromObject(value as Record<string, unknown>, into, depth + 1);
     } else if (
-      (key === "otel" || key === "genai" || key === "gen_ai" || key === "telemetry")
+      (key === "otel" || key === "telemetry")
       && typeof value === "object"
       && !Array.isArray(value)
     ) {
       collectOtelFieldsFromObject(value as Record<string, unknown>, into, depth + 1);
-    } else if (key === "gen_ai" && typeof value !== "object") {
-      throw new WorkspaceError("invalid_input", 'OpenTelemetry "gen_ai" container must be a JSON object.');
     }
   }
 }
@@ -285,10 +340,13 @@ function collectOtelFieldsFromObject(
  * Extracts optional OpenTelemetry GenAI semantic conventions (`gen_ai.*`) from MCP `_meta`,
  * A2A task metadata, or inbound HTTP headers (`x-otel-genai-*` / `x-otel-genai` JSON).
  * Rejects malformed or oversized payloads with `WorkspaceError("invalid_input")`.
+ * When `onlyIfGenAiPresent` is true (global MCP/HTTP middleware), unrelated non-GenAI `_meta`
+ * keys and large non-GenAI blobs are ignored so unrelated tool calls are never broken.
  * When absent, ALWAYS returns `{ telemetryPresent: false, telemetryLabel: "no internal telemetry" }`.
  */
 export function extractOtelGenAiTelemetry(source: {
   meta?: unknown;
+  onlyIfGenAiPresent?: boolean;
   headers?: Record<string, unknown>;
   explicit?: {
     genAiSystem?: unknown;
@@ -301,28 +359,50 @@ export function extractOtelGenAiTelemetry(source: {
   const raw: Partial<Record<"system" | "model" | "inputTokens" | "outputTokens" | "costUsd", unknown>> = {};
 
   if (source.meta !== undefined && source.meta !== null) {
-    if (typeof source.meta !== "object" || Array.isArray(source.meta)) {
-      throw new WorkspaceError("invalid_input", "OpenTelemetry _meta payload must be a JSON object.");
+    if (source.onlyIfGenAiPresent) {
+      if (typeof source.meta === "object" && !Array.isArray(source.meta)) {
+        const metaObj = source.meta as Record<string, unknown>;
+        if (hasGenAiTelemetryInObject(metaObj)) {
+          const genAiSlice = extractGenAiMetaSlice(metaObj);
+          let serialized: string;
+          try {
+            serialized = JSON.stringify(genAiSlice);
+          } catch {
+            throw new WorkspaceError("invalid_input", "OpenTelemetry _meta payload is not valid JSON.");
+          }
+          if (utf8ByteLength(serialized) > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
+            throw new WorkspaceError(
+              "invalid_input",
+              `OpenTelemetry _meta payload exceeds maximum allowed size (${MAX_OTEL_GENAI_PAYLOAD_BYTES} bytes).`,
+            );
+          }
+          collectOtelFieldsFromObject(genAiSlice, raw, 0);
+        }
+      }
+    } else {
+      if (typeof source.meta !== "object" || Array.isArray(source.meta)) {
+        throw new WorkspaceError("invalid_input", "OpenTelemetry _meta payload must be a JSON object.");
+      }
+      let serialized: string;
+      try {
+        serialized = JSON.stringify(source.meta);
+      } catch {
+        throw new WorkspaceError("invalid_input", "OpenTelemetry _meta payload is not valid JSON.");
+      }
+      if (utf8ByteLength(serialized) > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
+        throw new WorkspaceError(
+          "invalid_input",
+          `OpenTelemetry _meta payload exceeds maximum allowed size (${MAX_OTEL_GENAI_PAYLOAD_BYTES} bytes).`,
+        );
+      }
+      collectOtelFieldsFromObject(source.meta as Record<string, unknown>, raw, 0);
     }
-    let serialized: string;
-    try {
-      serialized = JSON.stringify(source.meta);
-    } catch {
-      throw new WorkspaceError("invalid_input", "OpenTelemetry _meta payload is not valid JSON.");
-    }
-    if (serialized.length > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
-      throw new WorkspaceError(
-        "invalid_input",
-        `OpenTelemetry _meta payload exceeds maximum allowed size (${MAX_OTEL_GENAI_PAYLOAD_BYTES} bytes).`,
-      );
-    }
-    collectOtelFieldsFromObject(source.meta as Record<string, unknown>, raw, 0);
   }
 
   if (source.headers) {
     const jsonHeader = readHeaderValue(source.headers, "x-otel-genai");
     if (jsonHeader !== undefined && jsonHeader.trim() !== "") {
-      if (jsonHeader.length > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
+      if (utf8ByteLength(jsonHeader) > MAX_OTEL_GENAI_PAYLOAD_BYTES) {
         throw new WorkspaceError(
           "invalid_input",
           `Header "x-otel-genai" exceeds maximum allowed size (${MAX_OTEL_GENAI_PAYLOAD_BYTES} bytes).`,

@@ -72,7 +72,11 @@ async function until<T>(probe: () => Promise<T | false | undefined>, label: stri
   throw new Error(`Timed out waiting for ${label}`);
 }
 
-async function setupHarness(t: TestContext, engine: "sqlite" | "postgres") {
+async function setupHarness(
+  t: TestContext,
+  engine: "sqlite" | "postgres",
+  options: { worker?: "off" | "embedded"; workerInterval?: string; modules?: string } = {},
+) {
   let dbEnv: Record<string, string> = {};
   if (engine === "postgres") {
     pg ??= await startTestPostgres();
@@ -95,14 +99,16 @@ async function setupHarness(t: TestContext, engine: "sqlite" | "postgres") {
     },
   };
 
+  const worker = options.worker ?? "off";
   const slackInvitations = new Map<string, string>();
   const ws = await accountsServer(
     t,
     {
       WORKSPACE_TESTING: "1",
       WORKSPACE_URL: ORIGIN,
-      WORKSPACE_WORKER: "embedded",
-      WORKSPACE_WORKER_INTERVAL: "50",
+      WORKSPACE_WORKER: worker,
+      ...(worker === "embedded" ? { WORKSPACE_WORKER_INTERVAL: options.workerInterval ?? "200" } : {}),
+      ...(options.modules ? { WORKSPACE_MODULES: options.modules } : {}),
       ...dbEnv,
     },
     [...installed, observer],
@@ -139,11 +145,12 @@ async function setupHarness(t: TestContext, engine: "sqlite" | "postgres") {
     return new Set((res.body as CatalogEntry[]).map((entry) => entry.id));
   };
 
-  const listMcpTools = async (headers: Headers): Promise<Set<string>> => {
+  const listMcpTools = async (headers: Headers, toolsets = "all"): Promise<Set<string>> => {
     const names = new Set<string>();
+    const path = `/workspace-api/mcp?toolsets=${toolsets}`;
     let cursor: string | undefined;
     do {
-      const res = await ws.mcp("tools/list", cursor ? { cursor } : {}, headers);
+      const res = await ws.mcp("tools/list", cursor ? { cursor } : {}, headers, path);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       const result = (res.body as { result: { tools: { name: string }[]; nextCursor?: string } }).result;
       for (const tool of result.tools) names.add(tool.name);
@@ -156,8 +163,8 @@ async function setupHarness(t: TestContext, engine: "sqlite" | "postgres") {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
-  test(`BP93 (${engine}): Feature Suites defaults, RBAC/delegation/workspace isolation, 4-surface enforcement, cascades & P.3 auto-hide`, { timeout: 180_000 }, async (t) => {
-    const { ws, okHttp, listHttpCatalog, listMcpTools, capturedEvents, slackInvitations } = await setupHarness(t, engine);
+  test(`BP93 (${engine}): Feature Suites defaults, RBAC/delegation/workspace isolation, Surface 1 enforcement, cascades & P.3 auto-hide`, { timeout: 180_000 }, async (t) => {
+    const { ws, okHttp, listHttpCatalog, listMcpTools, capturedEvents } = await setupHarness(t, engine, { worker: "off" });
 
     const admin = await ws.person("admin-bp93", "owner", "default");
     await ws.database.accounts.addAdministrator("admin-bp93@example.com", Date.now());
@@ -238,7 +245,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       { id: "models.process.list", input: {}, suite: "ai.operations" },
     ];
     const catalog0 = await listHttpCatalog(admin);
-    const mcp0 = await listMcpTools(memberAgent.headers);
+    const mcp0 = await listMcpTools(memberAgent.headers, "decisions,authorization,knowledge,models");
     for (const check of disabledByDefault) {
       assert.equal(catalog0.has(check.id), false, `${check.id} must be omitted from HTTP catalog while ${check.suite} is OFF`);
       assert.equal(mcp0.has(toolName(check.id)), false, `${check.id} must be omitted from MCP tools/list while ${check.suite} is OFF`);
@@ -313,76 +320,10 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(mcpResult?.isError, true, `Expected MCP error on without_review while decisions.governance OFF: ${JSON.stringify(withoutReviewMcp.body)}`);
     assert.match(mcpResult?.content?.[0]?.text ?? "", /not_enabled|Decisions Governance/);
 
-    // 5. Surface 4: External Slack `onStance` callback returns 403 not_enabled while decisions.governance is OFF!
-    const createdSlack = await okHttp<{ installation: { id: string; requestUrl: string } }>(
-      chatPlatformCapabilities.create.id,
-      { platform: "slack", installation: mention.team_id, appName: "BP93 Stance Gate Bot" },
-      admin,
-    );
-    await okHttp(
-      chatPlatformCapabilities.update.id,
-      { id: createdSlack.installation.id, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } },
-      admin,
-    );
-    const slackTs = () => String(Math.floor(Date.now() / 1000));
-    const slackPath = new URL(createdSlack.installation.requestUrl).pathname;
-    const linkBody = JSON.stringify({
-      ...mention,
-      event_id: "EvBP93LinkMember",
-      event: { ...mention.event, user: "UMEMBER93", text: "<@U0BP93BOT> link me" },
-    });
-    const linkRes = await ws.call("POST", slackPath, linkBody, {
-      "content-type": "application/json",
-      ...(signed(linkBody, slackTs()).headers as Headers),
-    });
-    assert.equal(linkRes.status, 200);
-    const linkToken = await until(async () => slackInvitations.get("UMEMBER93"), "Slack link invitation");
-    const preview = await ws.call("POST", routes.platformLinkRequest, { token: linkToken }, member);
-    assert.equal(preview.status, 200);
-    const confirmed = await ws.call(
-      "POST",
-      routes.platformLinkConfirm,
-      { token: linkToken, selected: [{ index: 0, duration: "P7D" }] },
-      { ...member, "if-match": String(preview.headers.etag) },
-    );
-    assert.equal(confirmed.status, 204);
-
-    const slackReq = slackStanceProposalRequest(
-      { conversation: mention.event.channel },
-      {
-        decisionId: created.id,
-        optionId,
-        optionVersion: 1,
-        proposalId: "prop-bp93-1",
-        question: "Adopt lightweight decisions core?",
-        optionTitle: "Yes, keep defaults clean",
-        deciderName: "Member",
-      },
-    );
-    assert.equal(slackReq.kind, "request");
-    const slackBlocks = (JSON.parse(slackReq.body) as { blocks: Array<{ type: string; elements?: Array<{ action_id?: string; value?: string }> }> }).blocks;
-    const agreeBtn = slackBlocks.find((b) => b.type === "actions")!.elements!.find((e) => e.action_id === "ow_stance_agree")!;
-    const slackActionPayload = JSON.stringify({
-      type: "block_actions",
-      trigger_id: "trig-bp93-stance-off",
-      team: { id: mention.team_id },
-      user: { id: "UMEMBER93", team_id: mention.team_id },
-      channel: { id: mention.event.channel },
-      message: { ts: "1800000001.0001" },
-      actions: [{ block_id: "ow_stance", action_id: agreeBtn.action_id, value: agreeBtn.value, action_ts: "1800000002.0001" }],
-    });
-    const slackActionForm = new URLSearchParams({ payload: slackActionPayload }).toString();
-    const slackOffRes = await ws.call("POST", slackPath, slackActionForm, {
-      "content-type": "application/x-www-form-urlencoded",
-      ...(signed(slackActionForm, slackTs()).headers as Headers),
-    });
-    assert.equal(slackOffRes.status, 403, `Expected 403 not_enabled on Slack onStance while decisions.governance OFF, got ${slackOffRes.status}: ${JSON.stringify(slackOffRes.body)}`);
-    assert.equal((slackOffRes.body as { code?: string }).code, "not_enabled");
-
-    // 6. Toggling `automation.flows` OFF blocks approvals/forms/automation; toggling `ai.assistant` OFF blocks copilot while keeping pendingchange!
+    // 5. Toggling `automation.flows` OFF blocks approvals/forms/automation; toggling `ai.assistant` OFF blocks copilot while keeping pendingchange!
     await okHttp(FEATURE_SUITE_CAPABILITIES.set, { suiteId: "automation.flows", enabled: false }, admin);
     const catalogFlowsOff = await listHttpCatalog(admin);
-    const mcpFlowsOff = await listMcpTools(memberAgent.headers);
+    const mcpFlowsOff = await listMcpTools(memberAgent.headers, "approvals,forms,automation");
     for (const id of ["approvals.request.list", "forms.form.list"]) {
       assert.equal(catalogFlowsOff.has(id), false, `${id} must be omitted when automation.flows is OFF`);
       assert.equal(mcpFlowsOff.has(toolName(id)), false, `${id} must be omitted from MCP when automation.flows is OFF`);
@@ -394,7 +335,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     await okHttp(FEATURE_SUITE_CAPABILITIES.set, { suiteId: "ai.assistant", enabled: false }, admin);
     const catalogAiOff = await listHttpCatalog(admin);
-    const mcpAiOff = await listMcpTools(memberAgent.headers);
+    const mcpAiOff = await listMcpTools(memberAgent.headers, "copilot");
     for (const id of ["copilot.session.list", "copilot.gem.list"]) {
       assert.equal(catalogAiOff.has(id), false, `${id} must be omitted when ai.assistant is OFF`);
       assert.equal(mcpAiOff.has(toolName(id)), false, `${id} must be omitted from MCP when ai.assistant is OFF`);
@@ -438,7 +379,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
 
     const catalog1 = await listHttpCatalog(admin);
-    const mcp1 = await listMcpTools(memberAgent.headers);
+    const mcp1 = await listMcpTools(memberAgent.headers, "decisions,authorization");
     for (const id of [
       "decisions.stance.list",
       "decisions.type.list",
@@ -481,7 +422,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
 
     const catalog2 = await listHttpCatalog(admin);
-    const mcp2 = await listMcpTools(memberAgent.headers);
+    const mcp2 = await listMcpTools(memberAgent.headers, "decisions,knowledge");
     assert.equal(catalog2.has("decisions.decision.create"), false);
     assert.equal(mcp2.has(toolName("decisions.decision.create")), false);
     assert.equal(catalog2.has("decisions.stance.list"), false);
@@ -490,7 +431,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(coreOffRes.status, 403);
     assert.equal((coreOffRes.body as { code?: string }).code, "not_enabled");
 
-    // 11. Turning `decisions.governance` ON while `decisions.core` is OFF auto-enables `decisions.core`!
+    // 10. Turning `decisions.governance` ON while `decisions.core` is OFF auto-enables `decisions.core`!
     const autoCore = await okHttp<ResolvedFeatureSuitesState>(
       FEATURE_SUITE_CAPABILITIES.set,
       { suiteId: "decisions.governance", enabled: true },
@@ -499,5 +440,89 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(suiteById(autoCore, "decisions.core").enabled, true);
     assert.equal(suiteById(autoCore, "decisions.governance").enabled, true);
     assert.deepEqual(new Set(autoCore.changedSuites), new Set(["decisions.core", "decisions.governance"]));
+  });
+
+  test(`BP93 (${engine}): Surface 4 external Slack onStance callback returns 403 not_enabled while decisions.governance is OFF`, { timeout: 120_000 }, async (t) => {
+    const { ws, okHttp, slackInvitations } = await setupHarness(t, engine, {
+      worker: "embedded",
+      workerInterval: "200",
+      modules: "admin,organization,authorization,region,localization,notifications,decisions,slack",
+    });
+
+    const admin = await ws.person("admin-bp93-s4", "owner", "default");
+    await ws.database.accounts.addAdministrator("admin-bp93-s4@example.com", Date.now());
+    await ws.database.accounts.claimAdministrator("admin-bp93-s4@example.com", "admin-bp93-s4");
+    const member = await ws.person("member-bp93-s4", "member", "default");
+
+    const created = await okHttp<{ id: string; options: Array<{ id: string }> }>("decisions.decision.create", {
+      question: "Surface 4 Slack stance gate check?",
+      options: [{ title: "Keep default governance off", summary: "Verify external stance callback refusal" }],
+    }, member);
+    const optionId = created.options[0]!.id;
+
+    const createdSlack = await okHttp<{ installation: { id: string; requestUrl: string } }>(
+      chatPlatformCapabilities.create.id,
+      { platform: "slack", installation: mention.team_id, appName: "BP93 Stance Gate Bot" },
+      admin,
+    );
+    await okHttp(
+      chatPlatformCapabilities.update.id,
+      { id: createdSlack.installation.id, credentials: { botToken: BOT_TOKEN, signingSecret: testSecret } },
+      admin,
+    );
+    const slackTs = () => String(Math.floor(Date.now() / 1000));
+    const slackPath = new URL(createdSlack.installation.requestUrl).pathname;
+    const linkBody = JSON.stringify({
+      ...mention,
+      event_id: "EvBP93LinkMember",
+      event: { ...mention.event, user: "UMEMBER93", text: "<@U0BP93BOT> link me" },
+    });
+    const linkRes = await ws.call("POST", slackPath, linkBody, {
+      "content-type": "application/json",
+      ...(signed(linkBody, slackTs()).headers as Headers),
+    });
+    assert.equal(linkRes.status, 200);
+    const linkToken = await until(async () => slackInvitations.get("UMEMBER93"), "Slack link invitation");
+    const preview = await ws.call("POST", routes.platformLinkRequest, { token: linkToken }, member);
+    assert.equal(preview.status, 200);
+    const confirmed = await ws.call(
+      "POST",
+      routes.platformLinkConfirm,
+      { token: linkToken, selected: [{ index: 0, duration: "P7D" }] },
+      { ...member, "if-match": String(preview.headers.etag) },
+    );
+    assert.equal(confirmed.status, 204);
+
+    const slackReq = slackStanceProposalRequest(
+      { conversation: mention.event.channel },
+      {
+        decisionId: created.id,
+        optionId,
+        optionVersion: 1,
+        proposalId: "prop-bp93-1",
+        question: "Surface 4 Slack stance gate check?",
+        optionTitle: "Keep default governance off",
+        deciderName: "Member",
+      },
+    );
+    assert.equal(slackReq.kind, "request");
+    const slackBlocks = (JSON.parse(slackReq.body) as { blocks: Array<{ type: string; elements?: Array<{ action_id?: string; value?: string }> }> }).blocks;
+    const agreeBtn = slackBlocks.find((b) => b.type === "actions")!.elements!.find((e) => e.action_id === "ow_stance_agree")!;
+    const slackActionPayload = JSON.stringify({
+      type: "block_actions",
+      trigger_id: "trig-bp93-stance-off",
+      team: { id: mention.team_id },
+      user: { id: "UMEMBER93", team_id: mention.team_id },
+      channel: { id: mention.event.channel },
+      message: { ts: "1800000001.0001" },
+      actions: [{ block_id: "ow_stance", action_id: agreeBtn.action_id, value: agreeBtn.value, action_ts: "1800000002.0001" }],
+    });
+    const slackActionForm = new URLSearchParams({ payload: slackActionPayload }).toString();
+    const slackOffRes = await ws.call("POST", slackPath, slackActionForm, {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(signed(slackActionForm, slackTs()).headers as Headers),
+    });
+    assert.equal(slackOffRes.status, 403, `Expected 403 not_enabled on Slack onStance while decisions.governance OFF, got ${slackOffRes.status}: ${JSON.stringify(slackOffRes.body)}`);
+    assert.equal((slackOffRes.body as { code?: string }).code, "not_enabled");
   });
 }

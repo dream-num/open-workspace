@@ -214,6 +214,7 @@ test("GAT-26: search finds a name by the words of its own language and shows it 
   const search = page.getByRole("searchbox", { name: "Search in Drive" });
   const found = async (question: string) => {
     await search.fill(question);
+    await search.press("Enter");
     await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
     return names(page);
   };
@@ -226,9 +227,11 @@ test("GAT-26: search finds a name by the words of its own language and shows it 
   await expect.poll(() => found("resume")).toEqual(["Résumé"]);
   await expect.poll(() => found("rep fin")).toEqual(["Final report"]);
   await search.fill("port");
+  await search.press("Enter");
   await expect(page.getByText("No matching files")).toBeVisible();
   // The name shown is the one stored, accents and all.
   await search.fill("resume");
+  await search.press("Enter");
   await expect(name(page, "Résumé")).toHaveText("Résumé");
 });
 

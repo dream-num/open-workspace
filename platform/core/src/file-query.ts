@@ -131,11 +131,25 @@ export function parseFileQuery(text: string): FileQuery {
   return query;
 }
 
+const OPERATOR_LIKE = /^-?[a-z]+:/i;
 const quote = (value: string) => /\s|"/.test(value) || !value ? `"${value.replaceAll("\"", "")}"` : value;
+const quoteWord = (word: string) => /\s|"/.test(word) || !word || OPERATOR_LIKE.test(word) ? `"${word.replaceAll("\"", "")}"` : word;
+
+/** Splits plain words and double-quoted phrases without reading operators, for fields that take words only. */
+export function splitSearchWords(text: string): string[] {
+  const found: string[] = [];
+  const trimmed = text.trim();
+  const pattern = /"([^"]*)"?|(\S+)/g;
+  for (let match = pattern.exec(trimmed); match; match = pattern.exec(trimmed)) {
+    const word = (match[1] ?? match[2] ?? "").trim();
+    if (word) found.push(word);
+  }
+  return found;
+}
 
 /** Writes a query as one line that `parseFileQuery` reads back as the same query. */
 export function formatFileQuery(query: FileQuery): string {
-  const parts: string[] = [...query.words.map((word) => /\s/.test(word) ? quote(word) : word)];
+  const parts: string[] = [...query.words.filter((word) => word.trim()).map(quoteWord)];
   for (const word of query.title) parts.push(`title:${quote(word)}`);
   if (query.type) parts.push(`type:${typeWordOf[query.type] ?? query.type}`);
   if (query.owner) parts.push(`${query.notOwner ? "-" : ""}owner:${quote(query.owner)}`);

@@ -1,7 +1,7 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { FileLabelSummary } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { FILE_LOCATIONS, matchesFileQuery, nameWordsOf, parseFileQuery, type FileLocation, type FileQuery } from "@open-workspace/core/file-query";
+import { FILE_LOCATIONS, formatFileQuery, isPlainDate, matchesFileQuery, nameWordsOf, parseFileQuery, type FileLocation, type FileQuery } from "@open-workspace/core/file-query";
 import { fileEntrySchema, trashedIds, type FileView } from "@open-workspace/core/files";
 import { FALLBACK_LANGUAGE, type LocaleTag } from "@open-workspace/core/localization";
 import { canonicalize } from "@open-workspace/intl/negotiate";
@@ -115,24 +115,39 @@ export function filtersOf(input: FileSearchInput): FileQuery {
   if (input.location !== undefined) query.location = input.location;
   if (input.starred !== undefined) query.starred = input.starred || undefined;
   if (input.trashed !== undefined) query.trashed = input.trashed || undefined;
-  if (input.modifiedAfter !== undefined) query.after = input.modifiedAfter;
-  if (input.modifiedBefore !== undefined) query.before = input.modifiedBefore;
+  if (input.modifiedAfter !== undefined) {
+    if (!isPlainDate(input.modifiedAfter)) throw new WorkspaceError("invalid_input", `"${input.modifiedAfter}" is not a calendar day. Days are YYYY-MM-DD.`, { detail: { field: "modifiedAfter" } });
+    query.after = input.modifiedAfter;
+  }
+  if (input.modifiedBefore !== undefined) {
+    if (!isPlainDate(input.modifiedBefore)) throw new WorkspaceError("invalid_input", `"${input.modifiedBefore}" is not a calendar day. Days are YYYY-MM-DD.`, { detail: { field: "modifiedBefore" } });
+    query.before = input.modifiedBefore;
+  }
   if (input.labelId !== undefined) query.label = input.labelId;
   if (query.location && !(FILE_LOCATIONS as readonly string[]).includes(query.location)) throw new WorkspaceError("invalid_input", `location is one of ${FILE_LOCATIONS.join(", ")}.`, { detail: { field: "location" } });
+  if (!query.owner) delete query.notOwner;
   return query;
 }
 
-/** When a day began in a zone. A zone that is not one is refused, never guessed. */
+/** When a day began in a zone, memoized per request. A zone that is not one is refused, never guessed. */
 function dayStarts(zone: string) {
+  const cache = new Map<string, number>();
   return (date: string) => {
-    try { return epochMilliseconds(time.dayBounds(date, zone).start); }
-    catch { throw new WorkspaceError("invalid_input", `"${date}" in "${zone}" is not a day in a time zone. Days are YYYY-MM-DD and zones are IANA ids such as UTC or Asia/Tokyo.`, { detail: { field: "timeZone" } }); }
+    const cached = cache.get(date);
+    if (cached !== undefined) return cached;
+    try {
+      const start = epochMilliseconds(time.dayBounds(date, zone).start);
+      cache.set(date, start);
+      return start;
+    } catch {
+      throw new WorkspaceError("invalid_input", `"${zone}" is not a time zone. Zones are IANA ids such as UTC or Asia/Tokyo.`, { detail: { field: "timeZone" } });
+    }
   };
 }
 
 /**
  * One page of the files in `views`, which are already the caller's own view of the catalog: nothing here can add a
- * file to it. Files in Trash are left out, as `drive.file.list` leaves them out.
+ * file to it. Files in Trash are left out unless `trashed` or `is:trashed` is asked.
  */
 export function searchFiles(views: readonly FileView[], input: FileSearchInput, options: FileSearchOptions = {}): FileSearchResult {
   const service = options.text ?? runtimeText;
@@ -148,7 +163,7 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   const limit = input.limit ?? options.pageSize ?? DEFAULT_PAGE_SIZE;
   if (!Number.isInteger(limit) || limit < 1 || limit > LARGEST_PAGE_SIZE) throw new WorkspaceError("invalid_input", `A page holds between 1 and ${LARGEST_PAGE_SIZE} files.`, { detail: { field: "limit" } });
 
-  if (input.labelField && !input.labelId) {
+  if (input.labelField && !filters.label) {
     throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.", { detail: { field: "labelField" } });
   }
   const query = searchQuery(asked);
@@ -156,13 +171,14 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   const trashed = trashedIds(everything);
   const zone = input.timeZone ?? options.timeZone ?? "UTC";
   const startOfDay = dayStarts(zone);
+  if (input.timeZone !== undefined) startOfDay("2026-01-01");
   if (filters.after) startOfDay(filters.after);
   if (filters.before) startOfDay(filters.before);
   const found: { file: FileView; hit?: IndexedText }[] = [];
   for (const file of everything) {
     if (!matchesFileQuery(file, filters, { trashed: trashed.has(file.id), startOfDay })) continue;
     if (input.folder !== undefined && file.parentId !== input.folder) continue;
-    if (!matchesLabelFilter(file.labels, input.labelId, input.labelField)) continue;
+    if (!matchesLabelFilter(file.labels, filters.label, input.labelField)) continue;
     if (query.empty) { found.push({ file }); continue; }
     const hit = query.match(textsOf(file, language, options.aliases));
     if (hit) found.push({ file, hit });
@@ -179,9 +195,8 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   // Everything the order and the answer depend on. A cursor made under one of these is no place under another.
   const context = sortContext({
     by, order, collation: collation.id, query: query.text, language: query.empty ? undefined : language, folder: input.folder,
-    ...(input.labelId ? { labelId: input.labelId } : {}),
     ...(input.labelField ? { labelField: JSON.stringify(input.labelField) } : {}),
-    filters: JSON.stringify({ ...filters, words: undefined, title: undefined }), zone: filters.after || filters.before ? zone : undefined,
+    filters: formatFileQuery({ ...filters, words: [], title: [] }), zone: filters.after || filters.before ? zone : undefined,
     aliases: options.aliases ? "provider" : undefined,
   });
   const page = pageOf(found, {

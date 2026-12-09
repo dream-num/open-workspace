@@ -96,29 +96,38 @@ export function rememberSearch(scope: string, line: string) {
  * How close a name is to what was asked, for "Most relevant": the whole name, then a name that begins with it, then
  * a name that holds every word, then a file found only by its content.
  */
-export function relevance(name: string, asked: string, byName: boolean): number {
+export function relevance(name: string, asked: string, byName: boolean, locale?: string): number {
   if (!byName) return 0;
-  const wanted = asked.trim().toLocaleLowerCase();
-  const own = name.toLocaleLowerCase().replace(/\.[^.\s]+$/, "");
+  const wanted = asked.trim().toLocaleLowerCase(locale);
+  const own = name.toLocaleLowerCase(locale).replace(/\.[^.\s]+$/, "");
   if (wanted && own === wanted) return 3;
   if (wanted && own.startsWith(wanted)) return 2;
   return 1;
 }
 
 /** Where the words asked appear in a name, to show them in bold. Pieces are `[text, matched]`. */
-export function highlighted(name: string, asked: string): [string, boolean][] {
-  const words = [...new Set(asked.toLocaleLowerCase().split(/\s+/).filter(Boolean))];
+export function highlighted(name: string, asked: string, locale?: string): [string, boolean][] {
+  const words = [...new Set(asked.toLocaleLowerCase(locale).split(/\s+/).filter(Boolean))];
   if (!words.length) return [[name, false]];
-  const lower = name.toLocaleLowerCase();
-  const marks = new Array<boolean>(name.length).fill(false);
+  const chars = [...name];
+  let lower = "";
+  const charOf: number[] = [];
+  for (let index = 0; index < chars.length; index++) {
+    const folded = chars[index].toLocaleLowerCase(locale);
+    lower += folded;
+    for (let offset = 0; offset < folded.length; offset++) charOf.push(index);
+  }
+  const marks = new Array<boolean>(chars.length).fill(false);
   for (const word of words) {
-    for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) marks.fill(true, at, at + word.length);
+    for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + word.length)) {
+      for (let pos = at; pos < at + word.length; pos++) marks[charOf[pos]] = true;
+    }
   }
   const pieces: [string, boolean][] = [];
-  for (let index = 0; index < name.length; index++) {
+  for (let index = 0; index < chars.length; index++) {
     const last = pieces.at(-1);
-    if (last && last[1] === marks[index]) last[0] += name[index];
-    else pieces.push([name[index], marks[index]]);
+    if (last && last[1] === marks[index]) last[0] += chars[index];
+    else pieces.push([chars[index], marks[index]]);
   }
   return pieces;
 }

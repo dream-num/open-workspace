@@ -31,8 +31,9 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await page.reload();
   await page.getByRole("radio", { name: "List layout" }).click();
 
-  // Focused and empty: the chips, and Advanced search beside All results, which waits for words.
+  // Focused and empty with no recent searches: chips, footer, and no dangling aria-controls.
   await box(page).click();
+  await expect(box(page)).not.toHaveAttribute("aria-controls");
   const card = page.getByTestId("drive-search-suggestions");
   await expect(card.getByRole("group", { name: "Search filters" }).getByRole("button")).toHaveText(["Type", "People", "Modified"]);
   await expect(card.getByRole("button", { name: "Advanced search" })).toBeVisible();
@@ -72,11 +73,15 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
   await chips.getByRole("button", { name: "Clear Type filter" }).click();
   await expect(page).toHaveURL(/#\/search\?q=quart$/);
 
-  // Location: Trash is searched only when asked for.
+  // Location: Trash is searched only when asked for, and trashed results show Restore / Delete forever.
   await chips.getByRole("button", { name: "Location", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "Trash" }).click();
   await expect(page).toHaveURL(/is%3Atrashed/);
   await expect.poll(() => names(page)).toEqual(["Quarterly deck"]);
+  await row(page, "Quarterly deck").click();
+  await expect(page.getByRole("toolbar", { name: "Actions" }).getByRole("button", { name: "Restore" })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "Actions" }).getByRole("button", { name: "Delete forever" })).toBeVisible();
+  await page.getByRole("toolbar", { name: "Actions" }).getByRole("button", { name: "Clear selection" }).click();
   await page.getByRole("button", { name: "Clear filters" }).click();
 
   // People and Title only.

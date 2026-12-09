@@ -692,6 +692,18 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
+    if (versionRow) {
+      await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+        id: stored.id,
+        slug: stored.slug,
+        name: stored.name,
+        description: stored.description,
+        requiredMaterials: approvalFormFieldsOf(stored.formSchema)
+          .filter((f) => f.required)
+          .map((f) => f.label),
+      });
+    }
+
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: stored.id },
       resourceRevision: stored.activeVersion,
@@ -821,6 +833,18 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
+    if (snapshot) {
+      await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+        id: updated.id,
+        slug: updated.slug,
+        name: updated.name,
+        description: updated.description,
+        requiredMaterials: approvalFormFieldsOf(updated.formSchema)
+          .filter((f) => f.required)
+          .map((f) => f.label),
+      });
+    }
+
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: updated.id },
       resourceRevision: nextVersion,
@@ -877,6 +901,16 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         scopeDepartmentId: updated.scopeDepartmentId,
         publishedBy: context.actor.id,
       }, { subject: updated.id });
+    });
+
+    await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+      id: updated.id,
+      slug: updated.slug,
+      name: updated.name,
+      description: updated.description,
+      requiredMaterials: approvalFormFieldsOf(updated.formSchema)
+        .filter((f) => f.required)
+        .map((f) => f.label),
     });
 
     noteAudit(context, {

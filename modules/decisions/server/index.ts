@@ -46,6 +46,7 @@ import {
   DECISION_EVIDENCE_PORT,
   DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
+  DECISION_TRACE_EXPORT_PORT,
   type DecisionProposalOptionInput,
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
@@ -58,6 +59,8 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { agentDecisionCapabilities, agentDecisionEvents } from "./agent-decision-capabilities.ts";
 import { registerAgentDecisionRoutes } from "./agent-decision-routes.ts";
 import { createAgentDecisionService } from "./agent-decision-service.ts";
@@ -76,6 +79,12 @@ import { createDecisionStanceCapabilities, decisionStanceEvents } from "./stance
 import { DECISION_STANCES_REPOSITORY, memoryDecisionStancesRepository } from "./stance-repository.ts";
 import { registerDecisionStanceRoutes } from "./stance-routes.ts";
 import { createDecisionStanceService } from "./stance-service.ts";
+import { DECISIONS_GOVERNANCE_REPOSITORY, memoryDecisionsGovernanceRepository } from "./governance-repository.ts";
+import { ADMIN_DECISIONS_PRIVILEGE, createDecisionTypesService, DECISION_TYPE_RESOURCE } from "./types-service.ts";
+import { createDecisionReviewGovernanceService, DECISION_HOLD_RESOURCE, DECISION_REVIEW_RESOURCE, REVIEW_ATTENTION_KIND } from "./review-service.ts";
+import { createDecisionMeasuresService, DECISION_MEASURES_RESOURCE } from "./measures-service.ts";
+import { createDecisionGovernanceCapabilities, decisionGovernanceEvents } from "./governance-capabilities.ts";
+import { registerDecisionGovernanceRoutes } from "./governance-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -93,6 +102,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "Chosen option: {option}. Review or reopen during the review window.",
     "decisions.notify.stanceRequested": "Stance requested as consulted: {question}",
     "decisions.notify.stanceRequestedBody": "Share your stated stance on {option} (v{version}). Stances inform the decision and are not a vote.",
+    "decisions.notify.reviewDue": "Post-decision review due: {question}",
+    "decisions.notify.reviewDueBody": "Expected: {expected}. Actual: {actual}. Record whether the decision was kept, adjusted, or reversed.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
@@ -103,6 +114,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "所选方案：{option}。可在复核期内随时查看或重开。",
     "decisions.notify.stanceRequested": "请作为咨询对象表态：{question}",
     "decisions.notify.stanceRequestedBody": "请就“{option}”（v{version}）表明您的立场。表态仅供决策参考，不构成投票。",
+    "decisions.notify.reviewDue": "决策复盘已到期：{question}",
+    "decisions.notify.reviewDueBody": "预期：{expected}。实际：{actual}。请记录本次决策是维持、调整还是撤销及经验总结。",
   },
 };
 
@@ -334,16 +347,19 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT],
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT, DECISION_TRACE_EXPORT_PORT],
     optional: [
       DECISION_EVIDENCE_REPOSITORY,
       DECISION_STANCES_REPOSITORY,
+      DECISIONS_GOVERNANCE_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
       NOTIFICATIONS,
       MEMBERSHIPS,
       PASSAGE_SOURCES,
       CAPABILITIES,
+      SERVER_SKILLS,
+      { ...RETENTION_PORT, lookup: "on-use" },
       { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
       { ...PENDING_CHANGES_PORT, lookup: "on-use" },
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
@@ -354,7 +370,17 @@ export const decisions: ServerModule = {
       { ...AGENT_DELEGATIONS, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" },
     ],
-    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents],
+    privileges: [
+      {
+        id: ADMIN_DECISIONS_PRIVILEGE,
+        name: "Decisions configuration, measures & legal holds",
+        description: "Manages organization decision types, seeds starter templates, places and releases decision/project legal holds, checks decision retention, and reads aggregate S.1-protected decision value measures.",
+        acts: ["read", "create", "edit", "delete", "set_policy", "revoke"],
+        resourceKinds: [DECISION_TYPE_RESOURCE, DECISION_HOLD_RESOURCE, DECISION_MEASURES_RESOURCE],
+        departmentScopable: false,
+      },
+    ],
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents, ...decisionGovernanceEvents],
     knowledge: {
       facts: [
         {
@@ -391,6 +417,37 @@ export const decisions: ServerModule = {
           { role: "owner", coreRole: "manager", description: "Manage proposed decisions for owned meetings, spaces, or drafts." },
         ],
       },
+      {
+        resourceKind: DECISION_TYPE_RESOURCE,
+        label: "Decision type",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read organization decision type definitions." },
+          { role: "manager", coreRole: "manager", description: "Configure, seed, update, and delete organization decision types." },
+        ],
+      },
+      {
+        resourceKind: DECISION_REVIEW_RESOURCE,
+        label: "Post-decision review",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read post-decision reviews on visible decisions." },
+          { role: "owner", coreRole: "editor", description: "Schedule, trigger, and complete post-decision reviews." },
+        ],
+      },
+      {
+        resourceKind: DECISION_HOLD_RESOURCE,
+        label: "Decision legal hold",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Inspect decision legal holds and retention checks." },
+          { role: "manager", coreRole: "manager", description: "Place and release decision and project legal holds." },
+        ],
+      },
+      {
+        resourceKind: DECISION_MEASURES_RESOURCE,
+        label: "Decision value measures",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read aggregate S.1-protected decision value measures." },
+        ],
+      },
     ],
     attentionKinds: [
       {
@@ -409,20 +466,62 @@ export const decisions: ServerModule = {
         p0Criteria: "Stance requests never escalate to P0; only final decision deadlines within 24 hours qualify as P0.",
         description: "A single consultation reminder sent strictly to consulted people asking for their stated stance on a linked proposal.",
       },
+      {
+        id: REVIEW_ATTENTION_KIND,
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["decisions.review.complete"],
+        p0Criteria: "Post-decision reviews never escalate to P0; they arrive as P2 expected-vs-actual check items.",
+        description: "A single P2 post-decision review item delivered to the decision owner with expected versus actual outcomes.",
+      },
     ],
   },
 
   start(server, services) {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("decisions", notificationTexts);
+    services.find(SERVER_SKILLS)?.add("decisions", new URL("../skills/", import.meta.url));
 
     const decisionsRepository = services.get(DECISIONS_REPOSITORY);
     const evidenceRepository = services.find(DECISION_EVIDENCE_REPOSITORY) ?? memoryDecisionEvidenceRepository();
+    const governanceRepository = services.find(DECISIONS_GOVERNANCE_REPOSITORY) ?? memoryDecisionsGovernanceRepository();
     const authorization = services.find(AUTHORIZATION);
     const events = services.get(EVENTS);
     const getCapabilities = () => services.find(CAPABILITIES);
     const getDecisionRights = () => services.find(DECISION_RIGHTS_PORT);
     const isOn = (workspace: string) => server.isOn(workspace, { fresh: true });
+
+    const typesService = createDecisionTypesService({
+      repository: governanceRepository,
+      events,
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      audit: services.find(AUDIT_LOG),
+      now: server.now,
+    });
+
+    const reviewService = createDecisionReviewGovernanceService({
+      decisionsRepository,
+      governanceRepository,
+      evidenceRepository,
+      typesService,
+      events,
+      authorization,
+      notifications,
+      retention: () => services.find(RETENTION_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      now: server.now,
+    });
+
+    const measuresService = createDecisionMeasuresService({
+      decisionsRepository,
+      governanceRepository,
+      evidenceRepository,
+      typesService,
+      reviewService,
+      memberships: services.find(MEMBERSHIPS),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+    });
 
     const evidenceService = createDecisionEvidenceService({
       evidenceRepository,
@@ -453,6 +552,9 @@ export const decisions: ServerModule = {
         if (found.metadata?.withdrawn === true) return false;
         return true;
       },
+      validateBeforeDecide: async (workspaceId, decision, rationale) => {
+        await typesService.assertRationaleSatisfied(workspaceId, decision.typeId, rationale);
+      },
       onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs, versions) => {
         await evidenceService.recordRecommendationLabelsForDecision(
           workspaceId,
@@ -462,6 +564,7 @@ export const decisions: ServerModule = {
           decidedAtMs,
           versions,
         );
+        await reviewService.scheduleAfterDecided(workspaceId, decision, decidedAtMs);
       },
       onReopened: async (workspaceId, decisionId) => {
         await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
@@ -496,10 +599,24 @@ export const decisions: ServerModule = {
     if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));
 
     services.provide(DECISIONS_PORT, service.decisionsPort);
-    services.provide(DECISION_SOURCE_PORT, service.sourcePort);
+    services.provide(DECISION_SOURCE_PORT, {
+      ...service.sourcePort,
+      syncApprovalTemplate: async (ctx, tpl) => {
+        await typesService.syncApprovalTemplate(ctx, tpl);
+      },
+    });
     services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
     services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
+    services.provide(DECISION_TRACE_EXPORT_PORT, measuresService.traceExportPort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
+
+    if (server.app) {
+      registerDecisionGovernanceRoutes({
+        app: server.app,
+        allow: server.allow,
+        capabilities: getCapabilities,
+      });
+    }
 
     registerEvidenceRoutes({
       app: server.app,
@@ -1289,6 +1406,12 @@ export const decisions: ServerModule = {
       })),
       ...createOutcomeLadderCapabilities(outcomeLadder),
       ...createDecisionStanceCapabilities(stanceService, memberAvailability),
+      ...createDecisionGovernanceCapabilities({
+        typesService,
+        reviewService,
+        measuresService,
+        memberAvailability,
+      }),
     ];
 
     return {

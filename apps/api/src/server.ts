@@ -34,6 +34,7 @@ import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repositor
 import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
 import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
 import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/stance-repository";
+import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
@@ -568,6 +569,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISIONS_REPOSITORY, database.decisions)
     .bind(DECISION_EVIDENCE_REPOSITORY, database.decisionEvidence)
     .bind(DECISION_STANCES_REPOSITORY, database.decisionStances)
+    .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)

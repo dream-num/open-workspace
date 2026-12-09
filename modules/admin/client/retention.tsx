@@ -141,6 +141,9 @@ export default function Retention() {
   return <>
     <h1>{t("admin.retention.title")}</h1>
     <p className="ad-lead">{t("admin.retention.lead")}</p>
+    <p className="ad-message" role="note" data-testid="retention-decisions-discovery-notice">
+      {t("admin.retention.decisionsDiscoveryNotice")}
+    </p>
     <div className="ad-actions">
       <button type="button" className="ad-button primary" disabled={busy} onClick={() => { setFailure(""); setNotice(""); setEditingRule("new"); }}>
         {t("admin.retention.addRule")}

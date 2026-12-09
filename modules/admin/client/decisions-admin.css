@@ -1,0 +1,215 @@
+/* GM3 styling for Admin › Apps › Decisions & Admin › Reporting › Decisions (BP76) */
+
+.da-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.da-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.da-banner {
+  border-radius: 12px;
+  padding: 12px 16px;
+  margin: 12px 0 18px;
+  font-size: 13px;
+  line-height: 1.5;
+  border: 1px solid var(--ow-outline-variant, #dadce0);
+  background: var(--ow-surface-container-low, #f8f9fa);
+  color: var(--ow-on-surface, #1f1f1f);
+}
+
+.da-banner--info {
+  background: var(--ow-primary-container, #e8f0fe);
+  border-color: var(--ow-primary, #1a73e8);
+}
+
+.da-banner--warn {
+  background: #fef7e0;
+  border-color: #f9ab00;
+  color: #5f3d00;
+}
+
+.da-banner--error {
+  background: #fce8e6;
+  border-color: #d93025;
+  color: #a50e0e;
+}
+
+.da-banner--success {
+  background: #e6f4ea;
+  border-color: #1e8e3e;
+  color: #137333;
+}
+
+.da-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.da-kpi {
+  background: var(--ow-surface, #ffffff);
+  border: 1px solid var(--ow-outline-variant, #dadce0);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.da-kpi-label {
+  font-size: 12px;
+  color: var(--ow-on-surface-variant, #5f6368);
+  font-weight: 500;
+}
+
+.da-kpi-value {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ow-on-surface, #1f1f1f);
+  line-height: 1.25;
+}
+
+.da-kpi-sub {
+  font-size: 12px;
+  color: var(--ow-on-surface-variant, #5f6368);
+}
+
+.da-card {
+  background: var(--ow-surface, #ffffff);
+  border: 1px solid var(--ow-outline-variant, #dadce0);
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin: 18px 0;
+}
+
+.da-card h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.da-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.da-table th,
+.da-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ow-outline-variant, #e0e3e7);
+  vertical-align: top;
+}
+
+.da-table th {
+  font-weight: 600;
+  color: var(--ow-on-surface-variant, #444746);
+  background: var(--ow-surface-container-low, #f8f9fa);
+  font-size: 12px;
+}
+
+.da-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  background: var(--ow-surface-container, #f1f3f4);
+  color: var(--ow-on-surface, #1f1f1f);
+}
+
+.da-chip--starter {
+  background: #e8f0fe;
+  color: #1967d2;
+}
+
+.da-chip--suppressed {
+  background: #fef7e0;
+  color: #8a5300;
+}
+
+.da-chip--active {
+  background: #e6f4ea;
+  color: #137333;
+}
+
+.da-chip--muted {
+  background: #f1f3f4;
+  color: #5f6368;
+}
+
+.da-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.da-form-full {
+  grid-column: 1 / -1;
+}
+
+.da-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.da-field input,
+.da-field select,
+.da-field textarea {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--ow-outline, #c4c7c5);
+  border-radius: 8px;
+  background: var(--ow-surface, #ffffff);
+  color: var(--ow-on-surface, #1f1f1f);
+}
+
+.da-field textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.da-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  padding-top: 22px;
+}
+
+.da-path-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.da-path-item {
+  border: 1px solid var(--ow-outline-variant, #dadce0);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.da-muted {
+  color: var(--ow-on-surface-variant, #5f6368);
+  font-size: 12px;
+}

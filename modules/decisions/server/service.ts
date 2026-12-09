@@ -86,6 +86,7 @@ export interface DecisionsServiceOptions {
   isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
   hasEvidence?: (workspaceId: string, decisionId: string, evidenceId: string) => Promise<boolean>;
+  validateBeforeDecide?: (workspaceId: string, decision: StoredDecision, rationale: string | null | undefined) => Promise<void>;
   onDecided?: (
     workspaceId: string,
     decision: StoredDecision,
@@ -1891,6 +1892,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         "conflict",
         `Cannot decide a decision that is already ${stored.state}; reopen the decision first.`,
       );
+    }
+    const effectiveRationale = input.rationale !== undefined ? input.rationale.trim() : stored.rationale;
+    if (options.validateBeforeDecide) {
+      await options.validateBeforeDecide(context.workspace, stored, effectiveRationale);
     }
 
     let chosenOptionVersion: number | null = null;

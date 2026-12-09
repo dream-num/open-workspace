@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { appFor } from "@open-workspace/client-core/apps";
+import { useSession } from "@open-workspace/client-core/account";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar } from "@open-workspace/client-core/attention";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { BellOff, Clock3, TriangleAlert, X } from "@open-workspace/client-core/ui/icons";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AttentionAction, AttentionItemView, AttentionNextCardResponse } from "@open-workspace/core/attention";
 import { pendingChangeCapabilities } from "@open-workspace/core/pending-changes";
 import {
@@ -31,6 +33,7 @@ import {
 
 export default function AttentionCard() {
   const t = useT();
+  const session = useSession();
   const version = useVersion();
   const [card, setCard] = useState<AttentionNextCardResponse>();
   const [busy, setBusy] = useState("");
@@ -102,7 +105,9 @@ export default function AttentionCard() {
   const primaryAction: AttentionAction | undefined = item.actions.find((a) => a.primary) ?? item.actions[0];
   // Strictly omit primary action on card when mandatory detail review hasn't been opened yet (K.4 / N.4).
   const canConfirmFromCard = Boolean(primaryAction) && (!item.requiresDetailReview || Boolean(item.openedAt));
-  const AgentMark = appFor("agent")?.Mark;
+  const sessionUser = session?.principal?.user;
+  const personalOwner: AgentOwnerBadge | undefined = item.personalAgent?.owner
+    ?? (sessionUser ? { kind: "person", id: sessionUser.id, name: sessionUser.name, ...(sessionUser.picture ? { picture: sessionUser.picture } : {}) } : undefined);
 
   async function onPrimary(action: AttentionAction) {
     if (!item) return;
@@ -198,7 +203,16 @@ export default function AttentionCard() {
   >
     <div className="nt-at-card-head">
       <div className="nt-at-card-badges">
-        {item.personalAgent && AgentMark && <AgentMark size={24} state={item.personalAgent.state}/>}
+        {item.personalAgent && (
+          <AgentAvatar
+            agentId={item.personalAgent.id}
+            agentName={item.personalAgent.name}
+            face={item.personalAgent.face}
+            state={item.personalAgent.state}
+            size={24}
+            owner={personalOwner}
+          />
+        )}
         <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>{item.level}</span>
         {item.onBehalfOfUserName && <span className="nt-state-pill">{t("notifications.attention.onBehalfOf", { name: item.onBehalfOfUserName })}</span>}
         {item.provenance?.outsideOrg && (

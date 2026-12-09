@@ -30,6 +30,20 @@ export const publicDestination = (accepted?: AcceptedDestination): InvitationDes
 
 export type ActiveMemberRole = Pick<Member, "userId" | "role">;
 
+/** Captured profile snapshot stored when a member is offboarded (OFF1). */
+export interface MemberDepartureSnapshot {
+  name: string;
+  email?: string;
+  picture?: string;
+  title?: string;
+  departmentPath?: string;
+}
+
+/** A member record together with any archived department path snapshot (OFF1). */
+export interface MemberSnapshotRecord extends Member {
+  departmentPath?: string;
+}
+
 export interface OrganizationRepository extends AdminRoleRepository {
   /** Lets designated reads join the active database transaction. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
@@ -57,6 +71,16 @@ export interface OrganizationRepository extends AdminRoleRepository {
   arrival(workspace: string, userId: string): Promise<InvitationDestination | undefined>;
   acceptedDestination(workspace: string, userId: string): Promise<AcceptedDestination | undefined>;
   removeMember(workspace: string, userId: string): Promise<void>;
+  /** Marks a member as departed, recording who offboarded them, when, and their frozen profile snapshot (OFF1). */
+  offboardMember(workspace: string, userId: string, departedBy: string, departedAt: number, snapshot: MemberDepartureSnapshot): Promise<boolean>;
+  /** Restores an un-erased departed member back to active with the given role, clearing departure metadata (OFF1). */
+  rehireMember(workspace: string, userId: string, role: WorkspaceRole): Promise<boolean>;
+  /** Permanently erases a departed member's personal snapshot fields and marks `erased_at` (OFF1). */
+  eraseDepartedMember(workspace: string, userId: string, erasedAt: number): Promise<boolean>;
+  /** Lists departed members of an organization with their archived snapshots, most recently departed first (OFF1). */
+  formerMembers(workspace: string, options?: { query?: string; limit?: number; offset?: number }): Promise<{ members: MemberSnapshotRecord[]; total: number }>;
+  /** Batch-reads members (active, suspended, departed, erased) together with any archived snapshot department paths (OFF1). */
+  memberSnapshots(workspace: string, userIds: string[]): Promise<MemberSnapshotRecord[]>;
   /** Sets or, with `undefined`, removes how a member's name is read. Answers whether they are a member. */
   setReading(workspace: string, userId: string, reading: string | undefined): Promise<boolean>;
   /** How many active owners the organization has. */

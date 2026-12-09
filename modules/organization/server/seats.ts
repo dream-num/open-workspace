@@ -187,6 +187,7 @@ export function createSeatManagement(options: {
         suspendedMembers += 1;
         continue;
       }
+      if (member.state !== "active") continue;
       if (member.role === "owner") owners += 1;
       else if (member.role === "admin") admins += 1;
       else if (member.role === "member") regularMembers += 1;

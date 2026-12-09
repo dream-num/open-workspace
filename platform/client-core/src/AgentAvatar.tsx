@@ -67,7 +67,7 @@ export function AgentAvatar({
 
   const renderFace = (faceSize: number) =>
     Face
-      ? <Face face={model.resolvedFace} seed={agentId} label={label} size={faceSize} state={state} still={model.stillFace}/>
+      ? <Face face={model.resolvedFace} seed={agentId} label={agentName} size={faceSize} state={state} still={model.stillFace}/>
       : <Assistant size={Math.max(12, Math.round(faceSize * 0.78))} aria-hidden="true"/>;
 
   if (!model.composite) {
@@ -93,6 +93,8 @@ export function AgentAvatar({
     model.departed ? "ow-agent-avatar-departed" : "",
   ].filter(Boolean).join(" ");
 
+  const showInitial = !model.ownerImage && !model.erased && !(model.ownerKind === "organization" && !model.ownerName);
+
   return (
     <span
       className={className ? `ow-agent-avatar ${className}` : "ow-agent-avatar"}
@@ -108,6 +110,7 @@ export function AgentAvatar({
         className={ownerClasses}
         style={{ fontSize: Math.max(11, Math.round(size * 0.42)) }}
         aria-hidden="true"
+        data-initial={showInitial ? model.ownerInitial : undefined}
       >
         {model.ownerImage ? (
           <img className="ow-agent-avatar-img" src={model.ownerImage} alt="" width={size} height={size} draggable={false}/>
@@ -115,14 +118,11 @@ export function AgentAvatar({
           <Users size={Math.max(14, Math.round(size * 0.52))}/>
         ) : model.ownerKind === "organization" && !model.ownerName ? (
           <Building size={Math.max(14, Math.round(size * 0.52))}/>
-        ) : (
-          model.ownerInitial
-        )}
+        ) : null}
       </span>
       <span
         className="ow-agent-avatar-badge"
         style={{ width: model.badgeSize, height: model.badgeSize }}
-        aria-hidden="true"
         data-testid="agent-avatar-badge"
       >
         {renderFace(model.badgeFaceSize)}

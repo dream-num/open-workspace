@@ -29,6 +29,10 @@
   user-select: none;
 }
 
+.ow-agent-avatar-owner[data-initial]::after {
+  content: attr(data-initial);
+}
+
 .ow-agent-avatar-org {
   background: var(--ow-color-primary-container, #d3e3fd);
   color: var(--ow-color-on-primary-container, #041e49);

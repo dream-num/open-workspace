@@ -452,14 +452,14 @@ export function createAddressBookDirectory(options: {
       }
       if (card.kind === "agent") {
         if (isGuest) continue;
-        if (visibleDepts !== undefined && memberDepts && card.of && !memberVisibleUnder(card.of, context.actor.id, visibleDepts, memberDepts)) {
+        if (visibleDepts !== undefined && memberDepts && card.of && card.ofState !== "departed" && card.ofState !== "erased" && !memberVisibleUnder(card.of, context.actor.id, visibleDepts, memberDepts)) {
           continue;
         }
         out.push({ ...card, source: "agent" });
         continue;
       }
-      // Person card: enforce directoryVisibility and strip non-discoverable / hidden groups.
-      if (!isGuest && visibleDepts !== undefined && memberDepts) {
+      // Person card: enforce directoryVisibility for active members and strip non-discoverable / hidden groups.
+      if (!isGuest && visibleDepts !== undefined && memberDepts && card.memberState !== "departed" && card.memberState !== "erased") {
         if (!memberVisibleUnder(card.id, context.actor.id, visibleDepts, memberDepts)) continue;
       }
       const visibleGroups = card.groups ? card.groups.filter(g => allowedGroupIds.has(g.id)) : undefined;

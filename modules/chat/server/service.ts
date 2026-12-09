@@ -12,6 +12,7 @@ import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers, domainOf, type WorkspaceRole } from "@open-workspace/core/organization";
+import type { DirectoryMemberState } from "@open-workspace/core/people";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { noteAudit } from "@open-workspace/server-core/audit";
@@ -25,11 +26,11 @@ import type { SpaceTodos } from "@open-workspace/server-core/space-todos";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
-import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { MemberDisplayInfo, Memberships } from "@open-workspace/server-core/memberships";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import type { ServiceAccounts } from "@open-workspace/server-core/service-accounts";
-import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
+import { firstFace, type AgentFace, type AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
@@ -276,20 +277,44 @@ export function createChat(deps: ChatDeps) {
   async function peopleOf(workspace: string, users: string[]): Promise<Map<string, ChatPerson>> {
     const ids = [...new Set(users.filter(Boolean))];
     if (!ids.length) return new Map();
-    const [people, roles] = await Promise.all([memberships?.people(workspace, ids) ?? [], memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>()]);
+    const [people, roles, displays] = await Promise.all([
+      memberships?.people(workspace, ids) ?? [],
+      memberships?.roles?.(workspace, ids) ?? new Map<string, WorkspaceRole>(),
+      memberships?.memberDisplay ? memberships.memberDisplay(workspace, ids).catch(() => new Map<string, MemberDisplayInfo>()) : Promise.resolve(new Map<string, MemberDisplayInfo>()),
+    ]);
     const found = new Map<string, ChatPerson>();
     const profiles = new Map(people.map(person => [person.id, person]));
     for (const id of ids) {
+      const display = displays.get(id);
+      if (display && (display.state === "departed" || display.state === "erased")) {
+        found.set(id, {
+          id,
+          name: display.state === "erased" ? "" : (display.name || "Former member"),
+          ...(display.state === "departed" && display.email ? { email: display.email } : {}),
+          ...(display.state === "departed" && display.picture ? { picture: display.picture } : {}),
+          state: display.state,
+        });
+        continue;
+      }
       const person = profiles.get(id);
       found.set(id, {
-        id, name: person?.name ?? (memberships ? "Former member" : id), ...(person?.email ? { email: person.email } : {}),
-        ...(person?.picture ? { picture: person.picture } : {}), ...(roles.get(id) === "guest" ? { external: true } : {}),
+        id,
+        name: person?.name ?? display?.name ?? (memberships ? "Former member" : id),
+        ...(person?.email ?? display?.email ? { email: person?.email ?? display?.email } : {}),
+        ...(person?.picture ?? display?.picture ? { picture: person?.picture ?? display?.picture } : {}),
+        ...(roles.get(id) === "guest" ? { external: true } : {}),
+        ...(display?.state && display.state !== "active" ? { state: display.state } : {}),
       });
     }
     return found;
   }
   const personOf = (people: Map<string, ChatPerson>, id: string): ChatPerson => people.get(id) ?? { id, name: id };
 
+  async function ownerDisplaysOf(workspace: string, users: string[]): Promise<Map<string, MemberDisplayInfo>> {
+    const ids = [...new Set(users.filter(Boolean))];
+    if (!ids.length || !memberships?.memberDisplay) return new Map();
+    return memberships.memberDisplay(workspace, ids).catch(() => new Map<string, MemberDisplayInfo>());
+  }
   async function organizationAuthors(workspace: string, messages: (StoredMessage | undefined)[]) {
     const authors = new Map<string, { name: string; face: AgentFace }>();
     for (const id of new Set(messages.flatMap(message => message?.app?.organizationAgent ? [message.sender] : []))) {
@@ -298,9 +323,50 @@ export function createChat(deps: ChatDeps) {
     }
     return authors;
   }
-  function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>): ChatAuthor {
+  function ownerBadgeFor(people: Map<string, ChatPerson>, message: StoredMessage, displays?: Map<string, MemberDisplayInfo>): AgentOwnerBadge | undefined {
+    if (!message.app) return undefined;
+    if (message.app.organizationAgent) return { kind: "organization" };
+    if (!message.app.personalFace) return undefined;
+    const requester = message.app.requester;
+    if (!requester) return undefined;
+    const display = displays?.get(requester);
+    if (display) {
+      return {
+        kind: "person",
+        id: requester,
+        ...(display.name ? { name: display.name } : {}),
+        ...(display.picture ? { picture: display.picture } : {}),
+        ...(display.state !== "active" ? { state: display.state } : {}),
+      };
+    }
+    const person = people.get(requester);
+    if (person) {
+      return {
+        kind: "person",
+        id: requester,
+        ...(person.name ? { name: person.name } : {}),
+        ...(person.picture ? { picture: person.picture } : {}),
+      };
+    }
+    return { kind: "person", id: requester };
+  }
+  function authorOf(people: Map<string, ChatPerson>, message: StoredMessage, organizations: Map<string, { name: string; face: AgentFace }>, displays?: Map<string, MemberDisplayInfo>): ChatAuthor {
     // A person's agent says whose it is wherever it writes (WSA-031): its person is the one it posted for.
-    return message.app ? { kind: "app", id: message.sender, name: message.app.name, ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(people.has(message.app.requester) && { of: people.get(message.app.requester)!.name }) }), ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }), ...(message.app.platform && { platform: message.app.platform }) } : { kind: "person", ...personOf(people, message.sender) };
+    if (!message.app) return { kind: "person", ...personOf(people, message.sender) };
+    const owner = ownerBadgeFor(people, message, displays);
+    const display = message.app.personalFace ? displays?.get(message.app.requester) : undefined;
+    const ofName = message.app.personalFace
+      ? (display ? (display.state === "erased" ? undefined : display.name) : people.get(message.app.requester)?.name)
+      : undefined;
+    return {
+      kind: "app",
+      id: message.sender,
+      name: message.app.name,
+      ...(message.app.personalFace && { personalAgent: true as const, face: message.app.personalFace, ...(ofName ? { of: ofName } : {}) }),
+      ...(message.app.organizationAgent && { organizationAgent: true, ...organizations.get(message.sender) }),
+      ...(owner ? { owner } : {}),
+      ...(message.app.platform && { platform: message.app.platform }),
+    };
   }
 
   /**
@@ -354,13 +420,28 @@ export function createChat(deps: ChatDeps) {
     const roles = await rolesOf(workspace, activeIds);
     return activeIds.some((user) => roles.get(user) === "guest");
   }
+  async function directPeerState(workspace: string, conversation: StoredConversation, actorId: string): Promise<DirectoryMemberState | undefined> {
+    if (conversation.kind !== "direct") return undefined;
+    const activeIds = await repository.activeMemberIds(workspace, conversation.id);
+    const other = activeIds.find((user) => user !== actorId);
+    if (!other) return undefined;
+    if (memberships?.memberDisplay) {
+      const info = (await memberships.memberDisplay(workspace, [other]).catch(() => undefined))?.get(other);
+      if (info) return info.state;
+    }
+    if (memberships?.membership) {
+      const found = await memberships.membership(workspace, other).catch(() => undefined);
+      if (found) return found.erasedAt !== undefined ? "erased" : found.state;
+    }
+    return undefined;
+  }
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
     const policies = await settings.policies(context.workspace);
     const needsExternalCheck = knownExternal === undefined && (
       ((conversation.kind === "direct" || conversation.kind === "group") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
     );
-    const [guests, calls, voice, agentsAvailable, hasExternal] = await Promise.all([
+    const [guests, calls, voice, agentsAvailable, hasExternal, peerState] = await Promise.all([
       guestRules(context.workspace),
       callsFor(context),
       settings.voice(context.workspace),
@@ -368,6 +449,7 @@ export function createChat(deps: ChatDeps) {
       knownExternal !== undefined ? Promise.resolve(knownExternal)
         : needsExternalCheck ? hasExternalMember(context.workspace, conversation.id)
         : Promise.resolve(false),
+      conversation.kind === "direct" ? directPeerState(context.workspace, conversation, context.actor.id) : Promise.resolve(undefined),
     ]);
     const policy: PolicyRules = {
       externalMessaging: policies.externalMessaging,
@@ -377,6 +459,7 @@ export function createChat(deps: ChatDeps) {
       thirdPartyApps: policies.thirdPartyApps,
       historyDefaultLocked: policies.historyDefaultLocked,
       hasExternal,
+      peerDeparted: peerState === "departed" || peerState === "erased",
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
   }
@@ -445,20 +528,32 @@ export function createChat(deps: ChatDeps) {
       ? await Promise.all([deps.spaceAgents.shown(context, spaces), deps.spaceAgents.availability(context)]) : [new Map<string, ConversationAgent>(), false as const];
     const memberLists = await Promise.all(rows.map(({ conversation }) => repository.activeMemberIds(workspace, conversation.id, true)));
     const everyone = new Set(memberLists.flat());
-    const roles = await rolesOf(workspace, [...everyone]);
+    const [roles, memberDisplays] = await Promise.all([
+      rolesOf(workspace, [...everyone]),
+      ownerDisplaysOf(workspace, [...everyone]),
+    ]);
     const previews = [];
     const profileIds = new Set<string>();
     for (const [index, { conversation, member }] of rows.entries()) {
-      const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id);
+      const peerId = conversation.kind === "direct" ? memberLists[index]!.find((user) => user !== member.user) : undefined;
+      const peerState = peerId ? memberDisplays.get(peerId)?.state : undefined;
+      const peerDeparted = peerState === "departed" || peerState === "erased";
+      const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id || (peerDeparted && user === peerId));
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
       for (const user of shown) profileIds.add(user);
       const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
         .find((entry) => !entry.notice) : undefined;
-      if (last && !last.app && everyone.has(last.sender)) profileIds.add(last.sender);
-      previews.push({ conversation, member, members, shown, last });
+      if (last && !last.app) profileIds.add(last.sender);
+      if (last?.app?.personalFace && last.app.requester) profileIds.add(last.app.requester);
+      previews.push({ conversation, member, members, shown, last, peerState, peerDeparted });
     }
-    const people = await peopleOf(workspace, [...profileIds]);
-    const organizations = await organizationAuthors(workspace, previews.map(entry => entry.last));
+    const extraRequesters = previews.flatMap(entry => entry.last?.app?.personalFace && !memberDisplays.has(entry.last.app.requester) ? [entry.last.app.requester] : []);
+    const [people, extraDisplays, organizations] = await Promise.all([
+      peopleOf(workspace, [...profileIds]),
+      extraRequesters.length ? ownerDisplaysOf(workspace, extraRequesters) : Promise.resolve(new Map<string, MemberDisplayInfo>()),
+      organizationAuthors(workspace, previews.map(entry => entry.last)),
+    ]);
+    const ownerDisplays = extraDisplays.size ? new Map([...memberDisplays, ...extraDisplays]) : memberDisplays;
     // Batch-resolve first file/link card of each conversation's latest message for per-reader CHAT-138 previews.
     const cardTargets: { conversationId: string; item: ResourceLinkResolveItem; fileId?: string }[] = [];
     for (const { conversation, last } of previews) {
@@ -496,20 +591,20 @@ export function createChat(deps: ChatDeps) {
       }
     }
     const views: ConversationView[] = [];
-    for (const { conversation, member, members, shown, last } of previews) {
+    for (const { conversation, member, members, shown, last, peerState, peerDeparted } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
       let lastView: ConversationView["last"];
       if (last) {
         const cardPreview = cardPreviewByConv.get(conversation.id);
         if (cardPreview) {
           lastView = {
-            id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt,
+            id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt,
             snippet: cardPreview.snippet, card: cardPreview.card,
             ...(last.voice && !last.removedAt ? { voice: true } : {}),
           };
         } else {
           const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
-          lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+          lastView = { id: last.id, sender: authorOf(people, last, organizations, ownerDisplays), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
         }
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
@@ -522,6 +617,7 @@ export function createChat(deps: ChatDeps) {
         thirdPartyApps: policies.thirdPartyApps,
         historyDefaultLocked: policies.historyDefaultLocked,
         hasExternal: external,
+        peerDeparted,
       };
       const mainRead = reads.find((entry) => entry.thread === "");
       views.push({
@@ -538,6 +634,7 @@ export function createChat(deps: ChatDeps) {
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
         takeBack,
+        ...(peerDeparted ? { peerDeparted: true, peerState } : {}),
       });
     }
     return views;
@@ -598,8 +695,9 @@ export function createChat(deps: ChatDeps) {
     if (!sources.length) return quotes;
     const events = await provider.read(context.workspace, conversation.room, sources.map(source => source.editEvent ?? source.eventId)).catch(() => new Map<string, ProviderEvent>());
     const mentions = sources.flatMap(source => visibleMentions(source, contentOf(events.get(source.editEvent ?? source.eventId))));
-    const [people, names, organizations] = await Promise.all([
-      peopleOf(context.workspace, sources.flatMap(source => [source.sender, ...source.mentions])),
+    const [people, ownerDisplays, names, organizations] = await Promise.all([
+      peopleOf(context.workspace, sources.flatMap(source => [source.sender, ...source.mentions, ...(source.app?.personalFace ? [source.app.requester] : [])])),
+      ownerDisplaysOf(context.workspace, sources.flatMap(source => source.app?.personalFace ? [source.app.requester] : [])),
       referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation),
       organizationAuthors(context.workspace, sources),
     ]);
@@ -607,7 +705,7 @@ export function createChat(deps: ChatDeps) {
       const record = contentOf(events.get(source.editEvent ?? source.eventId));
       if (!record) continue;
       const { text } = displayMentions(record.text, visibleMentions(source, record), people, names);
-      quotes.set(source.eventId, quoteOf({ ...source, text, sender: authorOf(people, source, organizations) }));
+      quotes.set(source.eventId, quoteOf({ ...source, text, sender: authorOf(people, source, organizations, ownerDisplays) }));
     }
     return quotes;
   }
@@ -645,10 +743,13 @@ export function createChat(deps: ChatDeps) {
       repository.starredMessageIds(workspace, context.actor.id, messageIds),
     ]);
     const starredSet = new Set(starredIds);
-    const people = await peopleOf(workspace, [
-      ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
-      ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
-      ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
+    const [people, ownerDisplays] = await Promise.all([
+      peopleOf(workspace, [
+        ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
+        ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
+        ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
+      ]),
+      ownerDisplaysOf(workspace, stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : [])),
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
     // Resolve every file and workspace link on this page in ONE batch through RESOURCE_LINKS (CHAT-129, CHAT-134).
@@ -724,7 +825,7 @@ export function createChat(deps: ChatDeps) {
       } : undefined;
       return {
         id: message.id, conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), position: message.position,
-        sender: authorOf(people, message, organizations), sentAt: message.sentAt,
+        sender: authorOf(people, message, organizations, ownerDisplays), sentAt: message.sentAt,
         ...(!removed && quote && { quote }),
         ...(!removed && forwardSources.has(message.id) && { forwarded: forwardSources.get(message.id) }),
         ...(removed || !record ? { text: "", mentions: [] } : displayMentions(record.text, visibleMentions(message, record), people, names)),
@@ -1222,6 +1323,18 @@ export function createChat(deps: ChatDeps) {
       return view;
     },
 
+    /** Read-only lookup of an existing 1-on-1 DM with `user` (active, departed, or erased); never creates a room (OFF2). */
+    async findDirect(context: ExecutionContext, user: string): Promise<{ conversation?: string }> {
+      await callerRole(context);
+      const other = user.trim();
+      if (!other || other === context.actor.id) return {};
+      const existing = await repository.direct(context.workspace, directKey(context.actor.id, other));
+      if (!existing || existing.deletedAt || existing.kind !== "direct") return {};
+      const mine = await repository.member(context.workspace, existing.id, context.actor.id);
+      if (!mine || mine.state !== "active") return {};
+      return { conversation: existing.id };
+    },
+
     async create(context: ExecutionContext, input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean; id?: string }) {
       const { workspace } = context;
       const role = await callerRole(context);
@@ -1230,7 +1343,24 @@ export function createChat(deps: ChatDeps) {
       const others = [...new Set(input.people.filter((user) => user !== context.actor.id))];
       const roles = await rolesOf(workspace, others);
       const missing = others.filter((user) => !roles.has(user));
-      if (missing.length) throw new WorkspaceError("invalid_input", "Everyone in a conversation must be in this organization.");
+      if (missing.length) {
+        const missingDisplays = await ownerDisplaysOf(workspace, missing);
+        const departedTargets = missing.filter((user) => {
+          const state = missingDisplays.get(user)?.state;
+          return state === "departed" || state === "erased";
+        });
+        if (departedTargets.length > 0) {
+          if (input.kind === "direct" && others.length === 1 && departedTargets[0] === others[0]) {
+            const existing = await repository.direct(workspace, directKey(context.actor.id, others[0]));
+            if (existing && !existing.deletedAt) {
+              const mine = await repository.member(workspace, existing.id, context.actor.id);
+              if (mine?.state === "active") return service.conversation(context, existing.id);
+            }
+          }
+          throw new WorkspaceError("forbidden", "Cannot start a conversation with a departed member.");
+        }
+        throw new WorkspaceError("invalid_input", "Everyone in a conversation must be in this organization.");
+      }
       const [guests, policies] = await Promise.all([guestRules(workspace), settings.policies(workspace)]);
       const guestsAmong = others.filter((user) => roles.get(user) === "guest");
       const allowExternal = Boolean(input.allowsGuests || input.allowExternal);
@@ -1779,7 +1909,11 @@ export function createChat(deps: ChatDeps) {
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active");
       const roles = await rolesOf(context.workspace, members.map((member) => member.user));
       const people = await peopleOf(context.workspace, members.map((member) => member.user));
-      return members.filter((member) => roles.has(member.user)).map((member) => ({
+      return members.filter((member) => {
+        if (roles.has(member.user)) return true;
+        const state = people.get(member.user)?.state;
+        return conversation.kind === "direct" && (state === "departed" || state === "erased");
+      }).map((member) => ({
         ...personOf(people, member.user), role: member.role, addedAt: member.addedAt, history: member.history,
       }));
     },

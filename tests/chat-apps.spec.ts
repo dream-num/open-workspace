@@ -403,7 +403,7 @@ test("WAT-28: a member addresses the organization's agent in its approved space 
     await expect(option).toBeVisible();
     await expect(option).toHaveAttribute("aria-selected", "true");
     await expect(option).toHaveCSS("height", "44px");
-    await expect(option.locator(".cp-face")).toHaveCSS("width", "32px");
+    await expect(option.locator(".ow-agent-avatar")).toHaveCSS("width", "32px");
     await expect(option.locator(".cp-face")).toHaveAttribute("data-shape", "rocket");
     await test.info().attach("organization-agent-picker", { body: await picker.screenshot(), contentType: "image/png" });
     await field.press("Enter");

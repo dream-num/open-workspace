@@ -67,7 +67,7 @@ test("a manager appoints their own agent: the space, its list and a notice show 
 
   // Every member is shown the agent, whose it is, its mode and that it makes summaries; a guest too (AGH-203, AGH-204, AGH-240).
   for (const reader of ["ada", "grace", "hedy"]) {
-    assert.deepEqual((await world.view(reader)).agent, { kind: "personal", id: "agent-ada", name: "Mochi", of: { id: "ada", name: "Ada Lovelace" }, mode: "mentioned", summaries: true }, reader);
+    assert.deepEqual((await world.view(reader)).agent, { kind: "personal", id: "agent-ada", name: "Mochi", of: { id: "ada", name: "Ada Lovelace" }, owner: { kind: "person", id: "ada", name: "Ada Lovelace" }, mode: "mentioned", summaries: true }, reader);
     assert.equal((await world.read(reader)).agent?.agent.name, "Mochi", reader);
   }
   const listed = (await world.call<ConversationView[]>("chat.conversation.list", {}, as("grace"))).find((entry) => entry.id === space.id);
@@ -538,7 +538,7 @@ test("the organization's agent is appointed only in a space its administrators g
   for (const agent of ["svc-off", "svc-else"]) assert.equal((await refusal(world.call("chat.agent.appoint", { conversation: space.id, agent }, as("ada")))).code, "not_found", agent);
   const { agent, delegation } = await world.call<Answer>("chat.agent.appoint", { conversation: space.id, agent: "svc-helper" }, as("ada"));
   assert.deepEqual([agent.agent, delegation.agent], [{ kind: "organization", id: "svc-helper", name: "Helper" }, { kind: "organization", id: "svc-helper", name: "Helper" }]);
-  assert.deepEqual((await world.view("bob")).agent, { kind: "organization", id: "svc-helper", name: "Helper", mode: "mentioned" });
+  assert.deepEqual((await world.view("bob")).agent, { kind: "organization", id: "svc-helper", name: "Helper", owner: { kind: "organization" }, mode: "mentioned" });
   // The same manager appoints their own agent instead: the first appointment is replaced, and nobody is notified of that.
   const own = await world.call<Answer>("chat.agent.appoint", { conversation: space.id }, as("ada"));
   assert.equal(world.delegations.get(delegation.id)?.ended, "replaced");

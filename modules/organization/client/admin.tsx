@@ -16,7 +16,7 @@ registerMessages("organization", { "en-US": () => import("./messages"), "zh-CN":
  * decide what the caller may do whatever the page shows.
  */
 export const organizationPages: AdminPage[] = [
-  { id: "organization.users", section: "directory", name: "Users", messages: "organization", order: 10, Page: lazy(() => import("./Users")) },
+  { id: "organization.users", section: "directory", name: "Users", messages: "organization", order: 10, Page: lazy(() => import("./Users")), managedSettings: [["organization", "departed", "showAvatar"].join(".")] },
   { id: "organization.csvImport", section: "directory", name: "Bulk CSV import", messages: "organization", order: 15, Page: lazy(() => import("./CsvImport")) },
   { id: "organization.groups", section: "directory", name: "Groups", messages: "organization", order: 20, Page: lazy(() => import("./Groups")) },
   { id: "organization.audiences", section: "directory", name: "Target audiences", messages: "organization", order: 25, Page: lazy(() => import("./TargetAudiences")) },

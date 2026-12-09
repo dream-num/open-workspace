@@ -747,7 +747,7 @@ test("CAT-42: Admin sees conversations and their members, never their text, and 
 });
 
 test("AT-20: without a message server Chat says so and does nothing", async () => {
-  const setup = chatFor("", {});
+  const setup = chatFor("", { "chat.provider": "none" });
   delete setup.settingsValues["chat.matrix.url"];
   assert.equal(await refusal(setup.call("chat.conversation.list", {}, as("ada"))), "not_configured");
   // The status says why, for the page.

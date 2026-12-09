@@ -471,6 +471,35 @@ export interface StoredStandupPrompt {
   blockers?: string;
 }
 
+/** Chat's built-in stateless provider event kinds stored in the workspace database. */
+export type ProviderEventType = "message" | "edit" | "transcript" | "reaction" | "redaction";
+
+/** One event stored by the built-in stateless Chat provider (SQLite + PostgreSQL). */
+export interface StoredProviderEvent {
+  workspace: string;
+  seq: number;
+  room: string;
+  eventId: string;
+  txKey?: string;
+  type: ProviderEventType;
+  sender?: string;
+  target?: string;
+  at: number;
+  payload: Record<string, unknown>;
+  searchText?: string;
+  redactedAt?: number;
+}
+
+/** Voice recording metadata for the built-in stateless Chat provider; bytes live in BLOB_STORAGE. */
+export interface StoredProviderMedia {
+  workspace: string;
+  id: string;
+  blobKey: string;
+  mediaType: string;
+  size: number;
+  createdAt: number;
+}
+
 export interface ChatRepository {
   /** Pinned messages of a conversation, newest pin first (CHAT-014, AGH-224). */
   pins(workspace: string, conversation: string): Promise<StoredPin[]>;
@@ -757,6 +786,20 @@ export interface ChatRepository {
   invitation(workspace: string, id: string): Promise<StoredChatInvitation | undefined>;
   putInvitation(entry: StoredChatInvitation): Promise<void>;
   stats(workspace: string): Promise<{ conversations: number; messages: number }>;
+
+  /** Built-in stateless Chat provider store (SQLite + PostgreSQL). */
+  nextProviderSeq(workspace: string): Promise<number>;
+  latestProviderSeq(workspace: string): Promise<number>;
+  providerEvent(workspace: string, eventId: string): Promise<StoredProviderEvent | undefined>;
+  providerEventByTx(workspace: string, txKey: string): Promise<StoredProviderEvent | undefined>;
+  putProviderEvent(entry: StoredProviderEvent): Promise<void>;
+  redactProviderEvent(workspace: string, room: string, eventId: string, at: number): Promise<void>;
+  providerEventsByIds(workspace: string, room: string, eventIds: string[]): Promise<StoredProviderEvent[]>;
+  providerEdits(workspace: string, room: string, target: string): Promise<string[]>;
+  providerEventsAfter(workspace: string, afterSeq: number, limit: number): Promise<StoredProviderEvent[]>;
+  searchProviderEvents(workspace: string, rooms: string[], tokens: string[], beforeSeq: number | undefined, limit: number): Promise<{ room: string; eventId: string; seq: number }[]>;
+  putProviderMedia(entry: StoredProviderMedia): Promise<void>;
+  providerMedia(workspace: string, id: string): Promise<StoredProviderMedia | undefined>;
 }
 
 /** The database layer answers it, and the server entry binds it. */

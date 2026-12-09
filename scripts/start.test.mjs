@@ -9,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import {
   browserOpenCommand,
   detectPrivateIpv4,
+  ensureLocalServiceSecrets,
   extractSetupUrl,
   extractViteLocalUrl,
   findFreePort,
   formatBanner,
   formatHelp,
+  formatServicesSummary,
   freshDataDir,
   isPrivateIpv4,
   isRootTrustedLocally,
@@ -21,7 +23,9 @@ import {
   parseStartArgs,
   readEnvFile,
   resolveStartEnv,
+  resolveStartFeatures,
   rewriteOriginUrl,
+  shouldStartCompanions,
   stripAnsi,
   trustFormatForPlatform,
 } from "./start.mjs";
@@ -42,10 +46,14 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     open: false,
     build: false,
     port: undefined,
+    only: undefined,
+    without: undefined,
+    minimal: false,
+    noMedia: false,
     devArgs: [],
   });
 
-  assert.deepEqual(parseStartArgs(["--", "--fresh", "--local", "--open", "--build", "--port", "3099"]), {
+  assert.deepEqual(parseStartArgs(["--", "--fresh", "--local", "--open", "--build", "--port", "3099", "--minimal"]), {
     help: false,
     dev: false,
     fresh: true,
@@ -57,8 +65,18 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     open: true,
     build: true,
     port: 3099,
+    only: undefined,
+    without: undefined,
+    minimal: true,
+    noMedia: false,
     devArgs: [],
   });
+
+  assert.deepEqual(parseStartArgs(["--only", "office,chat"]).only, ["office", "chat"]);
+  assert.deepEqual(parseStartArgs(["--only=mail,drive"]).only, ["mail", "drive"]);
+  assert.deepEqual(parseStartArgs(["--without", "meet,mail"]).without, ["meet", "mail"]);
+  assert.deepEqual(parseStartArgs(["--without=chat"]).without, ["chat"]);
+  assert.equal(parseStartArgs(["--no-media"]).noMedia, true);
 
   assert.equal(parseStartArgs(["--port=4040"]).port, 4040);
   assert.equal(parseStartArgs(["-p", "4041"]).port, 4041);
@@ -80,6 +98,9 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
 
 test("parseStartArgs validates conflicting flags, invalid ports, invalid LAN IPs, and unknown options", () => {
   assert.throws(() => parseStartArgs(["--local", "--accounts"]), /Choose either --local or --accounts/);
+  assert.throws(() => parseStartArgs(["--only", "office", "--without", "chat"]), /Choose either --only or --without/);
+  assert.throws(() => parseStartArgs(["--only"]), /--only requires a comma-separated list/);
+  assert.throws(() => parseStartArgs(["--without="]), /--without requires a comma-separated list/);
   assert.throws(() => parseStartArgs(["--https", "--local"]), /LAN HTTPS requires multi-user accounts mode/);
   assert.throws(() => parseStartArgs(["--https", "--dev"]), /--https is supported with `pnpm start`, not --dev/);
   assert.throws(() => parseStartArgs(["--ip", "127.0.0.1"]), /private IPv4/);
@@ -302,8 +323,12 @@ test("formatHelp, browserOpenCommand, and freshDataDir produce clean platform va
   assert.match(help, /--trust/);
   assert.match(help, /--fresh/);
   assert.match(help, /--local/);
+  assert.match(help, /--only/);
+  assert.match(help, /--without/);
+  assert.match(help, /--minimal/);
+  assert.match(help, /--no-media/);
   assert.match(help, /--dev/);
-  assert.ok(help.split("\n").length <= 16);
+  assert.ok(help.split("\n").length <= 22);
 
   assert.deepEqual(browserOpenCommand("http://127.0.0.1:3010", "darwin"), { command: "open", args: ["http://127.0.0.1:3010"] });
   assert.deepEqual(browserOpenCommand("http://127.0.0.1:3010", "linux"), { command: "xdg-open", args: ["http://127.0.0.1:3010"] });
@@ -538,4 +563,66 @@ test("scripts/lan-https-setup.ts initializes local CA idempotently and emits ver
     exists: (p) => p.endsWith(`open-workspace-${expectedShort}.crt`),
     readFile: () => rootBytes,
   }), true);
+});
+
+test("shouldStartCompanions, ensureLocalServiceSecrets, resolveStartFeatures, and formatServicesSummary work cleanly", (context) => {
+  const dir = mkdtempSync(join(tmpdir(), "start-companions-"));
+  context.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Default: both Meet companions enabled unless skipped or externally configured.
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs([]), env: {}, envFile: {} }), { media: true, callVoice: true });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs(["--minimal"]), env: {}, envFile: {} }), { media: false, callVoice: false });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs(["--no-media"]), env: {}, envFile: {} }), { media: false, callVoice: false });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs([]), env: { WORKSPACE_LOCAL_COMPANIONS: "off" }, envFile: {} }), { media: false, callVoice: false });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs([]), env: { WORKSPACE_ROLES: "worker" }, envFile: {} }), { media: false, callVoice: false });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs([]), env: {}, envFile: { WORKSPACE_RTC_MEDIA_URL: "http://127.0.0.1:9000" } }), { media: false, callVoice: true });
+  assert.deepEqual(shouldStartCompanions({ args: parseStartArgs([]), env: {}, envFile: {}, selectedFeatures: new Set(["identity", "drive", "chat"]) }), { media: false, callVoice: false });
+
+  // Local secrets persist deterministically across restarts and meet 32-byte minimum.
+  const firstSecrets = ensureLocalServiceSecrets(dir);
+  assert.ok(Buffer.byteLength(firstSecrets.mediaSecret) >= 32);
+  assert.ok(Buffer.byteLength(firstSecrets.grantKey) >= 32);
+  assert.ok(Buffer.byteLength(firstSecrets.callVoiceSecret) >= 32);
+  assert.deepEqual(ensureLocalServiceSecrets(dir), firstSecrets);
+
+  // resolveStartEnv injects companion env without overriding explicit user values.
+  const withCompanions = resolveStartEnv({
+    args: parseStartArgs([]),
+    env: {},
+    envFile: { WORKSPACE_RTC_GRANT_KEY: "user-grant-key" },
+    port: 3010,
+    root: "/repo",
+    modules: ["files", "chat"],
+    companionEnv: {
+      WORKSPACE_RTC_MEDIA_URL: "http://127.0.0.1:3030",
+      WORKSPACE_RTC_MEDIA_SECRET: firstSecrets.mediaSecret,
+      WORKSPACE_RTC_GRANT_KEY: firstSecrets.grantKey,
+    },
+  });
+  assert.equal(withCompanions.env.WORKSPACE_MODULES, "files,chat");
+  assert.equal(withCompanions.env.WORKSPACE_RTC_MEDIA_URL, "http://127.0.0.1:3030");
+  assert.equal("WORKSPACE_RTC_GRANT_KEY" in withCompanions.env, false, "explicit .env.local grant key is never overwritten");
+
+  // Feature resolution validates unknown names and computes core + dependencies cleanly.
+  const repoRoot = fileURLToPath(new URL("..", import.meta.url));
+  const onlyChat = resolveStartFeatures(repoRoot, { only: ["chat"] });
+  assert.equal(onlyChat.has("chat"), true);
+  assert.equal(onlyChat.has("drive"), true);
+  assert.equal(onlyChat.has("meet"), false);
+  const withoutMeet = resolveStartFeatures(repoRoot, { without: ["meet"] });
+  assert.equal(withoutMeet.has("chat"), true);
+  assert.equal(withoutMeet.has("meet"), false);
+  assert.throws(() => resolveStartFeatures(repoRoot, { only: ["nonexistent"] }), /Unknown feature: nonexistent/);
+
+  // Banner services summary formats cleanly.
+  assert.equal(formatServicesSummary({ chatIncluded: true, meetIncluded: true, mediaReady: true, callVoiceReady: true }), "Chat (built-in) · Meet media & voice (ready)");
+  assert.equal(formatServicesSummary({ chatIncluded: true, matrixConfigured: true, meetIncluded: true, minimal: true }), "Chat (Matrix) · Meet media (skipped)");
+  const bannerWithServices = formatBanner({
+    url: "http://127.0.0.1:3010",
+    auth: "accounts",
+    database: "sqlite",
+    data: ".data",
+    services: "Chat (built-in) · Meet media & voice (ready)",
+  });
+  assert.match(bannerWithServices, /Services:\s+Chat \(built-in\) · Meet media & voice \(ready\)/);
 });

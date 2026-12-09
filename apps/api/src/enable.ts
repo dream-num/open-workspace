@@ -47,7 +47,7 @@ export interface EnableTarget {
 }
 
 /** The areas of bytes a one-machine installation keeps in its data directory, and the Univer Server SDK's files. */
-const AREAS = ["blobs", "brand", "recording"] as const;
+const AREAS = ["blobs", "brand", "chat-voice", "recording"] as const;
 const SDK_AREAS = ["files"] as const;
 
 /** The request a running server keeps for its next start, sealed with its secret key. */

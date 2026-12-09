@@ -51,7 +51,7 @@ test("GAT-03: the first ten message locales display every offered first-run inst
     const answers = ["", "99", ""];
     const picked = await prepareStart({
       env: { LANG: "en_US.UTF-8", LC_MESSAGES: locale.replace("-", "_") + ".UTF-8" },
-      defaultData: data, catalog, modules: [],
+      defaultData: data, catalog, modules: [], interactive: true,
       io: {
         interactive: true, now: () => 0, say: line => lines.push(line),
         ask: async question => { prompts.push(question); return answers.shift() ?? ""; },

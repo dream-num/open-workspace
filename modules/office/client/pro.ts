@@ -12,7 +12,7 @@ import type { Locale } from "@open-workspace/client-core/i18n";
 import { exchangeEndpoints } from "@open-workspace/client-core/server";
 import { univerLocale } from "./commands";
 import { editorLocale } from "./locale";
-import { license } from "./license";
+import { resolveLicense } from "./license";
 import { editorTheme } from "./theme";
 import { registerForPhone, type PhonePlugins } from "./phone";
 
@@ -37,7 +37,7 @@ export function registerExchangeClient(univer: Univer) {
  */
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
   const type = univerLocale(locale);
-  const [placed, loadedPacks] = await Promise.all([editorLocale(locale), packs]);
+  const [placed, loadedPacks, editorLicense] = await Promise.all([editorLocale(locale), packs, resolveLicense()]);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
@@ -46,7 +46,7 @@ export async function createProUniver(locale: Locale, packs: Promise<LocalePack[
     ...(collaborates ? { override: [[IUndoRedoService, null], [IAuthzIoService, null], [IMentionIOService, null]] } : {}),
   });
   if (phone) registerForPhone(univer, phone);
-  univer.registerPlugin(UniverLicensePlugin, { license });
+  univer.registerPlugin(UniverLicensePlugin, { license: editorLicense });
   univer.registerPlugin(UniverCollaborationPlugin);
   univer.registerPlugin(UniverRenderEnginePlugin);
   // A collaborated file keeps its pictures on the server: the collaboration client takes their storage over.

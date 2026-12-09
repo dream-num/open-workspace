@@ -196,8 +196,8 @@ if (command === "start" || command.startsWith("--")) {
   }
 } else if (command === "license" && args[1] === "set") {
   const { values } = parseArgs({ args: args.slice(2), options: { data: { type: "string" }, file: { type: "string" } } });
-  if (!values.file && process.stdin.isTTY) throw new Error("Supply --file FILE or pipe the license JSON to standard input.");
-  const input = values.file ? await readFile(values.file, "utf8") : await new Response(process.stdin).text();
+  if (!values.file && process.stdin.isTTY) throw new Error("Supply --file FILE (.zip or .json) or pipe the license JSON to standard input.");
+  const input = values.file ? await readFile(values.file) : await new Response(process.stdin).text();
   await saveLicense(dataPath(values.data), input);
   console.log("Deployment license stored. Restart the workspace server to apply it.");
 } else if (process.platform === "win32" && (command === "service" && args[1] === "install" || command === "upgrade" && args.some(arg => arg === "--msi" || arg.startsWith("--msi=")))) {

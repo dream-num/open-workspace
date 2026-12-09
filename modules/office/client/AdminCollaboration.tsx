@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { parseLicenseUpload } from "./license-file";
 
 interface Nodes { mode: "one" | "several" | "refused"; nodesLimit: number | null; nodesStatus: string }
 interface Machine { id: string; name: string; reachable: boolean; heartbeatAt?: string; partialRoles?: string[]; running?: Nodes & { licenseStatus: "valid" | "expired" | "not_configured"; source: "host" | "admin" | "development" | "rejected"; revision: number } }
@@ -27,8 +28,7 @@ export default function AdminCollaboration() {
     try {
       if (file.size > 256 * 1024) throw new Error(t("office.admin.license.fileError"));
       let pair;
-      try { pair = JSON.parse(await file.text()); } catch { throw new Error(t("office.admin.license.fileError")); }
-      if (typeof pair?.license !== "string" || !pair.license.trim() || typeof pair?.licenseKey !== "string" || !pair.licenseKey.trim()) throw new Error(t("office.admin.license.fileError"));
+      try { pair = await parseLicenseUpload(new Uint8Array(await file.arrayBuffer())); } catch { throw new Error(t("office.admin.license.fileError")); }
       await callCapability("exchange.license.configure", { license: pair.license, licenseKey: pair.licenseKey, expectedVersion: license.revision });
       setSaved(true);
       await refresh();
@@ -65,7 +65,7 @@ export default function AdminCollaboration() {
         {saved && <p className="ad-message" role="status">{t("office.admin.license.saved")}</p>}
         {license && <>
           <form className="ad-setting-body" onSubmit={submit}>
-            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json" required disabled={busy}/></label>
+            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json,application/zip,.zip" required disabled={busy}/></label>
             <div><button type="submit" className="ad-button primary" disabled={busy}>{t("office.admin.license.save")}</button></div>
           </form>
           <h4>{t("office.admin.license.machines")}</h4>

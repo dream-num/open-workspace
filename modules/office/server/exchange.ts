@@ -25,6 +25,7 @@ import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, impo
 import "@univerjs-pro/exchange-node/pdf";
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
+import { UNIVER_LICENSE as BUNDLED_BROWSER_LICENSE } from "@open-workspace/core/license";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
@@ -564,6 +565,22 @@ export const exchange: ServerModule = {
         if (error instanceof Error && error.name === "CatalogError") return reply.code(409).send({ message: error.message });
         throw error;
       }
+    });
+
+    // The license token browsers initialize UniverLicensePlugin with (never includes licenseKey).
+    // Precedence: explicit host VITE_UNIVER_LICENSE -> host UNIVER_LICENSE -> accepted Admin license -> bundled dev license.
+    const explicitHostBrowser = config.serverLicense.development && config.browserLicense !== BUNDLED_BROWSER_LICENSE;
+    const editorLicense: { license: string; source: "host" | "admin" | "development" } = !config.serverLicense.development || explicitHostBrowser
+      ? { license: config.browserLicense, source: "host" }
+      : (!refused && source === "admin" && service.license.status === "valid")
+        ? { license, source: "admin" }
+        : { license: config.browserLicense, source: "development" };
+    app.get(routes.officeLicense, { preHandler: allow("read"), schema: { hide: true } }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      if (!await isOn(request.principal!.workspace!.id)) {
+        return reply.code(403).send({ code: "not_enabled", message: turnedOffReason("exchange") });
+      }
+      return editorLicense;
     });
 
     // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:

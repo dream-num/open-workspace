@@ -62,6 +62,13 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Office li
   for (const result of [logs, audit, invalid.body, single.body, view.body]) for (const secret of [candidate.license, candidate.licenseKey, host.license, host.licenseKey]) {
     assert.equal(JSON.stringify(result).includes(secret), false);
   }
+  // Signed-in editors can fetch the active browser license token without exposing licenseKey; unauthenticated callers are refused.
+  const unauthBrowser = await ws.call("GET", "/workspace-api/office/license");
+  assert.equal(unauthBrowser.status, 401);
+  const browser = await ws.call("GET", "/workspace-api/office/license", undefined, owner);
+  assert.equal(browser.status, 200);
+  assert.deepEqual(browser.body, { license: ws.config.browserLicense, source: "development" });
+  assert.equal(JSON.stringify(browser.body).includes(host.licenseKey), false);
 });
 
 test("an issued multi-node license saved through Admin is picked up by a second Office process", {
@@ -87,4 +94,8 @@ test("an issued multi-node license saved through Admin is picked up by a second 
   assert.equal((await read(before)).revision, 0);
   const after = await accountsServer(t, variables, undefined, { bus: bus.connect() });
   assert.deepEqual(await read(after), { mode: "several", source: "admin", revision: 1, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
+  const browserAfter = await after.call("GET", "/workspace-api/office/license", undefined, admin);
+  assert.equal(browserAfter.status, 200);
+  assert.deepEqual(browserAfter.body, { license: process.env.UNIVER_LICENSE?.trim(), source: "admin" });
+  assert.equal(JSON.stringify(browserAfter.body).includes(process.env.UNIVER_LICENSE_KEY!.trim()), false);
 });

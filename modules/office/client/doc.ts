@@ -9,6 +9,7 @@ import { localTemplate } from "./templates";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
+import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { documentSurface } from "./doc-surface";
 import type { EditorSession, MountEditor } from "./session";
@@ -36,6 +37,7 @@ export const phone = true;
 export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
+  const resolvedLicense = resolveLicense();
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -45,13 +47,13 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
-  const resolvedLocale = await placed;
+  const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
     ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together))) : docPresets(container, Boolean(together)),
+    presets: phone ? presetsForPhone(phone, docPresets(container, Boolean(together), editorLicense)) : docPresets(container, Boolean(together), editorLicense),
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
     plugins: phone ? pluginsForPhone(phone, [...docPlugins, ...joined?.plugins ?? []]) : [...docPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),

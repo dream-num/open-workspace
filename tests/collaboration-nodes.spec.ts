@@ -15,6 +15,19 @@ test("Admin › Apps › Office import and export says how collaboration runs ac
   await expect(row).toContainText("One machine");
   await expect(row).toContainText("Collaboration runs on this machine alone, so it needs nothing more.");
   await expect(row).toContainText(/The Univer license (allows \d+ nodes?|sets no limit on nodes)\./);
+  // The license uploader accepts Univer's official ZIP archive (license.txt + licenseKey.txt) as well as JSON.
+  const upload = page.locator('input[type="file"][name="license"]');
+  await expect(upload).toHaveAttribute("accept", /\.zip/);
+  await expect(upload).toHaveAttribute("accept", /\.json/);
+  // Signed-in browsers can resolve the active browser license token without ever receiving licenseKey.
+  const runtimeLicense = await page.evaluate(async () => {
+    const response = await fetch("/workspace-api/office/license", { credentials: "include", cache: "no-store" });
+    return { status: response.status, body: await response.json() };
+  });
+  expect(runtimeLicense.status).toBe(200);
+  expect(typeof runtimeLicense.body.license).toBe("string");
+  expect(runtimeLicense.body.license.length).toBeGreaterThan(20);
+  expect("licenseKey" in runtimeLicense.body).toBe(false);
   // The exchange module's settings, which the console draws under its own page.
   await expect(page.locator(".ad-setting").filter({ has: page.getByRole("heading", { name: "Where documents are worked on", exact: true }) })).toBeVisible();
 

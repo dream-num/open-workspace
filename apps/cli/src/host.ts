@@ -1,4 +1,5 @@
 import { randomUUID, X509Certificate } from "node:crypto";
+import { inflateRawSync } from "node:zlib";
 import { existsSync } from "node:fs";
 import { mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { isIP } from "node:net";
@@ -95,6 +96,105 @@ function defaultDataDir(explicit: string | undefined, env: Record<string, string
   return resolve(cwd ?? ".", chosen);
 }
 
+const MAX_LICENSE_ARCHIVE_BYTES = 256 * 1024;
+const MAX_LICENSE_ENTRIES = 32;
+const MAX_LICENSE_ENTRY_BYTES = 64 * 1024;
+const LICENSE_CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+function isZipBytes(bytes: Uint8Array): boolean {
+  return bytes.byteLength >= 22
+    && bytes[0] === 0x50 && bytes[1] === 0x4b
+    && ((bytes[2] === 0x03 && bytes[3] === 0x04) || (bytes[2] === 0x05 && bytes[3] === 0x06));
+}
+
+function parseLicenseZip(bytes: Uint8Array): { license: string; licenseKey: string } {
+  if (bytes.byteLength < 22 || bytes.byteLength > MAX_LICENSE_ARCHIVE_BYTES) {
+    throw new CliError("Supply a Univer license ZIP (license.txt and licenseKey.txt) or JSON with nonempty license and licenseKey strings.", exitCodes.invalid_input);
+  }
+  const fail = () => new CliError("Supply a Univer license ZIP (license.txt and licenseKey.txt) or JSON with nonempty license and licenseKey strings.", exitCodes.invalid_input);
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let eocd = -1;
+  const minOffset = Math.max(0, bytes.byteLength - 65557);
+  for (let i = bytes.byteLength - 22; i >= minOffset; i--) {
+    if (view.getUint32(i, true) === 0x06054b50 && i + 22 + view.getUint16(i + 20, true) === bytes.byteLength) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw fail();
+  const disk = view.getUint16(eocd + 4, true);
+  const cdDisk = view.getUint16(eocd + 6, true);
+  const entryCount = view.getUint16(eocd + 10, true);
+  const cdSize = view.getUint32(eocd + 12, true);
+  const cdOffset = view.getUint32(eocd + 16, true);
+  if (disk !== 0 || cdDisk !== 0 || entryCount === 0 || entryCount > MAX_LICENSE_ENTRIES || cdOffset + cdSize > eocd) throw fail();
+
+  let license: string | undefined;
+  let licenseKey: string | undefined;
+  let cursor = cdOffset;
+  const cdEnd = cdOffset + cdSize;
+  for (let index = 0; index < entryCount; index++) {
+    if (cursor + 46 > cdEnd || view.getUint32(cursor, true) !== 0x02014b50) throw fail();
+    const flags = view.getUint16(cursor + 8, true);
+    const method = view.getUint16(cursor + 10, true);
+    const compressedSize = view.getUint32(cursor + 20, true);
+    const uncompressedSize = view.getUint32(cursor + 24, true);
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const localOffset = view.getUint32(cursor + 42, true);
+    const entryEnd = cursor + 46 + nameLength + extraLength + commentLength;
+    if (entryEnd > cdEnd || (flags & 0x1) !== 0) throw fail();
+    const name = Buffer.from(bytes.buffer, bytes.byteOffset + cursor + 46, nameLength).toString("utf8");
+    cursor = entryEnd;
+
+    const normalized = name.replaceAll("\\", "/");
+    const nonEmpty = normalized.split("/").filter(Boolean);
+    const baseName = nonEmpty[nonEmpty.length - 1] ?? "";
+    if (!nonEmpty.length || nonEmpty[0] === "__MACOSX" || baseName === ".DS_Store" || baseName === "Thumbs.db" || baseName === "desktop.ini" || baseName.startsWith("._")) continue;
+    if (normalized.endsWith("/")) continue;
+    if (name.length > 512 || LICENSE_CONTROL_CHAR_RE.test(name) || normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)) throw fail();
+    const segments = normalized.split("/");
+    if (segments.length > 4 || segments.some(segment => !segment || segment === "." || segment === ".." || /^[A-Za-z]:/.test(segment))) throw fail();
+
+    const key = baseName.toLowerCase();
+    if (key !== "license.txt" && key !== "licensekey.txt") continue;
+    if (uncompressedSize === 0 || uncompressedSize > MAX_LICENSE_ENTRY_BYTES || compressedSize > bytes.byteLength) throw fail();
+    if (localOffset + 30 > bytes.byteLength || view.getUint32(localOffset, true) !== 0x04034b50) throw fail();
+    const localNameLength = view.getUint16(localOffset + 26, true);
+    const localExtraLength = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+    if (dataStart + compressedSize > bytes.byteLength) throw fail();
+    const compressed = bytes.subarray(dataStart, dataStart + compressedSize);
+
+    let out: Buffer;
+    try {
+      if (method === 0) {
+        if (compressed.byteLength !== uncompressedSize) throw fail();
+        out = Buffer.from(compressed);
+      } else if (method === 8) {
+        out = inflateRawSync(compressed, { maxOutputLength: MAX_LICENSE_ENTRY_BYTES });
+        if (out.byteLength !== uncompressedSize) throw fail();
+      } else {
+        throw fail();
+      }
+    } catch {
+      throw fail();
+    }
+    const text = out.toString("utf8").trim();
+    if (!text) throw fail();
+    if (key === "license.txt") {
+      if (license !== undefined) throw fail();
+      license = text;
+    } else {
+      if (licenseKey !== undefined) throw fail();
+      licenseKey = text;
+    }
+  }
+  if (!license || !licenseKey) throw fail();
+  return { license, licenseKey };
+}
+
 /** Validate a deployment license JSON payload without ever echoing secrets on failure. */
 export function parseLicenseJson(text: string): { license: string; licenseKey: string } {
   let value: unknown;
@@ -107,9 +207,11 @@ export function parseLicenseJson(text: string): { license: string; licenseKey: s
   return { license: record.license.trim(), licenseKey: record.licenseKey.trim() };
 }
 
-/** Store the deployment license pair atomically with owner-only permissions (0600). */
-export async function saveDeploymentLicense(dataDir: string, text: string): Promise<string> {
-  const pair = parseLicenseJson(text);
+/** Store the deployment license pair (from JSON or a Univer ZIP archive) atomically with owner-only permissions (0600). */
+export async function saveDeploymentLicense(dataDir: string, input: string | Uint8Array): Promise<string> {
+  const pair = input instanceof Uint8Array && isZipBytes(input)
+    ? parseLicenseZip(input)
+    : parseLicenseJson(input instanceof Uint8Array ? Buffer.from(input).toString("utf8") : input);
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
   const temporary = join(dataDir, `.license-${randomUUID()}`);
   const target = join(dataDir, "license.json");
@@ -459,14 +561,14 @@ export async function hostCommand(
     const data = defaultDataDir(option(args, "--data"), env, terminal.cwd);
     const file = option(args, "--file");
     nothingElse(args);
-    let raw: string;
+    let raw: string | Uint8Array;
     if (file) {
-      try { raw = await readFile(resolve(terminal.cwd ?? ".", file), "utf8"); }
+      try { raw = await readFile(resolve(terminal.cwd ?? ".", file)); }
       catch { throw new CliError(`The license file ${file} cannot be read.`, exitCodes.failed); }
     } else if (terminal.stdin) {
       raw = await terminal.stdin();
     } else {
-      throw usageError("Supply --file FILE or pipe the license JSON to standard input.");
+      throw usageError("Supply --file FILE (.zip or .json) or pipe the license JSON to standard input.");
     }
     const target = await saveDeploymentLicense(data, raw);
     if (json) terminal.out(JSON.stringify({ stored: true, path: target }, null, 2));

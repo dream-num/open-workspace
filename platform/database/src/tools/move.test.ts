@@ -56,6 +56,7 @@ import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresOutsideHealthTelemetry, sqliteOutsideHealthTelemetry } from "../outside-health-telemetry.ts";
+import { postgresProcessStandards, sqliteProcessStandards } from "../process-standards.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -974,6 +975,39 @@ async function seeded() {
     status: "ok", gradedOutcome: "unknown", telemetryPresent: false, telemetryLabel: "no internal telemetry",
     recordedAt: now + 310,
   });
+  // BP80 process standards imports & imported cases (migrations 810-811).
+  const procStandards = sqliteProcessStandards(database);
+  await procStandards.putImport({
+    id: "psimp-move-1",
+    workspaceId: "default",
+    format: "ocel2_json",
+    sourceName: "erp-order-to-cash.json",
+    processId: "proc-move-1",
+    eventCount: 2,
+    objectCount: 1,
+    caseCount: 1,
+    warnings: ["Mapped external object type Order to ontology Order"],
+    importedBy: "u-ada",
+    importedAt: now + 600,
+  });
+  await procStandards.putImportedCase({
+    id: "pscase-move-1",
+    workspaceId: "default",
+    importId: "psimp-move-1",
+    processId: "proc-move-1",
+    caseKey: "order-1001",
+    events: [
+      { id: "ev-1", activity: "Receive Order", time: decNowIso, actor: "actor_1" },
+      { id: "ev-2", activity: "Confirm Shipment", time: decNowIso, actor: "actor_2" },
+    ],
+    objects: [{ id: "obj-order-1001", type: "Order", ontologyType: "Order" }],
+    outcomeStatus: "completed_in_business_terms",
+    startedAt: now + 100,
+    endedAt: now + 500,
+    actors: ["actor_1", "actor_2"],
+    departmentId: "dept-eng",
+    metadata: { source: "ocel2_json" },
+  });
   // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
   const decisionStances = sqliteDecisionStances(database);
   await decisionStances.putProposal({
@@ -1673,6 +1707,8 @@ function expectedTables() {
     { table: "outside_connection_health", rows: 1 },
     { table: "outside_breaker_held_runs", rows: 1 },
     { table: "outside_agent_telemetry", rows: 2 },
+    { table: "process_standards_imports", rows: 1 },
+    { table: "process_imported_cases", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1911,6 +1947,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await ohtMoved.listHealth("default"), await ohtBefore.listHealth("default"));
   assert.deepEqual(await ohtMoved.listHeldRuns("default"), await ohtBefore.listHeldRuns("default"));
   assert.deepEqual(await ohtMoved.listAgentTelemetry("default"), await ohtBefore.listAgentTelemetry("default"));
+  const [psBefore, psMoved] = [sqliteProcessStandards(source), postgresProcessStandards(target)];
+  assert.deepEqual(await psMoved.listImports("default"), await psBefore.listImports("default"));
+  assert.deepEqual(await psMoved.listImportedCases("default"), await psBefore.listImportedCases("default"));
   const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));

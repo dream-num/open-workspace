@@ -15,7 +15,8 @@ import {
 } from "@open-workspace/automation-contracts/incoming-webhooks";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
-import { captureInboundTraceHeaders, createChildTraceparent } from "@open-workspace/core/trace-propagation";
+import { captureInboundTraceHeaders, createChildTraceparent, sanitizeCorrelationId } from "@open-workspace/core/trace-propagation";
+import { attachCloudEventsToFlowInput, parseCloudEventsIntake } from "./cloudevents-intake.ts";
 import { recordCrossSystemSpan, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
@@ -1048,8 +1049,28 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       }
     }
 
-    // 8. JSON parsing & payload JSON Schema validation BEFORE starting any run.
-    const validated = validateWebhookPayload(rawBody, webhook.payloadSchema);
+    // 8. Native CloudEvents 1.0 detection (structured JSON or binary `ce-*` headers) + payload JSON Schema validation BEFORE starting any run.
+    const cloudEvent = parseCloudEventsIntake(headers, rawBody);
+    if (cloudEvent.kind === "invalid") {
+      return reject(400, "invalid_input", cloudEvent.reason, cloudEvent.message);
+    }
+    const ceMeta = cloudEvent.kind === "cloudevent" ? cloudEvent.metadata : undefined;
+    let validated = validateWebhookPayload(
+      cloudEvent.kind === "cloudevent" ? cloudEvent.dataRawBuffer : rawBody,
+      webhook.payloadSchema,
+    );
+    const schemaTargetsEnvelope = Boolean(
+      webhook.payloadSchema
+      && typeof webhook.payloadSchema === "object"
+      && (
+        (webhook.payloadSchema.properties && typeof webhook.payloadSchema.properties === "object" && Object.hasOwn(webhook.payloadSchema.properties, "specversion"))
+        || (Array.isArray(webhook.payloadSchema.required) && webhook.payloadSchema.required.includes("specversion"))
+      ),
+    );
+    if (!validated.ok && cloudEvent.kind === "cloudevent" && cloudEvent.structuredEnvelopeRaw && schemaTargetsEnvelope) {
+      const envelopeValidated = validateWebhookPayload(cloudEvent.structuredEnvelopeRaw, webhook.payloadSchema);
+      if (envelopeValidated.ok) validated = envelopeValidated;
+    }
     if (!validated.ok) {
       return reject(400, "invalid_input", validated.reason, validated.message, { detail: { errors: validated.issues } });
     }
@@ -1078,11 +1099,15 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
     // 10. Queue the live flow run strictly as `actor` with validated payload as `$workflow.input`.
     // Re-verifies active flow binding (enabled, enabledBy identity match, incoming-webhook starter) inside the transaction.
     const inboundTrace = captureInboundTraceHeaders(headers);
-    const runCorrelationId = inboundTrace.correlationId ?? randomUUID();
+    const effectiveInboundTraceparent = ceMeta?.traceparent ?? inboundTrace.traceparent;
+    const runCorrelationId = inboundTrace.correlationId
+      ?? ceMeta?.correlationId
+      ?? sanitizeCorrelationId(ceMeta?.id)
+      ?? randomUUID();
     const webhookTrace = createChildTraceparent({
-      ...(inboundTrace.traceparent ? { traceparent: inboundTrace.traceparent } : {}),
+      ...(effectiveInboundTraceparent ? { traceparent: effectiveInboundTraceparent } : {}),
       correlationId: runCorrelationId,
-      spanSeed: `webhook:${webhook.id}:${sigResult.deliveryId}`,
+      spanSeed: ceMeta ? `cloudevents:${webhook.id}:${ceMeta.id}` : `webhook:${webhook.id}:${sigResult.deliveryId}`,
     });
     const tracedSysCtx: ExecutionContext = {
       ...sysCtx,
@@ -1090,6 +1115,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       traceparent: webhookTrace.traceparent,
     };
     const { runsPerDay } = await options.limits(webhook.workspace);
+    const runInput = ceMeta ? attachCloudEventsToFlowInput(validated.payload, ceMeta) : validated.payload;
     const run: DocumentRun = {
       id: randomUUID(),
       flow: binding.flow.id,
@@ -1098,10 +1124,10 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       mode: "live",
       state: "queued",
       at,
-      event: `webhook:${webhook.id}:${sigResult.deliveryId}`,
+      event: ceMeta ? `cloudevents:${webhook.id}:${ceMeta.id}` : `webhook:${webhook.id}:${sigResult.deliveryId}`,
       correlationId: runCorrelationId,
       actor,
-      input: validated.payload,
+      input: runInput,
     };
 
     // Record the inbound webhook span BEFORE enqueueing the async flow task so the parent inbound span
@@ -1113,8 +1139,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       correlationId: runCorrelationId,
       traceparent: webhookTrace.traceparent,
       direction: "inbound",
-      channel: "webhook",
-      operationName: `webhook.incoming:${webhook.id}`,
+      channel: ceMeta ? "cloudevents" : "webhook",
+      operationName: ceMeta ? `cloudevents:${ceMeta.type}` : `webhook.incoming:${webhook.id}`,
       flowRunId: run.id,
       status: "ok",
       startedAt: at,
@@ -1126,7 +1152,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         webhookId: webhook.id,
         flowId: binding.flow.id,
         deliveryId: sigResult.deliveryId,
-        ...(inboundTrace.traceparent ? { inboundTraceparent: inboundTrace.traceparent } : {}),
+        ...(effectiveInboundTraceparent ? { inboundTraceparent: effectiveInboundTraceparent } : {}),
+        ...(ceMeta ? { cloudevents: ceMeta } : {}),
       },
     }).catch(() => undefined);
 
@@ -1182,6 +1209,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         correlationId: runCorrelationId,
         traceparent: webhookTrace.traceparent,
         webhookId: webhook.id,
+        ...(ceMeta ? { cloudevents: ceMeta } : {}),
       },
     };
   }

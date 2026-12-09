@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { DECISION_EVENTS, type OutcomeStepDefinition } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { ApprovalTemplateDecisionTypeSyncInput } from "@open-workspace/server-core/decisions";
@@ -498,18 +497,22 @@ export function createDecisionTypesService(options: DecisionTypesServiceOptions)
 
   async function requireManageAccess(context: ExecutionContext, action: string): Promise<void> {
     if (context.actor.kind === "system") return;
-    if (context.role === "guest" || context.actor.kind === "service") {
+    if (context.delegation && !context.delegation.administer) {
+      throw new WorkspaceError("forbidden", `Delegated callers without administer permission cannot ${action}.`);
+    }
+    if (context.role === "guest" || (context.actor.kind === "service" && !context.scopes.includes("admin"))) {
       throw new WorkspaceError("forbidden", `Only workspace administrators can ${action}.`);
     }
-    if (isUnrestrictedOrgAdmin(context) || administers(context.role) || context.scopes.includes("admin")) return;
+    if (isUnrestrictedOrgAdmin(context)) return;
     const privs = options.adminPrivileges?.();
     if (privs) {
+      if (await privs.isUnrestrictedAdmin(context)) return;
       const scope = await privs.scopeForPrivileges(context, [ADMIN_DECISIONS_PRIVILEGE]);
-      if (scope) return;
+      if (scope?.mode === "organization") return;
     }
     throw new WorkspaceError(
       "forbidden",
-      `Administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" is required to ${action}.`,
+      `Organization-wide administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" is required to ${action}.`,
     );
   }
 
@@ -757,21 +760,63 @@ export function createDecisionTypesService(options: DecisionTypesServiceOptions)
   /**
    * BP55 approval template publish hook (Z.10, DEC-BP-040):
    * Publishing a BP55 approval template automatically creates or updates its corresponding `decision_type`.
+   *
+   * Safety invariants:
+   * - Never overwrites unrelated org-wide types (e.g., `incident_response`, `aiops_plan`, `"flow"`, or another
+   *   approval template's type); disambiguates colliding slugs cleanly.
+   * - Never lets a department-scoped approval template hijack an org-wide decision type.
+   * - Normalizes non-ASCII/arbitrary template slugs safely with an ASCII fallback so publishing never throws.
    */
   async function syncApprovalTemplate(
     context: ExecutionContext,
     input: ApprovalTemplateDecisionTypeSyncInput,
   ): Promise<DecisionTypeView> {
-    const slug = normalizeSlug(input.slug);
-    const existing =
-      (await repository.getTypeByApprovalTemplateId(context.workspace, input.id))
-      ?? (await repository.getTypeBySlug(context.workspace, slug));
+    const rawSafe = input.slug
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "_")
+      .replace(/^[_-]+|[_-]+$/g, "")
+      .slice(0, 64);
+    const idFragment = input.id.toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 10) || "tpl";
+    const baseSlug = rawSafe && SLUG_PATTERN.test(rawSafe) ? rawSafe : `approval_${idFragment}`;
+    const isDepartmentScoped = Boolean(input.scopeDepartmentId && input.scopeDepartmentId.trim().length > 0);
+
+    const byTemplate = await repository.getTypeByApprovalTemplateId(context.workspace, input.id);
+    let existing: StoredDecisionType | undefined = byTemplate;
+    let resolvedSlug = byTemplate?.slug ?? baseSlug;
+
+    if (!existing) {
+      const bySlug = await repository.getTypeBySlug(context.workspace, baseSlug);
+      if (bySlug) {
+        const mayClaimBySlug =
+          !isDepartmentScoped
+          && (bySlug.approvalTemplateId === input.id
+            || (bySlug.approvalTemplateId === null && bySlug.executionTargetKind === "approval_template"));
+        if (mayClaimBySlug) {
+          existing = bySlug;
+          resolvedSlug = bySlug.slug;
+        } else {
+          // Disambiguate colliding slug without overwriting unrelated org-wide or other-template types!
+          const suffixBase = isDepartmentScoped
+            ? `dept_${idFragment}`
+            : `approval_${idFragment}`;
+          let candidate = `${baseSlug.slice(0, 58)}_${suffixBase}`.slice(0, 80);
+          let n = 1;
+          while (await repository.getTypeBySlug(context.workspace, candidate)) {
+            n += 1;
+            candidate = `${baseSlug.slice(0, 52)}_${suffixBase}_${n}`.slice(0, 80);
+          }
+          resolvedSlug = candidate;
+        }
+      }
+    }
+
     const at = now();
     const record: StoredDecisionType = {
       id: existing?.id ?? randomUUID(),
       workspaceId: context.workspace,
-      slug: existing?.slug ?? slug,
-      name: input.name.trim() || existing?.name || slug,
+      slug: resolvedSlug,
+      name: input.name.trim() || existing?.name || resolvedSlug,
       description: input.description !== undefined ? input.description.trim() : (existing?.description ?? ""),
       examples: existing?.examples ?? [],
       requiredMaterials: input.requiredMaterials !== undefined

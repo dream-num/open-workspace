@@ -54,6 +54,7 @@ import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/ou
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { LEARNING_GOVERNANCE } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -360,6 +361,7 @@ export const decisions: ServerModule = {
       CAPABILITIES,
       SERVER_SKILLS,
       { ...RETENTION_PORT, lookup: "on-use" },
+      { ...LEARNING_GOVERNANCE, lookup: "on-use" },
       { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
       { ...PENDING_CHANGES_PORT, lookup: "on-use" },
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
@@ -499,6 +501,13 @@ export const decisions: ServerModule = {
       now: server.now,
     });
 
+    let canReadMaterialFn:
+      | ((
+          context: ExecutionContext,
+          material: { sourceResourceType?: string; sourceResourceId?: string; pinned?: PinnedAnchor },
+        ) => Promise<boolean>)
+      | undefined;
+
     const reviewService = createDecisionReviewGovernanceService({
       decisionsRepository,
       governanceRepository,
@@ -507,6 +516,7 @@ export const decisions: ServerModule = {
       events,
       authorization,
       notifications,
+      canReadMaterial: () => canReadMaterialFn,
       retention: () => services.find(RETENTION_PORT),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
       now: server.now,
@@ -519,6 +529,7 @@ export const decisions: ServerModule = {
       typesService,
       reviewService,
       memberships: services.find(MEMBERSHIPS),
+      learningGovernance: () => services.find(LEARNING_GOVERNANCE),
       minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
     });
@@ -530,8 +541,59 @@ export const decisions: ServerModule = {
       authorization,
       decisionRights: getDecisionRights,
       capabilities: getCapabilities,
+      assertNotUnderLegalHold: (ctx, dec, action) => reviewService.assertDecisionNotUnderLegalHold(ctx, dec, action),
+      onEvidenceAdded: async (ctx, dec, ev) => {
+        const res = ev.anchor?.resource;
+        if (res?.type && res.id && res.type !== "decisions.decision") {
+          const normType = res.type === "file" ? "drive.file" : res.type;
+          await reviewService.syncResourceIntoActiveHolds(ctx, dec, [
+            {
+              decisionId: dec.id,
+              materialId: `evidence:${ev.id}`,
+              kind: ev.kind,
+              title: ev.summary?.slice(0, 120) || `Cited evidence (${normType})`,
+              resourceType: normType,
+              resourceId: res.id,
+              ...(ev.anchor.revision ? { revision: ev.anchor.revision } : {}),
+              anchor: ev.anchor,
+            },
+          ]);
+        }
+      },
       now: server.now,
     });
+
+    const sharedValidateBeforeDecide = async (
+      workspaceId: string,
+      decision: Parameters<typeof typesService.assertRationaleSatisfied>[1] extends infer _ ? Parameters<typeof reviewService.scheduleAfterDecided>[1] : never,
+      rationale: string | null | undefined,
+    ) => {
+      await typesService.assertRationaleSatisfied(workspaceId, decision.typeId, rationale);
+    };
+
+    const sharedOnDecided: NonNullable<Parameters<typeof createDecisionsService>[0]["onDecided"]> = async (
+      workspaceId,
+      decision,
+      chosenOptionId,
+      chosenOptionVersion,
+      decidedAtMs,
+      versions,
+    ) => {
+      await evidenceService.recordRecommendationLabelsForDecision(
+        workspaceId,
+        decision,
+        chosenOptionId,
+        chosenOptionVersion,
+        decidedAtMs,
+        versions,
+      );
+      await reviewService.scheduleAfterDecided(workspaceId, decision, decidedAtMs);
+    };
+
+    const sharedOnReopened = async (workspaceId: string, decisionId: string) => {
+      await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
+      await reviewService.cancelOpenReviewsOnReopen(workspaceId, decisionId);
+    };
 
     const service = createDecisionsService({
       repository: decisionsRepository,
@@ -552,24 +614,13 @@ export const decisions: ServerModule = {
         if (found.metadata?.withdrawn === true) return false;
         return true;
       },
-      validateBeforeDecide: async (workspaceId, decision, rationale) => {
-        await typesService.assertRationaleSatisfied(workspaceId, decision.typeId, rationale);
-      },
-      onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs, versions) => {
-        await evidenceService.recordRecommendationLabelsForDecision(
-          workspaceId,
-          decision,
-          chosenOptionId,
-          chosenOptionVersion,
-          decidedAtMs,
-          versions,
-        );
-        await reviewService.scheduleAfterDecided(workspaceId, decision, decidedAtMs);
-      },
-      onReopened: async (workspaceId, decisionId) => {
-        await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
-      },
+      validateBeforeDecide: sharedValidateBeforeDecide,
+      assertNotUnderLegalHold: (ctx, dec, action) => reviewService.assertDecisionNotUnderLegalHold(ctx, dec, action),
+      onProjectDecisionOrMaterialAdded: (ctx, dec, pins) => reviewService.syncResourceIntoActiveHolds(ctx, dec, pins),
+      onDecided: sharedOnDecided,
+      onReopened: sharedOnReopened,
     });
+    canReadMaterialFn = service.canReadStoredMaterial;
 
     const decisionPassageSource = createDecisionPassageSource({
       repository: decisionsRepository,
@@ -594,6 +645,9 @@ export const decisions: ServerModule = {
       audit: services.find(AUDIT_LOG),
       hydrateDecision: service.hydrateDecision,
       requireReadableDecision: service.requireReadableDecision,
+      validateBeforeDecide: sharedValidateBeforeDecide,
+      onDecided: sharedOnDecided,
+      onReopened: sharedOnReopened,
       now: server.now,
     });
     if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));

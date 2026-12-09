@@ -1001,4 +1001,699 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(fieldNames.has("assertion") && fieldNames.has("lineage"));
     assert.equal(exported.croissant.openWorkspaceProvenance.outcomeRewardTraining, false);
   });
+
+  test(`BP76 (${engine}) adversarial regressions: S.1 bypasses, review privacy/CAS, BP55 sync safety, BP54 compliance, ADM-06/delegation, hold mutations/sync/precedence, masking & state-machine`, async (t) => {
+    const { harness, okHttp, callMcp, signIn, admin } = await setupServer(t, engine);
+    const owner = await signIn("reg_owner", "member");
+    const participant = await signIn("reg_participant", "member");
+    const bystander = await signIn("reg_bystander", "member");
+    const reportsDelegate = await signIn("reg_reports_delegate", "member");
+    const retentionDelegate = await signIn("reg_retention_delegate", "member");
+    const adminAgent = await harness.app("RegAdminBot", admin.headers, "read write");
+    const ownerAgent = await harness.app("RegOwnerBot", owner.headers, "read write");
+
+    // Seed starters first
+    await okHttp(DECISION_CAPABILITIES.typeSeedStarters, { locale: "en-US" }, admin.headers);
+
+    // -------------------------------------------------------------------------
+    // Finding 6: ADM-06 administrative channels & delegated admin privileges
+    // -------------------------------------------------------------------------
+    const catalog = (await harness.call("GET", "/workspace-api/capabilities", undefined, admin.headers)).body as CatalogEntry[];
+    for (const adminCapId of [
+      DECISION_CAPABILITIES.typeUpsert,
+      DECISION_CAPABILITIES.typeDelete,
+      DECISION_CAPABILITIES.typeSeedStarters,
+      DECISION_CAPABILITIES.measuresSummary,
+      DECISION_CAPABILITIES.governanceHoldPlace,
+      DECISION_CAPABILITIES.governanceHoldRelease,
+      DECISION_CAPABILITIES.governanceHoldList,
+      DECISION_CAPABILITIES.governanceRetentionCheck,
+      "models.learning.datasets.decisionTraces.preview",
+      "models.learning.datasets.decisionTraces.export",
+    ]) {
+      const entry = catalog.find((c) => c.id === adminCapId);
+      assert.ok(entry, `catalog must declare ${adminCapId}`);
+      assert.equal(entry.administrative, true);
+      assert.deepEqual(entry.channels, ["http", "cli"], `${adminCapId} must respect ADM-06 channels`);
+      assert.ok(entry.leftOut?.mcp, `${adminCapId} must declare leftOut.mcp`);
+    }
+    // With workspace.mcpAdministration off by default, MCP cannot call administrative capabilities!
+    const blockedMcpAdmin = await callMcp(DECISION_CAPABILITIES.measuresSummary, {}, adminAgent.headers);
+    assert.equal(blockedMcpAdmin.isError, true, "ADM-06: administrative capability must be blocked on MCP when mcpAdministration is off");
+
+    // Delegated `admin.reports.read` org-wide holder CAN read measures; `admin.retention.manage` holder CAN list holds!
+    const reportsRole = await okHttp<{ id: string }>(
+      "admin.role.create",
+      { name: "Decision Reports Reader", privileges: ["admin.reports.read"] },
+      admin.headers,
+    );
+    await okHttp(
+      "admin.role.assignment.assign",
+      { roleId: reportsRole.id, principalKind: "user", principalId: reportsDelegate.id, scopeKind: "organization" },
+      admin.headers,
+    );
+    const retentionRole = await okHttp<{ id: string }>(
+      "admin.role.create",
+      { name: "Decision Retention Manager", privileges: ["admin.retention.manage"] },
+      admin.headers,
+    );
+    await okHttp(
+      "admin.role.assignment.assign",
+      { roleId: retentionRole.id, principalKind: "user", principalId: retentionDelegate.id, scopeKind: "organization" },
+      admin.headers,
+    );
+
+    await okHttp(DECISION_CAPABILITIES.measuresSummary, {}, reportsDelegate.headers);
+    await okHttp(DECISION_CAPABILITIES.governanceHoldList, {}, retentionDelegate.headers);
+    // Cross-privilege still refused!
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.governanceHoldList, {}, reportsDelegate.headers)).status, 403);
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.typeUpsert, { slug: "nope", name: "Nope" }, retentionDelegate.headers)).status, 403);
+
+    // -------------------------------------------------------------------------
+    // Finding 1 & 12: S.1 Total-minus-department, narrow-filter & byDecisionType suppression + distinct deciderWaitTimeMs
+    // -------------------------------------------------------------------------
+    const smallDept = await okHttp<{ id: string }>("organization.department.create", { name: "Tiny Ops (4)" }, admin.headers);
+    const largeDept = await okHttp<{ id: string }>("organization.department.create", { name: "Large Product (12)" }, admin.headers);
+    for (const u of [owner, participant, bystander, reportsDelegate]) {
+      await okHttp("organization.member.departments.set", { userId: u.id, primaryDepartmentId: smallDept.id }, admin.headers);
+    }
+    const largeMembers = [admin, retentionDelegate];
+    for (let i = 1; i <= 10; i++) largeMembers.push(await signIn(`reg_prod_${i}`, "member"));
+    for (const u of largeMembers) {
+      await okHttp("organization.member.departments.set", { userId: u.id, primaryDepartmentId: largeDept.id }, admin.headers);
+    }
+
+    const narrowDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Small single-owner purchase",
+        typeId: "purchase",
+        departmentId: largeDept.id,
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        options: [{ title: "Buy", summary: "Buy now" }],
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: narrowDec.id, optionId: narrowDec.options[0]!.id, rationale: "Approved purchase." },
+      admin.headers,
+    );
+
+    // Attack 1a: Filtering directly to largeDept (12) MUST still suppress overall & byDepartment & byDecisionType
+    // because 16 - 12 = 4 < 10 (total-minus-department subtraction attack)!
+    const largeDirect = await okHttp<{
+      overall: { suppressed: boolean; metrics: unknown };
+      byDepartment: Array<{ departmentId: string; suppressed: boolean; metrics: unknown }>;
+      byDecisionType: Array<{ decisionTypeId: string; suppressed: boolean; metrics: unknown }>;
+    }>(DECISION_CAPABILITIES.measuresSummary, { departmentId: largeDept.id }, admin.headers);
+    assert.equal(largeDirect.overall.suppressed, true, "Filtering to complementarily suppressed largeDept must suppress overall");
+    assert.equal(largeDirect.overall.metrics, null);
+    assert.ok(largeDirect.byDepartment.every((r) => r.suppressed && r.metrics === null));
+    assert.ok(largeDirect.byDecisionType.every((r) => r.suppressed && r.metrics === null));
+
+    // Attack 1b: Filtering by decisionTypeId="purchase" (only 1 participant touched it!) MUST suppress overall!
+    const narrowFilterReport = await okHttp<{
+      overall: { suppressed: boolean; headcount: number; metrics: unknown };
+    }>(DECISION_CAPABILITIES.measuresSummary, { decisionTypeId: "purchase" }, admin.headers);
+    assert.equal(narrowFilterReport.overall.suppressed, true, "Narrow type filter touching 1 person must be suppressed");
+    assert.equal(narrowFilterReport.overall.metrics, null);
+
+    // Finding 12: Unfiltered overall visible (16 >= 10), and deciderWaitTimeMs is null when no stage wait data exists!
+    const unfilteredReport = await okHttp<{
+      overall: { suppressed: boolean; metrics: { leadTimeMs: number | null; deciderWaitTimeMs: number | null } | null };
+    }>(DECISION_CAPABILITIES.measuresSummary, {}, admin.headers);
+    assert.equal(unfilteredReport.overall.suppressed, false);
+    assert.equal(unfilteredReport.overall.metrics?.deciderWaitTimeMs, null, "deciderWaitTimeMs must stay null rather than duplicating leadTimeMs");
+
+    // -------------------------------------------------------------------------
+    // Finding 3: BP55 Approval Template Publish Sync Hardening
+    // -------------------------------------------------------------------------
+    // 3a: Colliding slug `incident_response` (executionTargetKind: "flow") MUST NOT overwrite org-wide starter!
+    const beforeIncident = await okHttp<{ id: string; slug: string; executionTargetKind: string }>(
+      DECISION_CAPABILITIES.typeGet,
+      { id: "incident_response" },
+      admin.headers,
+    );
+    assert.equal(beforeIncident.executionTargetKind, "flow");
+    const collideFlowTpl = await okHttp<{ id: string }>(
+      "approvals.template.create",
+      {
+        slug: "incident_response",
+        name: "Incident Expense Approval",
+        formSchema: { fields: [{ id: "f1", label: "Cost", type: "number", required: true }] },
+        chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Mgr", mode: "any_one", target: { kind: "users", userIds: [admin.id] } }] },
+      },
+      admin.headers,
+    );
+    await okHttp("approvals.template.publish", { id: collideFlowTpl.id }, admin.headers);
+    const afterIncident = await okHttp<{ id: string; slug: string; executionTargetKind: string; approvalTemplateId?: string }>(
+      DECISION_CAPABILITIES.typeGet,
+      { id: "incident_response" },
+      admin.headers,
+    );
+    assert.equal(afterIncident.id, beforeIncident.id);
+    assert.equal(afterIncident.executionTargetKind, "flow", "unrelated org-wide flow decision type must NEVER be overwritten");
+    assert.equal(afterIncident.approvalTemplateId, undefined);
+
+    // 3b: Department-scoped approval template colliding with org-wide `purchase` MUST NOT hijack `purchase`!
+    const beforePurchase = await okHttp<{ id: string; name: string; approvalTemplateId?: string }>(
+      DECISION_CAPABILITIES.typeGet,
+      { id: "purchase" },
+      admin.headers,
+    );
+    const deptPurchaseTpl = await okHttp<{ id: string }>(
+      "approvals.template.create",
+      {
+        slug: "purchase",
+        name: "Dept Local Purchase Override",
+        scopeDepartmentId: smallDept.id,
+        formSchema: { fields: [{ id: "f1", label: "Local PO", type: "short_text", required: true }] },
+        chainSpec: { nodes: [{ id: "s1", kind: "step", label: "Lead", mode: "any_one", target: { kind: "users", userIds: [owner.id] } }] },
+      },
+      admin.headers,
+    );
+    await okHttp("approvals.template.publish", { id: deptPurchaseTpl.id }, admin.headers);
+    const afterPurchase = await okHttp<{ id: string; name: string; approvalTemplateId?: string }>(
+      DECISION_CAPABILITIES.typeGet,
+      { id: "purchase" },
+      admin.headers,
+    );
+    assert.equal(afterPurchase.id, beforePurchase.id);
+    assert.equal(afterPurchase.name, beforePurchase.name, "department-scoped approval template must NEVER hijack org-wide starter type");
+    assert.equal(afterPurchase.approvalTemplateId, undefined);
+
+    // -------------------------------------------------------------------------
+    // Finding 2, 5, 8, 9, 12: Review Privacy, Bystander Guard, Atomic CAS Dedupe,
+    //                         Source-Rights Masking, Route Hijack & Reopen State-Machine
+    // -------------------------------------------------------------------------
+    const privateOwnerDoc = await okHttp<{ id: string }>(
+      "office.document.create",
+      { name: "Owner Secret Financials", kind: "sheet" },
+      owner.headers,
+    );
+    const privateDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Private team budget reallocation",
+        typeId: "customer_discount",
+        ownerId: owner.id,
+        deciderIds: [owner.id],
+        consultedIds: [participant.id],
+        informedIds: [bystander.id],
+        expectedOutcome: "Save $50k in private cost center",
+        options: [{ title: "Reallocate", summary: "Shift Q4 funds" }],
+        materials: [
+          {
+            kind: "sheet",
+            title: "Owner Secret Financials",
+            sourceResourceType: "drive.file",
+            sourceResourceId: privateOwnerDoc.id,
+            pinned: {
+              resource: { workspace: owner.workspace, type: "drive.file", id: privateOwnerDoc.id },
+              anchor: { kind: "file" },
+              revision: "rev-sec-1",
+            },
+            stale: true,
+            driftSummary: "Secret Q4 revenue numbers updated",
+          },
+        ],
+      },
+      owner.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: privateDec.id, optionId: privateDec.options[0]!.id, rationale: "Approved reallocation." },
+      owner.headers,
+    );
+
+    // Finding 8: Participant without Drive access sees masked material in Context Completeness AND in Review materialChanges!
+    const partComp = await okHttp<{
+      observed: { workspaceMaterials: Array<{ title: string }> };
+      knownGaps: Array<{ kind: string }>;
+    }>(DECISION_CAPABILITIES.contextCompleteness, { decisionId: privateDec.id }, participant.headers);
+    assert.equal(partComp.observed.workspaceMaterials.some((m) => m.title.includes("Owner Secret Financials")), false);
+    assert.ok(partComp.knownGaps.some((g) => g.kind === "unreadable_material"));
+
+    // Finding 2a: Non-participant org admin calling triggerDue with far-future asOf MUST NOT see or trigger privateDec!
+    const adminFutureSweep = await okHttp<{ triggered: Array<{ decisionId: string }> }>(
+      DECISION_CAPABILITIES.reviewTriggerDue,
+      { asOf: Date.now() + 90 * 86_400_000 },
+      admin.headers,
+    );
+    assert.equal(
+      adminFutureSweep.triggered.some((r) => r.decisionId === privateDec.id),
+      false,
+      "Non-participant admin must NOT trigger or exfiltrate a private decision's review",
+    );
+
+    // Finding 2b: Informed/consulted bystander CANNOT bring review forward (`403 forbidden`)!
+    const bystanderBringForward = await harness.capability(
+      DECISION_CAPABILITIES.reviewTriggerDue,
+      { decisionId: privateDec.id, broughtForwardReason: "Bystander snooping" },
+      bystander.headers,
+    );
+    assert.equal(bystanderBringForward.status, 403);
+    const bystanderFutureAsOf = await harness.capability(
+      DECISION_CAPABILITIES.reviewTriggerDue,
+      { decisionId: privateDec.id, asOf: Date.now() + 45 * 86_400_000 },
+      participant.headers,
+    );
+    assert.equal(bystanderFutureAsOf.status, 403);
+
+    // Finding 2c: Concurrent triggerDue calls claim AT MOST ONCE (exactly 1 trigger + 1 P2 notification)!
+    const concurrent = await Promise.all([
+      okHttp<{ triggered: Array<{ id: string; decisionId: string }> }>(
+        DECISION_CAPABILITIES.reviewTriggerDue,
+        { decisionId: privateDec.id, broughtForwardReason: "Concurrent race check" },
+        owner.headers,
+      ),
+      okHttp<{ triggered: Array<{ id: string; decisionId: string }> }>(
+        DECISION_CAPABILITIES.reviewTriggerDue,
+        { decisionId: privateDec.id, broughtForwardReason: "Concurrent race check" },
+        owner.headers,
+      ),
+      okHttp<{ triggered: Array<{ id: string; decisionId: string }> }>(
+        DECISION_CAPABILITIES.reviewTriggerDue,
+        { decisionId: privateDec.id, broughtForwardReason: "Concurrent race check" },
+        owner.headers,
+      ),
+    ]);
+    const totalTriggered = concurrent.flatMap((c) => c.triggered);
+    assert.equal(totalTriggered.length, 1, "Atomic CAS claim must trigger exactly once across concurrent calls");
+    const claimedReviewId = totalTriggered[0]!.id;
+
+    // Finding 8: Masked materialChanges when `participant` reads the triggered review!
+    const partReview = await okHttp<{ materialChanges: Array<{ title: string; driftSummary?: string }> }>(
+      DECISION_CAPABILITIES.reviewGet,
+      { reviewId: claimedReviewId },
+      participant.headers,
+    );
+    assert.equal(partReview.materialChanges.length, 1);
+    assert.equal(partReview.materialChanges[0]!.title, "Restricted material");
+    assert.equal(partReview.materialChanges[0]!.driftSummary, undefined, "driftSummary of unreadable Drive file must be masked");
+
+    // Finding 5 & 12: REST route `{ pipeline: true }`, invalid query `limit` -> 400, URL param precedence over body!
+    const oauthRestTypes = await harness.call("GET", "/workspace-api/decisions/types", undefined, ownerAgent.headers);
+    assert.equal(oauthRestTypes.status, 200, "OAuth app must work through REST route with { pipeline: true }");
+    assert.equal((await harness.call("GET", "/workspace-api/decisions/reviews?limit=abc", undefined, owner.headers)).status, 400);
+    assert.equal((await harness.call("GET", "/workspace-api/decisions/reviews?limit=0", undefined, owner.headers)).status, 400);
+
+    // Attempt URL hijack: URL points to non-existent reviewId while body tries to pass claimedReviewId -> must 404!
+    const hijackAttempt = await harness.call(
+      "POST",
+      "/workspace-api/decisions/reviews/nonexistent-url-review/complete",
+      { reviewId: claimedReviewId, verdict: "kept", lessonsLearned: "Attempted hijack" },
+      owner.headers,
+    );
+    assert.equal(hijackAttempt.status, 404, "Body reviewId must NEVER override URL :reviewId");
+
+    // Finding 9: Reopening skips the open due review; completing skipped review returns 409 conflict!
+    await okHttp(DECISION_CAPABILITIES.decisionReopen, { id: privateDec.id, reason: "Re-evaluating scope" }, owner.headers);
+    const afterReopenRev = await okHttp<{ status: string }>(
+      DECISION_CAPABILITIES.reviewGet,
+      { reviewId: claimedReviewId },
+      owner.headers,
+    );
+    assert.equal(afterReopenRev.status, "skipped", "Reopening a decision must mark open scheduled/due reviews as skipped");
+    const completeSkipped = await harness.capability(
+      DECISION_CAPABILITIES.reviewComplete,
+      { reviewId: claimedReviewId, verdict: "kept", lessonsLearned: "Should fail" },
+      owner.headers,
+    );
+    assert.equal(completeSkipped.status, 409);
+
+    // -------------------------------------------------------------------------
+    // Finding 7: Legal Hold Evidence Coverage, Mutation Blocking, Dynamic Project Sync & Org Keep Precedence
+    // -------------------------------------------------------------------------
+    const heldProject = "proj-hold-reg-bp76";
+    const evDoc = await okHttp<{ id: string }>(
+      "office.document.create",
+      { name: "Evidence-Only Contract PDF", kind: "doc" },
+      owner.headers,
+    );
+    const heldDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Held contract decision",
+        typeId: "purchase",
+        projectId: heldProject,
+        ownerId: owner.id,
+        deciderIds: [owner.id],
+        options: [{ title: "Sign", summary: "Sign contract" }],
+      },
+      owner.headers,
+    );
+    const heldEv = await okHttp<{ id: string }>(
+      DECISION_CAPABILITIES.evidenceAdd,
+      {
+        decisionId: heldDec.id,
+        kind: "fact",
+        anchor: {
+          resource: { workspace: owner.workspace, type: "drive.file", id: evDoc.id },
+          anchor: { kind: "file" },
+          revision: "rev-ev-1",
+        },
+        assertion: "stated",
+        summary: "Cited only via decision_evidence",
+      },
+      owner.headers,
+    );
+
+    const projHold = await okHttp<{
+      id: string;
+      pinnedMaterialVersions: Array<{ resourceId?: string; revision?: string }>;
+    }>(
+      DECISION_CAPABILITIES.governanceHoldPlace,
+      { projectId: heldProject, reason: "Litigation preservation on held project" },
+      admin.headers,
+    );
+    assert.ok(
+      projHold.pinnedMaterialVersions.some((p) => p.resourceId === evDoc.id && p.revision === "rev-ev-1"),
+      "Drive file cited only in decision_evidence must be pinned in the legal hold",
+    );
+    // BP21 Drive retention check blocks deleting evDoc while held!
+    const evDocRetCheck = await okHttp<{ allowed: boolean; blockedBy: string | null }>(
+      "admin.retention.check",
+      { app: "drive", resourceId: evDoc.id, createdAt: Date.now() - 10 * 86_400_000, asOf: Date.now() + 400 * 86_400_000 },
+      admin.headers,
+    );
+    assert.equal(evDocRetCheck.allowed, false);
+    assert.equal(evDocRetCheck.blockedBy, "hold");
+
+    // Active legal hold blocks withdrawing decision, tampering question/projectId, and withdrawing evidence (`409 conflict`)!
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.decisionWithdraw, { id: heldDec.id, reason: "Try delete" }, owner.headers)).status, 409);
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.decisionUpdate, { id: heldDec.id, question: "Tampered question" }, owner.headers)).status, 409);
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.evidenceWithdraw, { evidenceId: heldEv.id, reason: "Try hide" }, owner.headers)).status, 409);
+
+    // Dynamic project sync: newly attached Drive material inside the held project is automatically covered by BP21 Drive hold!
+    const lateDoc = await okHttp<{ id: string }>(
+      "office.document.create",
+      { name: "Late-Added Project Addendum", kind: "doc" },
+      owner.headers,
+    );
+    const lateMat = await okHttp<{ id: string }>(
+      DECISION_CAPABILITIES.materialAttach,
+      {
+        decisionId: heldDec.id,
+        kind: "document",
+        title: "Late-Added Project Addendum",
+        sourceResourceType: "drive.file",
+        sourceResourceId: lateDoc.id,
+        pinned: { resource: { workspace: owner.workspace, type: "drive.file", id: lateDoc.id }, anchor: { kind: "file" }, revision: "rev-late-1" },
+      },
+      owner.headers,
+    );
+    assert.equal((await harness.capability(DECISION_CAPABILITIES.materialDetach, { decisionId: heldDec.id, materialId: lateMat.id }, owner.headers)).status, 409);
+    const lateDocCheckHeld = await okHttp<{ allowed: boolean; blockedBy: string | null }>(
+      "admin.retention.check",
+      { app: "drive", resourceId: lateDoc.id, createdAt: Date.now() - 10 * 86_400_000, asOf: Date.now() + 400 * 86_400_000 },
+      admin.headers,
+    );
+    assert.equal(lateDocCheckHeld.allowed, false, "Dynamically added project material must sync into active BP21 hold");
+    assert.equal(lateDocCheckHeld.blockedBy, "hold");
+
+    // Release hold -> supplemental BP21 hold for lateDoc is ALSO released!
+    await okHttp(DECISION_CAPABILITIES.governanceHoldRelease, { holdRecordId: projHold.id, releaseReason: "Cleared" }, admin.headers);
+    const lateDocCheckReleased = await okHttp<{ allowed: boolean; blockedBy: string | null }>(
+      "admin.retention.check",
+      { app: "drive", resourceId: lateDoc.id, createdAt: Date.now() - 10 * 86_400_000, asOf: Date.now() + 400 * 86_400_000 },
+      admin.headers,
+    );
+    assert.equal(lateDocCheckReleased.allowed, true, "Releasing project hold must release synced supplemental BP21 holds too");
+
+    // Org-wide BP21 `keep` rule (365 days) MUST take precedence over a shorter type-level `expire` rule (7 days)!
+    const shortExpireRule = await okHttp<{ id: string }>(
+      "admin.retention.rule.save",
+      { app: "decisions", name: "Short 7d type expiry", scope: "short_expiry_type", retentionDays: 7, action: "expire", enabled: true },
+      admin.headers,
+    );
+    await okHttp(
+      "admin.retention.rule.save",
+      { app: "decisions", name: "Org 365d mandatory keep", retentionDays: 365, action: "keep", enabled: true },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.typeUpsert,
+      { slug: "short_expiry_type", name: "Short Expiry Type", retentionRuleId: shortExpireRule.id },
+      admin.headers,
+    );
+    const precDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      { question: "Precedence check decision", typeId: "short_expiry_type", ownerId: owner.id, deciderIds: [owner.id] },
+      owner.headers,
+    );
+    const precCheck = await okHttp<{ allowed: boolean; blockedBy: string | null }>(
+      DECISION_CAPABILITIES.governanceRetentionCheck,
+      { decisionId: precDec.id, asOf: Date.now() + 30 * 86_400_000 },
+      admin.headers,
+    );
+    assert.equal(precCheck.allowed, false, "Org-wide 365d keep rule MUST defeat shorter 7d type expire rule at day 30");
+    assert.equal(precCheck.blockedBy, "rule");
+
+    // -------------------------------------------------------------------------
+    // Finding 4 & 11: BP54 Decision-Trace Compliance — Withdrawn Decision/Evidence,
+    //                 Root-Withdrawn Restatement, Contributor Opt-Out, Type Sensitivity,
+    //                 structureCapture:false, App-Specific Content Override & De-ID Consistency
+    // -------------------------------------------------------------------------
+    const conn = await okHttp<{ id: string }>(
+      "models.connection.create",
+      { preset: "openai-compatible", name: "Reg Model Stub", address: stub.url, key: STUB_KEY, private: true },
+      admin.headers,
+    );
+    await okHttp("models.connection.test", { id: conn.id }, admin.headers);
+    await okHttp("models.default.set", { kind: "chat", model: { connection: conn.id, model: "gpt-4.1" } }, admin.headers);
+
+    // 4a: Type with defaultSensitivityLabelId -> fail closed as restricted!
+    await okHttp(
+      DECISION_CAPABILITIES.typeUpsert,
+      { slug: "board_secret_type", name: "Board Secret Type", defaultSensitivityLabelId: "lbl-board-only" },
+      admin.headers,
+    );
+    const typeRestrictedDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Board secret vote",
+        typeId: "board_secret_type",
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        options: [{ title: "Approve", summary: "Approve secret" }],
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: typeRestrictedDec.id, optionId: typeRestrictedDec.options[0]!.id, rationale: "Board approved." },
+      admin.headers,
+    );
+
+    // 4b: Withdrawn evidence AND restatement derived from withdrawn root -> excluded from trainingTargets!
+    const withdrawnRootDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Decision with withdrawn root evidence",
+        typeId: "purchase",
+        departmentId: largeDept.id,
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        options: [{ title: "Buy A", summary: "Vendor A" }],
+      },
+      admin.headers,
+    );
+    const rootEv = await okHttp<{ id: string }>(
+      DECISION_CAPABILITIES.evidenceAdd,
+      {
+        decisionId: withdrawnRootDec.id,
+        kind: "fact",
+        anchor: { resource: { workspace: admin.workspace, type: "decisions.decision", id: withdrawnRootDec.id }, anchor: { kind: "decision", decisionId: withdrawnRootDec.id } },
+        assertion: "stated",
+        summary: "Initial claim later withdrawn",
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.evidenceAdd,
+      {
+        decisionId: withdrawnRootDec.id,
+        kind: "fact",
+        anchor: { resource: { workspace: admin.workspace, type: "decisions.decision", id: withdrawnRootDec.id }, anchor: { kind: "decision", decisionId: withdrawnRootDec.id } },
+        assertion: "stated",
+        derivedFrom: [rootEv.id],
+        summary: "Restatement of claim that gets withdrawn",
+      },
+      admin.headers,
+    );
+    await okHttp(DECISION_CAPABILITIES.evidenceWithdraw, { evidenceId: rootEv.id, reason: "Retracted" }, admin.headers);
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: withdrawnRootDec.id, optionId: withdrawnRootDec.options[0]!.id, rationale: "Decided anyway." },
+      admin.headers,
+    );
+
+    // 4c: Withdrawn decision excluded completely from export!
+    const withdrawnDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Withdrawn purchase decision",
+        typeId: "purchase",
+        departmentId: largeDept.id,
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        options: [{ title: "Buy B", summary: "Vendor B" }],
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: withdrawnDec.id, optionId: withdrawnDec.options[0]!.id, rationale: "Decided then withdrawn." },
+      admin.headers,
+    );
+    await okHttp(DECISION_CAPABILITIES.decisionWithdraw, { id: withdrawnDec.id, reason: "Cancelled" }, admin.headers);
+
+    // 4d: Contributor opt-out (material attacher opts out -> trace excluded even when owner didn't opt out!)
+    const optOutContributor = await signIn("reg_optout_attacher", "member");
+    const optOutDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Decision with opted-out material attacher",
+        typeId: "purchase",
+        departmentId: largeDept.id,
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        consultedIds: [optOutContributor.id],
+        options: [{ title: "Keep", summary: "Keep plan" }],
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.materialAttach,
+      { decisionId: optOutDec.id, kind: "other", title: "Contributor note" },
+      optOutContributor.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: optOutDec.id, optionId: optOutDec.options[0]!.id, rationale: "Approved." },
+      admin.headers,
+    );
+    await okHttp("models.learning.optout.set", { structureOptOut: true, contentOptOut: true }, optOutContributor.headers);
+
+    // 4e: Content capture & consistent per-sample de-identification (with CJK member name) + app-specific override + structureCapture:false!
+    const cjkMember = await signIn("cjk_member", "member");
+    await harness.database.accounts.putUser({ id: cjkMember.id, name: "张伟", email: "zhangwei@example.com" }, Date.now(), true);
+    const deidDept = await okHttp<{ id: string }>("organization.department.create", { name: "Content Capture Dept" }, admin.headers);
+    const deidDec = await okHttp<DecisionRecord>(
+      DECISION_CAPABILITIES.decisionCreate,
+      {
+        question: "Approve discount proposed by 张伟 for $50,000 deal?",
+        typeId: "customer_discount",
+        departmentId: deidDept.id,
+        ownerId: admin.id,
+        deciderIds: [admin.id],
+        options: [{ title: "张伟 initial 80% offer", summary: "张伟 proposed $50,000 net 30" }],
+      },
+      admin.headers,
+    );
+    const deidOptId = deidDec.options[0]!.id;
+    await callMcp(DECISION_CAPABILITIES.recommend, { decisionId: deidDec.id, optionId: deidOptId, optionVersion: 1 }, adminAgent.headers);
+    await okHttp(
+      DECISION_CAPABILITIES.optionUpdate,
+      { decisionId: deidDec.id, optionId: deidOptId, summary: "张伟 revised to $55,000 upfront" },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.evidenceAdd,
+      {
+        decisionId: deidDec.id,
+        kind: "position",
+        stance: "agree",
+        optionId: deidOptId,
+        optionVersion: 2,
+        anchor: { resource: { workspace: admin.workspace, type: "decisions.decision", id: deidDec.id }, anchor: { kind: "decision", decisionId: deidDec.id, optionId: deidOptId, version: 2 } },
+        assertion: "stated",
+        summary: "Stated agreement on revised offer",
+      },
+      admin.headers,
+    );
+    await okHttp(
+      DECISION_CAPABILITIES.decide,
+      { decisionId: deidDec.id, optionId: deidOptId, optionVersion: 2, rationale: "Approved revised offer." },
+      admin.headers,
+    );
+
+    // Enable content capture on deidDept for app="*" first -> verify CJK name consistently replaced across prompt/chosen/rejected!
+    await okHttp(
+      "models.learning.policy.set",
+      { scopeType: "department", scopeId: deidDept.id, app: "*", structureCapture: true, contentCapture: true, regionalDutiesConfirmed: true },
+      admin.headers,
+    );
+    const contentExport = await okHttp<{
+      retrievalOrEvalOnlyDecisionIds: string[];
+      sftSamples: Array<{ metadata: { decisionId: string } }>;
+      preferencePairs: Array<{
+        prompt: Array<{ content: string }>;
+        chosen: Array<{ content: string }>;
+        rejected: Array<{ content: string }>;
+        metadata: { decisionId: string; captureMode: string };
+      }>;
+    }>(
+      "models.learning.datasets.decisionTraces.export",
+      { purpose: "training", includeContent: true },
+      admin.headers,
+    );
+    assert.ok(contentExport.retrievalOrEvalOnlyDecisionIds.includes(typeRestrictedDec.id), "type defaultSensitivityLabelId must mark decision restricted");
+    const exportedIds = new Set([
+      ...contentExport.sftSamples.map((s) => s.metadata.decisionId),
+      ...contentExport.preferencePairs.map((p) => p.metadata.decisionId),
+    ]);
+    assert.equal(exportedIds.has(typeRestrictedDec.id), false);
+    assert.equal(exportedIds.has(withdrawnRootDec.id), false, "decision whose only evidence was withdrawn/derived-from-withdrawn must be excluded");
+    assert.equal(exportedIds.has(withdrawnDec.id), false, "withdrawn decision must be excluded from training export");
+    assert.equal(exportedIds.has(optOutDec.id), false, "opted-out material attacher must exclude trace");
+
+    const deidPair = contentExport.preferencePairs.find((p) => p.metadata.decisionId === deidDec.id);
+    assert.ok(deidPair, "deidDec preference pair must export with content mode");
+    assert.equal(deidPair.metadata.captureMode, "content");
+    const pText = deidPair.prompt[0]!.content;
+    const cText = deidPair.chosen[0]!.content;
+    const rText = deidPair.rejected[0]!.content;
+    assert.equal(pText.includes("张伟"), false, "CJK directory member name must be de-identified in prompt");
+    assert.equal(cText.includes("张伟"), false, "CJK directory member name must be de-identified in chosen");
+    assert.equal(rText.includes("张伟"), false, "CJK directory member name must be de-identified in rejected");
+    assert.ok(pText.includes("[PERSON_1]") && cText.includes("[PERSON_1]") && rText.includes("[PERSON_1]"), "Placeholder [PERSON_1] must stay consistent across prompt, chosen, and rejected");
+
+    // App-specific `app: "decisions", contentCapture: false` MUST override wildcard `app: "*", contentCapture: true`!
+    await okHttp(
+      "models.learning.policy.set",
+      { scopeType: "department", scopeId: deidDept.id, app: "decisions", structureCapture: true, contentCapture: false },
+      admin.headers,
+    );
+    const appOverridePreview = await okHttp<{
+      preferencePairs: Array<{ metadata: { decisionId: string; captureMode: string } }>;
+    }>(
+      "models.learning.datasets.decisionTraces.preview",
+      { purpose: "training", includeContent: true, decisionTypeIds: ["customer_discount"], departmentIds: [deidDept.id] },
+      admin.headers,
+    );
+    const overPair = appOverridePreview.preferencePairs.find((p) => p.metadata.decisionId === deidDec.id);
+    assert.ok(overPair, "decisionTypeIds filter by slug must match deidDec");
+    assert.equal(overPair.metadata.captureMode, "structure_only", "app:decisions contentCapture:false must override wildcard app:*");
+
+    // `structureCapture: false` MUST exclude even structure-only traces!
+    await okHttp(
+      "models.learning.policy.set",
+      { scopeType: "department", scopeId: deidDept.id, app: "decisions", structureCapture: false, contentCapture: false },
+      admin.headers,
+    );
+    const disabledPreview = await okHttp<{
+      exclusions: { captureDisabled: number };
+      preferencePairs: Array<{ metadata: { decisionId: string } }>;
+    }>(
+      "models.learning.datasets.decisionTraces.preview",
+      { purpose: "training", departmentIds: [deidDept.id] },
+      admin.headers,
+    );
+    assert.ok(disabledPreview.exclusions.captureDisabled >= 1);
+    assert.equal(disabledPreview.preferencePairs.some((p) => p.metadata.decisionId === deidDec.id), false);
+  });
 }

@@ -117,6 +117,7 @@ export interface ApprovalTemplateDecisionTypeSyncInput {
   slug: string;
   name: string;
   description?: string;
+  scopeDepartmentId?: string | null;
   formTemplateId?: string;
   requiredMaterials?: string[];
   reviewPeriodDays?: number;
@@ -495,6 +496,8 @@ export interface DecisionTraceExportEvidenceEntry {
   rootOriginId: string;
   sameSourceGroupId: string;
   isRestatement: boolean;
+  /** True when the root origin or any ancestor in `wasDerivedFrom` was withdrawn or rejected. */
+  rootWithdrawnOrRejected?: boolean;
 }
 
 export interface DecisionTraceExportRecommendationLabel {

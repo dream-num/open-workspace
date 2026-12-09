@@ -1750,5 +1750,8 @@ export default {
   "admin.decisionsReport.col.unknown": "未知（单独列示）",
   "admin.decisionsReport.col.withRationale": "含理由",
   "admin.decisionsReport.col.withReview": "已复盘",
+  "admin.decisions.hold.targetProject": "项目：{id}",
+  "admin.decisions.hold.targetDecision": "决策：{id}",
+  "admin.decisionsReport.suppressedRowDetail": "人数少于 {min} 人",
   "admin.decisionsReport.col.completeness": "上下文完整",
 } satisfies Record<string, string>;

@@ -1,13 +1,13 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { DecisionRecord, DecisionSourcePath } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type {
   DecisionTraceExportEvidenceEntry,
   DecisionTraceExportPort,
   DecisionTraceExportRecord,
 } from "@open-workspace/server-core/decisions";
+import type { LearningGovernancePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
   applyComplementarySuppression,
@@ -150,6 +150,7 @@ export interface DecisionMeasuresServiceOptions {
   typesService: DecisionTypesService;
   reviewService: DecisionReviewGovernanceService;
   memberships?: Memberships;
+  learningGovernance?: () => LearningGovernancePort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
 }
@@ -254,10 +255,6 @@ function computeMetricsForDecisions(
       if (stages && (stages.waiting_person !== undefined || stages.waiting_approval !== undefined)) {
         deciderWaitTotalMs += (stages.waiting_person ?? 0) + (stages.waiting_approval ?? 0);
         deciderWaitSamples += 1;
-      } else if (Number.isFinite(decidedMs) && decidedMs >= d.createdAt) {
-        // Fallback: separate decider wait time conservatively as decided - created when no finer stage split exists.
-        deciderWaitTotalMs += decidedMs - d.createdAt;
-        deciderWaitSamples += 1;
       }
 
       if (d.reopenCount > 0) reopenedCount += 1;
@@ -287,7 +284,7 @@ function computeMetricsForDecisions(
       }
       for (const step of d.outcomeSteps) {
         if (step.gradedOutcome === "unknown" || step.status === "unknown") outcomesUnknown += 1;
-        else if (step.gradedOutcome === "completed_in_business_terms" || step.status === "completed") outcomesAchieved += 1;
+        else if (step.gradedOutcome === "completed_in_business_terms") outcomesAchieved += 1;
         else if (step.status === "failed") outcomesFailed += 1;
         else outcomesInProgress += 1;
       }
@@ -414,19 +411,44 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
 
   async function requireReportingAdmin(context: ExecutionContext): Promise<void> {
     if (context.actor.kind === "system") return;
-    if (context.role === "guest" || context.actor.kind === "service") {
+    if (context.delegation && !context.delegation.administer) {
+      throw new WorkspaceError("forbidden", "Delegated callers without administer permission cannot read decision value measures.");
+    }
+    if (context.role === "guest" || (context.actor.kind === "service" && !context.scopes.includes("admin"))) {
       throw new WorkspaceError("forbidden", "Only authorized administrators can read decision value measures.");
     }
-    if (isUnrestrictedOrgAdmin(context) || administers(context.role) || context.scopes.includes("admin")) return;
+    if (isUnrestrictedOrgAdmin(context)) return;
     const privs = options.adminPrivileges?.();
     if (privs) {
+      if (await privs.isUnrestrictedAdmin(context)) return;
       const scope = await privs.scopeForPrivileges(context, [ADMIN_DECISIONS_PRIVILEGE, ADMIN_REPORTS_READ_PRIVILEGE]);
-      if (scope) return;
+      if (scope?.mode === "organization") return;
     }
     throw new WorkspaceError(
       "forbidden",
-      `Administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" or "${ADMIN_REPORTS_READ_PRIVILEGE}" is required to view decision value measures.`,
+      `Organization-wide administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" or "${ADMIN_REPORTS_READ_PRIVILEGE}" is required to view decision value measures.`,
     );
+  }
+
+  async function listAllWorkspaceDecisions(workspaceId: string, maxRows = 5000): Promise<StoredDecision[]> {
+    const out: StoredDecision[] = [];
+    let beforeUpdatedAt: number | undefined;
+    let beforeId: string | undefined;
+    const pageSize = 500;
+    while (out.length < maxRows) {
+      const batch = await decisionsRepository.listDecisions(workspaceId, {
+        ...(beforeUpdatedAt !== undefined ? { beforeUpdatedAt } : {}),
+        ...(beforeId !== undefined ? { beforeId } : {}),
+        limit: Math.min(pageSize, maxRows - out.length),
+      });
+      if (batch.length === 0) break;
+      out.push(...batch);
+      if (batch.length < pageSize) break;
+      const last = batch[batch.length - 1]!;
+      beforeUpdatedAt = last.updatedAt;
+      beforeId = last.id;
+    }
+    return out;
   }
 
   async function getMeasuresSummary(
@@ -439,9 +461,12 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
     const fromMs = parseOptionalTime(input.from);
     const toMs = parseOptionalTime(input.to);
     const includeDescendants = input.includeDescendants ?? true;
+    const hasNarrowingFilter = Boolean(
+      input.decisionTypeId || input.processId || fromMs !== undefined || toMs !== undefined,
+    );
 
     const [allDecisionsRaw, allTypes, allReviews, departmentsRaw, allMembersRaw] = await Promise.all([
-      decisionsRepository.listDecisions(context.workspace, { limit: 2000 }),
+      listAllWorkspaceDecisions(context.workspace),
       governanceRepository.listTypes(context.workspace),
       governanceRepository.listReviews(context.workspace, { limit: 2000 }),
       memberships?.listDepartments?.(context.workspace).catch(() => []) ?? Promise.resolve([]),
@@ -482,14 +507,15 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
     }
     const resolvedFilterTypeId = input.decisionTypeId ? (typeLookup.get(input.decisionTypeId) ?? input.decisionTypeId) : undefined;
 
-    const filteredDecisions = allDecisionsRaw.filter((d) => {
+    // Non-department narrowing filter applied first across all workspace decisions so full-hierarchy
+    // complementary suppression sees every department consistently.
+    const nonDeptFilteredDecisions = allDecisionsRaw.filter((d) => {
       if (fromMs !== undefined && d.createdAt < fromMs) return false;
       if (toMs !== undefined && d.createdAt > toMs) return false;
       if (resolvedFilterTypeId) {
         const canonical = d.typeId ? (typeLookup.get(d.typeId) ?? d.typeId) : undefined;
         if (canonical !== resolvedFilterTypeId && d.typeId !== input.decisionTypeId) return false;
       }
-      if (input.departmentId && (!d.departmentId || !matchingDeptIds.has(d.departmentId))) return false;
       if (input.processId) {
         const decProcess = typeof d.fields?.processId === "string"
           ? d.fields.processId
@@ -501,9 +527,13 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       return true;
     });
 
+    const filteredDecisions = input.departmentId
+      ? nonDeptFilteredDecisions.filter((d) => d.departmentId && matchingDeptIds.has(d.departmentId))
+      : nonDeptFilteredDecisions;
+
     const actionsByDecision = new Map<string, StoredDecisionAction[]>();
     await Promise.all(
-      filteredDecisions.map(async (d) => {
+      nonDeptFilteredDecisions.map(async (d) => {
         actionsByDecision.set(d.id, await decisionsRepository.listActions(context.workspace, d.id));
       }),
     );
@@ -515,35 +545,14 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       reviewsByDecision.set(r.decisionId, list);
     }
 
-    // Determine overall cohort user set.
-    let overallPool: Set<string>;
-    if (input.departmentId) {
-      const deptMembers = await memberships?.departmentMemberUserIds?.(context.workspace, input.departmentId, includeDescendants).catch(() => []) ?? [];
-      overallPool = new Set<string>(deptMembers);
-      if (overallPool.size === 0) {
-        for (const d of filteredDecisions) {
-          for (const uid of participantsOfDecision(d)) overallPool.add(uid);
-        }
-      }
-    } else if (activeMemberIds.size > 0) {
-      overallPool = new Set<string>(activeMemberIds);
-    } else {
-      overallPool = new Set<string>();
-      for (const d of filteredDecisions) {
-        for (const uid of participantsOfDecision(d)) overallPool.add(uid);
-      }
+    // Step 1: Build FULL workspace member pool & FULL department hierarchy FIRST (before evaluating `overall`)
+    // so total-minus-department & parent-minus-child complementary suppression cannot be bypassed by
+    // filtering to a single large sibling or parent department!
+    const allDeptIdsSeen = new Set<string>(departmentsRaw.map((d) => d.id));
+    for (const d of allDecisionsRaw) {
+      if (d.departmentId) allDeptIdsSeen.add(d.departmentId);
     }
-
-    const overallMetrics = computeMetricsForDecisions(filteredDecisions, actionsByDecision, reviewsByDecision);
-    const overall = gateCohort(overallPool.size, minSize, overallMetrics);
-
-    // Department breakdown with full S.1 minimum group size + complementary suppression (DEC-BP-AT-07).
-    const deptIdsSeen = new Set<string>(departmentsRaw.map((d) => d.id));
-    for (const d of filteredDecisions) {
-      if (d.departmentId) deptIdsSeen.add(d.departmentId);
-    }
-    const deptList = [...deptIdsSeen]
-      .filter((id) => !input.departmentId || matchingDeptIds.has(id))
+    const allDeptList = [...allDeptIdsSeen]
       .map((id) => {
         const meta = departmentsRaw.find((d) => d.id === id);
         return {
@@ -554,13 +563,12 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       })
       .sort((a, b) => a.name.localeCompare(b.name));
 
-    const deptEntries: Array<{
-      row: DepartmentDecisionMeasuresRow;
-      userIds: Set<string>;
-      suppress: () => DepartmentDecisionMeasuresRow;
-    }> = [];
+    const fullWorkspacePool = new Set<string>(activeMemberIds);
+    const deptDirPoolMap = new Map<string, Set<string>>();
+    const deptFilteredPoolMap = new Map<string, Set<string>>();
+    const deptDecisionsMap = new Map<string, StoredDecision[]>();
 
-    for (const dept of deptList) {
+    for (const dept of allDeptList) {
       const descIds = new Set<string>([dept.id]);
       if (includeDescendants) {
         const prefix = `${dept.displayPath}/`;
@@ -568,27 +576,49 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
           if (other.displayPath.startsWith(prefix)) descIds.add(other.id);
         }
       }
-      const deptDecisions = filteredDecisions.filter((d) => d.departmentId && descIds.has(d.departmentId));
+      const deptDecisions = nonDeptFilteredDecisions.filter((d) => d.departmentId && descIds.has(d.departmentId));
+      deptDecisionsMap.set(dept.id, deptDecisions);
+
       const dirUsers = await memberships?.departmentMemberUserIds?.(context.workspace, dept.id, includeDescendants).catch(() => []) ?? [];
-      const userSet = new Set<string>(dirUsers);
-      if (userSet.size === 0) {
-        for (const d of deptDecisions) {
-          for (const uid of participantsOfDecision(d)) userSet.add(uid);
+      const dirSet = new Set<string>(dirUsers);
+      if (dirSet.size === 0) {
+        for (const d of allDecisionsRaw.filter((x) => x.departmentId && descIds.has(x.departmentId))) {
+          for (const uid of participantsOfDecision(d)) dirSet.add(uid);
         }
       }
-      // Ensure overallPool includes every department member so complementary suppression compares subsets accurately.
-      for (const uid of userSet) overallPool.add(uid);
+      for (const uid of dirSet) fullWorkspacePool.add(uid);
+      deptDirPoolMap.set(dept.id, dirSet);
 
+      const filteredPartSet = new Set<string>();
+      for (const d of deptDecisions) {
+        for (const uid of participantsOfDecision(d)) filteredPartSet.add(uid);
+      }
+      // Under narrowing filters, bound each department's cohort by the distinct participants of filtered decisions!
+      const effectiveDeptSet = hasNarrowingFilter
+        ? (dirSet.size > 0 && filteredPartSet.size > dirSet.size ? dirSet : filteredPartSet)
+        : dirSet;
+      deptFilteredPoolMap.set(dept.id, effectiveDeptSet);
+    }
+    if (fullWorkspacePool.size === 0) {
+      for (const d of allDecisionsRaw) {
+        for (const uid of participantsOfDecision(d)) fullWorkspacePool.add(uid);
+      }
+    }
+
+    // Run full-workspace complementary suppression on directory pools (catches parent-minus-child & total-minus-dept).
+    const fullDirDeptEntries = allDeptList.map((dept) => {
+      const userSet = deptDirPoolMap.get(dept.id) ?? new Set<string>();
+      const deptDecisions = deptDecisionsMap.get(dept.id) ?? [];
       const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, reviewsByDecision);
       const gated = gateCohort(userSet.size, minSize, metrics);
-      deptEntries.push({
+      return {
         row: {
           departmentId: dept.id,
           departmentName: dept.name,
           ...gated,
         },
         userIds: userSet,
-        suppress: () => ({
+        suppress: (): DepartmentDecisionMeasuresRow => ({
           departmentId: dept.id,
           departmentName: dept.name,
           suppressed: true,
@@ -597,12 +627,110 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
           message: smallGroupMessage(minSize),
           metrics: null,
         }),
+      };
+    });
+    const fullSuppressedDirRows = applyComplementarySuppression(fullWorkspacePool, minSize, fullDirDeptEntries);
+    const suppressedDeptIds = new Set<string>(
+      fullSuppressedDirRows.filter((r) => r.suppressed).map((r) => r.departmentId),
+    );
+
+    // If narrowing filters are active, ALSO run complementary suppression over filtered-participant pools
+    // and union suppressed department IDs so narrow filters cannot leak a 1..minSize-1 cohort.
+    if (hasNarrowingFilter) {
+      const nonDeptFilteredParticipants = new Set<string>();
+      for (const d of nonDeptFilteredDecisions) {
+        for (const uid of participantsOfDecision(d)) nonDeptFilteredParticipants.add(uid);
+      }
+      const filteredDeptEntries = allDeptList.map((dept) => {
+        const userSet = deptFilteredPoolMap.get(dept.id) ?? new Set<string>();
+        const deptDecisions = deptDecisionsMap.get(dept.id) ?? [];
+        const metrics = computeMetricsForDecisions(deptDecisions, actionsByDecision, reviewsByDecision);
+        const gated = gateCohort(userSet.size, minSize, metrics);
+        return {
+          row: {
+            departmentId: dept.id,
+            departmentName: dept.name,
+            ...gated,
+          },
+          userIds: userSet,
+          suppress: (): DepartmentDecisionMeasuresRow => ({
+            departmentId: dept.id,
+            departmentName: dept.name,
+            suppressed: true,
+            headcount: userSet.size,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+            metrics: null,
+          }),
+        };
       });
+      const filteredSuppressedRows = applyComplementarySuppression(
+        nonDeptFilteredParticipants,
+        minSize,
+        filteredDeptEntries,
+      );
+      for (const row of filteredSuppressedRows) {
+        if (row.suppressed) suppressedDeptIds.add(row.departmentId);
+      }
     }
 
-    const byDepartment = applyComplementarySuppression(overallPool, minSize, deptEntries);
+    // Step 2: Evaluate `overall` AFTER `fullWorkspacePool` and full-hierarchy complementary suppression are finalized!
+    const baseScopePool = input.departmentId
+      ? (deptDirPoolMap.get(input.departmentId) ?? new Set<string>())
+      : fullWorkspacePool;
 
-    // Decision-type breakdown under S.1 minimum group size.
+    const filteredParticipantIds = new Set<string>();
+    for (const d of filteredDecisions) {
+      for (const uid of participantsOfDecision(d)) filteredParticipantIds.add(uid);
+    }
+
+    const effectiveOverallPool = hasNarrowingFilter
+      ? (baseScopePool.size > 0 && filteredParticipantIds.size > baseScopePool.size
+          ? baseScopePool
+          : filteredParticipantIds)
+      : baseScopePool;
+
+    const narrowFilterRemainder = hasNarrowingFilter
+      ? Math.max(0, baseScopePool.size - effectiveOverallPool.size)
+      : 0;
+    const violatesNarrowRemainder =
+      hasNarrowingFilter && baseScopePool.size >= minSize && narrowFilterRemainder > 0 && narrowFilterRemainder < minSize;
+    const departmentIsComplementarilySuppressed = Boolean(
+      input.departmentId && suppressedDeptIds.has(input.departmentId),
+    );
+
+    const overallMetrics = computeMetricsForDecisions(filteredDecisions, actionsByDecision, reviewsByDecision);
+    const overall: GatedDecisionCohortRow =
+      departmentIsComplementarilySuppressed || violatesNarrowRemainder
+        ? {
+            suppressed: true,
+            headcount: effectiveOverallPool.size,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+            metrics: null,
+          }
+        : gateCohort(effectiveOverallPool.size, minSize, overallMetrics);
+
+    // Step 3: Build returned `byDepartment` preserving full-workspace & narrow-filter complementary suppression.
+    const byDepartment: DepartmentDecisionMeasuresRow[] = fullSuppressedDirRows
+      .filter((row) => !input.departmentId || matchingDeptIds.has(row.departmentId))
+      .map((row) => {
+        const effHeadcount = (hasNarrowingFilter ? deptFilteredPoolMap : deptDirPoolMap).get(row.departmentId)?.size ?? row.headcount;
+        if (overall.suppressed || suppressedDeptIds.has(row.departmentId) || effHeadcount < minSize) {
+          return {
+            departmentId: row.departmentId,
+            departmentName: row.departmentName,
+            suppressed: true,
+            headcount: effHeadcount,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+            metrics: null,
+          };
+        }
+        return row;
+      });
+
+    // Step 4: Decision-type breakdown with full S.1 minimum group size + complementary suppression!
     const byTypeGroups = new Map<string, StoredDecision[]>();
     for (const d of filteredDecisions) {
       const key = d.typeId ? (typeLookup.get(d.typeId) ?? d.typeId) : "untyped";
@@ -610,26 +738,45 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
       list.push(d);
       byTypeGroups.set(key, list);
     }
-    const byDecisionType: DecisionTypeMeasuresRow[] = [];
-    for (const [typeKey, groupDecisions] of [...byTypeGroups.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
-      const cohortUsers = new Set<string>();
-      for (const d of groupDecisions) {
-        for (const uid of participantsOfDecision(d)) cohortUsers.add(uid);
-      }
-      // When no department filter narrows the cohort and workspace member pool >= minSize,
-      // type measures over org-wide cohort use distinct participants when smaller than org pool?
-      // Wait: to strictly protect small cohorts, use the actual distinct participant count if > 0
-      // UNLESS overall org pool is already visible and cohortUsers >= minSize. Using cohortUsers.size
-      // guarantees a type touched by only 4 people is suppressed under S.1!
-      const typeHeadcount = cohortUsers.size;
-      const metrics = computeMetricsForDecisions(groupDecisions, actionsByDecision, reviewsByDecision);
-      const gated = gateCohort(typeHeadcount, minSize, metrics);
-      byDecisionType.push({
-        decisionTypeId: typeKey,
-        decisionTypeName: typeKey === "untyped" ? "Untyped" : (typeNameMap.get(typeKey) ?? typeKey),
-        ...gated,
+    const typeEntries = [...byTypeGroups.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0]))
+      .map(([typeKey, groupDecisions]) => {
+        const cohortUsers = new Set<string>();
+        for (const d of groupDecisions) {
+          for (const uid of participantsOfDecision(d)) cohortUsers.add(uid);
+        }
+        const typeName = typeKey === "untyped" ? "Untyped" : (typeNameMap.get(typeKey) ?? typeKey);
+        const metrics = computeMetricsForDecisions(groupDecisions, actionsByDecision, reviewsByDecision);
+        const gated = overall.suppressed
+          ? {
+              suppressed: true as const,
+              headcount: cohortUsers.size,
+              minimumGroupSize: minSize,
+              message: smallGroupMessage(minSize),
+              metrics: null,
+            }
+          : gateCohort(cohortUsers.size, minSize, metrics);
+        return {
+          row: {
+            decisionTypeId: typeKey,
+            decisionTypeName: typeName,
+            ...gated,
+          } satisfies DecisionTypeMeasuresRow,
+          userIds: cohortUsers,
+          suppress: (): DecisionTypeMeasuresRow => ({
+            decisionTypeId: typeKey,
+            decisionTypeName: typeName,
+            suppressed: true,
+            headcount: cohortUsers.size,
+            minimumGroupSize: minSize,
+            message: smallGroupMessage(minSize),
+            metrics: null,
+          }),
+        };
       });
-    }
+    const byDecisionType = overall.suppressed
+      ? typeEntries.map((entry) => entry.suppress())
+      : applyComplementarySuppression(effectiveOverallPool, minSize, typeEntries);
 
     return {
       workspace: context.workspace,
@@ -682,46 +829,184 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
     return roots;
   }
 
-  function classifyDecisionAudience(decision: StoredDecision): "org_wide" | "restricted" {
+  function isEvidenceItemWithdrawnOrRejected(ev: StoredDecisionEvidence): boolean {
+    if (ev.assertion === "rejected") return true;
+    if (ev.metadata?.withdrawn === true) return true;
+    if (ev.validTo !== null && ev.validTo !== undefined) return true;
+    return false;
+  }
+
+  /**
+   * Detects whether an evidence item's root origin or any ancestor in `wasDerivedFrom`
+   * was withdrawn or rejected (either on the ancestor row itself or on a non-superseded
+   * successor version derived directly from it during withdrawal/rejection).
+   */
+  function buildRootInvalidationSet(allItems: readonly StoredDecisionEvidence[]): Set<string> {
+    const byId = new Map(allItems.map((item) => [item.id, item]));
+    const invalidatedIds = new Set<string>();
+    for (const ev of allItems) {
+      if (isEvidenceItemWithdrawnOrRejected(ev)) {
+        invalidatedIds.add(ev.id);
+        // If a withdrawal/rejection version superseded an earlier row via `wasDerivedFrom`,
+        // mark that superseded ancestor as invalidated too!
+        if (ev.metadata?.withdrawn === true || ev.assertion === "rejected" || ev.validTo !== null) {
+          for (const parentId of ev.provenance.wasDerivedFrom) {
+            const parent = byId.get(parentId);
+            if (parent && parent.supersededAt !== null) {
+              invalidatedIds.add(parentId);
+            }
+          }
+        }
+      }
+    }
+    const memo = new Map<string, boolean>();
+    const hasInvalidAncestor = (id: string, visiting = new Set<string>()): boolean => {
+      const cached = memo.get(id);
+      if (cached !== undefined) return cached;
+      if (invalidatedIds.has(id)) {
+        memo.set(id, true);
+        return true;
+      }
+      if (visiting.has(id)) return false;
+      visiting.add(id);
+      const item = byId.get(id);
+      if (!item) {
+        memo.set(id, false);
+        return false;
+      }
+      for (const parentId of item.provenance.wasDerivedFrom) {
+        if (hasInvalidAncestor(parentId, visiting)) {
+          memo.set(id, true);
+          return true;
+        }
+      }
+      memo.set(id, false);
+      return false;
+    };
+    const result = new Set<string>();
+    for (const ev of allItems) {
+      if (hasInvalidAncestor(ev.id)) result.add(ev.id);
+    }
+    return result;
+  }
+
+  async function classifyDecisionAudience(
+    workspaceId: string,
+    decision: StoredDecision,
+    typeDefaultSensitivityLabelId: string | null | undefined,
+    materials: readonly { sourceResourceType?: string; sourceResourceId?: string; pinned?: { resource: { type: string; id: string } } }[],
+    evidenceRows: readonly StoredDecisionEvidence[],
+  ): Promise<"org_wide" | "restricted"> {
     if (decision.sensitivityLabelId && decision.sensitivityLabelId.trim().length > 0) return "restricted";
+    if (typeDefaultSensitivityLabelId && typeDefaultSensitivityLabelId.trim().length > 0) return "restricted";
     const f = decision.fields ?? {};
     if (f.confidential === true || f.restricted === true) return "restricted";
     const explicitAudience = typeof f.audience === "string" ? f.audience.trim().toLowerCase() : undefined;
     if (explicitAudience && explicitAudience !== "org_wide" && explicitAudience !== "organization") {
       return "restricted";
     }
+
+    // Check BP30 sensitivity labels on all cited Drive/Office files in materials AND evidence (fail closed!).
+    const driveFileIds = new Set<string>();
+    for (const m of materials) {
+      const st = m.sourceResourceType === "file" ? "drive.file" : m.sourceResourceType;
+      if (st === "drive.file" && m.sourceResourceId) driveFileIds.add(m.sourceResourceId);
+      const pt = m.pinned?.resource.type === "file" ? "drive.file" : m.pinned?.resource.type;
+      if (pt === "drive.file" && m.pinned?.resource.id) driveFileIds.add(m.pinned.resource.id);
+    }
+    for (const ev of evidenceRows) {
+      const et = ev.anchor?.resource.type === "file" ? "drive.file" : ev.anchor?.resource.type;
+      if (et === "drive.file" && ev.anchor?.resource.id) driveFileIds.add(ev.anchor.resource.id);
+    }
+    if (driveFileIds.size > 0) {
+      const gov = options.learningGovernance?.();
+      if (gov) {
+        for (const fileId of driveFileIds) {
+          try {
+            const labels = await gov.fileSensitivityLabels(workspaceId, fileId);
+            if (labels.some((lbl) => lbl.restricted)) {
+              return "restricted";
+            }
+          } catch {
+            // Fail closed when sensitivity labels cannot be verified!
+            return "restricted";
+          }
+        }
+      }
+    }
     return "org_wide";
   }
 
   const traceExportPort: DecisionTraceExportPort = {
     async listTracesForDataset(context, filter = {}): Promise<DecisionTraceExportRecord[]> {
-      const allDecisions = await decisionsRepository.listDecisions(context.workspace, {
-        limit: Math.min(1000, filter.limit ?? 500),
-      });
+      const targetLimit = Math.min(1000, Math.max(1, filter.limit ?? 500));
       const types = await governanceRepository.listTypes(context.workspace);
-      const typeByIdOrSlug = new Map<string, { slug: string; name: string }>();
+      const typeByIdOrSlug = new Map<string, { id: string; slug: string; name: string; defaultSensitivityLabelId: string | null }>();
       for (const t of types) {
-        typeByIdOrSlug.set(t.id, { slug: t.slug, name: t.name });
-        typeByIdOrSlug.set(t.slug, { slug: t.slug, name: t.name });
+        const meta = { id: t.id, slug: t.slug, name: t.name, defaultSensitivityLabelId: t.defaultSensitivityLabelId };
+        typeByIdOrSlug.set(t.id, meta);
+        typeByIdOrSlug.set(t.slug, meta);
       }
 
-      const typeFilter = filter.decisionTypeIds?.length ? new Set(filter.decisionTypeIds) : undefined;
+      // Normalize requested decisionTypeIds by both id and slug (Finding 11).
+      let normalizedTypeFilter: Set<string> | undefined;
+      if (filter.decisionTypeIds?.length) {
+        normalizedTypeFilter = new Set<string>();
+        for (const raw of filter.decisionTypeIds) {
+          normalizedTypeFilter.add(raw);
+          const resolved = typeByIdOrSlug.get(raw);
+          if (resolved) {
+            normalizedTypeFilter.add(resolved.id);
+            normalizedTypeFilter.add(resolved.slug);
+          }
+        }
+      }
       const deptFilter = filter.departmentIds?.length ? new Set(filter.departmentIds) : undefined;
 
-      const traces: DecisionTraceExportRecord[] = [];
-      for (const stored of allDecisions) {
-        if (filter.sinceMs !== undefined && stored.updatedAt < filter.sinceMs) continue;
-        if (filter.untilMs !== undefined && stored.updatedAt > filter.untilMs) continue;
-        if (typeFilter && (!stored.typeId || !typeFilter.has(stored.typeId))) continue;
-        if (deptFilter && (!stored.departmentId || !deptFilter.has(stored.departmentId))) continue;
+      // Cursor-paginate and filter BEFORE applying `limit` (Finding 11).
+      const matchedDecisions: StoredDecision[] = [];
+      let beforeUpdatedAt: number | undefined;
+      let beforeId: string | undefined;
+      const pageSize = 250;
+      const maxScanned = 5000;
+      let scanned = 0;
+      while (matchedDecisions.length < targetLimit && scanned < maxScanned) {
+        const batch = await decisionsRepository.listDecisions(context.workspace, {
+          ...(beforeUpdatedAt !== undefined ? { beforeUpdatedAt } : {}),
+          ...(beforeId !== undefined ? { beforeId } : {}),
+          limit: pageSize,
+        });
+        if (batch.length === 0) break;
+        scanned += batch.length;
+        for (const stored of batch) {
+          if (filter.sinceMs !== undefined && stored.updatedAt < filter.sinceMs) continue;
+          if (filter.untilMs !== undefined && stored.updatedAt > filter.untilMs) continue;
+          if (normalizedTypeFilter) {
+            const typeMeta = stored.typeId ? typeByIdOrSlug.get(stored.typeId) : undefined;
+            const matchesType =
+              (typeof stored.typeId === "string" && normalizedTypeFilter.has(stored.typeId))
+              || (typeMeta !== undefined && (normalizedTypeFilter.has(typeMeta.id) || normalizedTypeFilter.has(typeMeta.slug)));
+            if (!matchesType) continue;
+          }
+          if (deptFilter && (!stored.departmentId || !deptFilter.has(stored.departmentId))) continue;
+          matchedDecisions.push(stored);
+          if (matchedDecisions.length >= targetLimit) break;
+        }
+        if (batch.length < pageSize) break;
+        const last = batch[batch.length - 1]!;
+        beforeUpdatedAt = last.updatedAt;
+        beforeId = last.id;
+      }
 
-        const [opts, versions, materials, actions, rawEvidence, rawLabels, reviews, underHold] = await Promise.all([
+      const traces: DecisionTraceExportRecord[] = [];
+      for (const stored of matchedDecisions) {
+        const [opts, versions, materials, actions, allEvidenceRows, rawLabels, reviews, underHold] = await Promise.all([
           decisionsRepository.listOptions(context.workspace, stored.id),
           decisionsRepository.listOptionVersions(context.workspace, stored.id),
           decisionsRepository.listMaterials(context.workspace, stored.id),
           decisionsRepository.listActions(context.workspace, stored.id),
           evidenceRepository
-            ? evidenceRepository.listEvidence(context.workspace, stored.id, { includeSuperseded: false, limit: 500 })
+            ? evidenceRepository.listEvidence(context.workspace, stored.id, { includeSuperseded: true, limit: 1000 })
             : Promise.resolve([]),
           evidenceRepository
             ? evidenceRepository.listRecommendationLabels(context.workspace, stored.id)
@@ -730,14 +1015,19 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
           reviewService.isDecisionUnderActiveHold(context, stored),
         ]);
 
-        const rootMap = resolveEvidenceRootOrigins(rawEvidence);
-        const evidence: DecisionTraceExportEvidenceEntry[] = rawEvidence.map((ev) => {
+        const activeEvidence = allEvidenceRows.filter((ev) => ev.supersededAt === null);
+        const rootMap = resolveEvidenceRootOrigins(allEvidenceRows);
+        const rootInvalidated = buildRootInvalidationSet(allEvidenceRows);
+        const evidence: DecisionTraceExportEvidenceEntry[] = activeEvidence.map((ev) => {
           const rootOriginId = rootMap.get(ev.id) ?? ev.id;
           return {
             item: materializeEvidenceItem(ev),
             rootOriginId,
             sameSourceGroupId: `same-source:${rootOriginId}`,
             isRestatement: rootOriginId !== ev.id,
+            ...(rootInvalidated.has(ev.id) || rootInvalidated.has(rootOriginId)
+              ? { rootWithdrawnOrRejected: true }
+              : {}),
           };
         });
 
@@ -792,17 +1082,46 @@ export function createDecisionMeasuresService(options: DecisionMeasuresServiceOp
           version: stored.version,
         };
 
+        // Collect COMPLETE contributor user IDs across all decision facets so opt-out & erasure never leak!
         const contributors = new Set<string>(participantsOfDecision(stored));
-        for (const ev of rawEvidence) {
+        if (stored.agentDecision?.delegatingUserId) contributors.add(stored.agentDecision.delegatingUserId);
+        if (stored.agentDecision?.reviewerId) contributors.add(stored.agentDecision.reviewerId);
+        for (const mat of materials) {
+          if (mat.addedBy) contributors.add(mat.addedBy);
+        }
+        for (const act of actions) {
+          if (act.linkedBy) contributors.add(act.linkedBy);
+        }
+        for (const rec of stored.recommendations) {
+          if (rec.byKind === "person" && rec.by) contributors.add(rec.by);
+          if (rec.onBehalfOf) contributors.add(rec.onBehalfOf);
+        }
+        for (const lbl of rawLabels) {
+          if (lbl.byKind === "person" && lbl.byId) contributors.add(lbl.byId);
+          if (lbl.onBehalfOf) contributors.add(lbl.onBehalfOf);
+        }
+        for (const rev of reviews) {
+          if (rev.reviewedBy) contributors.add(rev.reviewedBy);
+        }
+        for (const ev of allEvidenceRows) {
           if (ev.authorKind === "person" && ev.authorId) contributors.add(ev.authorId);
           if (ev.confirmedBy) contributors.add(ev.confirmedBy);
+          if (ev.provenance.wasGeneratedBy.actorId) contributors.add(ev.provenance.wasGeneratedBy.actorId);
         }
+
         const typeMeta = stored.typeId ? typeByIdOrSlug.get(stored.typeId) : undefined;
+        const audience = await classifyDecisionAudience(
+          context.workspace,
+          stored,
+          typeMeta?.defaultSensitivityLabelId,
+          materials,
+          allEvidenceRows,
+        );
 
         traces.push({
           decision,
           ...(typeMeta ? { typeSlug: typeMeta.slug, typeName: typeMeta.name } : {}),
-          audience: classifyDecisionAudience(stored),
+          audience,
           underLegalHold: underHold,
           contributorUserIds: [...contributors],
           evidence,

@@ -597,7 +597,7 @@ export const admin: ServerModule = {
         description: "Reads organization adoption, activity, and trend reports organization-wide or scoped to assigned departments.",
         acts: ["read"],
         resourceKinds: ["admin.report"],
-        capabilities: ["organization.privacy.get"],
+        capabilities: ["organization.privacy.get", "decisions.measures.summary"],
         crossModule: true,
         departmentScopable: true,
       },
@@ -632,6 +632,13 @@ export const admin: ServerModule = {
         description: "Configures data retention rules, checks retention status, and places or releases legal holds.",
         acts: ["read", "set_policy", "delete"],
         resourceKinds: ["admin.retention"],
+        capabilities: [
+          "decisions.governance.hold.place",
+          "decisions.governance.hold.release",
+          "decisions.governance.hold.list",
+          "decisions.governance.retention.check",
+        ],
+        crossModule: true,
         departmentScopable: false,
       },
       {

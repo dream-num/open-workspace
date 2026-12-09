@@ -1,4 +1,4 @@
-import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import { administrationLeftOut, type Availability, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
   CONTEXT_GAP_KINDS,
@@ -41,6 +41,7 @@ import {
 
 const base = { version: 1, module: "decisions", execution: "inline", openWorld: false } as const;
 const allChannels = ["http", "mcp", "cli", "automation"] as const;
+const adminChannels = ["http", "cli"] as const;
 const idProp: JsonSchema = { type: "string", minLength: 1, maxLength: 200 };
 const isoProp: JsonSchema = { type: "string", minLength: 4, maxLength: 64 };
 const stringList: JsonSchema = { type: "array", items: { type: "string", minLength: 1, maxLength: 400 } };
@@ -354,7 +355,8 @@ export function createDecisionGovernanceCapabilities(options: {
         idempotent: true,
         audited: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "edit", resource: DECISION_TYPE_RESOURCE }],
         description: "Creates or updates an organization decision type in Admin Decisions with examples, required materials, BP56 form template, brief template, rationale requirement, review period, retention rule, execution target, and outcome steps.",
@@ -397,7 +399,8 @@ export function createDecisionGovernanceCapabilities(options: {
         idempotent: true,
         audited: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "delete", resource: DECISION_TYPE_RESOURCE, target: "id" }],
         description: "Deletes an organization decision type configuration by id or slug without deleting historical decisions that referenced it.",
@@ -431,7 +434,8 @@ export function createDecisionGovernanceCapabilities(options: {
         idempotent: true,
         audited: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "create", resource: DECISION_TYPE_RESOURCE }],
         description: "Seeds the 11 standard translated starter decision types (purchase, expense_exception, customer_discount, hiring, contract_signature, project_go_no_go, policy_exception, supplier_selection, incident_response, ai_release_promotion, aiops_plan) in English or Chinese without requiring any AI model.",
@@ -643,7 +647,8 @@ export function createDecisionGovernanceCapabilities(options: {
         effect: "none",
         idempotent: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["read"] },
         acts: [{ act: "read", resource: DECISION_MEASURES_RESOURCE }],
         description: "Returns aggregate decision value measures strictly by decision type, department, and process under S.1 minimum group size and complementary suppression. Separates decider wait time, isolates unknown outcomes, breaks down Z.14 paths and Z.3a agent shares, and never scores or compares individuals.",
@@ -690,7 +695,8 @@ export function createDecisionGovernanceCapabilities(options: {
         idempotent: false,
         audited: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "set_policy", resource: DECISION_HOLD_RESOURCE }],
         description: "Places a legal hold on a decision or project integrated with BP21 retention holds, preserving covered decisions, recorded rationale, evidence, and pinned versions of all cited materials past retention expiry until released.",
@@ -720,7 +726,8 @@ export function createDecisionGovernanceCapabilities(options: {
         idempotent: true,
         audited: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["write"] },
         acts: [{ act: "revoke", resource: DECISION_HOLD_RESOURCE, target: "holdRecordId" }],
         description: "Releases an active decision or project legal hold and its paired BP21 hold so normal retention rules resume governing covered decisions and pinned materials.",
@@ -746,7 +753,8 @@ export function createDecisionGovernanceCapabilities(options: {
         effect: "none",
         idempotent: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["read"] },
         acts: [{ act: "read", resource: DECISION_HOLD_RESOURCE }],
         description: "Lists decision and project legal holds along with the pinned material versions protected under each hold and litigation-discovery status.",
@@ -779,7 +787,8 @@ export function createDecisionGovernanceCapabilities(options: {
         effect: "none",
         idempotent: true,
         administrative: true,
-        channels: [...allChannels],
+        channels: [...adminChannels],
+        leftOut: administrationLeftOut,
         requires: { scopes: ["read"] },
         acts: [{ act: "read", resource: DECISION_HOLD_RESOURCE, target: "decisionId" }],
         description: "Evaluates whether a decision, its rationale, evidence, and pinned material versions may be deleted by policy at a given time under active BP21 legal holds and retention rules.",

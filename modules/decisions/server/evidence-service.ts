@@ -63,6 +63,8 @@ export interface DecisionEvidenceServiceOptions {
   authorization?: Authorization;
   decisionRights?: () => DecisionRightsPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
+  assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
+  onEvidenceAdded?: (context: ExecutionContext, decision: StoredDecision, item: StoredDecisionEvidence) => Promise<void>;
   now?: () => number;
 }
 
@@ -1269,6 +1271,10 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
       });
     }
 
+    if (options.onEvidenceAdded) {
+      await options.onEvidenceAdded(context, decision, stored);
+    }
+
     return materializeEvidenceItem(stored);
   }
 
@@ -1603,6 +1609,9 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
       throw new WorkspaceError("not_found", "Evidence item not found.");
     }
     const decision = await requireReadableDecision(context, existing.decisionId);
+    if (options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(context, decision, "withdraw preserved decision evidence");
+    }
     const at = now();
     if (existing.supersededAt !== null) {
       throw new WorkspaceError("conflict", "This evidence version has already been superseded.");

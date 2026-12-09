@@ -561,8 +561,11 @@ export function sqliteDecisionsGovernance(database: SqliteDatabase): DecisionsGo
       "getTypeBySlug",
       "getTypeByApprovalTemplateId",
       "putReview",
+      "getReview",
       "getLatestReviewForDecision",
+      "listReviews",
       "putRetentionHold",
+      "listActiveHoldsForDecisionOrProject",
     ],
   });
 }
@@ -716,8 +719,11 @@ export function postgresDecisionsGovernance(database: PostgresDatabase): Decisio
       "getTypeBySlug",
       "getTypeByApprovalTemplateId",
       "putReview",
+      "getReview",
       "getLatestReviewForDecision",
+      "listReviews",
       "putRetentionHold",
+      "listActiveHoldsForDecisionOrProject",
     ],
   });
 }

@@ -600,7 +600,11 @@ export default function AdminDecisions() {
             <tbody>
               {holds.map((h) => (
                 <tr key={h.id}>
-                  <td>{h.projectId ? `Project: ${h.projectId}` : `Decision: ${h.decisionId}`}</td>
+                  <td>
+                    {h.projectId
+                      ? t("admin.decisions.hold.targetProject", { id: h.projectId })
+                      : t("admin.decisions.hold.targetDecision", { id: h.decisionId ?? "" })}
+                  </td>
                   <td>{h.reason}</td>
                   <td>{t("admin.decisions.hold.pinnedCount", { count: h.pinnedMaterialVersions.length })}</td>
                   <td>

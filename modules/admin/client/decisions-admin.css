@@ -17,37 +17,38 @@
 }
 
 .da-banner {
-  border-radius: 12px;
+  border-radius: var(--ow-radius-12, 12px);
   padding: 12px 16px;
   margin: 12px 0 18px;
-  font-size: 13px;
+  font-size: var(--ow-font-size-13, 13px);
   line-height: 1.5;
-  border: 1px solid var(--ow-outline-variant, #dadce0);
-  background: var(--ow-surface-container-low, #f8f9fa);
-  color: var(--ow-on-surface, #1f1f1f);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
 }
 
 .da-banner--info {
-  background: var(--ow-primary-container, #e8f0fe);
-  border-color: var(--ow-primary, #1a73e8);
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-on-primary-container);
 }
 
 .da-banner--warn {
-  background: #fef7e0;
-  border-color: #f9ab00;
-  color: #5f3d00;
+  background: var(--ow-color-warning-container);
+  border-color: var(--ow-color-warning);
+  color: var(--ow-color-on-warning-container);
 }
 
 .da-banner--error {
-  background: #fce8e6;
-  border-color: #d93025;
-  color: #a50e0e;
+  background: var(--ow-color-error-container);
+  border-color: var(--ow-color-error);
+  color: var(--ow-color-on-error-container);
 }
 
 .da-banner--success {
-  background: #e6f4ea;
-  border-color: #1e8e3e;
-  color: #137333;
+  background: var(--ow-color-success-container);
+  border-color: var(--ow-color-on-success-container);
+  color: var(--ow-color-on-success-container);
 }
 
 .da-grid {
@@ -58,9 +59,9 @@
 }
 
 .da-kpi {
-  background: var(--ow-surface, #ffffff);
-  border: 1px solid var(--ow-outline-variant, #dadce0);
-  border-radius: 12px;
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12, 12px);
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -68,26 +69,26 @@
 }
 
 .da-kpi-label {
-  font-size: 12px;
-  color: var(--ow-on-surface-variant, #5f6368);
-  font-weight: 500;
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
+  font-weight: var(--ow-font-weight-medium, 500);
 }
 
 .da-kpi-value {
   font-size: 22px;
   font-weight: 600;
-  color: var(--ow-on-surface, #1f1f1f);
+  color: var(--ow-color-on-surface);
   line-height: 1.25;
 }
 
 .da-kpi-sub {
-  font-size: 12px;
-  color: var(--ow-on-surface-variant, #5f6368);
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .da-card {
-  background: var(--ow-surface, #ffffff);
-  border: 1px solid var(--ow-outline-variant, #dadce0);
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
   border-radius: 14px;
   padding: 18px 20px;
   margin: 18px 0;
@@ -97,27 +98,28 @@
   margin: 0 0 8px;
   font-size: 16px;
   font-weight: 600;
+  color: var(--ow-color-on-surface);
 }
 
 .da-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--ow-font-size-13, 13px);
 }
 
 .da-table th,
 .da-table td {
   text-align: left;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--ow-outline-variant, #e0e3e7);
+  border-bottom: 1px solid var(--ow-color-outline-variant);
   vertical-align: top;
 }
 
 .da-table th {
   font-weight: 600;
-  color: var(--ow-on-surface-variant, #444746);
-  background: var(--ow-surface-container-low, #f8f9fa);
-  font-size: 12px;
+  color: var(--ow-color-on-surface-variant);
+  background: var(--ow-color-surface-container-low);
+  font-size: var(--ow-font-size-12, 12px);
 }
 
 .da-chip {
@@ -127,29 +129,29 @@
   padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
-  font-weight: 500;
-  background: var(--ow-surface-container, #f1f3f4);
-  color: var(--ow-on-surface, #1f1f1f);
+  font-weight: var(--ow-font-weight-medium, 500);
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface);
 }
 
 .da-chip--starter {
-  background: #e8f0fe;
-  color: #1967d2;
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
 }
 
 .da-chip--suppressed {
-  background: #fef7e0;
-  color: #8a5300;
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
 }
 
 .da-chip--active {
-  background: #e6f4ea;
-  color: #137333;
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
 }
 
 .da-chip--muted {
-  background: #f1f3f4;
-  color: #5f6368;
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
 }
 
 .da-form-grid {
@@ -167,8 +169,9 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  color: var(--ow-color-on-surface);
 }
 
 .da-field input,
@@ -176,10 +179,10 @@
 .da-field textarea {
   font: inherit;
   padding: 8px 10px;
-  border: 1px solid var(--ow-outline, #c4c7c5);
-  border-radius: 8px;
-  background: var(--ow-surface, #ffffff);
-  color: var(--ow-on-surface, #1f1f1f);
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-8, 8px);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
 }
 
 .da-field textarea {
@@ -191,8 +194,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
   padding-top: 22px;
 }
 
@@ -204,12 +207,12 @@
 }
 
 .da-path-item {
-  border: 1px solid var(--ow-outline-variant, #dadce0);
+  border: 1px solid var(--ow-color-outline-variant);
   border-radius: 10px;
   padding: 10px 12px;
 }
 
 .da-muted {
-  color: var(--ow-on-surface-variant, #5f6368);
-  font-size: 12px;
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12, 12px);
 }

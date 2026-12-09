@@ -148,6 +148,16 @@ export interface AgentDecisionServiceOptions {
   audit?: AuditRepository;
   hydrateDecision: (context: ExecutionContext, stored: StoredDecision) => Promise<DecisionRecord>;
   requireReadableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
+  validateBeforeDecide?: (workspaceId: string, decision: StoredDecision, rationale: string | null | undefined) => Promise<void>;
+  onDecided?: (
+    workspaceId: string,
+    decision: StoredDecision,
+    chosenOptionId: string,
+    chosenOptionVersion: number | null,
+    decidedAtMs: number,
+    versions: readonly StoredDecisionOptionVersion[],
+  ) => Promise<void>;
+  onReopened?: (workspaceId: string, decisionId: string) => Promise<void>;
   now?: () => number;
 }
 
@@ -928,6 +938,11 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
       throw new WorkspaceError("forbidden", boundsCheck.reason ?? "Decision exceeds without_review field bounds.");
     }
 
+    const effectiveRationaleWithoutReview = input.rationale !== undefined ? input.rationale.trim() : stored.rationale;
+    if (options.validateBeforeDecide) {
+      await options.validateBeforeDecide(context.workspace, stored, effectiveRationaleWithoutReview);
+    }
+
     if (!rightsPort.consumeAgentWithoutReviewQuota) {
       throw new WorkspaceError("unavailable", "Atomic daily cap enforcement for agent without_review is unavailable.");
     }
@@ -1016,6 +1031,10 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
           );
         }
         await store.putDecision(finalized);
+        if (options.onDecided) {
+          const allVersions = await store.listOptionVersions(context.workspace, finalized.id);
+          await options.onDecided(context.workspace, finalized, input.optionId, chosenOptionVersion, at, allVersions);
+        }
         await events.publish(
           context,
           DECISION_EVENTS.decisionDecided,
@@ -1206,6 +1225,10 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     if (!PRE_DECISION_STATES.has(stored.state)) {
       throw new WorkspaceError("conflict", `Decision is already ${stored.state} and cannot be confirmed again.`);
     }
+    const effectiveConfirmRationale = input.rationale?.trim() || pending.rationale || stored.rationale;
+    if (options.validateBeforeDecide) {
+      await options.validateBeforeDecide(context.workspace, stored, effectiveConfirmRationale);
+    }
 
     const updatedRecs = stored.recommendations.map((rec) => ({
       ...rec,
@@ -1267,6 +1290,10 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
         throw new WorkspaceError("conflict", "Pending agent decision was concurrently modified or already finalized.");
       }
       await store.putDecision(finalized);
+      if (options.onDecided) {
+        const allVersions = await store.listOptionVersions(context.workspace, finalized.id);
+        await options.onDecided(context.workspace, finalized, pending.optionId, pending.optionVersion, at, allVersions);
+      }
       await events.publish(
         context,
         DECISION_EVENTS.decisionDecided,
@@ -1409,6 +1436,9 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
         throw new WorkspaceError("conflict", "Agent decision was concurrently modified or already reopened.");
       }
       await store.putDecision(reopened);
+      if (options.onReopened) {
+        await options.onReopened(context.workspace, reopened.id);
+      }
       await events.publish(
         context,
         DECISION_EVENTS.decisionReopened,

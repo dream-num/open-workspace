@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
 import { DECISION_CAPABILITIES } from "@open-workspace/core/decisions";
-import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ServerContext } from "@open-workspace/server-core/module";
 import type { DecisionReviewStatus, DecisionReviewVerdict } from "./governance-repository.ts";
@@ -44,6 +44,27 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
   return reply.code(500).send({ code: "internal", message: "An internal error occurred." });
 }
 
+function plainObjectBody(body: unknown): Record<string, unknown> {
+  if (body === undefined || body === null || body === "") return {};
+  if (typeof body !== "object" || Array.isArray(body)) {
+    throw new WorkspaceError("invalid_input", "Request body must be a JSON object.");
+  }
+  return body as Record<string, unknown>;
+}
+
+function parsePositiveIntQuery(raw: string | undefined, name: string, max = 500): number | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new WorkspaceError("invalid_input", `Query parameter "${name}" must be a positive integer.`);
+  }
+  const num = Number(trimmed);
+  if (!Number.isSafeInteger(num) || num < 1 || num > max) {
+    throw new WorkspaceError("invalid_input", `Query parameter "${name}" must be an integer between 1 and ${max}.`);
+  }
+  return num;
+}
+
 export function registerDecisionGovernanceRoutes(options: {
   app: FastifyInstance;
   allow: ServerContext["allow"];
@@ -55,9 +76,10 @@ export function registerDecisionGovernanceRoutes(options: {
     request: FastifyRequest,
     reply: FastifyReply,
     capabilityId: string,
-    input: Record<string, unknown>,
+    input: Record<string, unknown> | (() => Record<string, unknown>),
   ) {
     try {
+      const resolvedInput = typeof input === "function" ? input() : input;
       const registry = capabilities();
       if (!registry) {
         return reply.code(503).send({ code: "unavailable", message: "Capability registry is not ready." });
@@ -67,7 +89,7 @@ export function registerDecisionGovernanceRoutes(options: {
         "http",
         (request.headers["x-request-id"] as string | undefined) ?? randomUUID(),
       );
-      return await registry.execute(capabilityId, input, context);
+      return await registry.execute(capabilityId, resolvedInput, context);
     } catch (error) {
       return sendError(request, reply, error);
     }
@@ -79,7 +101,7 @@ export function registerDecisionGovernanceRoutes(options: {
   app.get<{ Querystring: { enabledOnly?: string; starterOnly?: string } }>(
     `${API}/decisions/types`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "List configured organization decision types",
         tags: ["decisions"],
@@ -95,7 +117,7 @@ export function registerDecisionGovernanceRoutes(options: {
   app.get<{ Params: { id: string } }>(
     `${API}/decisions/types/:id`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "Get one organization decision type by id or slug",
         tags: ["decisions"],
@@ -107,31 +129,31 @@ export function registerDecisionGovernanceRoutes(options: {
   app.post<{ Body: UpsertDecisionTypeInput }>(
     `${API}/decisions/types`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Create or update an organization decision type",
         tags: ["decisions"],
       },
     },
-    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.typeUpsert, (request.body ?? {}) as unknown as Record<string, unknown>),
+    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.typeUpsert, () => plainObjectBody(request.body)),
   );
 
   app.post<{ Body: { locale?: string; overwriteExisting?: boolean } }>(
     `${API}/decisions/types/seed-starters`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Seed the 11 standard translated starter decision types",
         tags: ["decisions"],
       },
     },
-    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.typeSeedStarters, (request.body ?? {}) as Record<string, unknown>),
+    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.typeSeedStarters, () => plainObjectBody(request.body)),
   );
 
   app.delete<{ Params: { id: string } }>(
     `${API}/decisions/types/:id`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Delete an organization decision type by id or slug",
         tags: ["decisions"],
@@ -146,38 +168,39 @@ export function registerDecisionGovernanceRoutes(options: {
   app.get<{ Querystring: { decisionId?: string; status?: DecisionReviewStatus; limit?: string } }>(
     `${API}/decisions/reviews`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "List post-decision reviews visible to the caller",
         tags: ["decisions"],
       },
     },
-    (request, reply) => {
-      const limitNum = request.query.limit ? Number(request.query.limit) : undefined;
-      return dispatch(request, reply, DECISION_CAPABILITIES.reviewList, {
-        ...(request.query.decisionId ? { decisionId: request.query.decisionId } : {}),
-        ...(request.query.status ? { status: request.query.status } : {}),
-        ...(limitNum !== undefined && Number.isInteger(limitNum) && limitNum > 0 ? { limit: limitNum } : {}),
-      });
-    },
+    (request, reply) =>
+      dispatch(request, reply, DECISION_CAPABILITIES.reviewList, () => {
+        const limitNum = parsePositiveIntQuery(request.query.limit, "limit", 200);
+        return {
+          ...(request.query.decisionId ? { decisionId: request.query.decisionId } : {}),
+          ...(request.query.status ? { status: request.query.status } : {}),
+          ...(limitNum !== undefined ? { limit: limitNum } : {}),
+        };
+      }),
   );
 
   app.post<{ Body: { asOf?: string | number; decisionId?: string; broughtForwardReason?: string } }>(
     `${API}/decisions/reviews/trigger-due`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Trigger due post-decision reviews and send P2 owner attention items",
         tags: ["decisions"],
       },
     },
-    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.reviewTriggerDue, (request.body ?? {}) as Record<string, unknown>),
+    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.reviewTriggerDue, () => plainObjectBody(request.body)),
   );
 
   app.get<{ Params: { reviewId: string } }>(
     `${API}/decisions/reviews/:reviewId`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "Read one post-decision review record",
         tags: ["decisions"],
@@ -189,39 +212,39 @@ export function registerDecisionGovernanceRoutes(options: {
   app.post<{ Params: { reviewId: string }; Body: { verdict: DecisionReviewVerdict; lessonsLearned: string } }>(
     `${API}/decisions/reviews/:reviewId/complete`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Complete a due post-decision review with verdict and lessons learned",
         tags: ["decisions"],
       },
     },
     (request, reply) =>
-      dispatch(request, reply, DECISION_CAPABILITIES.reviewComplete, {
+      dispatch(request, reply, DECISION_CAPABILITIES.reviewComplete, () => ({
+        ...plainObjectBody(request.body),
         reviewId: request.params.reviewId,
-        ...(request.body ?? {}),
-      }),
+      })),
   );
 
   app.post<{ Params: { id: string }; Body: { dueAt?: string | number; reviewPeriodDays?: number; broughtForwardReason?: string } }>(
     `${API}/decisions/:id/reviews`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Schedule or update a post-decision review for one decision",
         tags: ["decisions"],
       },
     },
     (request, reply) =>
-      dispatch(request, reply, DECISION_CAPABILITIES.reviewSchedule, {
+      dispatch(request, reply, DECISION_CAPABILITIES.reviewSchedule, () => ({
+        ...plainObjectBody(request.body),
         decisionId: request.params.id,
-        ...(request.body ?? {}),
-      }),
+      })),
   );
 
   app.get<{ Params: { id: string } }>(
     `${API}/decisions/:id/reviews`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "List post-decision reviews for one decision",
         tags: ["decisions"],
@@ -236,7 +259,7 @@ export function registerDecisionGovernanceRoutes(options: {
   app.get<{ Params: { id: string } }>(
     `${API}/decisions/:id/completeness`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "Evaluate live context completeness and known outside-workspace gaps for a decision",
         tags: ["decisions"],
@@ -260,7 +283,7 @@ export function registerDecisionGovernanceRoutes(options: {
   }>(
     `${API}/decisions/measures/summary`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "Read aggregate S.1-protected decision value measures by type, department, and process",
         tags: ["decisions"],
@@ -285,7 +308,7 @@ export function registerDecisionGovernanceRoutes(options: {
   app.get<{ Querystring: { decisionId?: string; projectId?: string; activeOnly?: string } }>(
     `${API}/decisions/governance/holds`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "List decision and project legal holds with pinned material versions",
         tags: ["decisions"],
@@ -302,40 +325,40 @@ export function registerDecisionGovernanceRoutes(options: {
   app.post<{ Body: { decisionId?: string; projectId?: string; retentionRuleId?: string; reason: string; name?: string } }>(
     `${API}/decisions/governance/holds`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Place a BP21-integrated legal hold on a decision or project",
         tags: ["decisions"],
       },
     },
-    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.governanceHoldPlace, (request.body ?? {}) as Record<string, unknown>),
+    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.governanceHoldPlace, () => plainObjectBody(request.body)),
   );
 
   app.post<{ Params: { holdId: string }; Body: { releaseReason?: string } }>(
     `${API}/decisions/governance/holds/:holdId/release`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         summary: "Release an active decision or project legal hold",
         tags: ["decisions"],
       },
     },
     (request, reply) =>
-      dispatch(request, reply, DECISION_CAPABILITIES.governanceHoldRelease, {
+      dispatch(request, reply, DECISION_CAPABILITIES.governanceHoldRelease, () => ({
+        ...plainObjectBody(request.body),
         holdRecordId: request.params.holdId,
-        ...(request.body ?? {}),
-      }),
+      })),
   );
 
   app.post<{ Body: { decisionId: string; materialResourceId?: string; materialRevision?: string; asOf?: string | number } }>(
     `${API}/decisions/governance/retention/check`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         summary: "Check whether a decision and its pinned material versions are protected by an active hold or retention rule",
         tags: ["decisions"],
       },
     },
-    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.governanceRetentionCheck, (request.body ?? {}) as Record<string, unknown>),
+    (request, reply) => dispatch(request, reply, DECISION_CAPABILITIES.governanceRetentionCheck, () => plainObjectBody(request.body)),
   );
 }

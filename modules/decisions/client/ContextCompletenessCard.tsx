@@ -50,8 +50,8 @@ export function ContextCompletenessCard({ decisionId, refreshKey = 0 }: ContextC
             className="dc-badge"
             data-testid="completeness-status-badge"
             style={{
-              background: report.status === "complete" ? "#e6f4ea" : "#fef7e0",
-              color: report.status === "complete" ? "#137333" : "#8a5300",
+              background: report.status === "complete" ? "var(--ow-color-success-container)" : "var(--ow-color-warning-container)",
+              color: report.status === "complete" ? "var(--ow-color-on-success-container)" : "var(--ow-color-on-warning-container)",
               padding: "2px 8px",
               borderRadius: 999,
               fontSize: 12,
@@ -66,7 +66,7 @@ export function ContextCompletenessCard({ decisionId, refreshKey = 0 }: ContextC
       </div>
 
       {loading && !report && <p style={{ fontSize: 13, margin: "8px 0 0" }}>{t("decisions.completeness.loading")}</p>}
-      {error && <p role="alert" style={{ fontSize: 13, color: "#b3261e", margin: "8px 0 0" }}>{error}</p>}
+      {error && <p role="alert" style={{ fontSize: 13, color: "var(--ow-color-error)", margin: "8px 0 0" }}>{error}</p>}
 
       {report && (
         <>
@@ -98,14 +98,14 @@ export function ContextCompletenessCard({ decisionId, refreshKey = 0 }: ContextC
                 marginTop: 10,
                 padding: "8px 10px",
                 borderRadius: 8,
-                background: "#fef7e0",
-                border: "1px solid #f9ab00",
-                color: "#5f3d00",
+                background: "var(--ow-color-warning-container)",
+                border: "1px solid var(--ow-color-warning)",
+                color: "var(--ow-color-on-warning-container)",
                 fontSize: 12,
                 lineHeight: 1.45,
               }}
             >
-              {report.warning || t("decisions.completeness.partialWarning")}
+              {t("decisions.completeness.partialWarning")}
             </div>
           )}
 
@@ -119,8 +119,8 @@ export function ContextCompletenessCard({ decisionId, refreshKey = 0 }: ContextC
                   style={{
                     padding: "2px 8px",
                     borderRadius: 999,
-                    background: "var(--ow-surface-container, #f1f3f4)",
-                    color: "var(--ow-on-surface-variant, #444746)",
+                    background: "var(--ow-color-surface-tonal)",
+                    color: "var(--ow-color-on-surface-variant)",
                   }}
                 >
                   {t(`decisions.completeness.path.${path}`)}: {count}

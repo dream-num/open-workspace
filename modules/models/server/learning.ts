@@ -3240,6 +3240,8 @@ export function createLearningService(options: LearningServiceOptions): Learning
       learningRepository: repository,
       modelsRepository,
       decisionTraceExport: options.decisionTraceExport,
+      memberships,
+      ontology,
       requireLearningAdmin,
       now,
     }),

@@ -311,7 +311,11 @@ export default function AdminDecisionsReporting() {
                         <span className="da-chip da-chip--suppressed" data-testid={`dept-suppressed-${row.departmentId}`}>
                           {t("admin.decisionsReport.suppressedBadge")}
                         </span>{" "}
-                        <span className="da-muted">{row.message}</span>
+                        <span className="da-muted">
+                          {t("admin.decisionsReport.suppressedRowDetail", {
+                            min: row.minimumGroupSize || summary.minimumGroupSize,
+                          })}
+                        </span>
                       </td>
                     ) : (
                       <>
@@ -358,7 +362,11 @@ export default function AdminDecisionsReporting() {
                         <span className="da-chip da-chip--suppressed">
                           {t("admin.decisionsReport.suppressedBadge")}
                         </span>{" "}
-                        <span className="da-muted">{row.message}</span>
+                        <span className="da-muted">
+                          {t("admin.decisionsReport.suppressedRowDetail", {
+                            min: row.minimumGroupSize || summary.minimumGroupSize,
+                          })}
+                        </span>
                       </td>
                     ) : (
                       <>

@@ -149,16 +149,16 @@ export function DecisionReviewPanel({
               fontWeight: 600,
               background:
                 activeReview.status === "completed"
-                  ? "#e6f4ea"
+                  ? "var(--ow-color-success-container)"
                   : activeReview.status === "due"
-                    ? "#fef7e0"
-                    : "#e8f0fe",
+                    ? "var(--ow-color-warning-container)"
+                    : "var(--ow-color-primary-container)",
               color:
                 activeReview.status === "completed"
-                  ? "#137333"
+                  ? "var(--ow-color-on-success-container)"
                   : activeReview.status === "due"
-                    ? "#8a5300"
-                    : "#1967d2",
+                    ? "var(--ow-color-on-warning-container)"
+                    : "var(--ow-color-on-primary-container)",
             }}
           >
             {t(`decisions.review.status.${activeReview.status}`)}
@@ -166,8 +166,8 @@ export function DecisionReviewPanel({
         )}
       </div>
 
-      {error && <p role="alert" style={{ fontSize: 13, color: "#b3261e", margin: "8px 0 0" }}>{error}</p>}
-      {notice && <p role="status" style={{ fontSize: 13, color: "#137333", margin: "8px 0 0" }}>{notice}</p>}
+      {error && <p role="alert" style={{ fontSize: 13, color: "var(--ow-color-error)", margin: "8px 0 0" }}>{error}</p>}
+      {notice && <p role="status" style={{ fontSize: 13, color: "var(--ow-color-on-success-container)", margin: "8px 0 0" }}>{notice}</p>}
 
       {loading ? (
         <p style={{ fontSize: 13, marginTop: 8 }}>{t("decisions.review.loading")}</p>
@@ -191,7 +191,7 @@ export function DecisionReviewPanel({
           <div>
             <strong>{t("decisions.review.dueDate")}:</strong> {formatDate(activeReview.dueAt, locale)}
             {activeReview.broughtForwardReason && (
-              <div style={{ fontSize: 12, color: "#8a5300", marginTop: 2 }}>
+              <div style={{ fontSize: 12, color: "var(--ow-color-on-warning-container)", marginTop: 2 }}>
                 {t("decisions.review.broughtForward", { reason: activeReview.broughtForwardReason })}
               </div>
             )}
@@ -210,13 +210,13 @@ export function DecisionReviewPanel({
           )}
 
           {activeReview.outcomeSnapshot && activeReview.outcomeSnapshot.unknownSteps.length > 0 && (
-            <div style={{ fontSize: 12, color: "#5f6368" }}>
+            <div style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)" }}>
               {t("decisions.review.unknownIsolated", { count: activeReview.outcomeSnapshot.unknownSteps.length })}
             </div>
           )}
 
           {activeReview.materialChanges.length > 0 && (
-            <div style={{ fontSize: 12, color: "#8a5300" }}>
+            <div style={{ fontSize: 12, color: "var(--ow-color-on-warning-container)" }}>
               {t("decisions.review.materialChanges", { count: activeReview.materialChanges.length })}
             </div>
           )}
@@ -280,9 +280,9 @@ export function DecisionReviewPanel({
               style={{
                 padding: "10px 12px",
                 borderRadius: 10,
-                background: "#e6f4ea",
-                border: "1px solid #1e8e3e",
-                color: "#137333",
+                background: "var(--ow-color-success-container)",
+                border: "1px solid var(--ow-color-on-success-container)",
+                color: "var(--ow-color-on-success-container)",
               }}
             >
               <div>

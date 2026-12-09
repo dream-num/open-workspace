@@ -87,6 +87,22 @@ export interface DecisionsServiceOptions {
   now?: () => number;
   hasEvidence?: (workspaceId: string, decisionId: string, evidenceId: string) => Promise<boolean>;
   validateBeforeDecide?: (workspaceId: string, decision: StoredDecision, rationale: string | null | undefined) => Promise<void>;
+  assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
+  onProjectDecisionOrMaterialAdded?: (
+    context: ExecutionContext,
+    decision: StoredDecision,
+    extraPins?: Array<{
+      decisionId: string;
+      materialId: string;
+      kind: string;
+      title: string;
+      resourceType?: string;
+      resourceId?: string;
+      revision?: string;
+      knownAt?: string;
+      anchor?: PinnedAnchor;
+    }>,
+  ) => Promise<void>;
   onDecided?: (
     workspaceId: string,
     decision: StoredDecision,
@@ -1138,6 +1154,24 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     });
 
+    if (options.onProjectDecisionOrMaterialAdded && (stored.projectId || storedMaterials.length > 0)) {
+      await options.onProjectDecisionOrMaterialAdded(
+        context,
+        stored,
+        storedMaterials.map((m) => ({
+          decisionId: stored.id,
+          materialId: m.id,
+          kind: m.kind,
+          title: m.title,
+          ...(m.sourceResourceType ?? m.pinned?.resource.type ? { resourceType: m.sourceResourceType ?? m.pinned?.resource.type } : {}),
+          ...(m.sourceResourceId ?? m.pinned?.resource.id ? { resourceId: m.sourceResourceId ?? m.pinned?.resource.id } : {}),
+          ...(m.pinned?.revision ? { revision: m.pinned.revision } : {}),
+          ...(m.knownAt ? { knownAt: m.knownAt } : {}),
+          ...(m.pinned ? { anchor: m.pinned } : {}),
+        })),
+      );
+    }
+
     const record = await hydrateDecision(context, stored);
     await notifyWaitingDeciders(context, stored, record.options);
     return record;
@@ -1243,6 +1277,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const stored = await requireEditableDecision(context, input.id);
     if (stored.state === "withdrawn") {
       throw new WorkspaceError("conflict", "Reopen a withdrawn decision before editing it.");
+    }
+    // Block destructive / tampering edits while covered by an active legal hold (Finding 7).
+    const isTamperingHoldField =
+      (input.question !== undefined && input.question.trim() !== stored.question)
+      || (input.projectId !== undefined && input.projectId !== stored.projectId)
+      || (input.expectedOutcome !== undefined && input.expectedOutcome !== stored.expectedOutcome)
+      || (input.sensitivityLabelId !== undefined && input.sensitivityLabelId !== stored.sensitivityLabelId);
+    if (isTamperingHoldField && options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(context, stored, "modify preserved decision fields");
     }
 
     // Governance protection: ONLY owner or named deciders may mutate ownerId or deciderIds (never consulted/informed).
@@ -1375,6 +1418,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     assertHumanDecider(context, "withdraw a decision");
     const stored = await requireGovernanceDecision(context, input.id, "withdraw this decision");
     if (stored.state === "withdrawn") return hydrateDecision(context, stored);
+    if (options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(context, stored, "withdraw a decision");
+    }
     const at = now();
     const next: StoredDecision = {
       ...stored,
@@ -1632,6 +1678,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (!PRE_DECISION_STATES.has(stored.state)) {
       throw new WorkspaceError("conflict", "Options are frozen after a decision is decided or withdrawn; reopen the decision first.");
     }
+    if (options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(context, stored, "remove a decision option");
+    }
     const at = now();
     const updatedDecision: StoredDecision = { ...stored, version: stored.version + 1, updatedAt: at };
     let removed = false;
@@ -1715,6 +1764,21 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: stored.id },
       );
     });
+    if (options.onProjectDecisionOrMaterialAdded) {
+      await options.onProjectDecisionOrMaterialAdded(context, updatedDecision, [
+        {
+          decisionId: stored.id,
+          materialId: mat.id,
+          kind: mat.kind,
+          title: mat.title,
+          ...(mat.sourceResourceType ?? mat.pinned?.resource.type ? { resourceType: mat.sourceResourceType ?? mat.pinned?.resource.type } : {}),
+          ...(mat.sourceResourceId ?? mat.pinned?.resource.id ? { resourceId: mat.sourceResourceId ?? mat.pinned?.resource.id } : {}),
+          ...(mat.pinned?.revision ? { revision: mat.pinned.revision } : {}),
+          ...(mat.knownAt ? { knownAt: mat.knownAt } : {}),
+          ...(mat.pinned ? { anchor: mat.pinned } : {}),
+        },
+      ]);
+    }
     return materializeMaterial(mat);
   }
 
@@ -1726,6 +1790,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const stored = await requireEditableDecision(context, input.decisionId);
     if (stored.state === "withdrawn") {
       throw new WorkspaceError("conflict", "Reopen a withdrawn decision before detaching materials.");
+    }
+    if (options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(context, stored, "detach a cited material");
     }
     const at = now();
     let detached = false;
@@ -3043,6 +3110,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     passageSource,
     hydrateDecision,
     requireReadableDecision,
+    canReadStoredMaterial,
     registeredProviders: () => [...providers.values()],
   };
 }

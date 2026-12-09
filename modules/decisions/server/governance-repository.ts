@@ -101,6 +101,8 @@ export interface PinnedMaterialVersion {
   revision?: string;
   knownAt?: string;
   anchor?: PinnedAnchor;
+  /** Optional supplemental BP21 hold ID created when syncing newly attached project materials. */
+  bp21HoldId?: string;
 }
 
 export interface StoredDecisionRetentionHold {

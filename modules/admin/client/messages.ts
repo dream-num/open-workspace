@@ -1712,5 +1712,8 @@ export default {
   "admin.decisionsReport.col.unknown": "Unknown (isolated)",
   "admin.decisionsReport.col.withRationale": "With rationale",
   "admin.decisionsReport.col.withReview": "With review",
+  "admin.decisions.hold.targetProject": "Project: {id}",
+  "admin.decisions.hold.targetDecision": "Decision: {id}",
+  "admin.decisionsReport.suppressedRowDetail": "Fewer than {min} people",
   "admin.decisionsReport.col.completeness": "Complete context",
 } satisfies Record<string, string>;

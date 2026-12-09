@@ -6,7 +6,7 @@ import {
   type DecisionSourcePath,
 } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
+import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -14,7 +14,7 @@ import { fingerprintOf } from "@open-workspace/server-core/capabilities";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Notifications } from "@open-workspace/server-core/notifications";
 import type { RetentionPort } from "@open-workspace/server-core/retention";
-import type { DecisionEvidenceRepository } from "./evidence-repository.ts";
+import type { DecisionEvidenceRepository, StoredDecisionEvidence } from "./evidence-repository.ts";
 import type {
   DecisionReviewStatus,
   DecisionReviewVerdict,
@@ -136,6 +136,12 @@ export interface DecisionReviewGovernanceServiceOptions {
   events: Events;
   authorization?: Authorization;
   notifications?: Notifications;
+  canReadMaterial?: () =>
+    | ((
+        context: ExecutionContext,
+        material: { sourceResourceType?: string; sourceResourceId?: string; pinned?: PinnedAnchor },
+      ) => Promise<boolean>)
+    | undefined;
   retention?: () => RetentionPort | undefined;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
   now?: () => number;
@@ -348,6 +354,7 @@ function compileExpectedVsActual(
 function collectPinnedMaterials(
   decisions: readonly StoredDecision[],
   materialsByDecision: ReadonlyMap<string, readonly StoredDecisionMaterial[]>,
+  evidenceByDecision?: ReadonlyMap<string, readonly StoredDecisionEvidence[]>,
 ): PinnedMaterialVersion[] {
   const out: PinnedMaterialVersion[] = [];
   const seen = new Set<string>();
@@ -372,12 +379,37 @@ function collectPinnedMaterials(
         ...(m.pinned ? { anchor: m.pinned } : {}),
       });
     }
+    // Also include Drive/Office/workspace files cited in decision_evidence anchors (Finding 7)!
+    const evs = evidenceByDecision?.get(decision.id) ?? [];
+    for (const ev of evs) {
+      const res = ev.anchor?.resource;
+      if (!res?.type || !res?.id) continue;
+      if (res.type === "decisions.decision") continue;
+      const normType = res.type === "file" ? "drive.file" : res.type;
+      const revision = ev.anchor.revision;
+      const dedupeKey = `${decision.id}:ev:${ev.id}:${res.id}:${revision ?? ""}`;
+      if (seen.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+      out.push({
+        decisionId: decision.id,
+        materialId: `evidence:${ev.id}`,
+        kind: ev.kind,
+        title: ev.summary?.slice(0, 120) || `Cited evidence (${normType})`,
+        resourceType: normType,
+        resourceId: res.id,
+        ...(revision ? { revision } : {}),
+        anchor: ev.anchor,
+      });
+    }
   }
   return out;
 }
 
+const POST_DECISION_REVIEWABLE_STATES = new Set(["decided", "carrying_out", "done", "reviewed"]);
+
 export interface DecisionReviewGovernanceService {
   scheduleAfterDecided(workspaceId: string, decision: StoredDecision, decidedAtMs: number): Promise<DecisionReviewView | undefined>;
+  cancelOpenReviewsOnReopen(workspaceId: string, decisionId: string): Promise<number>;
   scheduleReview(
     context: ExecutionContext,
     input: { decisionId: string; dueAt?: string | number; reviewPeriodDays?: number; broughtForwardReason?: string },
@@ -413,6 +445,12 @@ export interface DecisionReviewGovernanceService {
     input: { decisionId: string; materialResourceId?: string; materialRevision?: string; asOf?: string | number },
   ): Promise<DecisionRetentionCheckResult>;
   isDecisionUnderActiveHold(context: ExecutionContext, decision: StoredDecision): Promise<boolean>;
+  assertDecisionNotUnderLegalHold(context: ExecutionContext, decision: StoredDecision, action: string): Promise<void>;
+  syncResourceIntoActiveHolds(
+    context: ExecutionContext,
+    decision: StoredDecision,
+    extraPins?: readonly PinnedMaterialVersion[],
+  ): Promise<void>;
 }
 
 export function createDecisionReviewGovernanceService(
@@ -423,19 +461,98 @@ export function createDecisionReviewGovernanceService(
 
   async function requireGovernanceAdmin(context: ExecutionContext, action: string): Promise<void> {
     if (context.actor.kind === "system") return;
-    if (context.role === "guest" || context.actor.kind === "service") {
+    if (context.delegation && !context.delegation.administer) {
+      throw new WorkspaceError("forbidden", `Delegated callers without administer permission cannot ${action}.`);
+    }
+    if (context.role === "guest" || (context.actor.kind === "service" && !context.scopes.includes("admin"))) {
       throw new WorkspaceError("forbidden", `Only workspace administrators can ${action}.`);
     }
-    if (isUnrestrictedOrgAdmin(context) || administers(context.role) || context.scopes.includes("admin")) return;
+    if (isUnrestrictedOrgAdmin(context)) return;
     const privs = options.adminPrivileges?.();
     if (privs) {
+      if (await privs.isUnrestrictedAdmin(context)) return;
       const scope = await privs.scopeForPrivileges(context, [ADMIN_DECISIONS_PRIVILEGE, "admin.retention.manage"]);
-      if (scope) return;
+      if (scope?.mode === "organization") return;
     }
     throw new WorkspaceError(
       "forbidden",
-      `Administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" or "admin.retention.manage" is required to ${action}.`,
+      `Organization-wide administrator privilege "${ADMIN_DECISIONS_PRIVILEGE}" or "admin.retention.manage" is required to ${action}.`,
     );
+  }
+
+  /** Fail-closed live source-rights check shared with `DecisionsService.canReadStoredMaterial`. */
+  async function checkMaterialReadable(
+    context: ExecutionContext,
+    material: { sourceResourceType?: string; sourceResourceId?: string; pinned?: PinnedAnchor },
+  ): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    const shared = options.canReadMaterial?.();
+    if (shared) {
+      return shared(context, material);
+    }
+    // Fail-closed fallback checking BOTH pinned.resource and sourceResourceType/sourceResourceId.
+    const checks: Array<{ type: string; id: string; workspace?: string }> = [];
+    if (material.pinned?.resource?.type && material.pinned.resource.id) {
+      checks.push({
+        type: material.pinned.resource.type,
+        id: material.pinned.resource.id,
+        workspace: material.pinned.resource.workspace,
+      });
+    }
+    if (material.sourceResourceType || material.sourceResourceId) {
+      if (!material.sourceResourceType || !material.sourceResourceId) return false;
+      checks.push({
+        type: material.sourceResourceType,
+        id: material.sourceResourceId,
+        workspace: material.pinned?.resource.workspace ?? context.workspace,
+      });
+    }
+    for (const ref of checks) {
+      if (ref.workspace && ref.workspace !== context.workspace) return false;
+      const normType = ref.type === "file" ? "drive.file" : ref.type;
+      if (normType === "decisions.decision") {
+        const target = await decisionsRepository.getDecision(context.workspace, ref.id);
+        if (!target || !canReadDecision(context, target)) return false;
+      } else if (normType === "drive.file" || normType === "drive.folder" || normType === "drive.drive") {
+        if (!authorization) return false;
+        const ok = await authorization
+          .check(context, { workspace: context.workspace, type: normType, id: ref.id }, "read")
+          .then(() => true)
+          .catch(() => false);
+        if (!ok) return false;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function maskReviewForCaller(
+    context: ExecutionContext,
+    stored: StoredDecisionReview,
+  ): Promise<DecisionReviewView> {
+    const view = materializeReview(stored);
+    if (context.actor.kind === "system" || view.materialChanges.length === 0) return view;
+    const materials = await decisionsRepository.listMaterials(context.workspace, stored.decisionId);
+    const byId = new Map(materials.map((m) => [m.id, m]));
+    const maskedChanges: ReviewMaterialChange[] = [];
+    for (const change of view.materialChanges) {
+      const mat = byId.get(change.materialId);
+      const readable = mat
+        ? (mat.kind === "outside_record" ? true : await checkMaterialReadable(context, mat))
+        : false;
+      if (readable) {
+        maskedChanges.push(change);
+      } else {
+        maskedChanges.push({
+          materialId: change.materialId,
+          title: "Restricted material",
+          ...(change.knownAt ? { knownAt: change.knownAt } : {}),
+          stale: change.stale,
+        });
+      }
+    }
+    return { ...view, materialChanges: maskedChanges };
   }
 
   async function requireReadableDecision(context: ExecutionContext, decisionId: string): Promise<StoredDecision> {
@@ -501,6 +618,23 @@ export function createDecisionReviewGovernanceService(
     return materializeReview(created);
   }
 
+  async function cancelOpenReviewsOnReopen(workspaceId: string, decisionId: string): Promise<number> {
+    const existing = await governanceRepository.listReviews(workspaceId, { decisionId, limit: 50 });
+    const at = now();
+    let skipped = 0;
+    for (const rev of existing) {
+      if (rev.status === "scheduled" || rev.status === "due") {
+        await governanceRepository.putReview({
+          ...rev,
+          status: "skipped",
+          updatedAt: at,
+        });
+        skipped += 1;
+      }
+    }
+    return skipped;
+  }
+
   async function scheduleReview(
     context: ExecutionContext,
     input: { decisionId: string; dueAt?: string | number; reviewPeriodDays?: number; broughtForwardReason?: string },
@@ -514,7 +648,7 @@ export function createDecisionReviewGovernanceService(
     if (!canManageReview) {
       throw new WorkspaceError("forbidden", "Only the decision owner or named deciders can schedule a post-decision review.");
     }
-    if (decision.state !== "decided" && decision.state !== "carrying_out" && decision.state !== "done" && decision.state !== "reviewed") {
+    if (!POST_DECISION_REVIEWABLE_STATES.has(decision.state)) {
       throw new WorkspaceError("conflict", "A post-decision review can only be scheduled once the decision is decided.");
     }
 
@@ -534,36 +668,41 @@ export function createDecisionReviewGovernanceService(
       dueAtMs = baseTimeMs + days * DAY_MS;
     }
 
-    const existing = await governanceRepository.getLatestReviewForDecision(context.workspace, decision.id);
-    const review: StoredDecisionReview = existing && existing.status === "scheduled"
-      ? {
-          ...existing,
-          dueAt: dueAtMs,
-          broughtForwardReason: input.broughtForwardReason?.trim() || existing.broughtForwardReason,
-          updatedAt: at,
-        }
-      : {
-          id: randomUUID(),
-          workspaceId: context.workspace,
-          decisionId: decision.id,
-          dueAt: dueAtMs,
-          broughtForwardReason: input.broughtForwardReason?.trim() || null,
-          status: "scheduled",
-          verdict: null,
-          expectedSummary: decision.expectedOutcome ?? null,
-          actualSummary: null,
-          outcomeSnapshot: null,
-          materialChanges: [],
-          lessonsLearned: null,
-          attentionItemId: null,
-          reviewedBy: null,
-          reviewedAt: null,
-          createdAt: at,
-          updatedAt: at,
-        };
-
-    await governanceRepository.putReview(review);
-    return materializeReview(review);
+    const saved = await governanceRepository.atomically(async (store) => {
+      const existing = await store.getLatestReviewForDecision(context.workspace, decision.id);
+      if (existing && existing.status === "due") {
+        throw new WorkspaceError("conflict", "A due post-decision review is already awaiting completion for this decision.");
+      }
+      const review: StoredDecisionReview = existing && existing.status === "scheduled"
+        ? {
+            ...existing,
+            dueAt: dueAtMs,
+            broughtForwardReason: input.broughtForwardReason?.trim() || existing.broughtForwardReason,
+            updatedAt: at,
+          }
+        : {
+            id: randomUUID(),
+            workspaceId: context.workspace,
+            decisionId: decision.id,
+            dueAt: dueAtMs,
+            broughtForwardReason: input.broughtForwardReason?.trim() || null,
+            status: "scheduled",
+            verdict: null,
+            expectedSummary: decision.expectedOutcome ?? null,
+            actualSummary: null,
+            outcomeSnapshot: null,
+            materialChanges: [],
+            lessonsLearned: null,
+            attentionItemId: null,
+            reviewedBy: null,
+            reviewedAt: null,
+            createdAt: at,
+            updatedAt: at,
+          };
+      await store.putReview(review);
+      return review;
+    });
+    return maskReviewForCaller(context, saved);
   }
 
   async function triggerDueReviews(
@@ -571,40 +710,33 @@ export function createDecisionReviewGovernanceService(
     input: { asOf?: string | number; decisionId?: string; broughtForwardReason?: string } = {},
   ): Promise<{ triggered: DecisionReviewView[]; skippedCount: number }> {
     assertMember(context);
-    const asOfMs = parseTimestampMs(input.asOf, now());
     const at = now();
-    let candidates: StoredDecisionReview[] = [];
+    const asOfMs = parseTimestampMs(input.asOf, at);
+    const isSystem = context.actor.kind === "system";
+    const uid = context.actor.id;
+    const broughtForwardReason = input.broughtForwardReason?.trim() || undefined;
+    const isBringingForward = Boolean(broughtForwardReason) || asOfMs > at;
+
+    const isOwnerOrDecider = (decision: StoredDecision) =>
+      isSystem || decision.ownerId === uid || decision.deciderIds.includes(uid);
+
+    let candidates: Array<{ review: StoredDecisionReview | null; decision: StoredDecision }> = [];
 
     if (input.decisionId) {
       const decision = await requireReadableDecision(context, input.decisionId);
+      if (isBringingForward && !isOwnerOrDecider(decision)) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Only the decision owner or named deciders can bring a post-decision review forward.",
+        );
+      }
       const latest = await governanceRepository.getLatestReviewForDecision(context.workspace, decision.id);
       if (latest && latest.status === "scheduled") {
-        // Allow bringing forward explicitly when decisionId + broughtForwardReason provided or dueAt <= asOfMs.
-        if (input.broughtForwardReason?.trim() || latest.dueAt <= asOfMs) {
-          candidates = [latest];
+        if (broughtForwardReason || latest.dueAt <= asOfMs) {
+          candidates = [{ review: latest, decision }];
         }
-      } else if (!latest && input.broughtForwardReason?.trim() && (decision.state === "decided" || decision.state === "carrying_out" || decision.state === "done")) {
-        const created: StoredDecisionReview = {
-          id: randomUUID(),
-          workspaceId: context.workspace,
-          decisionId: decision.id,
-          dueAt: asOfMs,
-          broughtForwardReason: input.broughtForwardReason.trim(),
-          status: "scheduled",
-          verdict: null,
-          expectedSummary: decision.expectedOutcome ?? null,
-          actualSummary: null,
-          outcomeSnapshot: null,
-          materialChanges: [],
-          lessonsLearned: null,
-          attentionItemId: null,
-          reviewedBy: null,
-          reviewedAt: null,
-          createdAt: at,
-          updatedAt: at,
-        };
-        await governanceRepository.putReview(created);
-        candidates = [created];
+      } else if (!latest && broughtForwardReason && POST_DECISION_REVIEWABLE_STATES.has(decision.state)) {
+        candidates = [{ review: null, decision }];
       }
     } else {
       const allScheduled = await governanceRepository.listReviews(context.workspace, {
@@ -612,23 +744,23 @@ export function createDecisionReviewGovernanceService(
         dueBeforeMs: asOfMs,
         limit: 200,
       });
-      // Non-admin callers only trigger reviews on decisions they can read.
-      const isAdmin = context.actor.kind === "system" || isUnrestrictedOrgAdmin(context) || administers(context.role);
+      // Participant-only visibility (NO blanket admin bypass!): non-system callers only trigger decisions
+      // they participate in, and bringing reviews forward (`asOf > now` or reason) requires owner/decider!
       for (const rev of allScheduled) {
         const dec = await decisionsRepository.getDecision(context.workspace, rev.decisionId);
         if (!dec) continue;
-        if (isAdmin || canReadDecision(context, dec)) {
-          candidates.push(rev);
-        }
+        if (!isSystem && !canReadDecision(context, dec)) continue;
+        if (isBringingForward && !isOwnerOrDecider(dec)) continue;
+        candidates.push({ review: rev, decision: dec });
       }
     }
 
     const triggered: DecisionReviewView[] = [];
     let skippedCount = 0;
 
-    for (const review of candidates) {
-      const decision = await decisionsRepository.getDecision(context.workspace, review.decisionId);
-      if (!decision || decision.state === "withdrawn") {
+    for (const candidate of candidates) {
+      const { decision } = candidate;
+      if (!POST_DECISION_REVIEWABLE_STATES.has(decision.state)) {
         skippedCount += 1;
         continue;
       }
@@ -638,31 +770,88 @@ export function createDecisionReviewGovernanceService(
         decisionsRepository.listMaterials(context.workspace, decision.id),
       ]);
       const compiled = compileExpectedVsActual(decision, actions, materials, asOfMs);
-      const attentionKey = `decisions.review.due:${review.id}`;
 
-      const updated: StoredDecisionReview = {
-        ...review,
-        status: "due",
-        broughtForwardReason: input.broughtForwardReason?.trim() || review.broughtForwardReason,
-        expectedSummary: compiled.expectedSummary,
-        actualSummary: compiled.actualSummary,
-        outcomeSnapshot: compiled.outcomeSnapshot,
-        materialChanges: compiled.materialChanges,
-        attentionItemId: review.attentionItemId ?? attentionKey,
-        updatedAt: at,
-      };
+      // Atomically claim/transition `scheduled` -> `due` (with deterministic attentionItemId) BEFORE
+      // sending the P2 attention item or publishing the event so concurrent calls NEVER send duplicates!
+      const claimed = await governanceRepository.atomically(async (store): Promise<StoredDecisionReview | null> => {
+        if (candidate.review) {
+          const fresh = await store.getReview(context.workspace, candidate.review.id);
+          if (!fresh || fresh.status !== "scheduled" || fresh.attentionItemId) {
+            return null;
+          }
+          const attentionKey = `decisions.review.due:${fresh.id}`;
+          const updated: StoredDecisionReview = {
+            ...fresh,
+            status: "due",
+            broughtForwardReason: broughtForwardReason || fresh.broughtForwardReason,
+            expectedSummary: compiled.expectedSummary,
+            actualSummary: compiled.actualSummary,
+            outcomeSnapshot: compiled.outcomeSnapshot,
+            materialChanges: compiled.materialChanges,
+            attentionItemId: attentionKey,
+            updatedAt: at,
+          };
+          await store.putReview(updated);
+          return updated;
+        }
+        // Bringing forward a decision without a scheduled review yet: enforce at most one active review!
+        const latestNow = await store.getLatestReviewForDecision(context.workspace, decision.id);
+        if (latestNow && (latestNow.status === "scheduled" || latestNow.status === "due")) {
+          if (latestNow.status === "due" || latestNow.attentionItemId) return null;
+          const attentionKey = `decisions.review.due:${latestNow.id}`;
+          const updated: StoredDecisionReview = {
+            ...latestNow,
+            status: "due",
+            broughtForwardReason: broughtForwardReason || latestNow.broughtForwardReason,
+            expectedSummary: compiled.expectedSummary,
+            actualSummary: compiled.actualSummary,
+            outcomeSnapshot: compiled.outcomeSnapshot,
+            materialChanges: compiled.materialChanges,
+            attentionItemId: attentionKey,
+            updatedAt: at,
+          };
+          await store.putReview(updated);
+          return updated;
+        }
+        const newId = randomUUID();
+        const attentionKey = `decisions.review.due:${newId}`;
+        const created: StoredDecisionReview = {
+          id: newId,
+          workspaceId: context.workspace,
+          decisionId: decision.id,
+          dueAt: asOfMs,
+          broughtForwardReason: broughtForwardReason ?? null,
+          status: "due",
+          verdict: null,
+          expectedSummary: compiled.expectedSummary,
+          actualSummary: compiled.actualSummary,
+          outcomeSnapshot: compiled.outcomeSnapshot,
+          materialChanges: compiled.materialChanges,
+          lessonsLearned: null,
+          attentionItemId: attentionKey,
+          reviewedBy: null,
+          reviewedAt: null,
+          createdAt: at,
+          updatedAt: at,
+        };
+        await store.putReview(created);
+        return created;
+      });
 
-      await governanceRepository.putReview(updated);
+      if (!claimed) {
+        skippedCount += 1;
+        continue;
+      }
 
       // Deliver AT MOST ONE P2 Part K attention item to the decision owner (DEC-BP-041, DEC-BP-AT-06).
-      if (!review.attentionItemId && notifications && decision.ownerId) {
-        const completeInput = { reviewId: updated.id, verdict: "kept", lessonsLearned: "Reviewed as expected." };
+      if (notifications && decision.ownerId && claimed.attentionItemId) {
+        const completeInput = { reviewId: claimed.id, verdict: "kept", lessonsLearned: "Reviewed as expected." };
         await notifications.notify(context, {
           recipients: [decision.ownerId],
           includeActor: true,
           app: "decisions",
           category: "review",
-          key: attentionKey,
+          key: claimed.attentionItemId,
           title: { id: "decisions.notify.reviewDue", params: { question: decision.question } },
           body: {
             id: "decisions.notify.reviewDueBody",
@@ -677,8 +866,8 @@ export function createDecisionReviewGovernanceService(
           attention: {
             kind: REVIEW_ATTENTION_KIND,
             level: "P2",
-            levelReason: updated.broughtForwardReason
-              ? `Post-decision review brought forward: ${updated.broughtForwardReason}`
+            levelReason: claimed.broughtForwardReason
+              ? `Post-decision review brought forward: ${claimed.broughtForwardReason}`
               : "Post-decision review is due for expected-vs-actual check.",
             decision: true,
             actions: [
@@ -703,11 +892,11 @@ export function createDecisionReviewGovernanceService(
         context,
         DECISION_EVENTS.reviewDue,
         {
-          reviewId: updated.id,
+          reviewId: claimed.id,
           decisionId: decision.id,
           ownerId: decision.ownerId,
-          dueAt: new Date(updated.dueAt).toISOString(),
-          ...(updated.broughtForwardReason ? { broughtForwardReason: updated.broughtForwardReason } : {}),
+          dueAt: new Date(claimed.dueAt).toISOString(),
+          ...(claimed.broughtForwardReason ? { broughtForwardReason: claimed.broughtForwardReason } : {}),
           expectedSummary: compiled.expectedSummary,
           actualSummary: compiled.actualSummary,
           unknownOutcomeCount: compiled.outcomeSnapshot.unknownSteps.length + compiled.outcomeSnapshot.actionsSummary.unknown,
@@ -716,7 +905,7 @@ export function createDecisionReviewGovernanceService(
         { subject: decision.id },
       );
 
-      triggered.push(materializeReview(updated));
+      triggered.push(await maskReviewForCaller(context, claimed));
     }
 
     return { triggered, skippedCount };
@@ -727,7 +916,7 @@ export function createDecisionReviewGovernanceService(
     const review = await governanceRepository.getReview(context.workspace, reviewId);
     if (!review) throw new WorkspaceError("not_found", `Decision review "${reviewId}" not found.`);
     await requireReadableDecision(context, review.decisionId);
-    return materializeReview(review);
+    return maskReviewForCaller(context, review);
   }
 
   async function listReviews(
@@ -738,7 +927,7 @@ export function createDecisionReviewGovernanceService(
     if (filter.decisionId) {
       await requireReadableDecision(context, filter.decisionId);
       const rows = await governanceRepository.listReviews(context.workspace, filter);
-      return rows.map(materializeReview);
+      return Promise.all(rows.map((r) => maskReviewForCaller(context, r)));
     }
     const rows = await governanceRepository.listReviews(context.workspace, {
       ...(filter.status ? { status: filter.status } : {}),
@@ -748,7 +937,7 @@ export function createDecisionReviewGovernanceService(
     for (const row of rows) {
       const dec = await decisionsRepository.getDecision(context.workspace, row.decisionId);
       if (dec && canReadDecision(context, dec)) {
-        visible.push(materializeReview(row));
+        visible.push(await maskReviewForCaller(context, row));
       }
     }
     return visible;
@@ -779,8 +968,17 @@ export function createDecisionReviewGovernanceService(
     if (context.actor.kind !== "system" && decision.ownerId !== uid && !decision.deciderIds.includes(uid)) {
       throw new WorkspaceError("forbidden", "Only the decision owner or a named decider can complete this review.");
     }
+    if (!POST_DECISION_REVIEWABLE_STATES.has(decision.state)) {
+      throw new WorkspaceError(
+        "conflict",
+        `Cannot complete a post-decision review while the decision is in "${decision.state}" state.`,
+      );
+    }
     if (review.status === "completed") {
       throw new WorkspaceError("conflict", "This post-decision review is already completed.");
+    }
+    if (review.status === "skipped") {
+      throw new WorkspaceError("conflict", "This post-decision review was skipped after the decision was reopened.");
     }
 
     const at = now();
@@ -797,50 +995,61 @@ export function createDecisionReviewGovernanceService(
         }
       : compileExpectedVsActual(decision, actions, materials, at);
 
-    const completed: StoredDecisionReview = {
-      ...review,
-      status: "completed",
-      verdict: input.verdict,
-      expectedSummary: compiled.expectedSummary,
-      actualSummary: compiled.actualSummary,
-      outcomeSnapshot: compiled.outcomeSnapshot,
-      materialChanges: compiled.materialChanges,
-      lessonsLearned,
-      reviewedBy: context.actor.id,
-      reviewedAt: at,
-      updatedAt: at,
-    };
-
-    const nextDecision: StoredDecision = {
-      ...decision,
-      state: "reviewed",
-      version: decision.version + 1,
-      updatedAt: at,
-    };
-
-    await governanceRepository.putReview(completed);
-    await decisionsRepository.putDecision(nextDecision);
-
-    await events.publish(
-      context,
-      DECISION_EVENTS.reviewCompleted,
-      {
-        reviewId: completed.id,
-        decisionId: decision.id,
+    const completed = await decisionsRepository.atomically(async (store): Promise<StoredDecisionReview> => {
+      const freshDecision = await store.getDecision(context.workspace, decision.id);
+      if (!freshDecision || !POST_DECISION_REVIEWABLE_STATES.has(freshDecision.state)) {
+        throw new WorkspaceError(
+          "conflict",
+          `Cannot complete a post-decision review while the decision is in "${freshDecision?.state ?? "unknown"}" state.`,
+        );
+      }
+      const freshReview = await governanceRepository.getReview(context.workspace, review.id);
+      if (!freshReview || freshReview.status === "completed" || freshReview.status === "skipped") {
+        throw new WorkspaceError("conflict", "This post-decision review can no longer be completed.");
+      }
+      const nextReview: StoredDecisionReview = {
+        ...freshReview,
+        status: "completed",
         verdict: input.verdict,
+        expectedSummary: compiled.expectedSummary,
+        actualSummary: compiled.actualSummary,
+        outcomeSnapshot: compiled.outcomeSnapshot,
+        materialChanges: compiled.materialChanges,
+        lessonsLearned,
         reviewedBy: context.actor.id,
-        reviewedAt: new Date(at).toISOString(),
-        ...(decision.typeId ? { decisionTypeId: decision.typeId } : {}),
-        ...(decision.departmentId ? { departmentId: decision.departmentId } : {}),
-      },
-      { subject: decision.id },
-    );
+        reviewedAt: at,
+        updatedAt: at,
+      };
+      const nextDecision: StoredDecision = {
+        ...freshDecision,
+        state: "reviewed",
+        version: freshDecision.version + 1,
+        updatedAt: at,
+      };
+      await governanceRepository.putReview(nextReview);
+      await store.putDecision(nextDecision);
+      await events.publish(
+        context,
+        DECISION_EVENTS.reviewCompleted,
+        {
+          reviewId: nextReview.id,
+          decisionId: freshDecision.id,
+          verdict: input.verdict,
+          reviewedBy: context.actor.id,
+          reviewedAt: new Date(at).toISOString(),
+          ...(freshDecision.typeId ? { decisionTypeId: freshDecision.typeId } : {}),
+          ...(freshDecision.departmentId ? { departmentId: freshDecision.departmentId } : {}),
+        },
+        { subject: freshDecision.id },
+      );
+      return nextReview;
+    });
 
     noteAudit(context, {
       resource: { workspace: context.workspace, type: DECISION_REVIEW_RESOURCE, id: completed.id },
     });
 
-    return materializeReview(completed);
+    return maskReviewForCaller(context, completed);
   }
 
   /**
@@ -910,22 +1119,9 @@ export function createDecisionReviewGovernanceService(
 
     for (const mat of materials) {
       bumpPath(mat.sourcePath);
-      const resourceType = mat.sourceResourceType ?? mat.pinned?.resource.type;
-      const resourceId = mat.sourceResourceId ?? mat.pinned?.resource.id;
-      let readable = true;
-      if (
-        authorization
-        && context.actor.kind !== "system"
-        && resourceType
-        && resourceId
-        && resourceType !== "decisions.decision"
-        && mat.kind !== "outside_record"
-      ) {
-        readable = await authorization
-          .check(context, { workspace: context.workspace, type: resourceType, id: resourceId }, "read")
-          .then(() => true)
-          .catch(() => false);
-      }
+      const readable = mat.kind === "outside_record"
+        ? true
+        : await checkMaterialReadable(context, mat);
 
       if (!readable) {
         addGap({
@@ -964,10 +1160,23 @@ export function createDecisionReviewGovernanceService(
       }
     }
 
-    // Count evidence accumulation paths & detect outside writes without receipts (unknown graded outcome).
+    // Count active, non-withdrawn, caller-readable evidence accumulation paths & detect unreadable evidence sources.
     let visibleEvidenceCount = 0;
     for (const ev of evidenceList) {
       if (ev.assertion === "rejected") continue;
+      if (ev.metadata?.withdrawn === true || ev.validTo !== null) continue;
+      const anchorType = ev.anchor?.resource?.type;
+      const anchorReadable = !anchorType || anchorType === "decisions.decision" && ev.anchor.resource.id === decision.id
+        ? true
+        : await checkMaterialReadable(context, { pinned: ev.anchor });
+      if (!anchorReadable) {
+        addGap({
+          kind: "unreadable_material",
+          description: "A cited evidence source is restricted under your live access rights.",
+          source: ev.id,
+        });
+        continue;
+      }
       visibleEvidenceCount += 1;
       if (ev.provenance.wasGeneratedBy.kind === "extraction_run") bumpPath("model");
       else if (ev.provenance.wasGeneratedBy.kind === "outside_agent") bumpPath("outside_agent");
@@ -1077,10 +1286,17 @@ export function createDecisionReviewGovernanceService(
     }
 
     const materialsByDecision = new Map<string, StoredDecisionMaterial[]>();
+    const evidenceByDecision = new Map<string, StoredDecisionEvidence[]>();
     for (const dec of coveredDecisions) {
       materialsByDecision.set(dec.id, await decisionsRepository.listMaterials(context.workspace, dec.id));
+      if (evidenceRepository) {
+        evidenceByDecision.set(
+          dec.id,
+          await evidenceRepository.listEvidence(context.workspace, dec.id, { includeSuperseded: true, limit: 1000 }),
+        );
+      }
     }
-    const pinnedMaterialVersions = collectPinnedMaterials(coveredDecisions, materialsByDecision);
+    const pinnedMaterialVersions = collectPinnedMaterials(coveredDecisions, materialsByDecision, evidenceByDecision);
 
     const targetResources = new Set<string>();
     if (decisionId) targetResources.add(decisionId);
@@ -1098,7 +1314,7 @@ export function createDecisionReviewGovernanceService(
         || (projectId ? `Project ${projectId} decision hold` : `Decision ${decisionId} hold`);
       const bp21Hold = await retentionPort.createHold(context, {
         name: holdName.slice(0, 120),
-        app: pinnedMaterialVersions.some((p) => p.resourceId) ? "all" : "decisions",
+        app: pinnedMaterialVersions.some((p) => p.resourceId) || Boolean(projectId) ? "all" : "decisions",
         targetResources: [...targetResources],
         reason,
       });
@@ -1121,7 +1337,17 @@ export function createDecisionReviewGovernanceService(
       releasedBy: null,
     };
 
-    await governanceRepository.putRetentionHold(record);
+    try {
+      await governanceRepository.putRetentionHold(record);
+    } catch (error) {
+      // Roll back paired BP21 hold on DB failure so no orphan legal hold lingers!
+      if (retentionPort && linkedBp21HoldId) {
+        await retentionPort
+          .releaseHold(context, linkedBp21HoldId, "Rolled back after decision hold persistence failure")
+          .catch(() => undefined);
+      }
+      throw error;
+    }
     noteAudit(context, {
       resource: { workspace: context.workspace, type: DECISION_HOLD_RESOURCE, id: record.id },
     });
@@ -1140,10 +1366,18 @@ export function createDecisionReviewGovernanceService(
 
     const at = now();
     const retentionPort = options.retention?.();
-    if (retentionPort && existing.holdId) {
-      const bp21 = await retentionPort.getHold(context, existing.holdId);
-      if (bp21 && bp21.state === "active") {
-        await retentionPort.releaseHold(context, existing.holdId, input.releaseReason?.trim() || "Released from decision governance");
+    if (retentionPort) {
+      const bp21Ids = new Set<string>();
+      if (existing.holdId) bp21Ids.add(existing.holdId);
+      for (const pin of existing.pinnedMaterialVersions) {
+        if (pin.bp21HoldId) bp21Ids.add(pin.bp21HoldId);
+      }
+      const releaseMsg = input.releaseReason?.trim() || "Released from decision governance";
+      for (const holdId of bp21Ids) {
+        const bp21 = await retentionPort.getHold(context, holdId);
+        if (bp21 && bp21.state === "active") {
+          await retentionPort.releaseHold(context, holdId, releaseMsg);
+        }
       }
     }
 
@@ -1190,6 +1424,107 @@ export function createDecisionReviewGovernanceService(
     return false;
   }
 
+  async function assertDecisionNotUnderLegalHold(
+    context: ExecutionContext,
+    decision: StoredDecision,
+    action: string,
+  ): Promise<void> {
+    if (await isDecisionUnderActiveHold(context, decision)) {
+      throw new WorkspaceError(
+        "conflict",
+        `Cannot ${action} while decision "${decision.id}" or its project is protected by an active legal hold.`,
+      );
+    }
+  }
+
+  /**
+   * Synchronizes newly created project decisions or newly attached Drive/Office materials & evidence
+   * into any active local + BP21 legal holds covering that decision or project!
+   */
+  async function syncResourceIntoActiveHolds(
+    context: ExecutionContext,
+    decision: StoredDecision,
+    extraPins: readonly PinnedMaterialVersion[] = [],
+  ): Promise<void> {
+    const activeHolds = await governanceRepository.listActiveHoldsForDecisionOrProject(
+      context.workspace,
+      decision.id,
+      decision.projectId,
+    );
+    if (activeHolds.length === 0) return;
+
+    const retentionPort = options.retention?.();
+    for (const hold of activeHolds) {
+      const existingKeys = new Set(
+        hold.pinnedMaterialVersions.map((p) => `${p.decisionId}:${p.materialId}:${p.resourceId ?? ""}:${p.revision ?? ""}`),
+      );
+      const newPins = extraPins.filter((p) => {
+        const key = `${p.decisionId}:${p.materialId}:${p.resourceId ?? ""}:${p.revision ?? ""}`;
+        return !existingKeys.has(key);
+      });
+
+      // Collect resource IDs that should be protected in BP21 Drive/Decisions holds.
+      const desiredIds = new Set<string>([decision.id]);
+      for (const pin of newPins) {
+        if (pin.resourceId) desiredIds.add(pin.resourceId);
+      }
+
+      // Check which resource IDs are not yet covered by existing linked BP21 holds.
+      let missingIds: string[] = [];
+      if (retentionPort) {
+        const covered = new Set<string>();
+        const bp21Ids = new Set<string>();
+        if (hold.holdId) bp21Ids.add(hold.holdId);
+        for (const p of hold.pinnedMaterialVersions) {
+          if (p.bp21HoldId) bp21Ids.add(p.bp21HoldId);
+        }
+        for (const bid of bp21Ids) {
+          const bp21 = await retentionPort.getHold(context, bid).catch(() => undefined);
+          if (bp21 && bp21.state === "active") {
+            for (const rid of bp21.targetResources ?? []) covered.add(rid);
+          }
+        }
+        missingIds = [...desiredIds].filter((rid) => !covered.has(rid));
+      }
+
+      let supplementalHoldId: string | undefined;
+      if (retentionPort && missingIds.length > 0) {
+        const sup = await retentionPort
+          .createHold(context, {
+            name: `Synced hold resources (${hold.projectId ?? hold.decisionId ?? hold.id})`.slice(0, 120),
+            app: "all",
+            targetResources: missingIds,
+            reason: hold.reason,
+          })
+          .catch(() => undefined);
+        supplementalHoldId = sup?.id;
+      }
+
+      const pinsToAppend: PinnedMaterialVersion[] = newPins.length > 0
+        ? newPins.map((p) => (supplementalHoldId ? { ...p, bp21HoldId: supplementalHoldId } : p))
+        : supplementalHoldId
+          ? [
+              {
+                decisionId: decision.id,
+                materialId: `decision:${decision.id}`,
+                kind: "decision",
+                title: decision.question.slice(0, 120),
+                resourceType: "decisions.decision",
+                resourceId: decision.id,
+                bp21HoldId: supplementalHoldId,
+              },
+            ]
+          : [];
+
+      if (pinsToAppend.length > 0) {
+        await governanceRepository.putRetentionHold({
+          ...hold,
+          pinnedMaterialVersions: [...hold.pinnedMaterialVersions, ...pinsToAppend],
+        });
+      }
+    }
+  }
+
   async function checkRetention(
     context: ExecutionContext,
     input: { decisionId: string; materialResourceId?: string; materialRevision?: string; asOf?: string | number },
@@ -1199,8 +1534,17 @@ export function createDecisionReviewGovernanceService(
     if (!decision) throw new WorkspaceError("not_found", `Decision "${input.decisionId}" not found.`);
 
     const asOfMs = parseTimestampMs(input.asOf, now());
-    const materials = await decisionsRepository.listMaterials(context.workspace, decision.id);
-    const livePinned = collectPinnedMaterials([decision], new Map([[decision.id, materials]]));
+    const [materials, evRows] = await Promise.all([
+      decisionsRepository.listMaterials(context.workspace, decision.id),
+      evidenceRepository
+        ? evidenceRepository.listEvidence(context.workspace, decision.id, { includeSuperseded: true, limit: 1000 })
+        : Promise.resolve([]),
+    ]);
+    const livePinned = collectPinnedMaterials(
+      [decision],
+      new Map([[decision.id, materials]]),
+      new Map([[decision.id, evRows]]),
+    );
 
     // 1. Check decision_retention_holds (decision-level OR project-level holds!).
     const activeLocalHolds = await governanceRepository.listActiveHoldsForDecisionOrProject(
@@ -1216,6 +1560,7 @@ export function createDecisionReviewGovernanceService(
       holdIds.add(h.id);
       if (h.holdId) holdIds.add(h.holdId);
       for (const pin of h.pinnedMaterialVersions) {
+        if (pin.bp21HoldId) holdIds.add(pin.bp21HoldId);
         const k = `${pin.decisionId}:${pin.materialId}:${pin.revision ?? ""}`;
         if (!seenPinKey.has(k)) {
           seenPinKey.add(k);
@@ -1224,7 +1569,7 @@ export function createDecisionReviewGovernanceService(
       }
     }
 
-    // 2. Check BP21 RETENTION_PORT for active holds (always win over retention expiry!) and retention rules.
+    // 2. Check BP21 RETENTION_PORT for active holds (always win over retention expiry!) and org-wide rules.
     const retentionPort = options.retention?.();
     let bp21Decision: { allowed: boolean; blockedBy: "hold" | "rule" | null; holdId?: string; ruleId?: string; reason?: string } | undefined;
     if (retentionPort) {
@@ -1271,7 +1616,23 @@ export function createDecisionReviewGovernanceService(
       };
     }
 
-    // 3. Check type-level retentionRuleId if configured.
+    // 3. Evaluate org-wide BP21 `keep` / blocking retention rules BEFORE type-level `expire` rules
+    //    so a short type-level expiry NEVER defeats an org-wide `keep` rule (Finding 7)!
+    if (bp21Decision && !bp21Decision.allowed) {
+      return {
+        decisionId: decision.id,
+        allowed: false,
+        blockedBy: bp21Decision.blockedBy,
+        holdIds: [],
+        ...(bp21Decision.ruleId ? { ruleId: bp21Decision.ruleId } : {}),
+        protectedScopes: ["decision", "rationale", "evidence", "pinned_materials"],
+        pinnedMaterialVersions: combinedPinned,
+        reason: bp21Decision.reason ?? "Blocked by organization retention rule.",
+        litigationDiscoveryNotice: LITIGATION_DISCOVERY_NOTICE,
+      };
+    }
+
+    // 4. Check type-level retentionRuleId if configured.
     if (decision.typeId && retentionPort) {
       const dtype = await typesService.findTypeByIdOrSlug(context.workspace, decision.typeId);
       if (dtype?.retentionRuleId) {
@@ -1321,20 +1682,6 @@ export function createDecisionReviewGovernanceService(
       }
     }
 
-    if (bp21Decision && !bp21Decision.allowed) {
-      return {
-        decisionId: decision.id,
-        allowed: false,
-        blockedBy: bp21Decision.blockedBy,
-        holdIds: [],
-        ...(bp21Decision.ruleId ? { ruleId: bp21Decision.ruleId } : {}),
-        protectedScopes: ["decision", "rationale", "evidence", "pinned_materials"],
-        pinnedMaterialVersions: combinedPinned,
-        reason: bp21Decision.reason ?? "Blocked by organization retention rule.",
-        litigationDiscoveryNotice: LITIGATION_DISCOVERY_NOTICE,
-      };
-    }
-
     return {
       decisionId: decision.id,
       allowed: true,
@@ -1350,6 +1697,7 @@ export function createDecisionReviewGovernanceService(
 
   return {
     scheduleAfterDecided,
+    cancelOpenReviewsOnReopen,
     scheduleReview,
     triggerDueReviews,
     getReview,
@@ -1361,5 +1709,7 @@ export function createDecisionReviewGovernanceService(
     listHolds,
     checkRetention,
     isDecisionUnderActiveHold,
+    assertDecisionNotUnderLegalHold,
+    syncResourceIntoActiveHolds,
   };
 }

@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
+import { resetLicenseCache } from "./license";
+import { parseLicenseUpload } from "./license-file";
 
 interface Nodes { mode: "one" | "several" | "refused"; nodesLimit: number | null; nodesStatus: string }
 interface Machine { id: string; name: string; reachable: boolean; heartbeatAt?: string; partialRoles?: string[]; running?: Nodes & { licenseStatus: "valid" | "expired" | "not_configured"; source: "host" | "admin" | "development" | "rejected"; revision: number } }
@@ -10,7 +12,7 @@ export default function AdminCollaboration() {
   const t = useT();
   const [license, setLicense] = useState<LicenseStatus>();
   const [licenseError, setLicenseError] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [savedMessage, setSavedMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const nodes = license?.machines[0]?.running;
   async function refresh() {
@@ -23,14 +25,19 @@ export default function AdminCollaboration() {
     const form = event.currentTarget;
     const file = (form.elements.namedItem("license") as HTMLInputElement).files?.[0];
     if (!file || !license) return;
-    setBusy(true); setSaved(false); setLicenseError("");
+    setBusy(true); setSavedMessage(""); setLicenseError("");
     try {
       if (file.size > 256 * 1024) throw new Error(t("office.admin.license.fileError"));
       let pair;
-      try { pair = JSON.parse(await file.text()); } catch { throw new Error(t("office.admin.license.fileError")); }
-      if (typeof pair?.license !== "string" || !pair.license.trim() || typeof pair?.licenseKey !== "string" || !pair.licenseKey.trim()) throw new Error(t("office.admin.license.fileError"));
-      await callCapability("exchange.license.configure", { license: pair.license, licenseKey: pair.licenseKey, expectedVersion: license.revision });
-      setSaved(true);
+      try { pair = await parseLicenseUpload(new Uint8Array(await file.arrayBuffer())); } catch { throw new Error(t("office.admin.license.fileError")); }
+      const result = await callCapability<{ revision: number; nodesLimit: number | null; applied?: boolean; restartRequired?: boolean }>(
+        "exchange.license.configure",
+        { license: pair.license, licenseKey: pair.licenseKey, expectedVersion: license.revision },
+      );
+      resetLicenseCache();
+      if (result.applied && !result.restartRequired) setSavedMessage(t("office.admin.license.savedLive"));
+      else if (result.applied && result.restartRequired) setSavedMessage(t("office.admin.license.savedRestartBus"));
+      else setSavedMessage(t("office.admin.license.saved"));
       await refresh();
     } catch (failure) {
       if (failure instanceof CapabilityRefusal && failure.code === "invalid_input") setLicenseError(t("office.admin.license.invalid"));
@@ -62,10 +69,10 @@ export default function AdminCollaboration() {
       <div className="ad-setting-head"><h3 id="office-license">{t("office.admin.license.title")}</h3><p>{t("office.admin.license.hint")}</p></div>
       <div className="ad-setting-body">
         {licenseError && <p className="ad-error" role="alert">{licenseError}</p>}
-        {saved && <p className="ad-message" role="status">{t("office.admin.license.saved")}</p>}
+        {savedMessage && <p className="ad-message" role="status">{savedMessage}</p>}
         {license && <>
           <form className="ad-setting-body" onSubmit={submit}>
-            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json" required disabled={busy}/></label>
+            <label>{t("office.admin.license.file")} <input type="file" name="license" accept="application/json,.json,application/zip,.zip" required disabled={busy}/></label>
             <div><button type="submit" className="ad-button primary" disabled={busy}>{t("office.admin.license.save")}</button></div>
           </form>
           <h4>{t("office.admin.license.machines")}</h4>
@@ -79,7 +86,7 @@ export default function AdminCollaboration() {
                 {machine.partialRoles && <p className="ad-hint">{t(machine.partialRoles.length ? "office.admin.license.splitRoles" : "office.admin.license.splitUnknown", { roles: machine.partialRoles.join(", ") })}</p>}
                 {current.licenseStatus !== "valid" && <p className="ad-error">{t(`office.admin.license.${current.licenseStatus}`)}</p>}
                 {current.nodesStatus !== "normal" && <p className="ad-error">{t("office.admin.collaboration.beyond", { status: current.nodesStatus })}</p>}
-                {current.source !== "host" && license.revision > current.revision && <p>{t("office.admin.license.restart")}</p>}
+                {current.source !== "host" && (license.revision > current.revision || (current.mode === "refused" && current.nodesLimit !== 1)) && <p>{t("office.admin.license.restart")}</p>}
               </> : <div>{t(machine.reachable ? "office.admin.license.unknown" : "office.admin.license.offline")}</div>}
             </td></tr>;
           })}</tbody></table></div>

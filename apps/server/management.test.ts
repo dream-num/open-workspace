@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, readlink, rm, stat, writeFile } from "node:fs/promises";
+import { crc32, deflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -21,6 +22,29 @@ test("license set writes an owner-only complete pair, retains the original on ba
   const provided = { UNIVER_LICENSE: "external" };
   await loadLicense(root, provided);
   assert.deepEqual(provided, { UNIVER_LICENSE: "external" });
+
+  // Also accepts Univer's ZIP archive containing license.txt and licenseKey.txt.
+  const zipEntries: Array<[string, string]> = [["license.txt", "zip-license\n"], ["licenseKey.txt", "zip-key\n"]];
+  const locals: Buffer[] = [], centrals: Buffer[] = [];
+  let offset = 0;
+  for (const [name, content] of zipEntries) {
+    const n = Buffer.from(name, "utf8"), raw = Buffer.from(content, "utf8"), body = deflateRawSync(raw), c = crc32(raw) >>> 0;
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(c, 14); local.writeUInt32LE(body.byteLength, 18); local.writeUInt32LE(raw.byteLength, 22); local.writeUInt16LE(n.byteLength, 26);
+    locals.push(local, n, body);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10);
+    central.writeUInt32LE(c, 16); central.writeUInt32LE(body.byteLength, 20); central.writeUInt32LE(raw.byteLength, 24); central.writeUInt16LE(n.byteLength, 28); central.writeUInt32LE(offset, 42);
+    centrals.push(central, n);
+    offset += local.byteLength + n.byteLength + body.byteLength;
+  }
+  const cd = Buffer.concat(centrals), eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(zipEntries.length, 8); eocd.writeUInt16LE(zipEntries.length, 10); eocd.writeUInt32LE(cd.byteLength, 12); eocd.writeUInt32LE(offset, 16);
+  await saveLicense(root, Buffer.concat([...locals, cd, eocd]));
+  const fromZip = {};
+  await loadLicense(root, fromZip);
+  assert.deepEqual(fromZip, { UNIVER_LICENSE: "zip-license", UNIVER_LICENSE_KEY: "zip-key" });
 });
 
 for (const platform of ["linux", "darwin"]) test(platform + " service stages a package independent of npx, preserves data on upgrade and restores the previous release after a failed restart", async context => {

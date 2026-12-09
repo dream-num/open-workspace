@@ -692,6 +692,23 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
+    if (versionRow) {
+      try {
+        await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+          id: stored.id,
+          slug: stored.slug,
+          name: stored.name,
+          description: stored.description,
+          scopeDepartmentId: stored.scopeDepartmentId,
+          requiredMaterials: approvalFormFieldsOf(stored.formSchema)
+            .filter((f) => f.required)
+            .map((f) => f.label),
+        });
+      } catch {
+        // Isolate post-commit decision-type sync so template publish & audit logging never fail.
+      }
+    }
+
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: stored.id },
       resourceRevision: stored.activeVersion,
@@ -821,6 +838,23 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
       }
     });
 
+    if (snapshot) {
+      try {
+        await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+          id: updated.id,
+          slug: updated.slug,
+          name: updated.name,
+          description: updated.description,
+          scopeDepartmentId: updated.scopeDepartmentId,
+          requiredMaterials: approvalFormFieldsOf(updated.formSchema)
+            .filter((f) => f.required)
+            .map((f) => f.label),
+        });
+      } catch {
+        // Isolate post-commit decision-type sync so template publish & audit logging never fail.
+      }
+    }
+
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: updated.id },
       resourceRevision: nextVersion,
@@ -878,6 +912,21 @@ export function createApprovalsService(options: ApprovalsServiceOptions) {
         publishedBy: context.actor.id,
       }, { subject: updated.id });
     });
+
+    try {
+      await options.decisionSources?.()?.syncApprovalTemplate?.(context, {
+        id: updated.id,
+        slug: updated.slug,
+        name: updated.name,
+        description: updated.description,
+        scopeDepartmentId: updated.scopeDepartmentId,
+        requiredMaterials: approvalFormFieldsOf(updated.formSchema)
+          .filter((f) => f.required)
+          .map((f) => f.label),
+      });
+    } catch {
+      // Isolate post-commit decision-type sync so template publish & audit logging never fail.
+    }
 
     noteAudit(context, {
       resource: { workspace: context.workspace, type: APPROVAL_TEMPLATE_RESOURCE, id: updated.id },

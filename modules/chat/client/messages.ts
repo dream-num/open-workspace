@@ -915,6 +915,7 @@ export default {
   "chat.proposeForDecision.option": "Option",
   "chat.proposeForDecision.optionVersionLabel": "{title} (v{version})",
   "chat.proposeForDecision.submit": "Propose for decision",
+  "chat.useAsEvidence": "Use as evidence…",
   "chat.removeLinkPreview": "Remove link preview",
   "chat.preview.card": "[{kind}] {title}",
   "chat.preview.sharedFile": "shared a file",

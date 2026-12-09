@@ -9,6 +9,7 @@ import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, Check, Play, RotateCw, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
 import { Chart, STARTER } from "./Chart";
+import { TraceTimelinePanel } from "./TraceTimelinePanel";
 
 /*
  * A run as its flowchart (FLW-031): each card with its state, what went in and came out, how long it took; a Check
@@ -193,6 +194,7 @@ export function RunPage({ id, functions, starters, me }: { id: string; functions
         {shown ? <StepDetail run={run.value} pointer={shown} mine={run.value.actor?.id === me} onChanged={() => void run.reload()}/> : <p className="fl-panel-empty">{t("flows.run.pick")}</p>}
       </aside>
     </div>
+    <TraceTimelinePanel flowRunId={run.value.id} compact/>
   </div>;
 }
 

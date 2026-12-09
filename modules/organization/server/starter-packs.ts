@@ -754,6 +754,7 @@ export function createStarterPacks(options: {
               await applySkills(pack, locale, context, resources);
             } else if (component === "approvals") {
               await applyApprovals(pack, locale, context, resources);
+              await safeBestEffort(() => tryExecute("decisions.type.seedStarters", { ...(locale ? { locale } : {}) }, context));
             } else if (component === "samples") {
               await applySamples(pack, locale, context, resources);
             }

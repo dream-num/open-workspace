@@ -762,4 +762,8 @@ export default {
   "mail.anchor.unavailable.unreadable": "The source location is unavailable: you do not currently have permission to read this message.",
   "mail.anchor.unavailable.versionNotRetained": "The source location is unavailable: the pinned version is no longer retained.",
   "mail.anchor.unavailable.notFound": "The source location is unavailable: the cited passage could not be found in this message.",
+  "mail.evidence.useAsEvidence": "Use as evidence…",
+  "mail.evidence.pickParagraph": "Choose a paragraph to attach as evidence",
+  "mail.evidence.useSelectedText": "Use selected text",
+  "mail.evidence.paragraphNumber": "Paragraph {index}",
 } satisfies Record<string, string>;

@@ -8,8 +8,8 @@ import {
 
 test("retention contracts define flat capability schemas, grant vocabulary and events", () => {
   assert.equal(RETENTION_RESOURCE, "admin.retention");
-  assert.deepEqual(retentionApps, ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms", "all"]);
-  assert.deepEqual(retentionCheckApps, ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms"]);
+  assert.deepEqual(retentionApps, ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms", "decisions", "all"]);
+  assert.deepEqual(retentionCheckApps, ["chat", "mail", "drive", "calendar", "meet", "approvals", "forms", "decisions"]);
   assert.deepEqual(retentionActions, ["expire", "keep"]);
   assert.deepEqual(legalHoldStates, ["active", "released"]);
   assert.ok(RETENTION_ID.test("rule_1-abc"));

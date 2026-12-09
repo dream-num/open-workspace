@@ -2,7 +2,9 @@ import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { subscribeDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
+import { contentRevision } from "@open-workspace/core/files";
 import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
@@ -47,7 +49,8 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents, gro
   // What the editor learns from the server after it opened, such as the document's review setting.
   const told = () => events.grew();
   grown.add(told);
-  return () => { commands.dispose(); lifecycle.dispose(); grown.delete(told); };
+  const stopEvidencePicker = subscribeDecisionEvidencePicker(() => events.grew());
+  return () => { stopEvidencePicker(); commands.dispose(); lifecycle.dispose(); grown.delete(told); };
 }
 
 /**
@@ -104,7 +107,14 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           const stopPassage = !file.protected && isInteractive
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && isInteractive
-            ? watchCommentStances(container, session, file.id, Boolean(file.capabilities?.canComment || file.capabilities?.canEdit))
+            ? watchCommentStances(
+                container,
+                session,
+                file.id,
+                Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
+                file.name,
+                () => String(contentRevision(file)),
+              )
             : undefined;
           const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
           return () => { stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };

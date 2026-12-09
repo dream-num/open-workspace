@@ -7,11 +7,13 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
   CircleCheckBig,
   FileText,
+  History,
   Info,
   Link as LinkIcon,
   ListChecks,
@@ -20,6 +22,7 @@ import {
   Plus,
   RotateCw,
   ShieldCheck,
+  Sparkles,
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
@@ -45,9 +48,15 @@ import {
   type MyInferredEvidenceEntry,
   type RecommendationLabelView,
 } from "./api";
+import { DecisionBriefPanel } from "./DecisionBriefPanel";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
+import { ExtractionProposalsBanner } from "./ExtractionProposalsBanner";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
+import { PrecedentSearchPanel } from "./PrecedentSearchPanel";
+import { ContextCompletenessCard } from "./ContextCompletenessCard";
+import { DecisionReviewPanel } from "./DecisionReviewPanel";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
+import { decisionBriefApi, type DecisionRationaleVersionView } from "./brief-api";
 import {
   decisionAnchorHref,
   parseDecisionAnchorRoute,
@@ -56,7 +65,7 @@ import {
 } from "./knowledge-navigation";
 import "./decisions.css";
 
-type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred";
+type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred" | "precedents";
 
 interface ChatDraftPrefill {
   sourceKind: string;
@@ -100,6 +109,9 @@ function parseRoute(route: string): {
   }
   if (parts[1] === "my-inferred") {
     return { section: "my-inferred", openNew: false };
+  }
+  if (parts[1] === "precedents") {
+    return { section: "precedents", openNew: false };
   }
   const anchorTarget = parseDecisionAnchorRoute(route);
   if (anchorTarget) {
@@ -176,6 +188,8 @@ export default function Decisions({ app, route }: AppPageProps) {
         }
       } else if (section === "my-inferred") {
         setMyInferred(inferredRes.items);
+      } else if (section === "precedents") {
+        // PrecedentSearchPanel manages its own search query and results.
       } else {
         const listRes = await decisionsApi.list({
           ...(section === "waiting" ? { role: "decider", states: ["open", "preparing", "ready"] } : {}),
@@ -310,6 +324,18 @@ export default function Decisions({ app, route }: AppPageProps) {
             <span>{t("decisions.nav.myInferred")}</span>
             {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
           </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "precedents" ? "dc-active" : undefined}
+            data-testid="decisions-precedents-tab"
+            onClick={() => {
+              setSection("precedents");
+              if (parsed.decisionId) location.hash = "#/decisions/precedents";
+            }}
+          >
+            <BookOpen size={18} aria-hidden />
+            <span>{t("decisions.nav.precedents")}</span>
+          </button>
         </nav>
 
         <main className="dc-panel">
@@ -335,6 +361,8 @@ export default function Decisions({ app, route }: AppPageProps) {
                 location.hash = "#/decisions";
               }}
             />
+          ) : section === "precedents" ? (
+            <PrecedentSearchPanel locale={locale} />
           ) : section === "my-inferred" ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
               <div className="dc-panel-head">
@@ -869,6 +897,8 @@ function DecisionDetailView({
 }) {
   const t = useT();
   const session = useSession();
+  const modelsConfigured = useModelsConfigured();
+  const [detailTab, setDetailTab] = useState<"overview" | "brief" | "precedents">("overview");
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -878,6 +908,7 @@ function DecisionDetailView({
   const [anchorBannerDismissed, setAnchorBannerDismissed] = useState(false);
   const [anchorUnavailableReason, setAnchorUnavailableReason] = useState<string>();
   const [recommendationLabels, setRecommendationLabels] = useState<RecommendationLabelView[]>([]);
+  const [evidenceRefreshKey, setEvidenceRefreshKey] = useState(0);
 
   // Add option
   const [showAddOption, setShowAddOption] = useState(false);
@@ -909,9 +940,17 @@ function DecisionDetailView({
   const [actKind, setActKind] = useState<DecisionActionKind>("task");
   const [actTitle, setActTitle] = useState("");
 
-  // Decide
+  // Decide & Rationale (Z.5)
   const [chosenOptionId, setChosenOptionId] = useState("none");
   const [rationale, setRationale] = useState("");
+  const [rationaleDraftedByAi, setRationaleDraftedByAi] = useState(false);
+  const [rationaleEditedByUser, setRationaleEditedByUser] = useState(false);
+  const [rationaleOutputId, setRationaleOutputId] = useState<string | undefined>();
+  const [rationaleDrafting, setRationaleDrafting] = useState(false);
+  const [rationaleHistory, setRationaleHistory] = useState<DecisionRationaleVersionView[]>([]);
+  const [showRationaleHistory, setShowRationaleHistory] = useState(false);
+  const [editingRationale, setEditingRationale] = useState(false);
+  const [editRationaleText, setEditRationaleText] = useState("");
   const [conditionsText, setConditionsText] = useState("");
   const [decideScope, setDecideScope] = useState<DecisionScope>("this_case_only");
 
@@ -919,8 +958,12 @@ function DecisionDetailView({
     setLoading(true);
     setError("");
     try {
-      const record = await decisionsApi.get(decisionId);
+      const [record, histRes] = await Promise.all([
+        decisionsApi.get(decisionId),
+        decisionBriefApi.rationaleHistory({ decisionId, includeSuperseded: true }).catch(() => ({ versions: [] })),
+      ]);
       setDecision(record);
+      setRationaleHistory(histRes.versions);
       setDecideScope(record.scope);
       if (record.options.length > 0) {
         setChosenOptionId((prev) =>
@@ -1014,8 +1057,18 @@ function DecisionDetailView({
   }
 
   const isClosed = decision.state === "decided" || decision.state === "withdrawn" || decision.state === "done" || decision.state === "reviewed";
+  const effectiveUserId = currentUserId ?? session?.principal?.user.id;
+  const canEditDecision = Boolean(
+    effectiveUserId && (
+      decision.ownerId === effectiveUserId
+      || decision.deciderIds.includes(effectiveUserId)
+      || decision.consultedIds.includes(effectiveUserId)
+    ),
+  );
   const optionTitleById = new Map(decision.options.map((o) => [o.id, o.title]));
-  const completenessPercent = Math.round((decision.contextCompleteness?.score ?? 0) * 100);
+  const canReviewDecision = Boolean(
+    currentUserId && (decision.ownerId === currentUserId || decision.deciderIds.includes(currentUserId)),
+  );
   const agentBrief = (decision.fields?.agentBrief ?? undefined) as { summary?: string; aiGenerated?: boolean } | undefined;
   const proposedRationale = (decision.fields?.proposedRationale ?? undefined) as { text?: string; aiGenerated?: boolean } | undefined;
 
@@ -1134,6 +1187,57 @@ function DecisionDetailView({
 
       <WhoDecidesBadge decision={decision} onUpdated={setDecision} />
 
+      <div className="dc-detail-tabs" role="tablist" aria-label={t("decisions.detail.tabsLabel")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "overview"}
+          className={detailTab === "overview" ? "dc-detail-tab dc-detail-tab-active" : "dc-detail-tab"}
+          data-testid="decision-detail-tab-overview"
+          onClick={() => setDetailTab("overview")}
+        >
+          {t("decisions.detail.tab.overview")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "brief"}
+          className={detailTab === "brief" ? "dc-detail-tab dc-detail-tab-active" : "dc-detail-tab"}
+          data-testid="decision-detail-tab-brief"
+          onClick={() => setDetailTab("brief")}
+        >
+          <FileText size={15} aria-hidden />
+          <span>{t("decisions.detail.tab.brief")}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={detailTab === "precedents"}
+          className={detailTab === "precedents" ? "dc-detail-tab dc-detail-tab-active" : "dc-detail-tab"}
+          data-testid="decision-detail-tab-precedents"
+          onClick={() => setDetailTab("precedents")}
+        >
+          <BookOpen size={15} aria-hidden />
+          <span>{t("decisions.detail.tab.precedents")}</span>
+        </button>
+      </div>
+
+      {detailTab === "brief" ? (
+        <DecisionBriefPanel
+          decision={decision}
+          locale={locale}
+          canEdit={canEditDecision}
+          onUpdated={reload}
+        />
+      ) : detailTab === "precedents" ? (
+        <PrecedentSearchPanel
+          locale={locale}
+          initialQuery={decision.question}
+          excludeDecisionId={decision.id}
+          typeId={decision.typeId ?? ""}
+          projectId={decision.projectId}
+        />
+      ) : (
       <div className="dc-detail-grid">
         <div className="dc-stack">
           {/* Recorded choice / outcome */}
@@ -1163,11 +1267,92 @@ function DecisionDetailView({
               </dl>
               {decision.choice.rationale && (
                 <div>
-                  <strong>{t("decisions.detail.rationale")}</strong>{" "}
-                  {decision.choice.rationaleDraftedByAi && (
-                    <span className="dc-pill dc-ai-mark">{t("decisions.detail.aiBadge")}</span>
+                  <div className="dc-row" style={{ justifyContent: "space-between" }}>
+                    <div>
+                      <strong>{t("decisions.detail.rationale")}</strong>{" "}
+                      {decision.choice.rationaleDraftedByAi && (
+                        <span className="dc-pill dc-ai-mark" data-testid="decision-rationale-ai-mark">{t("decisions.detail.aiBadge")}</span>
+                      )}
+                    </div>
+                    <div className="dc-row">
+                      {canEditDecision && (
+                        <button
+                          type="button"
+                          className="dc-secondary dc-btn-inline"
+                          data-testid="decision-rationale-edit-toggle"
+                          onClick={() => {
+                            setEditRationaleText(decision.choice?.rationale ?? "");
+                            setEditingRationale((prev) => !prev);
+                          }}
+                        >
+                          <Pencil size={14} aria-hidden />
+                          <span>{t("decisions.rationale.editButton")}</span>
+                        </button>
+                      )}
+                      {rationaleHistory.length > 0 && (
+                        <button
+                          type="button"
+                          className="dc-secondary dc-btn-inline"
+                          data-testid="decision-rationale-history-toggle"
+                          onClick={() => setShowRationaleHistory((prev) => !prev)}
+                        >
+                          <History size={14} aria-hidden />
+                          <span>{t("decisions.rationale.historyButton", { count: rationaleHistory.length })}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  {editingRationale ? (
+                    <form
+                      className="dc-inline-form"
+                      style={{ marginTop: 8 }}
+                      data-testid="decision-rationale-edit-form"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (!editRationaleText.trim()) return;
+                        void runAction(async () => {
+                          await decisionBriefApi.recordRationale({
+                            decisionId: decision.id,
+                            rationaleText: editRationaleText.trim(),
+                            editedByUser: true,
+                          });
+                          setEditingRationale(false);
+                          await reload();
+                        }, t("decisions.rationale.savedNotice"));
+                      }}
+                    >
+                      <textarea
+                        data-testid="decision-rationale-edit-input"
+                        value={editRationaleText}
+                        onChange={(e) => setEditRationaleText(e.target.value)}
+                      />
+                      <div className="dc-row">
+                        <button type="submit" className="dc-primary" data-testid="decision-rationale-edit-save" disabled={busy || !editRationaleText.trim()}>
+                          {t("decisions.rationale.saveButton")}
+                        </button>
+                        <button type="button" className="dc-secondary" onClick={() => setEditingRationale(false)}>
+                          {t("decisions.new.cancel")}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <p style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }} data-testid="decision-rationale-text">{decision.choice.rationale}</p>
                   )}
-                  <p style={{ margin: "4px 0 0", whiteSpace: "pre-wrap" }}>{decision.choice.rationale}</p>
+                  {showRationaleHistory && rationaleHistory.length > 0 && (
+                    <div className="dc-version-list" data-testid="decision-rationale-history-list">
+                      {rationaleHistory.map((ver) => (
+                        <div key={ver.id} className="dc-version-row">
+                          <strong>{t("decisions.detail.chosenVersion", { version: ver.version })}</strong> ·{" "}
+                          {ver.rationaleText}{" "}
+                          <span className="dc-muted">
+                            ({formatIso(ver.recordedAt, locale)}
+                            {ver.editedByUser ? ` · ${t("decisions.rationale.editedByUserTag")}` : ""}
+                            {ver.showInlineAiMark ? ` · ${t("decisions.detail.aiBadge")}` : ""})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
               {decision.choice.conditions && decision.choice.conditions.length > 0 && (
@@ -1473,6 +1658,12 @@ function DecisionDetailView({
             )}
           </section>
 
+          {/* Forward-Only Extraction Batched Proposals Banner (BP92) */}
+          <ExtractionProposalsBanner
+            decision={decision}
+            onEvidenceChanged={() => setEvidenceRefreshKey((k) => k + 1)}
+          />
+
           {/* Decision Evidence & Provenance (BP89) */}
           <DecisionEvidencePanel
             decision={decision}
@@ -1480,6 +1671,7 @@ function DecisionDetailView({
             currentUserId={currentUserId}
             locale={locale}
             focusedEvidenceId={resolvedTarget?.evidenceId}
+            refreshKey={evidenceRefreshKey}
             onRecommendationLabelsLoaded={setRecommendationLabels}
             onDecisionRefresh={reload}
           />
@@ -1787,12 +1979,19 @@ function DecisionDetailView({
                       optionId: chosenOptionId,
                       ...(selectedOpt ? { optionVersion: selectedOpt.currentVersion } : {}),
                       ...(rationale.trim() ? { rationale: rationale.trim() } : {}),
+                      ...(rationaleDraftedByAi ? { rationaleDraftedByAi: true } : {}),
+                      ...(rationaleEditedByUser ? { rationaleEditedByUser: true } : {}),
+                      ...(rationaleOutputId ? { rationaleOutputId } : {}),
                       ...(conditions.length ? { conditions } : {}),
                       scope: decideScope,
                     });
                     setDecision(updated);
                     setRationale("");
+                    setRationaleDraftedByAi(false);
+                    setRationaleEditedByUser(false);
+                    setRationaleOutputId(undefined);
                     setConditionsText("");
+                    await reload();
                   }, t("decisions.detail.statusDecided"));
                 }}
               >
@@ -1811,15 +2010,64 @@ function DecisionDetailView({
                     <option value="none">{t("decisions.detail.optionNone")}</option>
                   </select>
                 </label>
-                <label className="dc-field">
-                  {t("decisions.detail.rationaleLabel")}
+                <div className="dc-field">
+                  <div className="dc-row" style={{ justifyContent: "space-between" }}>
+                    <label htmlFor="dc-decide-rationale-input" className="dc-row" style={{ gap: 6 }}>
+                      <span>{t("decisions.detail.rationaleLabel")}</span>
+                      {(decision.fields?.rationaleRequired === true ||
+                        (decision.fields?.typeConfig as { rationaleRequired?: boolean } | undefined)?.rationaleRequired === true ||
+                        (decision.fields?.decisionType as { rationaleRequired?: boolean } | undefined)?.rationaleRequired === true) && (
+                        <span className="dc-pill dc-state-carrying_out" data-testid="decision-rationale-required-hint">
+                          {t("decisions.rationale.requiredBadge")}
+                        </span>
+                      )}
+                      {rationaleDraftedByAi && !rationaleEditedByUser && (
+                        <span className="dc-pill dc-ai-mark">{t("decisions.detail.aiBadge")}</span>
+                      )}
+                    </label>
+                    {modelsConfigured && (
+                      <button
+                        type="button"
+                        className="dc-secondary dc-btn-inline"
+                        data-testid="decision-rationale-draft-btn"
+                        disabled={busy || rationaleDrafting}
+                        onClick={() => {
+                          setRationaleDrafting(true);
+                          setError("");
+                          const selectedOpt = decision.options.find((o) => o.id === chosenOptionId);
+                          void decisionBriefApi
+                            .draftRationale({
+                              decisionId: decision.id,
+                              ...(selectedOpt ? { optionId: selectedOpt.id, optionVersion: selectedOpt.currentVersion } : {}),
+                            })
+                            .then((draft) => {
+                              setRationale(draft.rationaleText);
+                              setRationaleDraftedByAi(true);
+                              setRationaleEditedByUser(false);
+                              setRationaleOutputId(draft.outputId);
+                            })
+                            .catch((failure) => setError(errorText(failure)))
+                            .finally(() => setRationaleDrafting(false));
+                        }}
+                      >
+                        <Sparkles size={14} aria-hidden />
+                        <span>
+                          {rationaleDrafting ? t("decisions.rationale.drafting") : t("decisions.rationale.draftButton")}
+                        </span>
+                      </button>
+                    )}
+                  </div>
                   <textarea
+                    id="dc-decide-rationale-input"
                     data-testid="decision-decide-rationale"
                     value={rationale}
                     placeholder={t("decisions.detail.rationalePlaceholder")}
-                    onChange={(e) => setRationale(e.target.value)}
+                    onChange={(e) => {
+                      setRationale(e.target.value);
+                      if (rationaleDraftedByAi) setRationaleEditedByUser(true);
+                    }}
                   />
-                </label>
+                </div>
                 <label className="dc-field">
                   {t("decisions.detail.conditionsLabel")}
                   <textarea value={conditionsText} onChange={(e) => setConditionsText(e.target.value)} />
@@ -1844,27 +2092,17 @@ function DecisionDetailView({
             </section>
           )}
 
-          <section className="dc-section-box">
-            <h3>{t("decisions.detail.completeness")}</h3>
-            <div className="dc-meter" aria-hidden>
-              <span style={{ width: `${completenessPercent}%` }} />
-            </div>
-            <div className="dc-card-meta">
-              <strong>{t("decisions.detail.completenessScore", { percent: completenessPercent })}</strong>
-              <span>
-                {(decision.contextCompleteness?.score ?? 0) >= 0.75
-                  ? t("decisions.detail.readyToDecide")
-                  : t("decisions.detail.needsMoreContext")}
-              </span>
-            </div>
-            {decision.contextCompleteness && decision.contextCompleteness.knownGaps.length > 0 && (
-              <ul style={{ margin: 0, paddingInlineStart: 18, fontSize: 13 }}>
-                {decision.contextCompleteness.knownGaps.map((gap, idx) => (
-                  <li key={idx}>{t(`decisions.detail.gap.${gap.kind}`)}</li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <DecisionReviewPanel
+            decisionId={decision.id}
+            decisionState={decision.state}
+            canReview={canReviewDecision}
+            onReviewed={() => void reload()}
+          />
+
+          <ContextCompletenessCard
+            decisionId={decision.id}
+            refreshKey={decision.version}
+          />
 
           <section className="dc-section-box">
             <h3>{t("decisions.detail.meta")}</h3>
@@ -1897,6 +2135,7 @@ function DecisionDetailView({
           </section>
         </aside>
       </div>
+      )}
     </div>
   );
 }

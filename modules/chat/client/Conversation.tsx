@@ -2,6 +2,11 @@ import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type Conversatio
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
@@ -15,7 +20,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
@@ -35,6 +40,7 @@ import { StandupDialog } from "./SpaceStandup";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type MessageActions, type Translation } from "./Message";
 import { ProposeForDecisionDialog } from "./ProposeForDecisionDialog";
+import { buildChatMessageEvidenceTarget } from "./evidence-anchor";
 
 const STANCE_PROPOSED_EVENT = ["decisions", "stance", "proposed"].join(".");
 const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
@@ -198,6 +204,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [bridgeWarning, setBridgeWarning] = useState("");
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [proposing, setProposing] = useState<ChatMessage>();
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
     try {
@@ -775,6 +785,20 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       location.hash = `#/decisions?${params.toString()}`;
     },
     proposeForDecision: (entry) => setProposing(entry),
+    ...(evidencePickerReady
+      ? {
+          useAsEvidence: (entry: ChatMessage) => {
+            openDecisionEvidencePicker(
+              buildChatMessageEvidenceTarget({
+                workspace: storage.workspace,
+                conversationId: id,
+                conversationName: name,
+                message: entry,
+              }),
+            );
+          },
+        }
+      : {}),
     copyLink: (entry) => {
       const url = `${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`;
       void Promise.resolve(navigator.clipboard?.writeText(url)).catch(() => {}).finally(() => showToast(t("chat.linkCopied")));

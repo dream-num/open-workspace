@@ -34,8 +34,10 @@ import { license } from "./license";
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
 // A collaborated spreadsheet keeps its pictures on the server: the collaboration client takes their storage over.
-export const sheetPresets = (container: HTMLElement, collaborates = false, editorLicense = license) => [
-  UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
+export const sheetPresets = (container: HTMLElement, collaborates = false, editorLicense = license, readOnly = false) => [
+  UniverSheetsCorePreset(readOnly
+    ? { container, header: false, toolbar: false, formulaBar: false }
+    : { container, header: true, toolbar: false, formulaBar: true }),
   UniverSheetsDrawingPreset({ collaboration: collaborates }),
   UniverSheetsConditionalFormattingPreset(),
   UniverSheetsFilterPreset(),

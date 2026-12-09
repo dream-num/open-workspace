@@ -1,7 +1,7 @@
 import type { IconComponent } from "./ui/symbol";
 import { fileKinds } from "./apps";
 import type { Kind, WorkspaceFile } from "./model";
-import { File, FileArchive, FileAudio, FileCode, FileImage, FileSpreadsheet, FileText, FileVideo, Presentation, FileType } from "./ui/icons";
+import { File, FileArchive, FileAudio, FileCode, FileImage, FileText, FileVideo, FileType, Sheet, Slideshow } from "./ui/icons";
 
 /*
  * Uploaded files: what kind of thing the bytes are, how to show them, and which apps can take them in.
@@ -48,13 +48,32 @@ export const convertsOnUpload = (name: string): Kind | undefined =>
 
 export function uploadIcon(file: Named): IconComponent {
   const suffix = extension(file.name);
-  if (["xlsx", "xls", "csv", "tsv", "ods"].includes(suffix)) return FileSpreadsheet;
-  if (["pptx", "ppt", "odp", "key"].includes(suffix)) return Presentation;
+  if (["xlsx", "xls", "csv", "tsv", "ods"].includes(suffix)) return Sheet;
+  if (["pptx", "ppt", "odp", "key"].includes(suffix)) return Slideshow;
   if (["docx", "doc", "odt", "rtf"].includes(suffix)) return FileText;
   if (["zip", "gz", "tgz", "tar", "rar", "7z"].includes(suffix)) return FileArchive;
   const viewer = viewerFor(file);
   return viewer === "image" ? FileImage : viewer === "video" ? FileVideo : viewer === "audio" ? FileAudio
     : viewer === "pdf" ? FileType : viewer === "markdown" ? FileText : viewer === "text" ? FileCode : File;
+}
+
+const OFFICE_PREVIEW_EXTENSIONS = new Set(["docx", "doc", "xlsx", "xls", "pptx", "ppt"]);
+const FORMAT_BADGE_EXTENSIONS = new Set(["docx", "doc", "xlsx", "xls", "csv", "tsv", "pptx", "ppt", "pdf"]);
+
+/**
+ * Short uppercase format label (e.g. `DOCX`, `XLSX`, `PPTX`, `PDF`) shown on original uploaded Office/PDF files
+ * so people immediately distinguish original uploads from native collaborative Univer documents.
+ */
+export function officeFormatLabel(file: Named): string | undefined {
+  const suffix = extension(file.name);
+  if (FORMAT_BADGE_EXTENSIONS.has(suffix)) return suffix.toUpperCase();
+  if (viewerFor(file) === "pdf") return "PDF";
+  return undefined;
+}
+
+/** Whether an uploaded file can be rendered inline via Univer's read-only JSON snapshot previewer. */
+export function isOfficePreviewable(file: Named): boolean {
+  return OFFICE_PREVIEW_EXTENSIONS.has(extension(file.name));
 }
 
 /** The color family of an uploaded file's icon: the office format it is, or media, or none. */

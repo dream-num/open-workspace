@@ -36,12 +36,13 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
   const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
+  const presets = sheetPresets(container, Boolean(together), editorLicense, Boolean(options.readOnly));
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
     ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together), editorLicense)) : sheetPresets(container, Boolean(together), editorLicense),
+    presets: phone ? presetsForPhone(phone, presets) : presets,
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
     plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
@@ -77,9 +78,11 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       sheet.getRange(0, 0, 1, rows[0].length).setBackground(templateStyles[template.style].accent).setFontColor("#ffffff").setFontWeight("bold");
       for (let column = 0; column < rows[0].length; column++) sheet.setColumnWidth(column, 134);
     }
+    if (options.readOnly) workbook.setEditable(false);
 
     return {
       api: univerAPI, workbook, commands: commandBridge(univer),
+      readOnly: (locked) => workbook.setEditable(!locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       async focusPassage({ anchor }) {
         if (anchor.kind !== "cell" && anchor.kind !== "range" && anchor.kind !== "chart") return false;

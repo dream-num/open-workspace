@@ -67,6 +67,8 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("logLevel", "WORKSPACE_LOG_LEVEL", "enum", "Log level", "The least important lines the log keeps: error, warn, info or debug.", { options: ["error", "warn", "info", "debug"], default: "info" }),
   deployment("metrics", "WORKSPACE_METRICS", "string", "Metrics for Prometheus", "Where this process answers Prometheus at /metrics, host:port of a listener of its own such as 127.0.0.1:9464, which the way in never reaches. Off by default."),
   deployment("metricsToken", "WORKSPACE_METRICS_TOKEN", "secret", "Metrics token", "A token Prometheus brings as a bearer to read the metrics. Without it, anyone who reaches the listener reads them."),
+  deployment("feedbackIssueUrl", "WORKSPACE_FEEDBACK_ISSUE_URL", "url", "Feedback issue webhook", "Optional HTTP or HTTPS webhook endpoint that receives sanitized product feedback summaries. Submissions are always stored locally even when unset."),
+  deployment("feedbackIssueToken", "WORKSPACE_FEEDBACK_ISSUE_TOKEN", "secret", "Feedback issue token", "Optional bearer token sent to WORKSPACE_FEEDBACK_ISSUE_URL when mirroring submitted product feedback. Never logged or returned to clients."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ], { "zh-CN": settingsZhCN });
 

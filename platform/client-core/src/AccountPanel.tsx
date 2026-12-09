@@ -14,6 +14,7 @@ import { Avatar } from "./AccountMenu";
 import type { AppManifest } from "./apps";
 import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "./avatar";
 import { callCapability } from "./capabilities";
+import { openFeedbackDialog } from "./feedback/trigger";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { forgetCards } from "./people/directory";
@@ -23,10 +24,13 @@ import {
   Building,
   Check,
   ChevronRight,
+  CircleHelp,
+  Compass,
   ImagePlus,
   Lock,
   LogOut,
   MailPlus,
+  MessageSquarePlus,
   Monitor,
   Pencil,
   Smartphone,
@@ -498,6 +502,32 @@ export default function AccountPanel() {
           </div>
         </div>
       ))}
+
+      <div className="account-section">
+        <h3 className="account-section-label">{t("workspace.account.section.help")}</h3>
+        <div className="account-card" role="group" aria-label={t("workspace.account.section.help")}>
+          <a className="account-row" href="#/help" data-testid="account-menu-help-centre">
+            <CircleHelp size={20}/>
+            <span className="account-row-label">{t("workspace.help.title")}</span>
+            <ChevronRight size={16} className="account-chevron ow-mirror"/>
+          </a>
+          <a className="account-row" href="#/help?tab=guides" data-testid="account-menu-getting-started">
+            <Compass size={20}/>
+            <span className="account-row-label">{t("workspace.help.gettingStartedMenu")}</span>
+            <ChevronRight size={16} className="account-chevron ow-mirror"/>
+          </a>
+          <button
+            type="button"
+            className="account-row"
+            data-testid="account-menu-send-feedback"
+            onClick={() => openFeedbackDialog()}
+          >
+            <MessageSquarePlus size={20}/>
+            <span className="account-row-label">{t("workspace.productFeedback.menuEntry")}</span>
+            <ChevronRight size={16} className="account-chevron ow-mirror"/>
+          </button>
+        </div>
+      </div>
 
       {!withAccounts && <p className="account-note">{t("workspace.thisWorkspaceHasNoAccountsEveryone")}</p>}
 

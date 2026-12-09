@@ -29,6 +29,7 @@ Every document of the project, what it answers, and the rules for keeping them. 
 | How is a server installed, run in a container, watched and moved | [guides/installation.md](guides/installation.md) | How the code works today |
 | What hardware and tuning does one machine need for up to 300 seats | [guides/performance.md](guides/performance.md) | Hardware sizing, PostgreSQL/Node tuning and measured 300-seat benchmarks (`PRF-001` to `PRF-003`) |
 | How do I run a local-network trial on a private IP (with local CA trust and phone QR) | [guides/trial.md](guides/trial.md) | How the code works today |
+| How do I run a four-week team trial (model + model-free) and the six-stage decision demo | [guides/trial-and-demo.md](guides/trial-and-demo.md) | Four-week trial cadence, Feature Suites defaults, Send feedback, and end-to-end decision demo (`RD.3`–`RD.5`) |
 | How does an administrator install, secure, monitor, back up, upgrade and troubleshoot one machine | [guides/administrator.md](guides/administrator.md) | How the code works today |
 | How is a deployment backed up, restored, watched in its logs and metrics and upgraded | [guides/operations.md](guides/operations.md) | How the code works today |
 | How are schema migrations, API compatibility gates and the v1.0 release cutover run | [guides/stability.md](guides/stability.md) | How the code works today |

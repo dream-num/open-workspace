@@ -38,6 +38,7 @@ Each change is the administrator's on the server's machine, followed by a restar
 8. **The mobile apps' links**: `setting:workspace.appleApps`, each iOS app as its team id and bundle id (`ABCDE12345.com.example.workspace`), and `setting:workspace.androidApps`, each Android app as its package and its signing certificate's SHA-256 fingerprint (`com.example.workspace@AB:CD:…`). Only then do the apps open the workspace's links.
 9. **File covers**, an optional service: `setting:workspace.coversUrl`, its address, and `setting:workspace.renderPage`, the built page that draws them. Without it, files show no covers.
 10. **An organization's portal**: `setting:workspace.embedOrigins`, the organization's own, changed with `capability:admin.setting.change`: the exact HTTPS origins that may host its embedded picker and editor (a local development server may use a loopback HTTP origin). Each origin added can frame the workspace for the organization's people: ask first, naming it.
+11. **Product feedback webhook (optional)**: `setting:workspace.feedbackIssueUrl` (`WORKSPACE_FEEDBACK_ISSUE_URL`) mirrors sanitized, PII-free product feedback submissions to an external HTTP/HTTPS issue tracker webhook, with optional bearer credential `setting:workspace.feedbackIssueToken` (`WORKSPACE_FEEDBACK_ISSUE_TOKEN`, kept in deployment secrets and never logged). Feedback is always stored locally in the workspace database even when both are unset.
 
 ## Outside the workspace
 

@@ -1,6 +1,6 @@
 import { documentRoute } from "@open-workspace/core/navigation";
 import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
-import { ArrowLeft, ChevronRight, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
+import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
@@ -127,7 +127,7 @@ export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
   const session = useSession();
   const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
-  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button"><CircleHelp size={22}/></a><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <LauncherApps current={current}/>
   </Popover></>;
 }

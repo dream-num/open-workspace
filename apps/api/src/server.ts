@@ -40,6 +40,7 @@ import { DECISION_TIME_REPOSITORY } from "@open-workspace/decisions-server/time-
 import { DECISIONS_POLICIES_REPOSITORY } from "@open-workspace/decisions-server/policy-repository";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
+import { PRODUCT_FEEDBACK_REPOSITORY } from "@open-workspace/server-core/product-feedback";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY } from "@open-workspace/server-core/trace-propagation";
 import { OUTSIDE_HEALTH_TELEMETRY_REPOSITORY } from "@open-workspace/server-core/outside-health-telemetry";
@@ -595,6 +596,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
     .bind(FEATURE_SUITES_REPOSITORY, database.featureSuites)
     .bind(FEATURE_SUITES, featureSuites)
+    .bind(PRODUCT_FEEDBACK_REPOSITORY, database.productFeedback)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(CROSS_SYSTEM_TRACES_REPOSITORY, database.crossSystemTraces)
     .bind(OUTSIDE_HEALTH_TELEMETRY_REPOSITORY, database.outsideHealthTelemetry)

@@ -103,6 +103,7 @@
     "./memberships": "./src/memberships.ts",
     "./org-roles": "./src/org-roles.ts",
     "./privacy": "./src/privacy.ts",
+    "./product-feedback": "./src/product-feedback.ts",
     "./resource-roles": "./src/resource-roles.ts",
     "./outbound-mail": "./src/outbound-mail.ts",
     "./models": "./src/models.ts",

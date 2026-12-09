@@ -165,6 +165,13 @@ export interface Config {
    * serves `/metrics`; none by default. With WORKSPACE_METRICS_TOKEN, a scrape brings that token as a bearer.
    */
   metrics?: MetricsSettings;
+  /**
+   * Optional webhook or issue-tracker endpoint to mirror submitted product feedback (BP82; RD.3),
+   * from WORKSPACE_FEEDBACK_ISSUE_URL. Always persisted locally in `product_feedback_issues` even when unset.
+   */
+  feedbackIssueUrl?: string;
+  /** Optional Bearer token for WORKSPACE_FEEDBACK_ISSUE_URL, from WORKSPACE_FEEDBACK_ISSUE_TOKEN. Never printed. */
+  feedbackIssueToken?: string;
 }
 
 export interface LogSettings { format: "text" | "json"; level: "error" | "warn" | "info" | "debug" }
@@ -425,6 +432,8 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
       : {}),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),
+    ...(env.WORKSPACE_FEEDBACK_ISSUE_URL?.trim() ? { feedbackIssueUrl: env.WORKSPACE_FEEDBACK_ISSUE_URL.trim() } : {}),
+    ...(env.WORKSPACE_FEEDBACK_ISSUE_TOKEN?.trim() ? { feedbackIssueToken: env.WORKSPACE_FEEDBACK_ISSUE_TOKEN.trim() } : {}),
     serverLicense: server,
     ...(node ? { node } : {}),
   };

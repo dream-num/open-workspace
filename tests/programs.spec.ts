@@ -103,6 +103,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_brand_color_check", "admin_brand_get",
     // Member self-service Takeout exports (BP37; gated by admin.memberTakeoutAllowed).
     "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
+    // BP82 RD.3: member-accessible product feedback capabilities across HTTP, MCP, CLI & Flows.
+    "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
     // File-based export importers (BP53): dry-run preview and queued import execution across Drive, Calendar and Contacts.
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
     // Caller's own effective administrative standing (SR-I.2 / Part O.1).

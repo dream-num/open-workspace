@@ -6,12 +6,17 @@
   overflow: auto;
   border: 0;
   border-radius: var(--ow-radius-28, 28px);
-  padding: 24px;
+  padding: 0;
   color: var(--ow-color-on-surface);
   background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-dialog);
   box-sizing: border-box;
   font-family: var(--ow-font-family-body);
+}
+
+.ue-surface {
+  padding: 24px;
+  box-sizing: border-box;
 }
 
 .ue-modal::backdrop {
@@ -235,6 +240,19 @@
   color: var(--ow-color-on-primary-container);
 }
 
+.ue-decision-readonly {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 6px;
+  padding: 1px 7px;
+  border-radius: var(--ow-radius-pill, 999px);
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
+  border: 1px solid var(--ow-color-outline-variant);
+  font-size: var(--ow-font-size-11, 11px);
+  font-weight: var(--ow-font-weight-medium);
+}
+
 .ue-empty {
   display: grid;
   gap: 8px;
@@ -326,7 +344,7 @@
 /* GM3 floating confirmation snackbar with clickable link to the decision */
 .ue-toast {
   position: fixed;
-  inset-inline-start: 50%;
+  left: 50%;
   bottom: 24px;
   transform: translateX(-50%);
   z-index: 2000;
@@ -337,7 +355,7 @@
   padding: 12px 16px;
   border-radius: var(--ow-radius-12, 12px);
   background: var(--ow-color-inverse-surface, var(--ow-color-on-surface));
-  color: var(--ow-color-inverse-on-surface, var(--ow-color-surface));
+  color: var(--ow-color-on-inverse-surface, var(--ow-color-surface));
   box-shadow: var(--ow-elevation-dialog);
   font-size: var(--ow-font-size-14);
   font-family: var(--ow-font-family-body);

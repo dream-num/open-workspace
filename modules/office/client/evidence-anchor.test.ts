@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPinnedAnchor, passageAnchorHref } from "@open-workspace/core/anchors";
+import { findQuoteInText, isPinnedAnchor, passageAnchorHref } from "@open-workspace/core/anchors";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { QUOTE_CONTEXT_MAX_CHARS } from "@open-workspace/core/knowledge";
 import {
   buildBaseRecordEvidenceTarget,
   buildDocParagraphEvidenceTarget,
@@ -96,6 +97,70 @@ test("Doc paragraph extraction and target build canonical paragraph PinnedAnchor
   assert.ok(selected);
   assert.equal(selected.start, spanStart);
   assert.equal(selected.text, "12% cap");
+});
+
+test("Doc paragraph extraction preserves newlines across \\r-separated repeated paragraphs, multi-paragraph selections, and astral emoji boundaries", () => {
+  // 1. Repeated identical paragraphs separated by `\r`: prefix/suffix preserve `\n` so findQuoteInText disambiguates accurately.
+  const repeated = "Alpha intro\rApproved 12% cap.\rAlpha outro\rBeta intro\rApproved 12% cap.\rBeta outro\r\n";
+  const secondIdx = repeated.lastIndexOf("Approved 12% cap.");
+  const extractedSecond = extractDocParagraphFromStream(repeated, secondIdx + 3, secondIdx + 3);
+  assert.ok(extractedSecond);
+  assert.equal(extractedSecond.start, secondIdx);
+  assert.ok(extractedSecond.prefix?.endsWith("Beta intro\n"), `expected newline prefix, got ${JSON.stringify(extractedSecond.prefix)}`);
+  assert.ok(extractedSecond.suffix?.startsWith("\nBeta outro"), `expected newline suffix, got ${JSON.stringify(extractedSecond.suffix)}`);
+
+  const normalizedStream = repeated.replace(/\r\n?/gu, "\n");
+  const target = buildDocParagraphEvidenceTarget({
+    workspace: "default",
+    fileId: "file-doc-2",
+    start: extractedSecond.start,
+    text: extractedSecond.text,
+    prefix: extractedSecond.prefix,
+    suffix: extractedSecond.suffix,
+  });
+  assert.ok(target.quote);
+  const found = findQuoteInText(normalizedStream, target.quote);
+  assert.ok(found);
+  assert.equal(found.start, normalizedStream.lastIndexOf("Approved 12% cap."));
+
+  // 2. Multi-paragraph selection with leading/trailing spaces & `\r` adjusts start offset and preserves `\n`.
+  const multiStart = repeated.indexOf("Alpha outro") - 1; // includes leading `\r`
+  const multiEnd = repeated.indexOf("Beta intro") + "Beta intro".length + 1; // includes trailing `\r`
+  const multi = extractDocParagraphFromStream(repeated, multiStart, multiEnd);
+  assert.ok(multi);
+  assert.equal(multi.start, repeated.indexOf("Alpha outro"));
+  assert.equal(multi.text, "Alpha outro\nBeta intro");
+  assert.ok(multi.prefix?.endsWith("Approved 12% cap.\n"));
+  assert.ok(multi.suffix?.startsWith("\nApproved 12% cap."));
+
+  // 3. Astral emoji (surrogate pairs) straddling the context slice boundary never produce lone surrogates.
+  const emoji = "\u{1F680}";
+  const halfWindow = QUOTE_CONTEXT_MAX_CHARS + 2; // 34 emojis = 68 UTF-16 units = QUOTE_CONTEXT_MAX_CHARS*2+4
+  const before = `X${emoji.repeat(halfWindow + 4)}`;
+  const middle = "Target clause";
+  const after = `${emoji.repeat(halfWindow + 4)}Y`;
+  const emojiStream = `${before}\r${middle}\r${after}\r\n`;
+  const midOffset = emojiStream.indexOf(middle);
+  const emojiExtracted = extractDocParagraphFromStream(emojiStream, midOffset, midOffset + middle.length);
+  assert.ok(emojiExtracted?.prefix);
+  assert.ok(emojiExtracted?.suffix);
+  const hasLoneSurrogate = (s: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(s);
+  assert.equal(hasLoneSurrogate(emojiExtracted.prefix), false);
+  assert.equal(hasLoneSurrogate(emojiExtracted.suffix), false);
+});
+
+test("Sheet cell target derives single-cell A1 label from row/column when multi-cell a1 is omitted", () => {
+  const target = buildSheetCellEvidenceTarget({
+    workspace: "default",
+    fileId: "file-sheet-2",
+    fileName: "Forecast",
+    sheetId: "sheet-01",
+    sheetName: "Q2",
+    row: 4,
+    column: 2,
+    cellText: "15%",
+  });
+  assert.equal(target.title, "Forecast · Q2!C5");
 });
 
 test("Smart-table / Base record target builds canonical baseRecord PinnedAnchor with top-level summary quote", () => {

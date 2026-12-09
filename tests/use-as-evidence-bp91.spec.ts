@@ -129,9 +129,20 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     await expect(dialog.getByTestId("use-as-evidence-anchor-kind")).toHaveText("Chat message");
     await expect(dialog.getByTestId("use-as-evidence-quote")).toContainText(chatQuote);
 
+    // Regression (Fix #1): clicking inside the 24px white padding of `.ue-surface` must NOT close the dialog.
+    await dialog.getByTestId("use-as-evidence-surface").click({ position: { x: 8, y: 8 } });
+    await expect(dialog).toBeVisible();
+
+    // Regression (Fix #5): filtering out all matching decisions disables Submit so no hidden decision can be submitted.
+    await dialog.getByTestId("use-as-evidence-search").fill("zzz-no-matching-decision-bp91");
+    await expect(dialog.getByTestId("use-as-evidence-no-matches")).toBeVisible();
+    await expect(dialog.getByTestId("use-as-evidence-submit")).toBeDisabled();
+
     await dialog.getByTestId("use-as-evidence-search").fill(String(stamp));
     await dialog.getByTestId(`use-as-evidence-decision-${decision.id}`).click();
     await dialog.getByTestId("use-as-evidence-kind").selectOption("position");
+    // Regression (Fix #6): stance is required for `position` (no blank option).
+    await expect(dialog.getByTestId("use-as-evidence-stance").locator('option[value=""]')).toHaveCount(0);
     await dialog.getByTestId("use-as-evidence-stance").selectOption("agree_with_conditions");
     await dialog.getByTestId("use-as-evidence-scope").selectOption("this_case_only");
     await dialog.getByTestId("use-as-evidence-option").selectOption(`${addedOpt.option.id}::2`);
@@ -209,12 +220,24 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     expect(mailEv).toBeDefined();
     expect(mailEv!.assertion).toBe("stated");
     expect(mailEv!.anchor.resource.type).toBe("mail.message");
+    expect(mailEv!.anchor.revision).toBeUndefined();
     if (mailEv!.anchor.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
     expect(mailEv!.anchor.anchor.mailboxId).toBe(ALICE);
     expect(mailEv!.anchor.anchor.mimePart).toBe("text/plain");
     expect(mailEv!.anchor.anchor.startOffset).toBeGreaterThan(0);
     expect(mailEv!.anchor.anchor.quote?.exact).toBe(mailPara2);
     expect(mailEv!.quote?.exact).toBe(mailPara2);
+
+    // Regression (Fix #4): resolving the recorded mailPart anchor succeeds with `exact` (never `version_not_retained`).
+    const mailResolved = await call<{ status: string }>(ada, "mail.anchor.resolve", {
+      mailbox: mailEv!.anchor.anchor.mailboxId,
+      message: mailEv!.anchor.anchor.messageId,
+      mimePart: mailEv!.anchor.anchor.mimePart,
+      startOffset: mailEv!.anchor.anchor.startOffset,
+      ...(mailEv!.anchor.anchor.quote ? { quote: mailEv!.anchor.anchor.quote } : {}),
+      resource: mailEv!.anchor.resource,
+    });
+    expect(mailResolved.status).toBe("exact");
 
     // -------------------------------------------------------------------------
     // 3. Office Sheet cell + Sheet comment + Doc paragraph
@@ -334,6 +357,9 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     const commentEv = finalList.items.find((it) => it.anchor.anchor.kind === "comment");
     expect(commentEv).toBeDefined();
     expect(commentEv!.anchor.resource.id).toBe(sheet.id);
+    // Regression (Fix #7): comment anchors pin a non-empty file revision.
+    expect(typeof commentEv!.anchor.revision).toBe("string");
+    expect((commentEv!.anchor.revision ?? "").length).toBeGreaterThan(0);
     expect(commentEv!.quote?.exact).toContain(commentText);
 
     const paraEv = finalList.items.find((it) => it.anchor.anchor.kind === "paragraph");

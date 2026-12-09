@@ -376,10 +376,15 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
     hasDecisionEvidencePicker,
   );
   const paragraphs = useMemo(() => extractMailMessageParagraphs(message).paragraphs, [message]);
+  const pendingSelectionRef = useRef("");
+  const [capturedSelection, setCapturedSelection] = useState("");
   if (!evidencePickerReady) return null;
 
+  const readSelection = () => (typeof window !== "undefined" ? window.getSelection()?.toString()?.trim() ?? "" : "");
+
   const openParagraph = (index?: number) => {
-    const selectedText = typeof window !== "undefined" ? window.getSelection()?.toString()?.trim() : "";
+    const selectedText = index === undefined ? (pendingSelectionRef.current || readSelection()) : "";
+    pendingSelectionRef.current = "";
     const paragraph = index !== undefined ? paragraphs[index] : paragraphs[0];
     openDecisionEvidencePicker(
       buildMailParagraphEvidenceTarget({
@@ -391,13 +396,29 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
     );
   };
 
+  const openSelected = (text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    openDecisionEvidencePicker(
+      buildMailParagraphEvidenceTarget({
+        workspace,
+        mailboxId,
+        message,
+        selectedText: trimmed,
+      }),
+    );
+  };
+
   if (paragraphs.length <= 1) {
     return (
       <button
         type="button"
         className="ml-round small"
         data-testid={`mail-use-as-evidence-${message.id}`}
-        onClick={() => openParagraph(0)}
+        onMouseDown={() => {
+          pendingSelectionRef.current = readSelection();
+        }}
+        onClick={() => openParagraph()}
         aria-label={t("mail.evidence.useAsEvidence")}
         title={t("mail.evidence.useAsEvidence")}
       >
@@ -407,25 +428,50 @@ function MailUseAsEvidenceButton({ mailboxId, message }: { mailboxId: string; me
   }
 
   return (
-    <Popover
-      className="ml-evidence-menu"
-      label={t("mail.evidence.useAsEvidence")}
-      icon={<Bookmark size={18} />}
+    <div
+      className="ml-evidence-wrap"
+      onMouseDownCapture={(event) => {
+        if ((event.target as HTMLElement | null)?.closest(".popover-trigger")) {
+          setCapturedSelection(readSelection());
+        }
+      }}
+      onKeyDownCapture={(event) => {
+        if ((event.target as HTMLElement | null)?.closest(".popover-trigger")) {
+          setCapturedSelection(readSelection());
+        }
+      }}
     >
-      <div className="ml-evidence-heading" role="presentation">{t("mail.evidence.pickParagraph")}</div>
-      {paragraphs.slice(0, 20).map((paragraph, idx) => (
-        <button
-          key={`${paragraph.mimePart}:${paragraph.startOffset}:${idx}`}
-          type="button"
-          className="ml-evidence-option"
-          data-testid={`mail-use-as-evidence-paragraph-${idx}`}
-          onClick={() => openParagraph(idx)}
-        >
-          <span className="ml-evidence-index">{t("mail.evidence.paragraphNumber", { index: idx + 1 })}</span>
-          <span className="ml-evidence-excerpt">{paragraph.text.slice(0, 90)}</span>
-        </button>
-      ))}
-    </Popover>
+      <Popover
+        className="ml-evidence-menu"
+        label={t("mail.evidence.useAsEvidence")}
+        icon={<Bookmark size={18} />}
+      >
+        <div className="ml-evidence-heading" role="presentation">{t("mail.evidence.pickParagraph")}</div>
+        {capturedSelection && (
+          <button
+            type="button"
+            className="ml-evidence-option"
+            data-testid="mail-use-as-evidence-selection"
+            onClick={() => openSelected(capturedSelection)}
+          >
+            <span className="ml-evidence-index">{t("mail.evidence.useSelectedText")}</span>
+            <span className="ml-evidence-excerpt">{capturedSelection.slice(0, 90)}</span>
+          </button>
+        )}
+        {paragraphs.slice(0, 20).map((paragraph, idx) => (
+          <button
+            key={`${paragraph.mimePart}:${paragraph.startOffset}:${idx}`}
+            type="button"
+            className="ml-evidence-option"
+            data-testid={`mail-use-as-evidence-paragraph-${idx}`}
+            onClick={() => openParagraph(idx)}
+          >
+            <span className="ml-evidence-index">{t("mail.evidence.paragraphNumber", { index: idx + 1 })}</span>
+            <span className="ml-evidence-excerpt">{paragraph.text.slice(0, 90)}</span>
+          </button>
+        ))}
+      </Popover>
+    </div>
   );
 }
 

@@ -38,12 +38,14 @@ export interface ActiveOfficeComment {
 export function OfficeCommentStanceOverlay({
   fileId,
   fileName,
+  getRevision,
   activeComment,
   canPropose,
   initialTargets,
 }: {
   fileId: string;
   fileName?: string;
+  getRevision?: () => string | undefined;
   activeComment: ActiveOfficeComment | null;
   canPropose: boolean;
   initialTargets?: ReadonlyMap<string, DecisionStanceProposalTarget>;
@@ -217,6 +219,7 @@ export function OfficeCommentStanceOverlay({
 
   function openCommentAsEvidence() {
     if (!activeComment) return;
+    const revision = getRevision?.();
     openDecisionEvidencePicker(
       buildOfficeCommentEvidenceTarget({
         workspace,
@@ -226,6 +229,7 @@ export function OfficeCommentStanceOverlay({
         threadId: activeComment.threadId,
         commentId: activeComment.commentId,
         text: activeComment.text,
+        ...(revision ? { revision } : {}),
       }),
     );
   }
@@ -351,6 +355,7 @@ export function watchCommentStances(
   fileId: string,
   canPropose: boolean,
   fileName?: string,
+  getRevision?: () => string | undefined,
 ): () => void {
   if (!session.commands.watchActiveComment) return () => {};
   const mountNode = document.createElement("div");
@@ -364,6 +369,7 @@ export function watchCommentStances(
       <OfficeCommentStanceOverlay
         fileId={fileId}
         fileName={fileName}
+        getRevision={getRevision}
         activeComment={activeComment}
         canPropose={canPropose}
       />,

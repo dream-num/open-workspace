@@ -392,6 +392,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
         const cellText = rawValue !== null && rawValue !== undefined ? String(rawValue) : "";
         const account = await readAccountSession().catch(() => undefined);
         const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+        const singleCell = activeRange.getWidth() === 1 && activeRange.getHeight() === 1;
         return openDecisionEvidencePicker(
           buildSheetCellEvidenceTarget({
             workspace,
@@ -401,7 +402,7 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
             sheetName: activeSheet.getSheetName(),
             row: activeRange.getRow(),
             column: activeRange.getColumn(),
-            a1: activeRange.getA1Notation(),
+            ...(singleCell ? { a1: activeRange.getA1Notation() } : {}),
             cellText,
             revision: String(contentRevision(file)),
           }),

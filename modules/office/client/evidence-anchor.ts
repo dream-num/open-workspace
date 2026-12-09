@@ -17,6 +17,15 @@ function cleanControlChars(raw: string): string {
   return raw.replace(/[\u0000-\u0008\u000b-\u001f]/gu, " ");
 }
 
+/** Matches `normalizeDocStreamWithOffsets`: collapses `\r\n`/`\r` to `\n` and replaces other control chars with `" "`. */
+function normalizeDocSegment(raw: string): string {
+  return raw.replace(/\r\n?/gu, "\n").replace(/[\u0000-\u0008\u000b-\u000c\u000e-\u001f]/gu, " ");
+}
+
+function isTrimmedCharCode(code: number): boolean {
+  return code <= 32 || (code >= 0x7f && code <= 0xa0) || code === 0xfeff;
+}
+
 function columnLetters(column: number): string {
   let n = Math.max(0, Math.floor(column)) + 1;
   let out = "";
@@ -39,7 +48,7 @@ export function buildOfficeCommentEvidenceTarget(input: {
   text?: string;
   revision?: string;
 }): DecisionEvidenceMenuTarget {
-  const cleaned = input.text ? cleanControlChars(input.text).trim() : "";
+  const cleaned = input.text ? normalizeDocSegment(input.text).trim() : "";
   const quote = cleaned ? normalizeAnchorQuote({ exact: cleaned }) : undefined;
   const revision = input.revision?.trim() || undefined;
   const anchor: PinnedAnchor = {
@@ -112,8 +121,24 @@ export interface ExtractedDocParagraph {
 
 function contextAround(stream: string, start: number, end: number): { prefix?: string; suffix?: string } {
   const windowUnits = QUOTE_CONTEXT_MAX_CHARS * 2 + 4;
-  const beforeRaw = start > 0 ? cleanControlChars(stream.slice(Math.max(0, start - windowUnits), start)).replace(/[\r\n]+/gu, " ") : "";
-  const afterRaw = end < stream.length ? cleanControlChars(stream.slice(end, Math.min(stream.length, end + windowUnits))).replace(/[\r\n]+/gu, " ") : "";
+  let beforeRaw = "";
+  if (start > 0) {
+    let pStart = Math.max(0, start - windowUnits);
+    if (pStart > 0 && pStart < start) {
+      const lead = stream.charCodeAt(pStart);
+      if (lead >= 0xdc00 && lead <= 0xdfff) pStart++;
+    }
+    if (pStart < start) beforeRaw = normalizeDocSegment(stream.slice(pStart, start));
+  }
+  let afterRaw = "";
+  if (end < stream.length) {
+    let sEnd = Math.min(stream.length, end + windowUnits);
+    if (sEnd > end && sEnd < stream.length) {
+      const trail = stream.charCodeAt(sEnd - 1);
+      if (trail >= 0xd800 && trail <= 0xdbff) sEnd--;
+    }
+    if (sEnd > end) afterRaw = normalizeDocSegment(stream.slice(end, sEnd));
+  }
   return {
     ...(beforeRaw.trim() ? { prefix: beforeRaw } : {}),
     ...(afterRaw.trim() ? { suffix: afterRaw } : {}),
@@ -134,13 +159,18 @@ export function extractDocParagraphFromStream(
   const rawStart = Math.max(0, Math.min(len, Math.floor(Math.min(selectionStart, selectionEnd))));
   const rawEnd = Math.max(rawStart, Math.min(len, Math.floor(Math.max(selectionStart, selectionEnd))));
 
-  // If the user explicitly highlighted text, anchor directly at the highlighted span.
+  // If the user explicitly highlighted text, anchor directly at the trimmed highlighted span.
   if (rawEnd > rawStart) {
-    const selectedRaw = dataStream.slice(rawStart, rawEnd).replace(/[\r\n]+/gu, " ");
-    const cleaned = cleanControlChars(selectedRaw).trim();
-    if (cleaned) {
-      const ctx = contextAround(dataStream, rawStart, rawEnd);
-      return { start: rawStart, text: cleaned, ...ctx };
+    let trimmedStart = rawStart;
+    let trimmedEnd = rawEnd;
+    while (trimmedStart < trimmedEnd && isTrimmedCharCode(dataStream.charCodeAt(trimmedStart))) trimmedStart++;
+    while (trimmedEnd > trimmedStart && isTrimmedCharCode(dataStream.charCodeAt(trimmedEnd - 1))) trimmedEnd--;
+    if (trimmedEnd > trimmedStart) {
+      const cleaned = normalizeDocSegment(dataStream.slice(trimmedStart, trimmedEnd)).trim();
+      if (cleaned) {
+        const ctx = contextAround(dataStream, trimmedStart, trimmedEnd);
+        return { start: trimmedStart, text: cleaned, ...ctx };
+      }
     }
   }
 
@@ -191,7 +221,7 @@ export function buildDocParagraphEvidenceTarget(input: {
   revision?: string;
 }): DecisionEvidenceMenuTarget {
   const start = Math.max(0, Math.floor(input.start));
-  const cleaned = input.text ? cleanControlChars(input.text).trim() : "";
+  const cleaned = input.text ? normalizeDocSegment(input.text).trim() : "";
   const quote = cleaned
     ? normalizeAnchorQuote({
         exact: cleaned,

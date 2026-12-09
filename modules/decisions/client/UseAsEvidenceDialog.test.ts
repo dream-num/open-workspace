@@ -5,11 +5,15 @@ import { isPinnedAnchor } from "@open-workspace/core/anchors";
 import { EVIDENCE_KINDS, STANCE_KINDS, type DecisionRecord } from "@open-workspace/core/decisions";
 import {
   buildUseAsEvidencePayload,
+  canContributeToDecision,
   defaultOptionChoiceForDecision,
   describeEvidenceTarget,
   filterPickerDecisions,
   parseConditionsInput,
   parseOptionChoice,
+  pickDefaultDecision,
+  sortPickerDecisions,
+  UseAsEvidenceValidationError,
 } from "./use-as-evidence-helpers.ts";
 
 function sampleDecision(overrides: Partial<DecisionRecord> = {}): DecisionRecord {
@@ -164,10 +168,12 @@ test("buildUseAsEvidencePayload handles baseRecord targets whose quote lives on 
   assert.equal(payload.assertion, "stated");
 });
 
-test("buildUseAsEvidencePayload rejects empty decisionId and invalid anchors", () => {
+test("buildUseAsEvidencePayload rejects empty decisionId, invalid anchors, and position evidence without stance using localized error keys", () => {
   assert.throws(
     () => buildUseAsEvidencePayload(chatTarget, { decisionId: "  ", kind: "fact" }),
-    /Select a decision/,
+    (err: unknown) =>
+      err instanceof UseAsEvidenceValidationError
+      && err.messageKey === "decisions.useAsEvidence.error.noDecision",
   );
 
   const badTarget: DecisionEvidenceMenuTarget = {
@@ -178,8 +184,47 @@ test("buildUseAsEvidencePayload rejects empty decisionId and invalid anchors", (
   };
   assert.throws(
     () => buildUseAsEvidencePayload(badTarget, { decisionId: "dec-1", kind: "fact" }),
-    /valid pinned anchor/,
+    (err: unknown) =>
+      err instanceof UseAsEvidenceValidationError
+      && err.messageKey === "decisions.useAsEvidence.error.invalidAnchor",
   );
+
+  assert.throws(
+    () => buildUseAsEvidencePayload(chatTarget, { decisionId: "dec-1", kind: "position", stance: "" }),
+    (err: unknown) =>
+      err instanceof UseAsEvidenceValidationError
+      && err.messageKey === "decisions.useAsEvidence.error.missingStance",
+  );
+});
+
+test("sortPickerDecisions and pickDefaultDecision prefer editable decisions ahead of read-only informed decisions", () => {
+  const informedOnly = sampleDecision({
+    id: "dec-informed",
+    ownerId: "u-other",
+    deciderIds: ["u-other"],
+    consultedIds: [],
+    informedIds: ["u-me"],
+  });
+  const consulted = sampleDecision({
+    id: "dec-consulted",
+    ownerId: "u-other",
+    deciderIds: ["u-other"],
+    consultedIds: ["u-me"],
+    informedIds: [],
+  });
+  const withdrawn = sampleDecision({
+    id: "dec-withdrawn",
+    state: "withdrawn",
+    ownerId: "u-me",
+  });
+
+  assert.equal(canContributeToDecision(informedOnly, "u-me"), false);
+  assert.equal(canContributeToDecision(consulted, "u-me"), true);
+
+  const sorted = sortPickerDecisions([informedOnly, withdrawn, consulted], "u-me");
+  assert.deepEqual(sorted.map((d) => d.id), ["dec-consulted", "dec-informed"]);
+  assert.equal(pickDefaultDecision(sorted, undefined, "u-me")?.id, "dec-consulted");
+  assert.equal(pickDefaultDecision(sorted, "dec-informed", "u-me")?.id, "dec-informed");
 });
 
 test("filterPickerDecisions excludes withdrawn decisions and matches by question, typeId, or option title", () => {

@@ -767,5 +767,6 @@ export default {
   "mail.anchor.unavailable.notFound": "来源位置不可用：在此邮件中未找到引用的段落。",
   "mail.evidence.useAsEvidence": "用作决策证据…",
   "mail.evidence.pickParagraph": "选择要附加为证据的段落",
+  "mail.evidence.useSelectedText": "使用所选文本",
   "mail.evidence.paragraphNumber": "第 {index} 段",
 } satisfies Record<string, string>;

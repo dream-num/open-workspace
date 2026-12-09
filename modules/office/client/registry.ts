@@ -4,6 +4,7 @@ import type { EditorEvents, EditorModule } from "@open-workspace/client-core/edi
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { subscribeDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
+import { contentRevision } from "@open-workspace/core/files";
 import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
@@ -104,7 +105,14 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
           const stopPassage = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
-            ? watchCommentStances(container, session, file.id, Boolean(file.capabilities?.canComment || file.capabilities?.canEdit), file.name)
+            ? watchCommentStances(
+                container,
+                session,
+                file.id,
+                Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
+                file.name,
+                () => String(contentRevision(file)),
+              )
             : undefined;
           return () => { stopCommentStances?.(); stopPassage?.(); stop(); };
         },

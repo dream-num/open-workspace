@@ -92,6 +92,8 @@ export function buildMailParagraphEvidenceTarget(input: {
     };
   }
 
+  // Mail messages are immutable content-addressed snapshots; omit `revision` rather than sending
+  // a client timestamp so `resolveMailPartAnchor` never falsely reports `version_not_retained`.
   const anchor: PinnedAnchor = {
     resource: {
       workspace: input.workspace,
@@ -99,7 +101,6 @@ export function buildMailParagraphEvidenceTarget(input: {
       id: JSON.stringify([input.mailboxId, input.message.id]),
     },
     anchor: mailAnchor,
-    revision: String(input.message.receivedAt),
   };
 
   const title = input.message.subject?.trim() || input.message.from;

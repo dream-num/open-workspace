@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { useSession } from "@open-workspace/client-core/account";
 import type { DecisionEvidenceMenuTarget } from "@open-workspace/client-core/decision-evidence-menu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -17,9 +18,13 @@ import {
 import { decisionsApi } from "./api";
 import {
   buildUseAsEvidencePayload,
+  canContributeToDecision,
   defaultOptionChoiceForDecision,
   describeEvidenceTarget,
   filterPickerDecisions,
+  pickDefaultDecision,
+  sortPickerDecisions,
+  UseAsEvidenceValidationError,
 } from "./use-as-evidence-helpers";
 import "./use-as-evidence-dialog.css";
 
@@ -39,11 +44,12 @@ interface EvidenceToast {
 }
 
 interface HostState {
+  openSeq: number;
   target: DecisionEvidenceMenuTarget | null;
   toast: EvidenceToast | null;
 }
 
-let hostState: HostState = { target: null, toast: null };
+let hostState: HostState = { openSeq: 0, target: null, toast: null };
 let toastSeq = 0;
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 const hostListeners = new Set<() => void>();
@@ -80,6 +86,7 @@ function showSuccessToast(decisionId: string, decisionQuestion: string, evidence
   if (toastTimer !== undefined) clearTimeout(toastTimer);
   const id = ++toastSeq;
   emitHostState({
+    ...hostState,
     target: null,
     toast: { id, decisionId, decisionQuestion, evidenceId },
   });
@@ -100,6 +107,11 @@ function closePickerDialog() {
 function ensurePortalMounted() {
   if (typeof document === "undefined") return;
   if (!portalContainer || !portalContainer.isConnected) {
+    if (portalRoot) {
+      const staleRoot = portalRoot;
+      portalRoot = undefined;
+      staleRoot.unmount();
+    }
     portalContainer = document.createElement("div");
     portalContainer.dataset.owUseAsEvidenceHost = "1";
     document.body.appendChild(portalContainer);
@@ -111,7 +123,7 @@ function ensurePortalMounted() {
 /** Lazily mounts the portal host and opens the GM3 "Use as evidence" picker for `target`. */
 export function openUseAsEvidenceDialog(target: DecisionEvidenceMenuTarget): void {
   ensurePortalMounted();
-  emitHostState({ ...hostState, target });
+  emitHostState({ ...hostState, openSeq: hostState.openSeq + 1, target });
 }
 
 export interface UseAsEvidenceDialogProps {
@@ -133,14 +145,18 @@ const KNOWN_ANCHOR_KINDS = new Set([
 
 export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEvidenceDialogProps) {
   const t = useT();
+  const session = useSession();
+  const currentUserId = session?.principal?.user?.id;
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const mountedRef = useRef(true);
+  const submitSeqRef = useRef(0);
 
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedDecisionId, setSelectedDecisionId] = useState(target.suggestedDecisionId ?? "");
   const [kind, setKind] = useState<EvidenceKind>(target.suggestedKind ?? "fact");
-  const [stance, setStance] = useState<StanceKind | "">("agree");
+  const [stance, setStance] = useState<StanceKind>("agree");
   const [optionChoice, setOptionChoice] = useState("");
   const [scope, setScope] = useState<DecisionScope | "">("");
   const [conditionsText, setConditionsText] = useState("");
@@ -152,6 +168,13 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
   const anchorKindKey = KNOWN_ANCHOR_KINDS.has(preview.anchorKind)
     ? `decisions.useAsEvidence.anchorKind.${preview.anchorKind}`
     : "decisions.useAsEvidence.anchorKind.other";
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -170,13 +193,10 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
     void decisionsApi
       .list({ limit: 100 })
       .then((res) => {
-        if (!live) return;
-        const eligible = res.decisions.filter((d) => d.state !== "withdrawn");
-        setDecisions(eligible);
-        const preferred =
-          (target.suggestedDecisionId
-            ? eligible.find((d) => d.id === target.suggestedDecisionId)
-            : undefined) ?? eligible[0];
+        if (!live || !mountedRef.current) return;
+        const sorted = sortPickerDecisions(res.decisions, currentUserId);
+        setDecisions(sorted);
+        const preferred = pickDefaultDecision(sorted, target.suggestedDecisionId, currentUserId);
         if (preferred) {
           setSelectedDecisionId(preferred.id);
           setOptionChoice(defaultOptionChoiceForDecision(preferred));
@@ -186,25 +206,40 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
         }
       })
       .catch((failure) => {
-        if (live) setError(errorText(failure));
+        if (live && mountedRef.current) setError(errorText(failure));
       })
       .finally(() => {
-        if (live) setLoading(false);
+        if (live && mountedRef.current) setLoading(false);
       });
     return () => {
       live = false;
     };
-  }, [target]);
+  }, [target, currentUserId]);
 
   const filteredDecisions = useMemo(
     () => filterPickerDecisions(decisions, search),
     [decisions, search],
   );
 
+  // Resolve the active decision strictly from the currently visible (filtered) list.
   const selectedDecision = useMemo(
-    () => decisions.find((d) => d.id === selectedDecisionId),
-    [decisions, selectedDecisionId],
+    () => filteredDecisions.find((d) => d.id === selectedDecisionId),
+    [filteredDecisions, selectedDecisionId],
   );
+
+  useEffect(() => {
+    if (loading) return;
+    if (filteredDecisions.length === 0) {
+      if (selectedDecisionId !== "") setSelectedDecisionId("");
+      if (optionChoice !== "") setOptionChoice("");
+      return;
+    }
+    if (!filteredDecisions.some((d) => d.id === selectedDecisionId)) {
+      const next = filteredDecisions[0];
+      setSelectedDecisionId(next.id);
+      setOptionChoice(defaultOptionChoiceForDecision(next));
+    }
+  }, [filteredDecisions, loading, optionChoice, selectedDecisionId]);
 
   function selectDecision(decision: DecisionRecord) {
     setSelectedDecisionId(decision.id);
@@ -215,24 +250,33 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!selectedDecision || busy) return;
+    const seq = ++submitSeqRef.current;
     setBusy(true);
     setError("");
     try {
       const payload = buildUseAsEvidencePayload(target, {
         decisionId: selectedDecision.id,
         kind,
-        stance: kind === "position" ? stance : "",
+        stance: kind === "position" ? stance : undefined,
         optionChoice,
         scope,
         conditionsText,
         summary,
       });
       const created = await decisionsApi.addEvidence(payload);
+      if (!mountedRef.current || submitSeqRef.current !== seq) return;
       onRecorded(created, selectedDecision);
     } catch (failure) {
-      setError(errorText(failure));
+      if (!mountedRef.current || submitSeqRef.current !== seq) return;
+      if (failure instanceof UseAsEvidenceValidationError) {
+        setError(t(failure.messageKey));
+      } else {
+        setError(errorText(failure));
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current && submitSeqRef.current === seq) {
+        setBusy(false);
+      }
     }
   }
 
@@ -250,235 +294,244 @@ export function UseAsEvidenceDialog({ target, onClose, onRecorded }: UseAsEviden
         if (e.target === dialogRef.current && !busy) onClose();
       }}
     >
-      <div className="ue-head">
-        <div className="ue-head-copy">
-          <h2 id="ue-dialog-title">{t("decisions.useAsEvidence.title")}</h2>
-          <p className="ue-subtitle">{t("decisions.useAsEvidence.subtitle")}</p>
+      <div className="ue-surface" data-testid="use-as-evidence-surface">
+        <div className="ue-head">
+          <div className="ue-head-copy">
+            <h2 id="ue-dialog-title">{t("decisions.useAsEvidence.title")}</h2>
+            <p className="ue-subtitle">{t("decisions.useAsEvidence.subtitle")}</p>
+          </div>
+          <button
+            type="button"
+            className="ue-close"
+            aria-label={t("decisions.useAsEvidence.close")}
+            disabled={busy}
+            onClick={onClose}
+          >
+            <X size={20} aria-hidden />
+          </button>
         </div>
-        <button
-          type="button"
-          className="ue-close"
-          aria-label={t("decisions.useAsEvidence.close")}
-          disabled={busy}
-          onClick={onClose}
-        >
-          <X size={20} aria-hidden />
-        </button>
-      </div>
 
-      <form className="ue-form" onSubmit={(e) => void handleSubmit(e)}>
-        <section className="ue-preview" data-testid="use-as-evidence-preview" aria-label={t("decisions.useAsEvidence.sourceHeading")}>
-          <div className="ue-preview-head">
-            <span className="ue-badge" data-testid="use-as-evidence-anchor-kind">
-              {t(anchorKindKey)}
-            </span>
-            {preview.sourceLabel && (
-              <span className="ue-source-label" data-testid="use-as-evidence-source-label">
-                {preview.sourceLabel}
+        <form className="ue-form" onSubmit={(e) => void handleSubmit(e)}>
+          <section className="ue-preview" data-testid="use-as-evidence-preview" aria-label={t("decisions.useAsEvidence.sourceHeading")}>
+            <div className="ue-preview-head">
+              <span className="ue-badge" data-testid="use-as-evidence-anchor-kind">
+                {t(anchorKindKey)}
               </span>
+              {preview.sourceLabel && (
+                <span className="ue-source-label" data-testid="use-as-evidence-source-label">
+                  {preview.sourceLabel}
+                </span>
+              )}
+            </div>
+            {preview.quoteExact && (
+              <blockquote className="ue-quote" data-testid="use-as-evidence-quote" dir="auto">
+                “{preview.quoteExact}”
+              </blockquote>
+            )}
+          </section>
+
+          <div className="ue-field">
+            <span>{t("decisions.useAsEvidence.decisionLabel")}</span>
+            <div className="ue-search-wrap">
+              <Search size={16} className="ue-search-icon" aria-hidden />
+              <input
+                type="search"
+                value={search}
+                disabled={busy || loading}
+                data-testid="use-as-evidence-search"
+                aria-label={t("decisions.useAsEvidence.searchLabel")}
+                placeholder={t("decisions.useAsEvidence.searchPlaceholder")}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+
+            {loading ? (
+              <div className="ue-empty" role="status">
+                <p>{t("decisions.useAsEvidence.loading")}</p>
+              </div>
+            ) : decisions.length === 0 ? (
+              <div className="ue-empty" data-testid="use-as-evidence-empty">
+                <p>{t("decisions.useAsEvidence.empty")}</p>
+                <a href="#/decisions" onClick={onClose}>
+                  {t("decisions.useAsEvidence.openDecisions")}
+                </a>
+              </div>
+            ) : filteredDecisions.length === 0 ? (
+              <div className="ue-empty" data-testid="use-as-evidence-no-matches">
+                <p>{t("decisions.useAsEvidence.noMatches")}</p>
+              </div>
+            ) : (
+              <div
+                className="ue-decision-list"
+                role="listbox"
+                aria-label={t("decisions.useAsEvidence.decisionLabel")}
+                data-testid="use-as-evidence-decision-list"
+              >
+                {filteredDecisions.map((dec) => {
+                  const selected = dec.id === selectedDecision?.id;
+                  const readOnly = !canContributeToDecision(dec, currentUserId);
+                  return (
+                    <button
+                      key={dec.id}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`ue-decision-item${selected ? " selected" : ""}`}
+                      data-testid={`use-as-evidence-decision-${dec.id}`}
+                      data-readonly={readOnly ? "true" : undefined}
+                      disabled={busy}
+                      onClick={() => selectDecision(dec)}
+                    >
+                      <span className="ue-decision-main">
+                        <span className="ue-decision-question">{dec.question}</span>
+                        <span className="ue-decision-meta">
+                          {t(`decisions.state.${dec.state}`)}
+                          {dec.options.length > 0
+                            ? ` · ${t("decisions.list.optionsCount", { count: dec.options.length })}`
+                            : ""}
+                          {readOnly && (
+                            <span className="ue-decision-readonly">
+                              {t("decisions.useAsEvidence.readOnlyBadge")}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {selected && <Check size={16} aria-hidden />}
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
-          {preview.quoteExact && (
-            <blockquote className="ue-quote" data-testid="use-as-evidence-quote" dir="auto">
-              “{preview.quoteExact}”
-            </blockquote>
-          )}
-        </section>
 
-        <div className="ue-field">
-          <span>{t("decisions.useAsEvidence.decisionLabel")}</span>
-          <div className="ue-search-wrap">
-            <Search size={16} className="ue-search-icon" aria-hidden />
-            <input
-              type="search"
-              value={search}
-              disabled={busy || loading}
-              data-testid="use-as-evidence-search"
-              aria-label={t("decisions.useAsEvidence.searchLabel")}
-              placeholder={t("decisions.useAsEvidence.searchPlaceholder")}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
-
-          {loading ? (
-            <div className="ue-empty" role="status">
-              <p>{t("decisions.useAsEvidence.loading")}</p>
-            </div>
-          ) : decisions.length === 0 ? (
-            <div className="ue-empty" data-testid="use-as-evidence-empty">
-              <p>{t("decisions.useAsEvidence.empty")}</p>
-              <a href="#/decisions" onClick={onClose}>
-                {t("decisions.useAsEvidence.openDecisions")}
-              </a>
-            </div>
-          ) : filteredDecisions.length === 0 ? (
-            <div className="ue-empty" data-testid="use-as-evidence-no-matches">
-              <p>{t("decisions.useAsEvidence.noMatches")}</p>
-            </div>
-          ) : (
-            <div
-              className="ue-decision-list"
-              role="listbox"
-              aria-label={t("decisions.useAsEvidence.decisionLabel")}
-              data-testid="use-as-evidence-decision-list"
-            >
-              {filteredDecisions.map((dec) => {
-                const selected = dec.id === selectedDecisionId;
-                return (
-                  <button
-                    key={dec.id}
-                    type="button"
-                    role="option"
-                    aria-selected={selected}
-                    className={`ue-decision-item${selected ? " selected" : ""}`}
-                    data-testid={`use-as-evidence-decision-${dec.id}`}
-                    disabled={busy}
-                    onClick={() => selectDecision(dec)}
-                  >
-                    <span className="ue-decision-main">
-                      <span className="ue-decision-question">{dec.question}</span>
-                      <span className="ue-decision-meta">
-                        {t(`decisions.state.${dec.state}`)}
-                        {dec.options.length > 0
-                          ? ` · ${t("decisions.list.optionsCount", { count: dec.options.length })}`
-                          : ""}
-                      </span>
-                    </span>
-                    {selected && <Check size={16} aria-hidden />}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        <div className="ue-grid">
-          <label className="ue-field">
-            <span>{t("decisions.useAsEvidence.kindLabel")}</span>
-            <select
-              value={kind}
-              disabled={busy}
-              data-testid="use-as-evidence-kind"
-              onChange={(e) => setKind(e.target.value as EvidenceKind)}
-            >
-              {EVIDENCE_KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {t(`decisions.evidence.kind.${k}`)}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          {kind === "position" && (
+          <div className="ue-grid">
             <label className="ue-field">
-              <span>{t("decisions.useAsEvidence.stanceLabel")}</span>
+              <span>{t("decisions.useAsEvidence.kindLabel")}</span>
               <select
-                value={stance}
+                value={kind}
                 disabled={busy}
-                data-testid="use-as-evidence-stance"
-                onChange={(e) => setStance(e.target.value as StanceKind | "")}
+                data-testid="use-as-evidence-kind"
+                onChange={(e) => setKind(e.target.value as EvidenceKind)}
               >
-                <option value="">{t("decisions.useAsEvidence.stanceNone")}</option>
-                {STANCE_KINDS.map((s) => (
-                  <option key={s} value={s}>
-                    {t(`decisions.evidence.stance.${s}`)}
+                {EVIDENCE_KINDS.map((k) => (
+                  <option key={k} value={k}>
+                    {t(`decisions.evidence.kind.${k}`)}
                   </option>
                 ))}
+              </select>
+            </label>
+
+            {kind === "position" && (
+              <label className="ue-field">
+                <span>{t("decisions.useAsEvidence.stanceLabel")}</span>
+                <select
+                  value={stance}
+                  disabled={busy}
+                  required
+                  data-testid="use-as-evidence-stance"
+                  onChange={(e) => setStance(e.target.value as StanceKind)}
+                >
+                  {STANCE_KINDS.map((s) => (
+                    <option key={s} value={s}>
+                      {t(`decisions.evidence.stance.${s}`)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
+            <label className="ue-field">
+              <span>{t("decisions.useAsEvidence.scopeLabel")}</span>
+              <select
+                value={scope}
+                disabled={busy}
+                data-testid="use-as-evidence-scope"
+                onChange={(e) => setScope(e.target.value as DecisionScope | "")}
+              >
+                <option value="">{t("decisions.useAsEvidence.scopeUnspecified")}</option>
+                {DECISION_SCOPES.map((sc) => (
+                  <option key={sc} value={sc}>
+                    {t(`decisions.scope.${sc}`)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          {selectedDecision && selectedDecision.options.length > 0 && (
+            <label className="ue-field">
+              <span>{t("decisions.useAsEvidence.optionLabel")}</span>
+              <select
+                value={optionChoice}
+                disabled={busy}
+                data-testid="use-as-evidence-option"
+                onChange={(e) => setOptionChoice(e.target.value)}
+              >
+                <option value="">{t("decisions.evidence.targetWholeDecision")}</option>
+                {selectedDecision.options.flatMap((opt) =>
+                  opt.versions.map((ver) => (
+                    <option key={`${opt.id}::${ver.version}`} value={`${opt.id}::${ver.version}`}>
+                      {t("decisions.useAsEvidence.optionVersionLabel", {
+                        title: opt.title,
+                        version: ver.version,
+                      })}
+                    </option>
+                  )),
+                )}
               </select>
             </label>
           )}
 
           <label className="ue-field">
-            <span>{t("decisions.useAsEvidence.scopeLabel")}</span>
-            <select
-              value={scope}
+            <span>{t("decisions.useAsEvidence.conditionsLabel")}</span>
+            <textarea
+              value={conditionsText}
               disabled={busy}
-              data-testid="use-as-evidence-scope"
-              onChange={(e) => setScope(e.target.value as DecisionScope | "")}
-            >
-              <option value="">{t("decisions.useAsEvidence.scopeUnspecified")}</option>
-              {DECISION_SCOPES.map((sc) => (
-                <option key={sc} value={sc}>
-                  {t(`decisions.scope.${sc}`)}
-                </option>
-              ))}
-            </select>
+              data-testid="use-as-evidence-conditions"
+              placeholder={t("decisions.useAsEvidence.conditionsPlaceholder")}
+              onChange={(e) => setConditionsText(e.target.value)}
+            />
           </label>
-        </div>
 
-        {selectedDecision && selectedDecision.options.length > 0 && (
           <label className="ue-field">
-            <span>{t("decisions.useAsEvidence.optionLabel")}</span>
-            <select
-              value={optionChoice}
+            <span>{t("decisions.useAsEvidence.summaryLabel")}</span>
+            <input
+              type="text"
+              value={summary}
               disabled={busy}
-              data-testid="use-as-evidence-option"
-              onChange={(e) => setOptionChoice(e.target.value)}
-            >
-              <option value="">{t("decisions.evidence.targetWholeDecision")}</option>
-              {selectedDecision.options.flatMap((opt) =>
-                opt.versions.map((ver) => (
-                  <option key={`${opt.id}::${ver.version}`} value={`${opt.id}::${ver.version}`}>
-                    {t("decisions.useAsEvidence.optionVersionLabel", {
-                      title: opt.title,
-                      version: ver.version,
-                    })}
-                  </option>
-                )),
-              )}
-            </select>
+              data-testid="use-as-evidence-summary"
+              placeholder={t("decisions.useAsEvidence.summaryPlaceholder")}
+              onChange={(e) => setSummary(e.target.value)}
+            />
           </label>
-        )}
 
-        <label className="ue-field">
-          <span>{t("decisions.useAsEvidence.conditionsLabel")}</span>
-          <textarea
-            value={conditionsText}
-            disabled={busy}
-            data-testid="use-as-evidence-conditions"
-            placeholder={t("decisions.useAsEvidence.conditionsPlaceholder")}
-            onChange={(e) => setConditionsText(e.target.value)}
-          />
-        </label>
+          {error && (
+            <p className="ue-error" role="alert" data-testid="use-as-evidence-error">
+              {error}
+            </p>
+          )}
 
-        <label className="ue-field">
-          <span>{t("decisions.useAsEvidence.summaryLabel")}</span>
-          <input
-            type="text"
-            value={summary}
-            disabled={busy}
-            data-testid="use-as-evidence-summary"
-            placeholder={t("decisions.useAsEvidence.summaryPlaceholder")}
-            onChange={(e) => setSummary(e.target.value)}
-          />
-        </label>
-
-        {error && (
-          <p className="ue-error" role="alert" data-testid="use-as-evidence-error">
-            {error}
-          </p>
-        )}
-
-        <div className="ue-footer">
-          <button
-            type="button"
-            className="ue-btn ue-btn-text"
-            disabled={busy}
-            data-testid="use-as-evidence-cancel"
-            onClick={onClose}
-          >
-            {t("decisions.useAsEvidence.cancel")}
-          </button>
-          <button
-            type="submit"
-            className="ue-btn ue-btn-primary"
-            disabled={busy || loading || !selectedDecision}
-            data-testid="use-as-evidence-submit"
-          >
-            {busy ? t("decisions.useAsEvidence.submitting") : t("decisions.useAsEvidence.submit")}
-          </button>
-        </div>
-      </form>
+          <div className="ue-footer">
+            <button
+              type="button"
+              className="ue-btn ue-btn-text"
+              disabled={busy}
+              data-testid="use-as-evidence-cancel"
+              onClick={onClose}
+            >
+              {t("decisions.useAsEvidence.cancel")}
+            </button>
+            <button
+              type="submit"
+              className="ue-btn ue-btn-primary"
+              disabled={busy || loading || !selectedDecision}
+              data-testid="use-as-evidence-submit"
+            >
+              {busy ? t("decisions.useAsEvidence.submitting") : t("decisions.useAsEvidence.submit")}
+            </button>
+          </div>
+        </form>
+      </div>
     </dialog>
   );
 }
@@ -491,6 +544,7 @@ function UseAsEvidenceHost() {
     <>
       {state.target && (
         <UseAsEvidenceDialog
+          key={state.openSeq}
           target={state.target}
           onClose={closePickerDialog}
           onRecorded={(item, decision) => {

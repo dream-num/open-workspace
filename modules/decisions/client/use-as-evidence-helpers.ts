@@ -1,10 +1,11 @@
 import type { DecisionEvidenceMenuTarget } from "@open-workspace/client-core/decision-evidence-menu";
 import { anchorQuoteOf, isPinnedAnchor, type PinnedAnchor } from "@open-workspace/core/anchors";
-import type {
-  DecisionRecord,
-  DecisionScope,
-  EvidenceKind,
-  StanceKind,
+import {
+  STANCE_KINDS,
+  type DecisionRecord,
+  type DecisionScope,
+  type EvidenceKind,
+  type StanceKind,
 } from "@open-workspace/core/decisions";
 import {
   normalizeAnchorQuote,
@@ -17,6 +18,21 @@ import {
  * Contains zero DOM, React, or model calls so all payload, anchor, option-version, and filter logic can be
  * deterministically unit-tested under Node's test runner.
  */
+
+export type UseAsEvidenceErrorKey =
+  | "decisions.useAsEvidence.error.noDecision"
+  | "decisions.useAsEvidence.error.invalidAnchor"
+  | "decisions.useAsEvidence.error.missingStance";
+
+export class UseAsEvidenceValidationError extends Error {
+  readonly messageKey: UseAsEvidenceErrorKey;
+
+  constructor(messageKey: UseAsEvidenceErrorKey) {
+    super(messageKey);
+    this.name = "UseAsEvidenceValidationError";
+    this.messageKey = messageKey;
+  }
+}
 
 export interface UseAsEvidenceFormValues {
   decisionId: string;
@@ -47,6 +63,50 @@ export interface DescribedEvidenceTarget {
   anchorKind: PassageAnchor["kind"];
   sourceLabel?: string;
   quoteExact?: string;
+}
+
+const VALID_STANCES = new Set<string>(STANCE_KINDS);
+
+/** Whether `userId` holds an editable participant role (owner, decider, or consulted) on `decision`. */
+export function canContributeToDecision(
+  decision: Pick<DecisionRecord, "ownerId" | "deciderIds" | "consultedIds">,
+  userId: string | undefined,
+): boolean {
+  if (!userId) return true;
+  return (
+    decision.ownerId === userId
+    || decision.deciderIds.includes(userId)
+    || decision.consultedIds.includes(userId)
+  );
+}
+
+/** Excludes withdrawn decisions and orders editable decisions ahead of read-only informed decisions. */
+export function sortPickerDecisions(
+  decisions: readonly DecisionRecord[],
+  userId: string | undefined,
+): DecisionRecord[] {
+  const active = decisions.filter((d) => d.state !== "withdrawn");
+  if (!userId) return active;
+  const editable: DecisionRecord[] = [];
+  const readOnly: DecisionRecord[] = [];
+  for (const decision of active) {
+    if (canContributeToDecision(decision, userId)) editable.push(decision);
+    else readOnly.push(decision);
+  }
+  return [...editable, ...readOnly];
+}
+
+/** Picks the initial default decision: suggested match if present, else first editable decision, else first visible. */
+export function pickDefaultDecision(
+  decisions: readonly DecisionRecord[],
+  suggestedDecisionId: string | undefined,
+  userId: string | undefined,
+): DecisionRecord | undefined {
+  if (suggestedDecisionId) {
+    const suggested = decisions.find((d) => d.id === suggestedDecisionId);
+    if (suggested) return suggested;
+  }
+  return decisions.find((d) => canContributeToDecision(d, userId)) ?? decisions[0];
 }
 
 /** Splits comma- or newline-separated conditions into trimmed, deduplicated entries. */
@@ -123,10 +183,18 @@ export function buildUseAsEvidencePayload(
 ): AddDecisionEvidencePayload {
   const decisionId = form.decisionId.trim();
   if (!decisionId) {
-    throw new Error("Select a decision before attaching evidence.");
+    throw new UseAsEvidenceValidationError("decisions.useAsEvidence.error.noDecision");
   }
   if (!isPinnedAnchor(target.anchor)) {
-    throw new Error("The selected source does not carry a valid pinned anchor.");
+    throw new UseAsEvidenceValidationError("decisions.useAsEvidence.error.invalidAnchor");
+  }
+
+  let stance: StanceKind | undefined;
+  if (form.kind === "position") {
+    if (!form.stance || !VALID_STANCES.has(form.stance)) {
+      throw new UseAsEvidenceValidationError("decisions.useAsEvidence.error.missingStance");
+    }
+    stance = form.stance as StanceKind;
   }
 
   const quote = normalizeAnchorQuote(target.quote)
@@ -137,7 +205,6 @@ export function buildUseAsEvidencePayload(
   const conditions = parseConditionsInput(form.conditionsText);
   const summary = form.summary?.trim() || undefined;
   const scope = form.scope ? form.scope : undefined;
-  const stance = form.kind === "position" && form.stance ? form.stance : undefined;
 
   const metadata: Record<string, unknown> = {
     useAsEvidence: true,

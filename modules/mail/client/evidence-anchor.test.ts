@@ -32,6 +32,7 @@ test("buildMailParagraphEvidenceTarget builds canonical mailPart PinnedAnchor fo
   });
 
   assert.equal(isPinnedAnchor(target.anchor), true);
+  assert.equal(target.anchor.revision, undefined);
   assert.equal(target.anchor.resource.type, MAIL_MESSAGE_RESOURCE);
   assert.deepEqual(JSON.parse(target.anchor.resource.id), ["alice@openworkspace.test", "mail-msg-42"]);
   assert.equal(target.anchor.anchor.kind, "mailPart");
@@ -65,6 +66,7 @@ test("buildMailParagraphEvidenceTarget builds canonical HTML mailPart PinnedAnch
   });
 
   assert.equal(isPinnedAnchor(target.anchor), true);
+  assert.equal(target.anchor.revision, undefined);
   assert.equal(target.anchor.anchor.kind, "mailPart");
   if (target.anchor.anchor.kind !== "mailPart") throw new Error("Expected mailPart anchor");
   assert.equal(target.anchor.anchor.mimePart, MAIL_HTML_MIME_PART);

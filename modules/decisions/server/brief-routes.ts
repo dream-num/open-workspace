@@ -11,8 +11,8 @@ import { DECISION_BRIEF_CAPABILITIES } from "./brief-capabilities.ts";
  * BP75 — Authenticated HTTP routes for Decision Briefs, Bitemporal Rationale,
  * Rights-Filtered Precedent Search, and Structured Conditions.
  *
- * Every route enforces live identity via `allow("read")` / `allow("write")` and dispatches
- * exclusively through `CapabilityRegistry.execute(...)` so OAuth grants, AJV schemas,
+ * Every route enforces live identity via `allow("read", { pipeline: true })` / `allow("write", { pipeline: true })`
+ * and dispatches exclusively through `CapabilityRegistry.execute(...)` so OAuth grants, AJV schemas,
  * `memberAvailability`, module `isOn`, and restore-hold gates apply uniformly across channels.
  */
 
@@ -44,9 +44,10 @@ function sendError(request: FastifyRequest, reply: FastifyReply, error: unknown)
 }
 
 function requestContext(request: FastifyRequest) {
+  const channel = request.headers["x-workspace-client"] === "cli" ? "cli" : "http";
   return contextFor(
     request.principal!,
-    "http",
+    channel,
     (request.headers["x-request-id"] as string | undefined) ?? randomUUID(),
   );
 }
@@ -97,7 +98,7 @@ export function registerBriefRoutes(options: {
       limit?: string;
     };
   }>(`${API}/decisions/precedents`, {
-    preHandler: allow("read"),
+    preHandler: allow("read", { pipeline: true }),
     schema: {
       tags: ["decisions"],
       summary: "Search rights-filtered past decisions with E.5 scope labels and explicit conditions",
@@ -125,7 +126,7 @@ export function registerBriefRoutes(options: {
   });
 
   app.post<{ Body: Record<string, unknown> }>(`${API}/decisions/precedents/search`, {
-    preHandler: allow("read"),
+    preHandler: allow("read", { pipeline: true }),
     schema: {
       tags: ["decisions"],
       summary: "Search rights-filtered past decisions with structured filters and bitemporal knownAt",
@@ -145,7 +146,7 @@ export function registerBriefRoutes(options: {
   app.get<{
     Querystring: { policyId?: string; windowDays?: string; threshold?: string };
   }>(`${API}/decisions/precedents/exceptions`, {
-    preHandler: allow("read"),
+    preHandler: allow("read", { pipeline: true }),
     schema: {
       tags: ["decisions"],
       summary: "Count recurring one-off policy exceptions across readable decisions for policy review",
@@ -170,7 +171,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/briefs`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Generate or submit a one-page decision brief under the caller's live rights",
@@ -192,7 +193,7 @@ export function registerBriefRoutes(options: {
   app.get<{ Params: { decisionId: string }; Querystring: { limit?: string } }>(
     `${API}/decisions/:decisionId/briefs`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "List decision briefs generated for the current reader",
@@ -214,7 +215,7 @@ export function registerBriefRoutes(options: {
   app.get<{ Params: { decisionId: string } }>(
     `${API}/decisions/:decisionId/brief`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Read the latest decision brief generated for the current reader",
@@ -234,7 +235,7 @@ export function registerBriefRoutes(options: {
   app.get<{ Params: { decisionId: string; briefId: string } }>(
     `${API}/decisions/:decisionId/briefs/:briefId`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Read one decision brief by id under the caller's live rights",
@@ -255,7 +256,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/brief/share`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Share a decision brief by regenerating it strictly under the recipient's live rights",
@@ -277,7 +278,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string; briefId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/briefs/:briefId/share`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Share a specific decision brief version by regenerating under the recipient's live rights",
@@ -302,7 +303,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/rationale/draft`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Draft 1-2 sentences of decision rationale from authorized context when a model is configured",
@@ -324,7 +325,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/rationale`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Record or edit a decision's rationale as a new bitemporal version",
@@ -349,7 +350,7 @@ export function registerBriefRoutes(options: {
   }>(
     `${API}/decisions/:decisionId/rationale/history`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Read bitemporal rationale version history for a decision",
@@ -378,11 +379,11 @@ export function registerBriefRoutes(options: {
 
   app.get<{
     Params: { decisionId: string };
-    Querystring: { optionId?: string; optionVersion?: string; includeSuperseded?: string; watchableOnly?: string };
+    Querystring: { optionId?: string; optionVersion?: string; knownAt?: string; includeSuperseded?: string; watchableOnly?: string };
   }>(
     `${API}/decisions/:decisionId/conditions`,
     {
-      preHandler: allow("read"),
+      preHandler: allow("read", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "List structured explicit conditions on a decision with E.5 scope labels",
@@ -396,6 +397,7 @@ export function registerBriefRoutes(options: {
           decisionId: request.params.decisionId,
           ...(q.optionId ? { optionId: q.optionId } : {}),
           ...(optionVersion !== undefined ? { optionVersion } : {}),
+          ...(q.knownAt ? { knownAt: q.knownAt } : {}),
           ...(q.includeSuperseded === "true" || q.includeSuperseded === "1" ? { includeSuperseded: true } : {}),
           ...(q.watchableOnly === "true" || q.watchableOnly === "1" ? { watchableOnly: true } : {}),
         });
@@ -408,7 +410,7 @@ export function registerBriefRoutes(options: {
   app.post<{ Params: { decisionId: string }; Body: Record<string, unknown> }>(
     `${API}/decisions/:decisionId/conditions`,
     {
-      preHandler: allow("write"),
+      preHandler: allow("write", { pipeline: true }),
       schema: {
         tags: ["decisions"],
         summary: "Add an explicit structured condition with watchability and E.5 scope to a decision",

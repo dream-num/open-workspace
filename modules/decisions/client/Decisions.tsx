@@ -1053,6 +1053,14 @@ function DecisionDetailView({
   }
 
   const isClosed = decision.state === "decided" || decision.state === "withdrawn" || decision.state === "done" || decision.state === "reviewed";
+  const effectiveUserId = currentUserId ?? session?.principal?.user.id;
+  const canEditDecision = Boolean(
+    effectiveUserId && (
+      decision.ownerId === effectiveUserId
+      || decision.deciderIds.includes(effectiveUserId)
+      || decision.consultedIds.includes(effectiveUserId)
+    ),
+  );
   const optionTitleById = new Map(decision.options.map((o) => [o.id, o.title]));
   const completenessPercent = Math.round((decision.contextCompleteness?.score ?? 0) * 100);
   const agentBrief = (decision.fields?.agentBrief ?? undefined) as { summary?: string; aiGenerated?: boolean } | undefined;
@@ -1212,13 +1220,7 @@ function DecisionDetailView({
         <DecisionBriefPanel
           decision={decision}
           locale={locale}
-          canEdit={Boolean(
-            session?.principal?.user.id && (
-              decision.ownerId === session.principal.user.id
-              || decision.deciderIds.includes(session.principal.user.id)
-              || decision.consultedIds.includes(session.principal.user.id)
-            ),
-          )}
+          canEdit={canEditDecision}
           onUpdated={reload}
         />
       ) : detailTab === "precedents" ? (
@@ -1267,18 +1269,20 @@ function DecisionDetailView({
                       )}
                     </div>
                     <div className="dc-row">
-                      <button
-                        type="button"
-                        className="dc-secondary dc-btn-inline"
-                        data-testid="decision-rationale-edit-toggle"
-                        onClick={() => {
-                          setEditRationaleText(decision.choice?.rationale ?? "");
-                          setEditingRationale((prev) => !prev);
-                        }}
-                      >
-                        <Pencil size={14} aria-hidden />
-                        <span>{t("decisions.rationale.editButton")}</span>
-                      </button>
+                      {canEditDecision && (
+                        <button
+                          type="button"
+                          className="dc-secondary dc-btn-inline"
+                          data-testid="decision-rationale-edit-toggle"
+                          onClick={() => {
+                            setEditRationaleText(decision.choice?.rationale ?? "");
+                            setEditingRationale((prev) => !prev);
+                          }}
+                        >
+                          <Pencil size={14} aria-hidden />
+                          <span>{t("decisions.rationale.editButton")}</span>
+                        </button>
+                      )}
                       {rationaleHistory.length > 0 && (
                         <button
                           type="button"
@@ -1998,7 +2002,8 @@ function DecisionDetailView({
                     <label htmlFor="dc-decide-rationale-input" className="dc-row" style={{ gap: 6 }}>
                       <span>{t("decisions.detail.rationaleLabel")}</span>
                       {(decision.fields?.rationaleRequired === true ||
-                        (decision.fields?.typeConfig as { rationaleRequired?: boolean } | undefined)?.rationaleRequired === true) && (
+                        (decision.fields?.typeConfig as { rationaleRequired?: boolean } | undefined)?.rationaleRequired === true ||
+                        (decision.fields?.decisionType as { rationaleRequired?: boolean } | undefined)?.rationaleRequired === true) && (
                         <span className="dc-pill dc-state-carrying_out" data-testid="decision-rationale-required-hint">
                           {t("decisions.rationale.requiredBadge")}
                         </span>

@@ -102,9 +102,26 @@ function parseTimestampMs(raw: string | undefined, label: string): number | unde
   return parsed;
 }
 
-function deriveGradedOutcome(d: StoredDecision): GradedOutcomeState | undefined {
+function deriveGradedOutcome(
+  d: StoredDecision,
+  stateAtKnownAt: DecisionState,
+  knownAtMs?: number,
+): GradedOutcomeState | undefined {
+  if (
+    knownAtMs !== undefined &&
+    (stateAtKnownAt === "open" || stateAtKnownAt === "preparing" || stateAtKnownAt === "ready")
+  ) {
+    return undefined;
+  }
   if (d.outcomeSteps.length > 0) {
-    const reached = [...d.outcomeSteps].reverse().find((s) => s.status === "completed" && s.gradedOutcome !== "unknown");
+    const eligible = knownAtMs === undefined
+      ? d.outcomeSteps
+      : d.outcomeSteps.filter((s) => {
+          if (!s.recordedAt) return false;
+          const recMs = Date.parse(s.recordedAt);
+          return Number.isFinite(recMs) && recMs <= knownAtMs;
+        });
+    const reached = [...eligible].reverse().find((s) => s.status === "completed" && s.gradedOutcome !== "unknown");
     if (reached) return reached.gradedOutcome;
   }
   return undefined;
@@ -169,6 +186,7 @@ export interface ListConditionsInput {
   decisionId: string;
   optionId?: string;
   optionVersion?: number;
+  knownAt?: string;
   includeSuperseded?: boolean;
   watchableOnly?: boolean;
 }
@@ -259,61 +277,116 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
   async function collectStructuredConditions(
     context: ExecutionContext,
     decision: StoredDecision,
-    filter: { optionId?: string; optionVersion?: number; includeSuperseded?: boolean; watchableOnly?: boolean } = {},
+    filter: {
+      optionId?: string;
+      optionVersion?: number;
+      knownAtMs?: number;
+      includeSuperseded?: boolean;
+      watchableOnly?: boolean;
+    } = {},
   ): Promise<DecisionConditionView[]> {
-    const stored = await briefsRepository.listConditions(decision.workspaceId, decision.id, filter);
-    const out: DecisionConditionView[] = stored.map(materializeCondition);
-    const seenTexts = new Set(out.map((c) => c.conditionText.trim().toLowerCase()));
+    const knownAtMs = filter.knownAtMs;
+    const knownAtIso = knownAtMs !== undefined ? new Date(knownAtMs).toISOString() : undefined;
 
-    // Merge readable evidence items of kind `condition` or stance `agree_with_conditions` (fail-closed source rights!)
+    const rawStored = await briefsRepository.listConditions(decision.workspaceId, decision.id, {
+      optionId: filter.optionId,
+      optionVersion: filter.optionVersion,
+      includeSuperseded: knownAtMs !== undefined ? true : filter.includeSuperseded,
+      watchableOnly: filter.watchableOnly,
+    });
+
+    // Apply bitemporal knownAt filtering on stored decision_conditions (never leak post-knownAt conditions).
+    const stored = knownAtMs === undefined
+      ? rawStored
+      : rawStored.filter(
+          (c) =>
+            c.createdAt <= knownAtMs &&
+            (filter.includeSuperseded || c.supersededAt === null || c.supersededAt > knownAtMs),
+        );
+
+    // Fetch live-checked evidence ONCE for both:
+    //  (a) source-evidence readability enforcement on stored conditions with `sourceEvidenceId` (fail-closed!),
+    //  (b) merging readable evidence items of kind `condition` or stance `agree_with_conditions`.
+    let evidenceEntries: Awaited<ReturnType<NonNullable<typeof evidenceService>["listEvidenceDetailed"]>>["entries"] | undefined;
+    const evidenceById = new Map<
+      string,
+      Awaited<ReturnType<NonNullable<typeof evidenceService>["listEvidenceDetailed"]>>["entries"][number]
+    >();
     if (evidenceService) {
       try {
         const listed = await evidenceService.listEvidenceDetailed(context, {
           decisionId: decision.id,
-          ...(filter.optionId ? { optionId: filter.optionId } : {}),
-          ...(filter.optionVersion !== undefined ? { optionVersion: filter.optionVersion } : {}),
+          ...(knownAtIso ? { knownAt: knownAtIso } : {}),
           includeSuperseded: Boolean(filter.includeSuperseded),
         });
+        evidenceEntries = listed.entries;
         for (const entry of listed.entries) {
-          if (entry.redacted) continue;
-          const ev = entry.item;
-          if (ev.assertion === "rejected") continue;
-          const isCondEv = ev.kind === "condition" || ev.stance === "agree_with_conditions" || (ev.conditions?.length ?? 0) > 0;
-          if (!isCondEv) continue;
-          const texts = ev.conditions?.length ? ev.conditions : ev.summary ? [ev.summary] : [];
-          for (const rawText of texts) {
-            const text = rawText.trim();
-            if (!text || seenTexts.has(text.toLowerCase())) continue;
-            const watchable = detectWatchableCondition(text, decision.time.effectiveUntil);
-            if (filter.watchableOnly && !watchable) continue;
-            seenTexts.add(text.toLowerCase());
-            const scope = ev.scope ?? decision.scope;
-            out.push({
-              id: `ev:${ev.id}:${seenTexts.size}`,
-              workspaceId: decision.workspaceId,
-              decisionId: decision.id,
-              ...(ev.optionId ? { optionId: ev.optionId } : {}),
-              ...(ev.optionVersion !== undefined ? { optionVersion: ev.optionVersion } : {}),
-              conditionText: text,
-              watchable,
-              watchStatus: watchable ? "watching" : "unwatched",
-              sourceEvidenceId: ev.id,
-              scope,
-              scopeLabel: scopeLabelFor(scope),
-              ...(decision.time.effectiveUntil ? { effectiveUntil: decision.time.effectiveUntil } : {}),
-              ...(decision.policiesApplied[0]?.policyId ? { policyId: decision.policiesApplied[0].policyId } : {}),
-              createdAt: ev.recordedAt,
-              createdBy: ev.authorId,
-            });
-          }
+          evidenceById.set(entry.item.id, entry);
         }
       } catch {
-        // Fail closed: omit evidence-derived conditions if evidence listing is unauthorized.
+        // Fail closed: if evidence lookup fails, omit evidence-backed conditions.
+        evidenceEntries = undefined;
       }
     }
 
-    // Merge any legacy free-text conditions stored directly on the decision record.
-    if (!filter.optionId || filter.optionId === decision.chosenOptionId) {
+    const out: DecisionConditionView[] = [];
+    for (const row of stored) {
+      if (row.sourceEvidenceId) {
+        // Fail CLOSED: omit any stored condition whose source evidence is missing, redacted, or rejected for this caller.
+        if (!evidenceEntries) continue;
+        const evEntry = evidenceById.get(row.sourceEvidenceId);
+        if (!evEntry || evEntry.redacted || evEntry.item.assertion === "rejected") continue;
+      }
+      out.push(materializeCondition(row));
+    }
+    const seenTexts = new Set(out.map((c) => c.conditionText.trim().toLowerCase()));
+
+    // Merge readable evidence items of kind `condition` or stance `agree_with_conditions` (fail-closed source rights!)
+    if (evidenceEntries) {
+      for (const entry of evidenceEntries) {
+        if (entry.redacted) continue;
+        const ev = entry.item;
+        if (ev.assertion === "rejected") continue;
+        if (filter.optionId && ev.optionId !== filter.optionId) continue;
+        if (filter.optionVersion !== undefined && ev.optionVersion !== filter.optionVersion) continue;
+        const isCondEv = ev.kind === "condition" || ev.stance === "agree_with_conditions" || (ev.conditions?.length ?? 0) > 0;
+        if (!isCondEv) continue;
+        const texts = ev.conditions?.length ? ev.conditions : ev.summary ? [ev.summary] : [];
+        for (const rawText of texts) {
+          const text = rawText.trim();
+          if (!text || seenTexts.has(text.toLowerCase())) continue;
+          const watchable = detectWatchableCondition(text, decision.time.effectiveUntil);
+          if (filter.watchableOnly && !watchable) continue;
+          seenTexts.add(text.toLowerCase());
+          const scope = ev.scope ?? decision.scope;
+          out.push({
+            id: `ev:${ev.id}:${seenTexts.size}`,
+            workspaceId: decision.workspaceId,
+            decisionId: decision.id,
+            ...(ev.optionId ? { optionId: ev.optionId } : {}),
+            ...(ev.optionVersion !== undefined ? { optionVersion: ev.optionVersion } : {}),
+            conditionText: text,
+            watchable,
+            watchStatus: watchable ? "watching" : "unwatched",
+            sourceEvidenceId: ev.id,
+            scope,
+            scopeLabel: scopeLabelFor(scope),
+            ...(decision.time.effectiveUntil ? { effectiveUntil: decision.time.effectiveUntil } : {}),
+            ...(decision.policiesApplied[0]?.policyId ? { policyId: decision.policiesApplied[0].policyId } : {}),
+            createdAt: ev.recordedAt,
+            createdBy: ev.authorId,
+          });
+        }
+      }
+    }
+
+    // Merge any legacy free-text conditions stored directly on the decision record, respecting knownAt.
+    const decidedMs = decision.decidedAt ? Date.parse(decision.decidedAt) : NaN;
+    const legacyEligibleAtKnownAt =
+      knownAtMs === undefined ||
+      (Number.isFinite(decidedMs) ? decidedMs <= knownAtMs : decision.updatedAt <= knownAtMs);
+
+    if (legacyEligibleAtKnownAt && (!filter.optionId || filter.optionId === decision.chosenOptionId)) {
       for (const rawText of decision.conditions) {
         const text = rawText.trim();
         if (!text || seenTexts.has(text.toLowerCase())) continue;
@@ -362,6 +435,27 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
       resolvedOptionVersion = input.optionVersion ?? opt.currentVersion;
     }
 
+    const sourceEvidenceId = input.sourceEvidenceId?.trim() || null;
+    if (sourceEvidenceId) {
+      if (!evidenceService) {
+        throw new WorkspaceError("unavailable", "Evidence verification is unavailable; cannot bind sourceEvidenceId.");
+      }
+      const evList = await evidenceService.listEvidenceDetailed(context, {
+        decisionId: decision.id,
+        includeSuperseded: false,
+      });
+      const match = evList.entries.find((e) => e.item.id === sourceEvidenceId);
+      if (!match) {
+        throw new WorkspaceError("not_found", "Referenced sourceEvidenceId does not exist on this decision.");
+      }
+      if (match.redacted) {
+        throw new WorkspaceError("forbidden", "You do not have read access to the referenced source evidence.");
+      }
+      if (match.item.assertion === "rejected") {
+        throw new WorkspaceError("invalid_input", "Cannot link a condition to rejected evidence.");
+      }
+    }
+
     const effectiveUntilMs = parseTimestampMs(input.effectiveUntil, "effectiveUntil");
     const scope: DecisionScope = input.scope ?? decision.scope;
     const watchable = input.watchable !== undefined
@@ -379,7 +473,7 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
       conditionText,
       watchable,
       watchStatus,
-      sourceEvidenceId: input.sourceEvidenceId?.trim() || null,
+      sourceEvidenceId,
       scope,
       effectiveUntil: effectiveUntilMs ?? null,
       policyId: input.policyId?.trim() || decision.exceptions[0]?.policyId || decision.policiesApplied[0]?.policyId || null,
@@ -390,14 +484,21 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
 
     await briefsRepository.putCondition(stored);
 
-    // Keep decision's summary conditions array in sync without duplicating existing text.
-    const hasText = decision.conditions.some((c) => c.trim().toLowerCase() === conditionText.toLowerCase());
-    if (!hasText) {
-      await decisionsRepository.putDecision({
-        ...decision,
-        conditions: [...decision.conditions, conditionText],
-        version: decision.version + 1,
-        updatedAt: at,
+    // Keep decision's summary conditions array in sync atomically ONLY for non-evidence-scoped conditions
+    // (evidence-backed conditions stay strictly inside `decision_conditions` so live source-evidence ACL redaction applies!).
+    if (!sourceEvidenceId) {
+      await decisionsRepository.atomically(async (store) => {
+        const fresh = await store.getDecision(context.workspace, decision.id);
+        if (!fresh) return;
+        const hasText = fresh.conditions.some((c) => c.trim().toLowerCase() === conditionText.toLowerCase());
+        if (!hasText) {
+          await store.putDecision({
+            ...fresh,
+            conditions: [...fresh.conditions, conditionText],
+            version: fresh.version + 1,
+            updatedAt: at,
+          });
+        }
       });
     }
 
@@ -425,9 +526,11 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
   async function listConditions(context: ExecutionContext, input: ListConditionsInput): Promise<DecisionConditionView[]> {
     assertMemberAccess(context);
     const decision = await requireReadableDecision(context, input.decisionId);
+    const knownAtMs = parseTimestampMs(input.knownAt, "knownAt");
     return collectStructuredConditions(context, decision, {
       optionId: input.optionId,
       optionVersion: input.optionVersion,
+      knownAtMs,
       includeSuperseded: input.includeSuperseded,
       watchableOnly: input.watchableOnly,
     });
@@ -539,12 +642,16 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
       // Live decision read rights check — fail closed!
       if (!(await canReadDecision(context, d))) continue;
 
-      const [opts, versions, rawMaterials, conditions] = await Promise.all([
+      const [rawOpts, rawVersions, allMaterials, conditions] = await Promise.all([
         decisionsRepository.listOptions(d.workspaceId, d.id),
         decisionsRepository.listOptionVersions(d.workspaceId, d.id),
         decisionsRepository.listMaterials(d.workspaceId, d.id),
-        collectStructuredConditions(context, d, { includeSuperseded: false }),
+        collectStructuredConditions(context, d, { includeSuperseded: false, knownAtMs }),
       ]);
+
+      const opts = knownAtMs === undefined ? rawOpts : rawOpts.filter((o) => o.createdAt <= knownAtMs);
+      const versions = knownAtMs === undefined ? rawVersions : rawVersions.filter((v) => v.createdAt <= knownAtMs);
+      const rawMaterials = knownAtMs === undefined ? allMaterials : allMaterials.filter((m) => m.addedAt <= knownAtMs);
 
       // Live material read rights check — never leak titles or anchors of unreadable sources!
       const readableMaterials: StoredDecisionMaterial[] = [];
@@ -592,6 +699,16 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
           const hist = await briefsRepository.listRationaleVersions(d.workspaceId, d.id, { knownAt: knownAtMs });
           if (hist.length > 0) {
             rationaleAtKnownAt = hist[0]!.rationaleText;
+          } else {
+            // Never fall back to post-knownAt d.rationale when rationale versions exist only after knownAtMs!
+            const anyHist = await briefsRepository.listRationaleVersions(d.workspaceId, d.id, { includeSuperseded: true });
+            if (anyHist.length > 0) {
+              rationaleAtKnownAt = undefined;
+            } else if (Number.isFinite(decidedMs)) {
+              rationaleAtKnownAt = decidedMs <= knownAtMs ? (d.rationale ?? undefined) : undefined;
+            } else {
+              rationaleAtKnownAt = d.updatedAt <= knownAtMs ? (d.rationale ?? undefined) : undefined;
+            }
           }
         }
         const effFromMs = d.time.effectiveFrom ? Date.parse(d.time.effectiveFrom) : decidedMs;
@@ -711,7 +828,7 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
       const isOneOff = d.scope === "this_case_only" || d.exceptions.some((ex) => ex.scope === "this_case_only");
       const isStandingPolicy = d.scope === "standing" && !isOneOff;
       const scopeLabel = scopeLabelFor(d.scope);
-      const gradedOutcome = deriveGradedOutcome(d);
+      const gradedOutcome = deriveGradedOutcome(d, cand.stateAtKnownAt, knownAtMs);
 
       const mergedGaps = [
         ...d.contextCompleteness.knownGaps.filter((g) => g.kind !== "unreadable_material"),
@@ -726,7 +843,7 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
         scope: d.scope,
         scopeLabel,
         isStandingPolicy,
-        ...(d.scope === "this_case_only" ? { cautionNote: ONE_OFF_CAUTION_NOTE } : {}),
+        ...(isOneOff ? { cautionNote: ONE_OFF_CAUTION_NOTE } : {}),
         ...(cand.chosenOptionTitle ? { chosenOptionTitle: cand.chosenOptionTitle } : {}),
         ...(cand.rationale ? { rationale: cand.rationale } : {}),
         ...(cand.decidedAtAtKnownAt ? { decidedAt: cand.decidedAtAtKnownAt } : {}),
@@ -792,23 +909,38 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
     }
 
     // 2. Also scan readable workspace decisions referencing `policyId` in `exceptions`, `policiesApplied`, or `fields.policyId`
-    const allDecisions = await decisionsRepository.listDecisions(context.workspace, { limit: 500 });
-    for (const dec of allDecisions) {
-      if (dec.createdAt < sinceMs) continue;
-      if (!(await canReadDecision(context, dec))) continue;
+    //    using cursor pagination so workspaces with > 500 decisions never truncate counts.
+    let cursorUpdatedAt: number | undefined;
+    let cursorId: string | undefined;
+    for (let page = 0; page < 100; page++) {
+      const batch = await decisionsRepository.listDecisions(context.workspace, {
+        ...(cursorUpdatedAt !== undefined && cursorId !== undefined
+          ? { beforeUpdatedAt: cursorUpdatedAt, beforeId: cursorId }
+          : {}),
+        limit: 200,
+      });
+      if (batch.length === 0) break;
+      for (const dec of batch) {
+        if (dec.createdAt < sinceMs) continue;
+        if (!(await canReadDecision(context, dec))) continue;
 
-      const matchingExceptions = dec.exceptions.filter((ex) => ex.policyId === policyId);
-      for (const ex of matchingExceptions) {
-        if (ex.scope === "this_case_only") oneOffDecisionIds.add(dec.id);
-        else if (ex.scope === "standing") standingDecisionIds.add(dec.id);
-      }
+        const matchingExceptions = dec.exceptions.filter((ex) => ex.policyId === policyId);
+        for (const ex of matchingExceptions) {
+          if (ex.scope === "this_case_only") oneOffDecisionIds.add(dec.id);
+          else if (ex.scope === "standing") standingDecisionIds.add(dec.id);
+        }
 
-      const fieldPolicyId = typeof dec.fields?.policyId === "string" ? dec.fields.policyId : undefined;
-      const appliesPolicy = fieldPolicyId === policyId || dec.policiesApplied.some((p) => p.policyId === policyId);
-      if (appliesPolicy) {
-        if (dec.scope === "this_case_only") oneOffDecisionIds.add(dec.id);
-        else if (dec.scope === "standing" && dec.fields?.isPolicyException === true) standingDecisionIds.add(dec.id);
+        const fieldPolicyId = typeof dec.fields?.policyId === "string" ? dec.fields.policyId : undefined;
+        const appliesPolicy = fieldPolicyId === policyId || dec.policiesApplied.some((p) => p.policyId === policyId);
+        if (appliesPolicy) {
+          if (dec.scope === "this_case_only") oneOffDecisionIds.add(dec.id);
+          else if (dec.scope === "standing" && dec.fields?.isPolicyException === true) standingDecisionIds.add(dec.id);
+        }
       }
+      if (batch.length < 200) break;
+      const last = batch[batch.length - 1]!;
+      cursorUpdatedAt = last.updatedAt;
+      cursorId = last.id;
     }
 
     const oneOffCount = oneOffDecisionIds.size;

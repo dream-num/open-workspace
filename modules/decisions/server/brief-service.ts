@@ -119,11 +119,12 @@ export interface ShareBriefInput {
 }
 
 export interface ShareBriefResult {
-  brief: DecisionBriefView;
+  briefId: string;
+  decisionId: string;
   recipientUserId: string;
   regeneratedForRecipient: boolean;
-  redactedMaterialCount: number;
-  omittedPrecedentCount: number;
+  sharedAt: string;
+  noteStored: boolean;
 }
 
 export interface DraftRationaleInput {
@@ -355,12 +356,20 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     knownAtMs: number,
   ): Promise<CompiledReaderContext> {
     const knownAtIso = new Date(knownAtMs).toISOString();
-    const [rawOptions, rawVersions, rawMaterials, conditions] = await Promise.all([
+    const [allOptions, allVersions, allMaterials, conditions] = await Promise.all([
       decisionsRepository.listOptions(stored.workspaceId, stored.id),
       decisionsRepository.listOptionVersions(stored.workspaceId, stored.id),
       decisionsRepository.listMaterials(stored.workspaceId, stored.id),
-      precedentService.listConditions(readerCtx, { decisionId: stored.id, includeSuperseded: false }),
+      precedentService.listConditions(readerCtx, {
+        decisionId: stored.id,
+        knownAt: knownAtIso,
+        includeSuperseded: false,
+      }),
     ]);
+
+    const rawOptions = allOptions.filter((o) => o.createdAt <= knownAtMs);
+    const rawVersions = allVersions.filter((v) => v.createdAt <= knownAtMs);
+    const rawMaterials = allMaterials.filter((m) => m.addedAt <= knownAtMs);
 
     const materializedOpts = materializeOptions(rawOptions, rawVersions);
 
@@ -571,12 +580,18 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     const redactedMaterialCount = redactedMaterialIds.length + redactedEvidenceCount;
 
     const fingerprintInput = {
-      decisionVersion: stored.version,
-      readableMaterialIds: [...readableMaterialIds].sort(),
+      readableMaterials: readableMaterials
+        .map(
+          (m) =>
+            `${m.id}:${m.sourceResourceType ?? ""}:${m.sourceResourceId ?? ""}:${m.pinned?.resource.id ?? ""}:${m.stale ? 1 : 0}`,
+        )
+        .sort(),
       redactedMaterialIds: [...redactedMaterialIds].sort(),
       readablePrecedentIds: citedPrecedents.map((p) => p.decisionId).sort(),
       readableEvidenceIds: [...readableEvidenceIds].sort(),
       redactedEvidenceCount,
+      conditionIds: conditions.map((c) => c.id).sort(),
+      conflictIds: knowledgeConflicts.map((c) => c.conflictId).sort(),
     };
     const sourceAccessFingerprint = createHash("sha256").update(JSON.stringify(fingerprintInput)).digest("hex").slice(0, 32);
 
@@ -653,9 +668,20 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       compiled.options[0];
     if (!chosenOpt) return undefined;
 
-    const targetVersion =
-      override?.optionVersion ??
-      (latestRec && latestRec.optionId === chosenOpt.id ? latestRec.optionVersion : chosenOpt.currentVersion);
+    const overrideMatchesChosen = Boolean(override?.optionId && override.optionId === chosenOpt.id);
+    const validOverrideVersion =
+      overrideMatchesChosen &&
+      override?.optionVersion !== undefined &&
+      chosenOpt.versions.some((v) => v.version === override.optionVersion)
+        ? override.optionVersion
+        : undefined;
+    const latestRecVersion =
+      latestRec &&
+      latestRec.optionId === chosenOpt.id &&
+      chosenOpt.versions.some((v) => v.version === latestRec.optionVersion)
+        ? latestRec.optionVersion
+        : undefined;
+    const targetVersion = validOverrideVersion ?? latestRecVersion ?? chosenOpt.currentVersion;
     const versionRow = chosenOpt.versions.find((v) => v.version === targetVersion) ?? chosenOpt.versions.at(-1);
     const otherOption = compiled.options.find((o) => o.id !== chosenOpt.id);
 
@@ -968,28 +994,30 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       modelId = synthesized.modelId;
     }
 
-    const version = await briefsRepository.nextBriefVersion(context.workspace, stored.id, context.actor.id);
     const outputId = `brief-${randomUUID()}`;
-    const briefRow: StoredDecisionBrief = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      decisionId: stored.id,
-      version,
-      generatedForUserId: context.actor.id,
-      generatedByKind,
-      modelUse,
-      modelId,
-      outputId,
-      aiLabeled,
-      knownAt: knownAtMs,
-      templateKey,
-      brief: content,
-      sourceAccessFingerprint: compiled.sourceAccessFingerprint,
-      createdAt: at,
-      createdBy: context.actor.id,
-    };
-
-    await briefsRepository.putBrief(briefRow);
+    const briefRow = await briefsRepository.atomically(async (store) => {
+      const version = await store.nextBriefVersion(context.workspace, stored.id, context.actor.id);
+      const row: StoredDecisionBrief = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId: stored.id,
+        version,
+        generatedForUserId: context.actor.id,
+        generatedByKind,
+        modelUse,
+        modelId,
+        outputId,
+        aiLabeled,
+        knownAt: knownAtMs,
+        templateKey,
+        brief: content,
+        sourceAccessFingerprint: compiled.sourceAccessFingerprint,
+        createdAt: at,
+        createdBy: context.actor.id,
+      };
+      await store.putBrief(row);
+      return row;
+    });
 
     await registerBriefFeedbackOutput({
       workspace: context.workspace,
@@ -1022,55 +1050,68 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     return materializeBrief(briefRow);
   }
 
-  /** Re-validates stored brief against the reader's live source rights on read (prevents stale cache leaks after revocation). */
+  /**
+   * Re-validates stored brief against the reader's live sourceAccessFingerprint on every read.
+   * Whenever live access across materials, evidence, cited precedents, conditions, or Part U conflicts
+   * differs from the cached brief (or any cached source is no longer live-readable), NEVER returns cached
+   * LLM prose, stale conflicts, stale gap titles, or revoked conditions — deterministically rebuilds strictly
+   * from live-authorized context (fail-closed!).
+   */
   async function sanitizeBriefOnRead(
     context: ExecutionContext,
     storedDecision: StoredDecision,
     storedBrief: StoredDecisionBrief,
   ): Promise<DecisionBriefView> {
     const view = materializeBrief(storedBrief);
-    const liveSources: DecisionBriefSourceItem[] = [];
-    let extraRedacted = 0;
-    const rawMaterials = await decisionsRepository.listMaterials(storedDecision.workspaceId, storedDecision.id);
-    const materialById = new Map(rawMaterials.map((m) => [m.id, m]));
+    const liveCompiled = await compileReaderContext(context, storedDecision, storedBrief.knownAt);
 
-    for (const src of view.brief.sourcesWithKnownAtAndConflicts) {
-      const mat = src.id ? materialById.get(src.id) : undefined;
-      if (mat) {
-        if (await canReadStoredMaterial(context, mat)) {
-          liveSources.push(src);
-        } else {
-          extraRedacted += 1;
-        }
-      } else if (src.pinned) {
-        if (await canReadStoredMaterial(context, { pinned: src.pinned })) {
-          liveSources.push(src);
-        } else {
-          extraRedacted += 1;
-        }
-      } else {
-        liveSources.push(src);
-      }
-    }
+    const liveSourceIdSet = new Set(
+      liveCompiled.sourcesWithKnownAtAndConflicts.map((s) => s.id).filter((id): id is string => Boolean(id)),
+    );
+    const livePrecedentIdSet = new Set(liveCompiled.citedPrecedents.map((p) => p.decisionId));
+    const liveConflictIdSet = new Set(liveCompiled.knowledgeConflicts.map((c) => c.conflictId));
 
-    const livePrecedents: DecisionPrecedentMatch[] = [];
-    for (const prec of view.brief.citedPrecedents) {
-      const target = await decisionsRepository.getDecision(context.workspace, prec.decisionId);
-      if (target && (await canReadDecision(context, target))) {
-        livePrecedents.push(prec);
-      }
-    }
+    // Fail closed if ANY cached source lacks a matching live-readable material, or any precedent/conflict disappeared,
+    // or the live sourceAccessFingerprint changed relative to the cached brief.
+    const allCachedSourcesStillLive = view.brief.sourcesWithKnownAtAndConflicts.every((src) =>
+      Boolean(src.id && liveSourceIdSet.has(src.id)),
+    );
+    const allCachedPrecedentsStillLive = view.brief.citedPrecedents.every((prec) =>
+      livePrecedentIdSet.has(prec.decisionId),
+    );
+    const allCachedConflictsStillLive = view.brief.knowledgeConflicts.every((c) =>
+      liveConflictIdSet.has(c.conflictId),
+    );
+    const fingerprintMatches = liveCompiled.sourceAccessFingerprint === storedBrief.sourceAccessFingerprint;
 
-    if (extraRedacted > 0 || livePrecedents.length !== view.brief.citedPrecedents.length) {
-      view.brief.sourcesWithKnownAtAndConflicts = liveSources;
-      view.brief.citedPrecedents = livePrecedents;
-      view.brief.redactedMaterialCount += extraRedacted;
-      if (extraRedacted > 0 && !view.brief.contextCompletenessGaps.some((g) => g.kind === "unreadable_material")) {
-        view.brief.contextCompletenessGaps.push({
-          kind: "unreadable_material",
-          description: "One or more cited materials are restricted under your current access permissions.",
-        });
-      }
+    if (
+      !fingerprintMatches ||
+      !allCachedSourcesStillLive ||
+      !allCachedPrecedentsStillLive ||
+      !allCachedConflictsStillLive
+    ) {
+      const rebuiltRec = buildBaselineRecommendation(storedDecision, liveCompiled);
+      view.brief = {
+        question: storedDecision.question,
+        ...(storedDecision.deadlineAt || storedDecision.time.deadlineAt
+          ? { deadlineAt: storedDecision.deadlineAt ?? storedDecision.time.deadlineAt }
+          : {}),
+        optionsAndTradeoffs: buildDeterministicTradeoffs(liveCompiled),
+        ...(rebuiltRec ? { recommendation: rebuiltRec } : {}),
+        citedPrecedents: liveCompiled.citedPrecedents,
+        applicablePoliciesInForce: liveCompiled.applicablePoliciesInForce,
+        sourcesWithKnownAtAndConflicts: liveCompiled.sourcesWithKnownAtAndConflicts,
+        knowledgeConflicts: liveCompiled.knowledgeConflicts,
+        unknowns: buildBaselineUnknowns(storedDecision, liveCompiled),
+        contextCompletenessGaps: liveCompiled.contextCompletenessGaps,
+        partialOutsideWorkspace: liveCompiled.partialOutsideWorkspace,
+        ...(liveCompiled.partialContextBanner ? { partialContextBanner: liveCompiled.partialContextBanner } : {}),
+        redactedMaterialCount: liveCompiled.redactedMaterialCount,
+        explicitConditions: liveCompiled.explicitConditions,
+        ...(storedBrief.brief.shareNote ? { shareNote: storedBrief.brief.shareNote } : {}),
+        ...(storedBrief.brief.sharedBy ? { sharedBy: storedBrief.brief.sharedBy } : {}),
+      };
+      view.sourceAccessFingerprint = liveCompiled.sourceAccessFingerprint;
     }
 
     return view;
@@ -1122,24 +1163,28 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       throw new WorkspaceError("not_found", "Source decision brief not found.");
     }
 
-    // Verify recipient belongs to the same workspace (no cross-workspace sharing).
-    let recipientRole: ExecutionContext["role"] = "member";
-    let recipientName = recipientUserId;
-    if (memberships) {
-      const memberList = await memberships.of(recipientUserId);
-      const membership = memberList.find((m) => m.id === context.workspace);
-      if (!membership) {
-        throw new WorkspaceError(
-          "forbidden",
-          "Recipient does not belong to this workspace and cannot receive this decision brief.",
-        );
-      }
-      if (membership.role === "guest") {
-        throw new WorkspaceError("forbidden", "Guests cannot receive workspace decision briefs.");
-      }
-      recipientRole = membership.role;
-      recipientName = recipientUserId;
+    // Fail closed if workspace membership verification is unbound (never guess recipient role or workspace membership).
+    if (!memberships) {
+      throw new WorkspaceError(
+        "unavailable",
+        "Workspace membership verification is unavailable; brief cannot be shared.",
+      );
     }
+
+    // Verify recipient belongs to the same workspace (no cross-workspace sharing).
+    const memberList = await memberships.of(recipientUserId);
+    const membership = memberList.find((m) => m.id === context.workspace);
+    if (!membership) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Recipient does not belong to this workspace and cannot receive this decision brief.",
+      );
+    }
+    if (membership.role === "guest") {
+      throw new WorkspaceError("forbidden", "Guests cannot receive workspace decision briefs.");
+    }
+    const recipientRole: ExecutionContext["role"] = membership.role;
+    const recipientName = recipientUserId;
 
     const recipientCtx: ExecutionContext = {
       workspace: context.workspace,
@@ -1161,11 +1206,9 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
 
     // Regenerate strictly under the recipient's live rights — NEVER copy caller-scoped brief content across privilege boundaries!
     const at = now();
+    const sharedAtIso = new Date(at).toISOString();
+    const trimmedNote = input.note?.trim() || undefined;
     const recipientCompiled = await compileReaderContext(recipientCtx, decision, sourceBrief.knownAt);
-    const omittedPrecedentCount = Math.max(
-      0,
-      sourceBrief.brief.citedPrecedents.length - recipientCompiled.citedPrecedents.length,
-    );
 
     let recipientContent: DecisionBriefContent;
     let modelUse = sourceBrief.modelUse;
@@ -1180,7 +1223,10 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
         readyModel.use,
         sourceBrief.templateKey,
       );
-      recipientContent = synthesized.content;
+      recipientContent = {
+        ...synthesized.content,
+        ...(trimmedNote ? { shareNote: trimmedNote, sharedBy: context.actor.id } : { sharedBy: context.actor.id }),
+      };
       modelUse = readyModel.use;
       modelId = synthesized.modelId;
     } else {
@@ -1208,31 +1254,35 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
           : {}),
         redactedMaterialCount: recipientCompiled.redactedMaterialCount,
         explicitConditions: recipientCompiled.explicitConditions,
+        ...(trimmedNote ? { shareNote: trimmedNote } : {}),
+        sharedBy: context.actor.id,
       };
     }
 
-    const version = await briefsRepository.nextBriefVersion(context.workspace, decision.id, recipientUserId);
     const outputId = `brief-${randomUUID()}`;
-    const sharedRow: StoredDecisionBrief = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      decisionId: decision.id,
-      version,
-      generatedForUserId: recipientUserId,
-      generatedByKind: sourceBrief.generatedByKind,
-      modelUse,
-      modelId,
-      outputId,
-      aiLabeled: sourceBrief.aiLabeled,
-      knownAt: sourceBrief.knownAt,
-      templateKey: sourceBrief.templateKey,
-      brief: recipientContent,
-      sourceAccessFingerprint: recipientCompiled.sourceAccessFingerprint,
-      createdAt: at,
-      createdBy: context.actor.id,
-    };
-
-    await briefsRepository.putBrief(sharedRow);
+    const sharedRow = await briefsRepository.atomically(async (store) => {
+      const version = await store.nextBriefVersion(context.workspace, decision.id, recipientUserId);
+      const row: StoredDecisionBrief = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId: decision.id,
+        version,
+        generatedForUserId: recipientUserId,
+        generatedByKind: sourceBrief.generatedByKind,
+        modelUse,
+        modelId,
+        outputId,
+        aiLabeled: sourceBrief.aiLabeled,
+        knownAt: sourceBrief.knownAt,
+        templateKey: sourceBrief.templateKey,
+        brief: recipientContent,
+        sourceAccessFingerprint: recipientCompiled.sourceAccessFingerprint,
+        createdAt: at,
+        createdBy: context.actor.id,
+      };
+      await store.putBrief(row);
+      return row;
+    });
 
     await registerBriefFeedbackOutput({
       workspace: context.workspace,
@@ -1275,18 +1325,21 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
         recipientUserId,
         sharedBy: context.actor.id,
         regeneratedForRecipient: true,
-        redactedMaterialCount: recipientContent.redactedMaterialCount,
-        omittedPrecedentCount,
+        noteStored: Boolean(trimmedNote),
+        sharedAt: sharedAtIso,
       },
       { subject: sharedRow.decisionId },
     );
 
+    // Return ONLY sharing confirmation metadata to the sharer — NEVER return the recipient's regenerated brief
+    // or recipient-specific redaction/precedent counts (eliminates cross-user data exfiltration!).
     return {
-      brief: materializeBrief(sharedRow),
+      briefId: sharedRow.id,
+      decisionId: sharedRow.decisionId,
       recipientUserId,
       regeneratedForRecipient: true,
-      redactedMaterialCount: recipientContent.redactedMaterialCount,
-      omittedPrecedentCount,
+      sharedAt: sharedAtIso,
+      noteStored: Boolean(trimmedNote),
     };
   }
 
@@ -1296,13 +1349,13 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
 
   async function draftRationale(context: ExecutionContext, input: DraftRationaleInput): Promise<DraftRationaleResult> {
     assertMemberAccess(context);
+    const decision = await requireEditableDecision(context, input.decisionId);
     const readyModel = await resolveReadyModelUse(DECISIONS_RATIONALE_USE, context);
     if (!readyModel.ready) {
       const code = readyModel.availability.state === "not_enabled" ? "not_enabled" : "not_configured";
       throw new WorkspaceError(code, readyModel.availability.reason ?? NO_MODEL_CONFIGURED_REASON);
     }
 
-    const decision = await requireReadableDecision(context, input.decisionId);
     const compiled = await compileReaderContext(context, decision, now());
 
     let selectedOptionTitle: string | undefined;
@@ -1339,10 +1392,7 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       {
         use: readyModel.use,
         authorize: async () => {
-          const fresh = await decisionsRepository.getDecision(context.workspace, decision.id);
-          if (!fresh || !(await canReadDecision(context, fresh))) {
-            throw new WorkspaceError("forbidden", "Decision access changed before rationale drafting.");
-          }
+          await requireEditableDecision(context, decision.id);
           for (const m of compiled.readableMaterials) {
             if (!(await canReadStoredMaterial(context, m))) {
               throw new WorkspaceError("forbidden", "Material access changed before rationale drafting.");
@@ -1472,13 +1522,23 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     const at = now();
     const validFromMs = parseIsoMs(input.validFrom, "validFrom") ?? at;
 
-    // Check prior version so editing an AI-drafted rationale automatically clears the W.2 inline mark!
+    const outsideAgent = isOutsideAgentContext(context);
+    if (outsideAgent && input.editedByUser === true) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Only a signed-in human person may mark AI-drafted rationale as edited by a person (Requirement W.2).",
+      );
+    }
+
+    // Check prior version so editing an AI-drafted rationale by a human person automatically clears the W.2 inline mark!
     const existing = await briefsRepository.listRationaleVersions(context.workspace, decision.id, {
       includeSuperseded: false,
     });
     const prev = existing[0];
-    const draftedByModel = input.draftedByModel ?? prev?.draftedByModel ?? false;
-    const editedByUser = input.editedByUser ?? (Boolean(prev) || (draftedByModel && !input.draftedByModel));
+    const draftedByModel = outsideAgent ? true : (input.draftedByModel ?? prev?.draftedByModel ?? false);
+    const editedByUser = outsideAgent
+      ? false
+      : (input.editedByUser ?? (Boolean(prev) || (draftedByModel && !input.draftedByModel)));
     const outputId = input.outputId ?? prev?.outputId ?? undefined;
 
     const saved = await recordDecidedRationaleInternal(context, decision, {
@@ -1489,13 +1549,17 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       validFromMs,
     });
 
-    // Keep decisions.rationale and W.2 inline AI mark (`rationaleDraftedByAi`) synchronized.
-    await decisionsRepository.putDecision({
-      ...decision,
-      rationale: rationaleText,
-      rationaleDraftedByAi: saved.showInlineAiMark,
-      version: decision.version + 1,
-      updatedAt: at,
+    // Keep decisions.rationale and W.2 inline AI mark (`rationaleDraftedByAi`) synchronized atomically.
+    await decisionsRepository.atomically(async (store) => {
+      const fresh = await store.getDecision(context.workspace, decision.id);
+      if (!fresh) throw new WorkspaceError("not_found", "Decision not found.");
+      await store.putDecision({
+        ...fresh,
+        rationale: rationaleText,
+        rationaleDraftedByAi: saved.showInlineAiMark,
+        version: fresh.version + 1,
+        updatedAt: at,
+      });
     });
 
     return saved;
@@ -1512,7 +1576,8 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     const rows = await briefsRepository.listRationaleVersions(context.workspace, decision.id, {
       ...(asOf !== undefined ? { asOf } : {}),
       ...(knownAt !== undefined ? { knownAt } : {}),
-      includeSuperseded: input.includeSuperseded ?? (asOf === undefined && knownAt === undefined),
+      // When querying valid-time `asOf` without `knownAt`, default to includeSuperseded=true so historical valid versions are returned!
+      includeSuperseded: input.includeSuperseded ?? (knownAt === undefined),
     });
     return rows.map(materializeRationaleVersion);
   }

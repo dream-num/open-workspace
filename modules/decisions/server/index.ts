@@ -607,6 +607,15 @@ export const decisions: ServerModule = {
       audit: services.find(AUDIT_LOG),
       hydrateDecision: service.hydrateDecision,
       requireReadableDecision: service.requireReadableDecision,
+      onRecordDecidedRationale: () =>
+        briefServiceRef
+          ? (ctx, dec, input) => briefServiceRef!.recordDecidedRationaleInternal(ctx, dec, input)
+          : undefined,
+      onRecordDecidedConditions: () =>
+        precedentServiceRef
+          ? (ctx, dec, optId, optVer, conds, scope) =>
+              precedentServiceRef!.syncConditionsFromDecision(ctx, dec, optId, optVer, conds, scope)
+          : undefined,
       now: server.now,
     });
     if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));

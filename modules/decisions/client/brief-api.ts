@@ -115,6 +115,8 @@ export interface DecisionBriefContent {
   partialContextBanner?: string;
   redactedMaterialCount: number;
   explicitConditions: DecisionConditionView[];
+  shareNote?: string;
+  sharedBy?: string;
 }
 
 export interface DecisionBriefView {
@@ -138,11 +140,12 @@ export interface DecisionBriefView {
 }
 
 export interface ShareBriefResult {
-  brief: DecisionBriefView;
+  briefId: string;
+  decisionId: string;
   recipientUserId: string;
   regeneratedForRecipient: boolean;
-  redactedMaterialCount: number;
-  omittedPrecedentCount: number;
+  sharedAt: string;
+  noteStored: boolean;
 }
 
 export interface DraftRationaleResult {
@@ -255,6 +258,7 @@ export const decisionBriefApi = {
     decisionId: string;
     optionId?: string;
     optionVersion?: number;
+    knownAt?: string;
     includeSuperseded?: boolean;
     watchableOnly?: boolean;
   }) => callCapability<{ conditions: DecisionConditionView[] }>("decisions.condition.list", input),

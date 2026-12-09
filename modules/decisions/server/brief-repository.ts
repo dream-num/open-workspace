@@ -112,6 +112,8 @@ export interface DecisionBriefContent {
   partialContextBanner?: string;
   redactedMaterialCount: number;
   explicitConditions: DecisionConditionView[];
+  shareNote?: string;
+  sharedBy?: string;
 }
 
 export interface StoredDecisionBrief {

@@ -200,6 +200,11 @@ test("BP75: Precedent search one-off chips & conditions, required rationale bloc
     await expect(histList).toContainText("v2");
     await expect(histList).toContainText("v1");
 
+    // Finding #17: Read-only informed viewer Grace must NOT see the rationale edit toggle!
+    await visit(grace, `#/decisions/${encodeURIComponent(reqDec.id)}`);
+    await expect(grace.getByTestId("decision-outcome-box")).toBeVisible();
+    await expect(grace.getByTestId("decision-rationale-edit-toggle")).toHaveCount(0);
+
     // -------------------------------------------------------------------------
     // 3. Configure model stub -> Decision Brief tab with W badge, X Good/Bad feedback & Share confidentiality
     // -------------------------------------------------------------------------
@@ -335,16 +340,19 @@ test("BP75: Precedent search one-off chips & conditions, required rationale bloc
     await fbWrap.getByTestId("ai-feedback-good").click();
     await expect(fbWrap.getByTestId("ai-feedback-ack")).toContainText("Thanks for the feedback");
 
-    // Share brief with Grace -> regenerates under Grace's live rights omitting Ada's confidential sheet!
+    // Share brief with Grace (with a note!) -> regenerates under Grace's live rights without leaking recipient counts to Ada!
     await ada.getByTestId("decision-brief-share-toggle").click();
     await ada.getByTestId("decision-brief-share-recipient").fill(graceId);
+    await ada.getByTestId("decision-brief-share-note-input").fill("Please review before Friday.");
     await ada.getByTestId("decision-brief-share-submit").click();
-    await expect(ada.getByTestId("decision-brief-share-summary")).toContainText("1 restricted material(s) omitted");
+    await expect(ada.getByTestId("decision-brief-share-summary")).toContainText("Regenerated under");
+    await expect(ada.getByTestId("decision-brief-share-summary")).not.toContainText("omitted");
 
-    // Grace opens Brief tab -> sees her regenerated brief with redacted notice and ZERO leak of secret sheet!
+    // Grace opens Brief tab -> sees her regenerated brief, sender note, redacted notice, and ZERO leak of secret sheet!
     await visit(grace, `#/decisions/${encodeURIComponent(briefDec.id)}`);
     await grace.getByTestId("decision-detail-tab-brief").click();
     await expect(grace.getByTestId("decision-brief-content")).toBeVisible();
+    await expect(grace.getByTestId("decision-brief-share-note")).toContainText("Please review before Friday.");
     await expect(grace.getByTestId("decision-brief-redacted-count")).toContainText("1 restricted source omitted");
     await expect(grace.getByTestId("decision-brief-content")).not.toContainText(secretSheetName);
   } finally {

@@ -129,7 +129,6 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
       setNotice(
         t("decisions.brief.sharedNotice", {
           user: shared.recipientUserId,
-          redacted: shared.redactedMaterialCount,
         }),
       );
       setRecipientUserId("");
@@ -280,6 +279,7 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                   {t("decisions.brief.shareNoteLabel")}
                   <input
                     type="text"
+                    data-testid="decision-brief-share-note-input"
                     value={shareNote}
                     placeholder={t("decisions.brief.shareNotePlaceholder")}
                     onChange={(e) => setShareNote(e.target.value)}
@@ -302,12 +302,18 @@ export function DecisionBriefPanel({ decision, locale, canEdit, onUpdated }: Dec
                   <p className="dc-muted" data-testid="decision-brief-share-summary">
                     {t("decisions.brief.shareResultSummary", {
                       user: shareResult.recipientUserId,
-                      redacted: shareResult.redactedMaterialCount,
-                      omittedPrecedents: shareResult.omittedPrecedentCount,
                     })}
                   </p>
                 )}
               </form>
+            )}
+
+            {/* Shared note from sender (visible only to recipient on their regenerated brief) */}
+            {activeBrief.brief.shareNote && (
+              <div className="dc-subcard" data-testid="decision-brief-share-note">
+                <strong>{t("decisions.brief.sharedNoteLabel")}</strong>
+                <p style={{ margin: "4px 0 0" }}>{activeBrief.brief.shareNote}</p>
+              </div>
             )}
 
             {/* Context completeness / partial outside-workspace banner */}

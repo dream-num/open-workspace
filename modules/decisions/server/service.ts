@@ -75,6 +75,16 @@ import {
 export const DECISION_RESOURCE = "decisions.decision";
 export const PROPOSAL_RESOURCE = "decisions.proposal";
 
+export function isRationaleRequiredOnDecision(stored: StoredDecision): boolean {
+  const typeConfig = stored.fields?.typeConfig as { rationaleRequired?: boolean } | undefined;
+  const decisionType = stored.fields?.decisionType as { rationaleRequired?: boolean } | undefined;
+  return (
+    stored.fields?.rationaleRequired === true ||
+    typeConfig?.rationaleRequired === true ||
+    decisionType?.rationaleRequired === true
+  );
+}
+
 export interface DecisionsServiceOptions {
   repository: DecisionsRepository;
   events: Events;
@@ -1921,12 +1931,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     }
 
     // Z.5 (DEC-BP-031): Enforce rationaleRequired when configured on the decision or its type.
-    const typeConfig = stored.fields?.typeConfig as { rationaleRequired?: boolean } | undefined;
-    const decisionType = stored.fields?.decisionType as { rationaleRequired?: boolean } | undefined;
     const rationaleRequired =
-      stored.fields?.rationaleRequired === true ||
-      typeConfig?.rationaleRequired === true ||
-      decisionType?.rationaleRequired === true ||
+      isRationaleRequiredOnDecision(stored) ||
       Boolean(await options.onRationaleRequiredCheck?.(context, stored));
     const effectiveRationale = (input.rationale !== undefined ? input.rationale : (stored.rationale ?? "")).trim();
     if (rationaleRequired && !effectiveRationale) {
@@ -3099,8 +3105,25 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     hydrateDecision,
     requireReadableDecision,
     requireEditableDecision,
-    canReadDecisionAsync: async (context: ExecutionContext, d: StoredDecision) =>
-      canReadDecision(context, d) || (await resolveRightsRole(context, d)) !== null,
+    canReadDecisionAsync: async (context: ExecutionContext, d: StoredDecision) => {
+      if (d.workspaceId !== context.workspace) return false;
+      if (context.actor.kind === "system") return true;
+      if (!canReadDecision(context, d) && (await resolveRightsRole(context, d)) === null) {
+        return false;
+      }
+      if (authorization) {
+        try {
+          await authorization.check(
+            context,
+            { workspace: context.workspace, type: DECISION_RESOURCE, id: d.id },
+            "read",
+          );
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    },
     canReadStoredMaterial,
     registeredProviders: () => [...providers.values()],
   };

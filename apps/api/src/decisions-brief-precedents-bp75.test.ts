@@ -313,32 +313,56 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const decWithAiMark = await okHttp<DecisionRecord>("decisions.decision.get", { id: reqDec.id }, ada);
     assert.equal(decWithAiMark.choice?.rationaleDraftedByAi, true);
 
-    const v3Edited = await callMcp(
+    // Finding #6: Outside agent / MCP client MUST NOT be allowed to clear W.2 inline AI mark (`editedByUser: true` refused 403)!
+    const spoofedEditMcp = await callMcp(
       toolName("decisions.rationale.record"),
       {
         decisionId: reqDec.id,
-        rationaleText: "Human-edited final rationale: approved 85% solely with full-year prepayment.",
+        rationaleText: "Outside agent attempting to spoof human edit.",
         draftedByModel: true,
         editedByUser: true,
       },
       outsideAgent.headers,
     );
-    assert.equal(v3Edited.isError, false, v3Edited.text);
-    const v3View = v3Edited.body as DecisionRationaleVersionView;
-    assert.equal(v3View.version, 3);
-    assert.equal(v3View.draftedByModel, true);
-    assert.equal(v3View.editedByUser, true);
-    assert.equal(v3View.showInlineAiMark, false, "W.2 inline AI mark must clear when edited by person");
+    assert.equal(spoofedEditMcp.isError, true, "Outside agent over MCP must be refused when setting editedByUser: true");
+
+    // Outside agent recording rationale without editedByUser still keeps W.2 AI mark (`showInlineAiMark: true`).
+    const agentRecordedMcp = await callMcp(
+      toolName("decisions.rationale.record"),
+      {
+        decisionId: reqDec.id,
+        rationaleText: "Outside agent refined draft text.",
+        draftedByModel: false,
+      },
+      outsideAgent.headers,
+    );
+    assert.equal(agentRecordedMcp.isError, false, agentRecordedMcp.text);
+    const agentRecordedView = agentRecordedMcp.body as DecisionRationaleVersionView;
+    assert.equal(agentRecordedView.draftedByModel, true, "Outside agent rationale must remain marked draftedByModel");
+    assert.equal(agentRecordedView.editedByUser, false, "Outside agent must never mark rationale editedByUser");
+    assert.equal(agentRecordedView.showInlineAiMark, true, "W.2 inline AI mark must remain active for outside agent edits");
+
+    // Signed-in human Ada editing the rationale clears the W.2 inline AI mark cleanly!
+    const v4HumanEdited = await okHttp<DecisionRationaleVersionView>("decisions.rationale.record", {
+      decisionId: reqDec.id,
+      rationaleText: "Human-edited final rationale: approved 85% solely with full-year prepayment.",
+      draftedByModel: true,
+      editedByUser: true,
+    }, ada);
+    assert.equal(v4HumanEdited.version, 4);
+    assert.equal(v4HumanEdited.draftedByModel, true);
+    assert.equal(v4HumanEdited.editedByUser, true);
+    assert.equal(v4HumanEdited.showInlineAiMark, false, "W.2 inline AI mark must clear when edited by signed-in person");
     const decAfterEdit = await okHttp<DecisionRecord>("decisions.decision.get", { id: reqDec.id }, ada);
     assert.equal(decAfterEdit.choice?.rationaleDraftedByAi, undefined, "Decision choice W.2 mark must clear after human edit");
 
-    // Verify bitemporal rationale history (all versions vs `knownAt` after v1)
+    // Verify bitemporal rationale history: full history, `knownAt` after v1, AND Finding #10 valid-time `asOf` without `knownAt`!
     const fullHistory = await okHttp<{ versions: DecisionRationaleVersionView[] }>(
       "decisions.rationale.history",
       { decisionId: reqDec.id, includeSuperseded: true },
       ada,
     );
-    assert.equal(fullHistory.versions.length, 3);
+    assert.equal(fullHistory.versions.length, 4);
     const pastHistory = await okHttp<{ versions: DecisionRationaleVersionView[] }>(
       "decisions.rationale.history",
       { decisionId: reqDec.id, knownAt: afterV1Iso },
@@ -346,6 +370,14 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(pastHistory.versions.length, 1);
     assert.equal(pastHistory.versions[0]!.version, 1);
+
+    const asOfV1History = await okHttp<{ versions: DecisionRationaleVersionView[] }>(
+      "decisions.rationale.history",
+      { decisionId: reqDec.id, asOf: afterV1Iso },
+      ada,
+    );
+    assert.equal(asOfV1History.versions.length, 1, "Finding #10: valid-time asOf without knownAt must return historical v1");
+    assert.equal(asOfV1History.versions[0]!.version, 1);
 
     // -------------------------------------------------------------------------
     // 4. DEC-AT-103: Explicit conditions, One-Off Precedent Search & Recurring Exceptions
@@ -709,37 +741,86 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, ada);
     assert.equal(shareDave.status, 403, `Sharing brief with unauthorized user must fail 403: ${JSON.stringify(shareDave.body)}`);
 
-    // Confidentiality 3: Sharing with Bob (informed on decision, NO access to secret sheet or private GammaCorp precedent)
-    // MUST regenerate strictly under Bob's live rights without leaking restricted material or precedent!
-    const sharedBob = await okHttp<{
-      brief: DecisionBriefView;
-      recipientUserId: string;
-      regeneratedForRecipient: boolean;
-      redactedMaterialCount: number;
-      omittedPrecedentCount: number;
-    }>("decisions.brief.share", {
+    // Confidentiality 3 (Finding #1 & #16): Sharing with Bob regenerates strictly under Bob's live rights AND
+    // returns ONLY confirmation metadata to Ada — NEVER leaking Bob's brief, private precedents, or redaction counts!
+    const sharedBob = await okHttp<Record<string, unknown>>("decisions.brief.share", {
       decisionId: targetDec.id,
       briefId: adaBrief.id,
       recipientUserId: bobId,
       note: "Please review before Friday.",
     }, ada);
     assert.equal(sharedBob.recipientUserId, bobId);
+    assert.equal(sharedBob.decisionId, targetDec.id);
     assert.equal(sharedBob.regeneratedForRecipient, true);
-    assert.ok(sharedBob.redactedMaterialCount >= 1, "Secret sheet must be counted in redactedMaterialCount for Bob");
-    assert.ok(sharedBob.omittedPrecedentCount >= 1, "Ada's private GammaCorp precedent must be omitted for Bob");
-    assert.ok(!JSON.stringify(sharedBob.brief).includes("Board Confidential Margin Model"), "Secret sheet MUST NOT leak in Bob's brief");
+    assert.equal(sharedBob.noteStored, true);
+    assert.equal(typeof sharedBob.briefId, "string");
+    assert.equal(typeof sharedBob.sharedAt, "string");
+    assert.equal("brief" in sharedBob, false, "Finding #1: share response MUST NOT return recipient's regenerated brief to sharer");
+    assert.equal("redactedMaterialCount" in sharedBob, false, "Finding #1: share response MUST NOT leak recipient redactedMaterialCount to sharer");
+    assert.equal("omittedPrecedentCount" in sharedBob, false, "Finding #1: share response MUST NOT leak recipient omittedPrecedentCount to sharer");
+
+    // Bob reads his regenerated brief under his own context -> sees shareNote, ZERO secret sheet, ZERO Ada private precedent!
+    const bobReadOwn = await okHttp<DecisionBriefView>("decisions.brief.get", { decisionId: targetDec.id }, bob);
+    assert.equal(bobReadOwn.id, sharedBob.briefId);
+    assert.equal(bobReadOwn.generatedForUserId, bobId);
+    assert.equal(bobReadOwn.brief.shareNote, "Please review before Friday.", "Finding #16: recipient must see persisted shareNote");
+    assert.ok(bobReadOwn.brief.redactedMaterialCount >= 1, "Secret sheet must be counted in Bob's own redactedMaterialCount");
+    assert.ok(!JSON.stringify(bobReadOwn).includes("Board Confidential Margin Model"), "Secret sheet MUST NOT leak in Bob's brief");
     assert.ok(
-      !sharedBob.brief.brief.citedPrecedents.some((p) => p.decisionId === adaPrivatePrecedent.id),
+      !bobReadOwn.brief.citedPrecedents.some((p) => p.decisionId === adaPrivatePrecedent.id),
       "Ada's private precedent MUST NOT appear in Bob's brief",
     );
-    assert.equal(sharedBob.brief.brief.sourcesWithKnownAtAndConflicts.length, 1, "Bob sees only the public doc source");
+    assert.equal(bobReadOwn.brief.sourcesWithKnownAtAndConflicts.length, 1, "Bob sees only the public doc source");
+    assert.match(
+      bobReadOwn.brief.recommendation?.summary ?? "",
+      /based on readable guidelines/i,
+      "Cached LLM prose is returned while sourceAccessFingerprint matches",
+    );
 
-    // Bob can read his regenerated brief!
-    const bobReadOwn = await okHttp<DecisionBriefView>("decisions.brief.get", { decisionId: targetDec.id }, bob);
-    assert.equal(bobReadOwn.id, sharedBob.brief.id);
-    assert.equal(bobReadOwn.generatedForUserId, bobId);
+    // Finding #2: Revoke Bob's Drive access to publicDoc & publicDoc2 -> live sourceAccessFingerprint mismatch on read!
+    // Subsequent `decisions.brief.get` and `decisions.brief.list` MUST strip cached LLM prose, revoked source, stale conflicts, and stale titles!
+    await okHttp("drive.access.revoke", { id: publicDoc.id, subject: { kind: "user", id: bobId } }, ada);
+    await okHttp("drive.access.revoke", { id: publicDoc2.id, subject: { kind: "user", id: bobId } }, ada);
 
-    // Draft rationale with model configured (Z.5)
+    const bobAfterRevoke = await okHttp<DecisionBriefView>("decisions.brief.get", { decisionId: targetDec.id, briefId: bobReadOwn.id }, bob);
+    assert.notEqual(
+      bobAfterRevoke.sourceAccessFingerprint,
+      bobReadOwn.sourceAccessFingerprint,
+      "Finding #2: sourceAccessFingerprint must change after source access revocation",
+    );
+    assert.equal(bobAfterRevoke.brief.sourcesWithKnownAtAndConflicts.length, 0, "Revoked public doc must be omitted on cached brief read");
+    assert.ok(bobAfterRevoke.brief.redactedMaterialCount >= 2, "Both restricted/revoked materials must be counted");
+    assert.equal(
+      /based on readable guidelines/i.test(bobAfterRevoke.brief.recommendation?.summary ?? ""),
+      false,
+      "Finding #2: cached LLM prose must NEVER be returned once live access narrows",
+    );
+    assert.equal(
+      JSON.stringify(bobAfterRevoke.brief).includes("Q1 Discount Policy Guidelines"),
+      false,
+      "Finding #2: revoked material title must NEVER leak in rebuilt brief or gaps",
+    );
+    const bobListAfterRevoke = await okHttp<{ briefs: DecisionBriefView[] }>(
+      "decisions.brief.list",
+      { decisionId: targetDec.id },
+      bob,
+    );
+    assert.equal(bobListAfterRevoke.briefs.length, 1);
+    assert.equal(bobListAfterRevoke.briefs[0]!.brief.sourcesWithKnownAtAndConflicts.length, 0);
+    assert.equal(
+      /based on readable guidelines/i.test(bobListAfterRevoke.briefs[0]!.brief.recommendation?.summary ?? ""),
+      false,
+    );
+
+    // Finding #9: Read-only `informed` viewer (Bob) MUST be refused 403 on `decisions.rationale.draft`!
+    const bobDraftRefused = await callHttp("decisions.rationale.draft", {
+      decisionId: targetDec.id,
+      optionId: optB.id,
+      optionVersion: 1,
+    }, bob);
+    assert.equal(bobDraftRefused.status, 403, `Read-only informed viewer must get 403 on rationale.draft: ${JSON.stringify(bobDraftRefused.body)}`);
+
+    // Draft rationale with model configured as Ada (Z.5)
     const draftedRat = await okHttp<{
       rationaleText: string;
       draftedByModel: boolean;
@@ -755,11 +836,293 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(draftedRat.rationaleText, /DeltaCorp|85%/i);
     assert.ok(draftedRat.outputId.startsWith("rationale-"));
 
-    // Verify all 4 declared BP75 events were emitted!
+    // -------------------------------------------------------------------------
+    // 6. Adversarial Review Regression Suite (Findings #3, #4, #5, #7, #8)
+    // -------------------------------------------------------------------------
+
+    // Finding #3: Direct REST routes accept OAuth Bearer tokens (`{ pipeline: true }`)!
+    const restPrecedents = await call("GET", "/workspace-api/decisions/precedents?query=discount", undefined, outsideAgent.headers);
+    assert.equal(restPrecedents.status, 200, `OAuth REST GET /decisions/precedents failed: ${JSON.stringify(restPrecedents.body)}`);
+    const restCondAdd = await call("POST", `/workspace-api/decisions/${encodeURIComponent(reqDec.id)}/conditions`, {
+      conditionText: "Quarterly check-in scheduled within 30 days",
+      scope: "this_case_only",
+    }, outsideAgent.headers);
+    assert.equal(restCondAdd.status, 200, `OAuth REST POST /conditions failed: ${JSON.stringify(restCondAdd.body)}`);
+    const restCondList = await call("GET", `/workspace-api/decisions/${encodeURIComponent(reqDec.id)}/conditions`, undefined, outsideAgent.headers);
+    assert.equal(restCondList.status, 200, `OAuth REST GET /conditions failed: ${JSON.stringify(restCondList.body)}`);
+    const restRatHist = await call("GET", `/workspace-api/decisions/${encodeURIComponent(reqDec.id)}/rationale/history`, undefined, outsideAgent.headers);
+    assert.equal(restRatHist.status, 200, `OAuth REST GET /rationale/history failed: ${JSON.stringify(restRatHist.body)}`);
+
+    // Finding #5: Unauthorized workspace member (Dave) gets zero precedents & zero policy exceptions for Ada's decisions!
+    const davePrecs = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "discount 85%" },
+      dave,
+    );
+    assert.equal(davePrecs.precedents.length, 0, "Finding #5: non-participant Dave must see 0 precedents");
+    const daveExc = await okHttp<{ oneOffCount: number }>(
+      "decisions.precedent.exceptionCount",
+      { policyId: "pol-discount-2026" },
+      dave,
+    );
+    assert.equal(daveExc.oneOffCount, 0, "Finding #5: non-participant Dave must see 0 policy exceptions");
+
+    // Finding #8: Source-evidence readability enforcement on `decision_conditions`!
+    // Add an evidence item on `targetDec` anchored to Ada's restricted `secretFile` (Bob cannot read `secretFile`).
+    const secretEvidence = await okHttp<{ id: string }>("decisions.evidence.add", {
+      decisionId: targetDec.id,
+      kind: "fact",
+      optionId: optB.id,
+      optionVersion: 1,
+      anchor: {
+        resource: { workspace: "default", type: "drive.file", id: secretFile.id },
+        anchor: { kind: "cell", sheetId: "sheet-1", row: 1, column: 1, quote: { exact: "Margin floor 72%" } },
+      },
+      assertion: "stated",
+      summary: "Confidential floor margin check",
+    }, ada);
+
+    // Nonexistent sourceEvidenceId MUST be rejected!
+    const badEvCond = await callHttp("decisions.condition.add", {
+      decisionId: targetDec.id,
+      conditionText: "Invalid evidence ref",
+      sourceEvidenceId: "ev-does-not-exist",
+    }, ada);
+    assert.equal(badEvCond.status, 404, "Referencing nonexistent sourceEvidenceId must fail 404");
+
+    // Ada attaches a structured condition linked to secretEvidence -> Ada sees it, Bob NEVER sees it!
+    const secretCondText = "Secret margin floor >= 72% verified in board model";
+    await okHttp<DecisionConditionView>("decisions.condition.add", {
+      decisionId: targetDec.id,
+      optionId: optB.id,
+      optionVersion: 1,
+      conditionText: secretCondText,
+      sourceEvidenceId: secretEvidence.id,
+      scope: "this_case_only",
+    }, ada);
+
+    const adaConds = await okHttp<{ conditions: DecisionConditionView[] }>("decisions.condition.list", { decisionId: targetDec.id }, ada);
+    assert.ok(adaConds.conditions.some((c) => c.conditionText === secretCondText), "Ada must see condition backed by readable secret evidence");
+
+    const bobConds = await okHttp<{ conditions: DecisionConditionView[] }>("decisions.condition.list", { decisionId: targetDec.id }, bob);
+    assert.equal(
+      bobConds.conditions.some((c) => c.conditionText === secretCondText),
+      false,
+      "Finding #8: Bob must NOT see condition backed by unreadable sourceEvidenceId",
+    );
+    const bobDecGet = await okHttp<DecisionRecord>("decisions.decision.get", { id: targetDec.id }, bob);
+    assert.equal(
+      JSON.stringify(bobDecGet).includes(secretCondText),
+      false,
+      "Finding #8: source-evidence-backed condition must NOT leak via decision.conditions",
+    );
+    const bobPrecTarget = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "DeltaCorp" },
+      bob,
+    );
+    assert.equal(
+      JSON.stringify(bobPrecTarget).includes(secretCondText),
+      false,
+      "Finding #8: source-evidence-backed condition must NOT leak via precedent search",
+    );
+
+    // Finding #7: Bitemporal `knownAt` isolation in `decisions.precedent.search` & `decisions.condition.list`!
+    const btDec = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Bitemporal isolation test vendor contract?",
+      typeId: "vendor-contract",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      informedIds: [bobId],
+      scope: "this_case_only",
+      options: [{ title: "Vendor Alpha", summary: "Standard SLA" }],
+    }, ada);
+    await new Promise((r) => setTimeout(r, 20));
+    const t1Iso = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 25));
+
+    // After T1: attach material, add condition, decide with post-T1 rationale!
+    await okHttp("decisions.material.attach", {
+      decisionId: btDec.id,
+      kind: "document",
+      title: "Post-T1 Addendum",
+      knownAt: new Date().toISOString(),
+    }, ada);
+    await okHttp("decisions.condition.add", {
+      decisionId: btDec.id,
+      conditionText: "Post-T1 condition payment in 10 days",
+      scope: "this_case_only",
+    }, ada);
+    await okHttp("decisions.decide", {
+      decisionId: btDec.id,
+      optionId: btDec.options[0]!.id,
+      rationale: "Post-T1 rationale secret",
+      conditions: ["Post-T1 legacy condition"],
+      scope: "this_case_only",
+    }, ada);
+
+    const btSearchAtT1 = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "Bitemporal isolation test vendor contract", knownAt: t1Iso },
+      ada,
+    );
+    const btMatchAtT1 = btSearchAtT1.precedents.find((p) => p.decisionId === btDec.id);
+    assert.ok(btMatchAtT1, "Decision created before T1 must still be found at knownAt=T1");
+    assert.equal(btMatchAtT1.state, "ready", "Finding #7: decision decided after T1 must report state='ready' at knownAt=T1");
+    assert.equal(btMatchAtT1.decidedAt, undefined, "Finding #7: decidedAt must not leak before decision time");
+    assert.equal(btMatchAtT1.rationale, undefined, "Finding #7: post-T1 rationale must not leak at knownAt=T1");
+    assert.equal(btMatchAtT1.gradedOutcome, undefined, "Finding #7: post-T1 gradedOutcome must not leak when state='ready'");
+    assert.equal(btMatchAtT1.conditions.length, 0, "Finding #7: post-T1 conditions must not leak at knownAt=T1");
+    assert.equal(
+      btMatchAtT1.contextCompleteness?.workspaceItemsCount,
+      0,
+      "Finding #7: post-T1 attached materials must not be counted at knownAt=T1",
+    );
+
+    const btCondsAtT1 = await okHttp<{ conditions: DecisionConditionView[] }>(
+      "decisions.condition.list",
+      { decisionId: btDec.id, knownAt: t1Iso },
+      ada,
+    );
+    assert.equal(btCondsAtT1.conditions.length, 0, "Finding #7: decisions.condition.list must filter by knownAt");
+
+    // Finding #4: `rationaleRequired` enforcement & bitemporal rationale/condition persistence in
+    // `decisions.agent.decide` (both `with_review` and `without_review`) AND `decisions.agent.review`!
+    const agentRule = await okHttp<{ id: string; version: number }>("authorization.decisionRights.upsert", {
+      decisionTypeId: "agent-rat-req",
+      name: "Agent rationale-required test rule",
+      priority: 10,
+      deciders: [{ kind: "user", id: adaId }],
+      agentDecision: "with_review",
+    }, ada);
+    const agentDelegation = await okHttp<{ id: string }>("authorization.decisionRights.delegation.grant", {
+      agentId: outsideAgent.client,
+      decisionTypeId: "agent-rat-req",
+      maxAmount: 500,
+      currency: "USD",
+      allowWithoutReview: true,
+    }, ada);
+
+    // 4a. with_review path: empty rationale blocked with 400 invalid_input; valid rationale -> confirm persists history & conditions!
+    const wrDec = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Agent with_review rationale required test?",
+      typeId: "agent-rat-req",
+      state: "ready",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      fields: { rationaleRequired: true, amount: 200, currency: "USD" },
+      options: [{ title: "Approve $200", summary: "Within limit" }],
+    }, ada);
+
+    const wrBlocked = await callHttp("decisions.agent.decide", {
+      decisionId: wrDec.id,
+      optionId: wrDec.options[0]!.id,
+      delegationId: agentDelegation.id,
+      rationale: "   ",
+    }, outsideAgent.headers);
+    assert.equal(wrBlocked.status, 400, `Finding #4: with_review agent decide must reject empty rationale (400): ${JSON.stringify(wrBlocked.body)}`);
+
+    const wrProposed = await okHttp<{ outcome: string }>("decisions.agent.decide", {
+      decisionId: wrDec.id,
+      optionId: wrDec.options[0]!.id,
+      delegationId: agentDelegation.id,
+      rationale: "Agent proposed rationale within $500 bound.",
+      conditions: ["Receipt uploaded within 7 days"],
+      scope: "this_case_only",
+    }, outsideAgent.headers);
+    assert.equal(wrProposed.outcome, "pending_review");
+
+    await okHttp("decisions.agent.review", {
+      decisionId: wrDec.id,
+      action: "confirm",
+      rationale: "Human reviewer refined rationale upon confirmation.",
+    }, ada);
+
+    const wrRatHist = await okHttp<{ versions: DecisionRationaleVersionView[] }>(
+      "decisions.rationale.history",
+      { decisionId: wrDec.id, includeSuperseded: true },
+      ada,
+    );
+    assert.equal(wrRatHist.versions.length, 1, "Finding #4: confirmed with_review agent decision must persist bitemporal rationale");
+    assert.equal(wrRatHist.versions[0]!.editedByUser, true);
+    assert.equal(wrRatHist.versions[0]!.showInlineAiMark, false);
+    const wrConds = await okHttp<{ conditions: DecisionConditionView[] }>(
+      "decisions.condition.list",
+      { decisionId: wrDec.id },
+      ada,
+    );
+    assert.ok(wrConds.conditions.some((c) => /Receipt uploaded within 7 days/i.test(c.conditionText)), "Finding #4: confirmed with_review decision must persist structured condition");
+
+    // 4b. without_review path: empty rationale blocked BEFORE burning daily cap, valid rationale persists history & conditions!
+    await okHttp("authorization.decisionRights.upsert", {
+      id: agentRule.id,
+      expectedVersion: agentRule.version,
+      decisionTypeId: "agent-rat-req",
+      name: "Agent rationale-required test rule (without review)",
+      priority: 10,
+      deciders: [{ kind: "user", id: adaId }],
+      agentDecision: "without_review",
+      agentWithoutReviewLimits: {
+        maxAmount: 500,
+        currency: "USD",
+        dailyCap: 1,
+        reopenWindowDays: 14,
+      },
+    }, ada);
+
+    const worDec = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Agent without_review rationale required test?",
+      typeId: "agent-rat-req",
+      state: "ready",
+      ownerId: adaId,
+      deciderIds: [adaId],
+      fields: { rationaleRequired: true, amount: 150, currency: "USD" },
+      options: [{ title: "Approve $150", summary: "Within limit" }],
+    }, ada);
+
+    const worBlocked = await callHttp("decisions.agent.decide", {
+      decisionId: worDec.id,
+      optionId: worDec.options[0]!.id,
+      delegationId: agentDelegation.id,
+      rationale: "",
+    }, outsideAgent.headers);
+    assert.equal(worBlocked.status, 400, `Finding #4: without_review agent decide must reject empty rationale (400): ${JSON.stringify(worBlocked.body)}`);
+
+    // Now provide rationale -> MUST succeed (proving the rejected empty-rationale call did NOT burn dailyCap=1!)
+    const worOk = await okHttp<{ outcome: string }>("decisions.agent.decide", {
+      decisionId: worDec.id,
+      optionId: worDec.options[0]!.id,
+      delegationId: agentDelegation.id,
+      rationale: "Routine $150 reimbursement within delegated limit.",
+      conditions: ["Invoice settled within 10 days"],
+      scope: "this_case_only",
+    }, outsideAgent.headers);
+    assert.equal(worOk.outcome, "decided");
+
+    const worRatHist = await okHttp<{ versions: DecisionRationaleVersionView[] }>(
+      "decisions.rationale.history",
+      { decisionId: worDec.id, includeSuperseded: true },
+      ada,
+    );
+    assert.equal(worRatHist.versions.length, 1, "Finding #4: without_review agent decision must persist bitemporal rationale");
+    assert.equal(worRatHist.versions[0]!.draftedByModel, true);
+    assert.equal(worRatHist.versions[0]!.showInlineAiMark, true);
+    const worConds = await okHttp<{ conditions: DecisionConditionView[] }>(
+      "decisions.condition.list",
+      { decisionId: worDec.id },
+      ada,
+    );
+    assert.ok(worConds.conditions.some((c) => /Invoice settled within 10 days/i.test(c.conditionText)), "Finding #4: without_review agent decision must persist structured condition");
+
+    // Verify all 4 declared BP75 events were emitted AND briefShared contains zero recipient-private counts!
     const emittedTypes = new Set(observedEvents.map((e) => e.type));
     assert.ok(emittedTypes.has("decisions.brief.generated"), "decisions.brief.generated must be emitted");
     assert.ok(emittedTypes.has("decisions.brief.shared"), "decisions.brief.shared must be emitted");
     assert.ok(emittedTypes.has("decisions.rationale.recorded"), "decisions.rationale.recorded must be emitted");
     assert.ok(emittedTypes.has("decisions.condition.added"), "decisions.condition.added must be emitted");
+    const sharedEvent = observedEvents.find((e) => e.type === "decisions.brief.shared");
+    assert.ok(sharedEvent);
+    assert.equal("redactedMaterialCount" in sharedEvent.data, false, "briefShared event must not leak recipient redactedMaterialCount");
+    assert.equal("omittedPrecedentCount" in sharedEvent.data, false, "briefShared event must not leak recipient omittedPrecedentCount");
   });
 }

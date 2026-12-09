@@ -94,6 +94,7 @@ import { chatAvailability, chatCapabilities } from "./capabilities.ts";
 import { chatAudience } from "./audience.ts";
 import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
+import { readableFloor } from "./lifecycle.ts";
 import { startConsumer } from "./consumer.ts";
 import { systemContext } from "./projection.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
@@ -114,6 +115,8 @@ import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /** How often retention is applied, per organization. */
 const RETENTION_MS = 60 * 60 * 1000;
+/** How often bounded classification backfill ticks in the background worker (CHAT-153). */
+const BACKFILL_MS = 60 * 1000;
 
 export const chat: ServerModule = {
   manifest: {
@@ -485,6 +488,12 @@ export const chat: ServerModule = {
         if (!await isOn(context.workspace)) return { woken: false };
         return managed.due(context.workspace, input, { id: task.id, correlationid: task.id });
       } });
+    queue?.define({ kind: "chat.classification.backfill", queue: "chat.agents", description: "Classify a bounded batch of unclassified Chat messages for type-filtered search.", maxAttempts: 3,
+      async run(input: { limit?: number }, { context }) {
+        if (!await isOn(context.workspace)) return { processed: 0, remaining: false };
+        const limit = typeof input?.limit === "number" && input.limit > 0 ? Math.min(Math.floor(input.limit), 500) : 100;
+        return service.backfillClassifications(context.workspace, limit);
+      } });
     // Space-agent subscribers skip queueing delivery tasks for conversations without an appointed agent matching the duty,
     // so ordinary conversations do not flood the shared `events` queue (organizationShare: 4).
     const managedDuty = async (event: { workspace: string; type?: string; actorkind?: string; data: unknown }, ...duties: SpaceAgentDuty[]) => {
@@ -809,7 +818,7 @@ export const chat: ServerModule = {
       workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
-    const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, run: working, log });
+    const consumer = startConsumer({ repository, provider, events, documents: services.find(DOCUMENTS), roles: service.rolesOf, run: working, log });
 
     // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
     events?.subscribe({
@@ -823,6 +832,7 @@ export const chat: ServerModule = {
       },
     });
     let retention: NodeJS.Timeout | undefined;
+    let backfill: NodeJS.Timeout | undefined;
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
@@ -837,6 +847,18 @@ export const chat: ServerModule = {
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();
+      let backfilling = false;
+      backfill = setInterval(() => {
+        if (backfilling) return;
+        backfilling = true;
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) {
+            if (!await isOn(workspace).catch(() => false)) continue;
+            await service.backfillClassifications(workspace, 100).catch(log);
+          }
+        }).catch(log).finally(() => { backfilling = false; });
+      }, BACKFILL_MS);
+      backfill.unref();
     }
     // Organization data export (Takeout; BP18, ADP-050): exports Chat conversations, memberships and messages.
     services.find(DATA_EXPORTERS)?.register({
@@ -866,7 +888,7 @@ export const chat: ServerModule = {
           if (isPersonal) {
             const activeCallerMembers = members.filter((entry) => entry.state === "active" && Boolean(userFilter?.has(entry.user)));
             if (activeCallerMembers.length === 0) continue;
-            minPosition = Math.max(0, ...activeCallerMembers.map((entry) => entry.firstPosition));
+            minPosition = Math.max(0, ...activeCallerMembers.map((entry) => readableFloor(entry)));
           } else if (userFilter && !members.some((entry) => userFilter.has(entry.user))) {
             continue;
           }
@@ -940,6 +962,7 @@ export const chat: ServerModule = {
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);
+        if (backfill) clearInterval(backfill);
         // A transcript being written is finished before the provider's sessions go.
         await service.settled();
         await consumer.stop();

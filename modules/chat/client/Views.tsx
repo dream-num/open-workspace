@@ -1,4 +1,4 @@
-import { CONVERSATION, chatRoute, type ChatMessage, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { CONVERSATION, chatRoute, searchMessageTypes, type ChatMessage, type ChatPerson, type ConversationView, type SearchMessageType } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { useSession } from "@open-workspace/client-core/account";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
@@ -7,7 +7,7 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { MessageSquare, Pin, Search } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -26,11 +26,11 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
   const unread = view.unread > 0 || view.threadUnread > 0;
   const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
   const { last } = view;
-  return <li className={onUnread ? "ch-row-with-summary" : undefined}>
+  return <li className={onUnread ? "ch-row-with-summary" : undefined} data-pinned={view.pinned ? "true" : undefined}>
     <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
       {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
-        <span className="ch-row-name">{name}{view.external && <External/>}</span>
+        <span className="ch-row-name">{name}{view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}{view.external && <External/>}</span>
         <span className="ch-row-last">{last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
           : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment"))}</>}</span>
       </span>
@@ -88,13 +88,15 @@ function Found({ message, conversations, me }: { message: ChatMessage; conversat
   const t = useT();
   const locale = useLocale();
   const view = conversations.find((entry) => entry.id === message.conversation);
+  const fileNames = message.files.filter((card) => card.state === "ok" && card.name).map((card) => card.name).join(", ");
+  const preview = snippet(message.text, 240) || fileNames || (message.files.length ? t("chat.attachment") : "");
   return <li>
     <a className="ch-found" href={`#${chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id })}`}>
       <Avatar person={message.sender} size={32}/>
       <span>
         <span className="ch-found-where">{view ? nameOf(view, me, t) : t("chat.conversation")}{message.thread ? ` · ${t("chat.inThread")}` : ""}</span>
         <strong><AuthorName author={message.sender}/></strong> <time>{formatActivity(message.sentAt, locale)}</time>
-        <span className="ch-found-text">{snippet(message.text, 240)}</span>
+        <span className="ch-found-text">{preview}</span>
       </span>
     </a>
   </li>;
@@ -133,11 +135,12 @@ export function BrowseSpaces({ onJoined }: { onJoined: (id: string) => void }) {
 }
 
 /**
- * Search under the workspace's control (decision 0039): by words, in one conversation or all, by sender and dates.
+ * Search under the workspace's control (decision 0039, CHAT-070, CHAT-153): by words and/or content type
+ * (`text`, `image`, `video`, `link`, `file`), in one conversation or all, by sender and dates.
  * The query and filters are in the address, so Back from a result finds them again.
  */
 export function SearchView({ place, conversations, me, people }: {
-  place: { query: string; conversation?: string; sender?: string; after?: string; before?: string }; conversations: ConversationView[]; me: string; people: ChatPerson[];
+  place: { query: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: string; before?: string }; conversations: ConversationView[]; me: string; people: ChatPerson[];
 }) {
   const t = useT();
   const [query, setQuery] = useState(place.query);
@@ -149,27 +152,54 @@ export function SearchView({ place, conversations, me, people }: {
   const [cursor, setCursor] = useState<string>();
   const [error, setError] = useState("");
   const day = (value: string) => value ? new Date(`${value}T00:00:00`).getTime() : undefined;
-  const input = { query: place.query, ...(place.conversation ? { conversation: place.conversation } : {}), ...(place.sender ? { sender: place.sender } : {}),
-    ...(place.after ? { after: day(place.after) } : {}), ...(place.before ? { before: (day(place.before) ?? 0) + 86_400_000 } : {}) };
+  const trimmedQuery = place.query.trim();
+  const hasSearch = Boolean(trimmedQuery || place.type);
+  const input = {
+    ...(trimmedQuery ? { query: place.query } : {}),
+    ...(place.type ? { type: place.type } : {}),
+    ...(place.conversation ? { conversation: place.conversation } : {}),
+    ...(place.sender ? { sender: place.sender } : {}),
+    ...(place.after ? { after: day(place.after) } : {}),
+    ...(place.before ? { before: (day(place.before) ?? 0) + 86_400_000 } : {}),
+  };
   useEffect(() => {
     setResults(undefined);
+    setCursor(undefined);
     setError("");
-    if (!place.query.trim()) { setResults([]); return; }
+    if (!hasSearch) { setResults([]); return; }
     void chatApi.search(input).then((found) => { setResults(found.results); setCursor(found.cursor); }, (failure) => { setResults([]); setError(errorText(failure)); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [place.query, place.conversation, place.sender, place.after, place.before]);
+  }, [place.query, place.type, place.conversation, place.sender, place.after, place.before]);
+  function navigate(nextType: SearchMessageType | undefined) {
+    const params = new URLSearchParams();
+    if (query) params.set("q", query);
+    if (nextType) params.set("type", nextType);
+    if (conversation) params.set("conversation", conversation);
+    if (sender) params.set("sender", sender);
+    if (after) params.set("after", after);
+    if (before) params.set("before", before);
+    location.hash = `#/chat/search?${params}`;
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
-    const query = new URLSearchParams({ q: queryText() });
-    if (conversation) query.set("conversation", conversation);
-    if (sender) query.set("sender", sender);
-    if (after) query.set("after", after);
-    if (before) query.set("before", before);
-    location.hash = `#/chat/search?${query}`;
+    navigate(place.type);
   }
-  const queryText = () => query;
+  const typeChoices: (SearchMessageType | undefined)[] = [undefined, ...searchMessageTypes];
   return <section className="ch-panel ch-list ch-search" aria-label={t("chat.searchResults")}>
     <header className="ch-list-head"><h1>{t("chat.searchResults")}</h1></header>
+    <div className="ch-search-chips" role="group" aria-label={t("chat.searchType.label")}>
+      {typeChoices.map((choice) => {
+        const active = place.type === choice;
+        const label = choice ? t(`chat.searchType.${choice}`) : t("chat.searchType.all");
+        return <button
+          key={choice ?? "all"}
+          type="button"
+          className={`ch-search-chip ${active ? "active" : ""}`}
+          aria-pressed={active}
+          onClick={() => navigate(choice)}
+        >{label}</button>;
+      })}
+    </div>
     <form className="ch-search-form" role="search" onSubmit={submit}>
       <input aria-label={t("chat.searchWords")} placeholder={t("chat.searchWords")} value={query} onChange={(event) => setQuery(event.target.value)}/>
       <select aria-label={t("chat.searchIn")} value={conversation} onChange={(event) => setConversation(event.target.value)}>
@@ -185,7 +215,7 @@ export function SearchView({ place, conversations, me, people }: {
       <button className="text-button" aria-label={t("chat.search")}><Search size={18}/>{t("chat.search")}</button>
     </form>
     {error && <p className="ch-error" role="alert">{error}</p>}
-    {!results ? <p role="status">{t("chat.loading")}</p> : !results.length ? <p className="ch-empty">{place.query ? t("chat.noResults") : t("chat.searchHint")}</p>
+    {!results ? <p role="status">{t("chat.loading")}</p> : !results.length ? <p className="ch-empty">{hasSearch ? t("chat.noResults") : t("chat.searchHint")}</p>
       : <ul className="ch-rows" aria-label={t("chat.searchResults")}>{results.map((message) => <Found key={message.id} message={message} conversations={conversations} me={me}/>)}</ul>}
     {cursor && <button type="button" className="text-button" onClick={() => void chatApi.search({ ...input, cursor }).then((found) => {
       setResults([...(results ?? []), ...found.results]);

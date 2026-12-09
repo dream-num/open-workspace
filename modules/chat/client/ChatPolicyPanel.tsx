@@ -47,6 +47,10 @@ export function ChatPolicyPanel() {
   const [recallWindowUnit, setRecallWindowUnit] = useState<RecallWindowUnit>("hours");
   const [recallReedit, setRecallReedit] = useState(true);
   const [recallReeditMinutes, setRecallReeditMinutes] = useState(5);
+  const [messageEditEnabled, setMessageEditEnabled] = useState(true);
+  const [messageEditWindowMinutes, setMessageEditWindowMinutes] = useState(0);
+  const [messageDeleteEnabled, setMessageDeleteEnabled] = useState(true);
+  const [messageDeleteWindowMinutes, setMessageDeleteWindowMinutes] = useState(0);
   const [saving, setSaving] = useState(false);
   const [sweeping, setSweeping] = useState(false);
   const [confirmingSweep, setConfirmingSweep] = useState(false);
@@ -72,6 +76,10 @@ export function ChatPolicyPanel() {
     setRecallWindowUnit(split.unit);
     setRecallReedit(loaded.recallReedit);
     setRecallReeditMinutes(loaded.recallReeditMinutes);
+    setMessageEditEnabled(loaded.messageEditEnabled ?? true);
+    setMessageEditWindowMinutes(loaded.messageEditWindowMinutes ?? 0);
+    setMessageDeleteEnabled(loaded.messageDeleteEnabled ?? true);
+    setMessageDeleteWindowMinutes(loaded.messageDeleteWindowMinutes ?? 0);
   }, []);
 
   function changeRecallUnit(nextUnit: RecallWindowUnit) {
@@ -108,6 +116,10 @@ export function ChatPolicyPanel() {
         recallWindowMinutes: clampRecallMinutes(recallWindowAmount, recallWindowUnit),
         recallReedit,
         recallReeditMinutes: Math.min(60, Math.max(1, Math.floor(Number(recallReeditMinutes) || 5))),
+        messageEditEnabled,
+        messageEditWindowMinutes: Math.min(10080, Math.max(0, Math.floor(Number(messageEditWindowMinutes) || 0))),
+        messageDeleteEnabled,
+        messageDeleteWindowMinutes: Math.min(10080, Math.max(0, Math.floor(Number(messageDeleteWindowMinutes) || 0))),
       });
       apply(updated);
       setSaved(t("chat.policy.saved"));
@@ -268,6 +280,48 @@ export function ChatPolicyPanel() {
             <p>{t("chat.policy.takeBack.helpGuide")}</p>
           </div>
         </details>
+      </fieldset>
+      <fieldset className="ch-windows-group">
+        <legend>{t("chat.policy.windows.title")}</legend>
+        <div className="ch-policy-grid">
+          <div className="ch-takeback-controls">
+            <label className="ch-policy-check">
+              <input type="checkbox" checked={messageEditEnabled} onChange={(event) => setMessageEditEnabled(event.target.checked)}/>
+              <span>{t("chat.policy.windows.editEnabled")}</span>
+            </label>
+            <label className="ch-policy-field">
+              <span>{t("chat.policy.windows.editWindowMinutes")}</span>
+              <input
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                disabled={!messageEditEnabled}
+                value={messageEditWindowMinutes}
+                onChange={(event) => setMessageEditWindowMinutes(Number(event.target.value))}
+              />
+            </label>
+          </div>
+          <div className="ch-takeback-controls">
+            <label className="ch-policy-check">
+              <input type="checkbox" checked={messageDeleteEnabled} onChange={(event) => setMessageDeleteEnabled(event.target.checked)}/>
+              <span>{t("chat.policy.windows.deleteEnabled")}</span>
+            </label>
+            <label className="ch-policy-field">
+              <span>{t("chat.policy.windows.deleteWindowMinutes")}</span>
+              <input
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                disabled={!messageDeleteEnabled}
+                value={messageDeleteWindowMinutes}
+                onChange={(event) => setMessageDeleteWindowMinutes(Number(event.target.value))}
+              />
+            </label>
+          </div>
+        </div>
+        <p className="ch-policy-note">{t("chat.policy.windows.note")}</p>
       </fieldset>
       {policy?.trustedDomainsOnly && <p className="ch-policy-note">{t("chat.policy.trustedDomainsActive")}</p>}
       {policy?.identityAppAccess === "trusted" && <p className="ch-policy-note">{t("chat.policy.identityTrustedAppsActive")}</p>}

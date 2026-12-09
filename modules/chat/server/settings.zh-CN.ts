@@ -74,4 +74,20 @@ export default {
     label: "撤回后重新编辑时限（分钟）",
     description: "撤回文字消息后客户端提供重新编辑的分钟数（1 至 60，默认 5 分钟）。",
   },
+  "chat.messageEditEnabled": {
+    label: "允许作者编辑已发送消息",
+    description: "是否允许作者在发送后编辑自己的普通消息（默认开启）。",
+  },
+  "chat.messageEditWindowMinutes": {
+    label: "消息编辑时限（分钟）",
+    description: "作者发送普通消息后允许编辑的分钟数（0 表示不限时，最高 10080 即 7 天）。",
+  },
+  "chat.messageDeleteEnabled": {
+    label: "允许作者删除已发送消息",
+    description: "是否允许作者在发送后删除或移除自己的普通消息（默认开启）。聊天室管理员与组织管理员不受时限约束。",
+  },
+  "chat.messageDeleteWindowMinutes": {
+    label: "消息删除时限（分钟）",
+    description: "作者发送普通消息后允许删除或移除的分钟数（0 表示不限时，最高 10080 即 7 天）。聊天室管理员与组织管理员不受时限约束。",
+  },
 } satisfies Record<string, SettingTranslation>;

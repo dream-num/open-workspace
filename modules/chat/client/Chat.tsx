@@ -7,7 +7,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Pin, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -47,6 +47,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
   const [dialog, setDialog] = useState<"conversation" | "space" | "find">();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
+  const routeSearchQuery = place.view === "search" ? place.query : undefined;
+  useEffect(() => {
+    if (routeSearchQuery !== undefined) setSearch(routeSearchQuery);
+  }, [routeSearchQuery]);
   const [pausedUntil, setPausedUntil] = useState<number | null>(null);
   const [permission, setPermission] = useState(() => typeof Notification === "undefined" ? "denied" : Notification.permission);
   const current = place.view === "conversation" || place.view === "task" ? place.conversation : undefined;
@@ -117,7 +121,10 @@ export default function Chat({ app, route, files }: AppPageProps) {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    location.hash = `#/chat/search?${new URLSearchParams({ q: search })}`;
+    const params = new URLSearchParams();
+    if (search) params.set("q", search);
+    if (place.view === "search" && place.type) params.set("type", place.type);
+    location.hash = `#/chat/search?${params}`;
   }
   const pause = (minutes: number | null) => void chatApi.preference({ pausedUntil: minutes === null ? null : Date.now() + minutes * 60_000 }).then((answer) => setPausedUntil(answer.pausedUntil));
   const paused = pausedUntil !== null && pausedUntil > Date.now();
@@ -186,11 +193,12 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
     const unread = view.unread > 0 || view.threadUnread > 0;
-    return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
+    return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
       {view.kind === "space" ? <span className="ch-avatar space small" aria-hidden>{name[0]?.toUpperCase()}</span>
         : view.kind === "group" ? <span className="ch-avatar small" aria-hidden><Users size={14}/></span>
         : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={24}/>}
       <span className="ch-nav-name">{name}</span>
+      {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
       {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
       {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
         : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}

@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
-import { CONVERSATION, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
+import { CONVERSATION, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
+import { classifyMessageContent, type FileClassificationMeta } from "./classification.ts";
 import { mentionedPeople, type ProviderEvent } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMessage } from "./repository.ts";
 import { admitsGuests, notificationReason } from "./rules.ts";
@@ -21,6 +22,8 @@ export interface ProjectionDeps {
   events?: Events;
   /** Whether a person of the organization is still in it, with their role: someone who left is told nothing. Read before the transaction (rolesBefore). */
   roles(workspace: string, users: string[]): Promise<Map<string, string>>;
+  /** Drive metadata resolved before the transaction for classifying attached files (CHAT-153). */
+  fileMeta?: ReadonlyMap<string, FileClassificationMeta>;
   now(): number;
 }
 
@@ -87,10 +90,19 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
+    const classifiedAt = event.message.files.length === 0 || deps.fileMeta !== undefined ? deps.now() : undefined;
+    const classified = classifiedAt !== undefined ? classifyMessageContent(event.message, deps.fileMeta) : undefined;
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
+      ...(classified ? {
+        ...(classified.hasImage ? { hasImage: true } : {}),
+        ...(classified.hasVideo ? { hasVideo: true } : {}),
+        ...(classified.hasLink ? { hasLink: true } : {}),
+        ...(classified.hasFile ? { hasFile: true } : {}),
+        classifiedAt,
+      } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
@@ -174,10 +186,25 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         || (await store.editState(workspace, target.id))?.retaining) return undefined;
     } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
+    const editedAt = deps.now();
+    const editClassified = event.message.files.length === 0 || deps.fileMeta !== undefined
+      ? classifyMessageContent(event.message, deps.fileMeta)
+      : {
+        hasImage: Boolean(target.hasImage),
+        hasVideo: Boolean(target.hasVideo),
+        hasLink: hasLinks(event.message.text, event.message.mentions, event.message.everyone),
+        hasFile: Boolean(target.hasFile),
+      };
+    const { hasImage: _hi, hasVideo: _hv, hasLink: _hl, hasFile: _hf, classifiedAt: _ca, ...targetBase } = target;
     const edited: StoredMessage = {
-      ...target, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
+      ...targetBase, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
+      ...(editClassified.hasImage ? { hasImage: true } : {}),
+      ...(editClassified.hasVideo ? { hasVideo: true } : {}),
+      ...(editClassified.hasLink ? { hasLink: true } : {}),
+      ...(editClassified.hasFile ? { hasFile: true } : {}),
+      ...(event.message.files.length === 0 || deps.fileMeta !== undefined || target.classifiedAt !== undefined ? { classifiedAt: editedAt } : {}),
     };
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
@@ -187,7 +214,15 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     // The words of a voice message: from now on the text it has, found by search and read like any message's (VOI-033).
     const target = await store.messageByEvent(workspace, event.target);
     if (!target?.voice || target.removedAt || target.editEvent === event.eventId || (await store.editState(workspace, target.id))?.retaining) return undefined;
-    const transcribed: StoredMessage = { ...target, editEvent: event.eventId, voice: { ...target.voice, transcript: "ready", ...(event.language ? { language: event.language } : {}) } };
+    const transcribedLink = hasLinks(event.message.text, [], false);
+    const { hasLink: _prevLink, ...transcriptBase } = target;
+    const transcribed: StoredMessage = {
+      ...transcriptBase,
+      editEvent: event.eventId,
+      ...(transcribedLink ? { hasLink: true } : {}),
+      classifiedAt: deps.now(),
+      voice: { ...target.voice, transcript: "ready", ...(event.language ? { language: event.language } : {}) },
+    };
     await store.putMessage(transcribed);
     await publish("chat.message.transcribed", { conversation: conversation.id, message: target.id, thread: target.thread || null, state: "ready" }, conversation.id);
     return transcribed;
@@ -217,7 +252,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
   const removedKind: RemovalKind = kind ?? "remove";
   const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
-  const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = target;
+  const { shared: _shared, meeting: _meeting, voice: _voice, hasImage: _rhi, hasVideo: _rhv, hasLink: _rhl, hasFile: _rhf, classifiedAt: _rca, ...rest } = target;
   const removed: StoredMessage = {
     ...rest,
     removedAt: event.at,

@@ -1,4 +1,6 @@
 import { lazy, useId } from "react";
+import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import type { AppManifest } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { isContainer, isTrashed } from "@open-workspace/client-core/model";
@@ -36,6 +38,27 @@ function DriveMark({ size }: { size: number }) {
  */
 const Drive = lazy(() => import("./Drive").then((module) => ({ default: module.Drive })));
 
+const DRIVE_FOLDER_TYPE = ["drive", "folder"].join(".");
+
+const driveResourceLinks: ResourceLinkDeclaration = {
+  module: "drive",
+  patterns: [
+    "/d/:file",
+    "#/file/:file",
+    "#/open/:file",
+    "#/drive/folder/:folder",
+    "#/folder/:folder",
+  ],
+  types: [FILE_RESOURCE_TYPE, DRIVE_FOLDER_TYPE],
+  patternTypes: {
+    "/d/:file": FILE_RESOURCE_TYPE,
+    "#/file/:file": FILE_RESOURCE_TYPE,
+    "#/open/:file": FILE_RESOURCE_TYPE,
+    "#/drive/folder/:folder": DRIVE_FOLDER_TYPE,
+    "#/folder/:folder": DRIVE_FOLDER_TYPE,
+  },
+};
+
 export const drive: AppManifest = {
   id: "drive",
   name: "Drive",
@@ -44,10 +67,13 @@ export const drive: AppManifest = {
   Mark: DriveMark,
   Page: Drive,
   home: true,
+  resourceLinks: [driveResourceLinks],
   // Where a file's address opens nothing for this person, Drive offers to ask whoever may share it (AGP-033).
   unavailableFile: lazy(() => import("./AskForAccess")),
   title(route, files, t) {
-    const [, page = "", id] = route.split("/");
+    const parts = route.split("/");
+    const page = parts[1] === "drive" && parts[2] === "folder" ? "folder" : (parts[1] ?? "");
+    const id = parts[1] === "drive" && parts[2] === "folder" ? parts[3] : parts[2];
     const here = page === "folder" || page === "project"
       ? files.find((file) => file.id === id && isContainer(file.kind) && !isTrashed(files, file)) : undefined;
     return here?.name ?? t(drivePages[page as keyof typeof drivePages] ?? "drive.page.home");

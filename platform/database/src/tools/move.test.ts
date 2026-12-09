@@ -51,6 +51,7 @@ import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-e
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
+import { postgresDecisionsPolicies, sqliteDecisionsPolicies } from "../decisions-policies.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
@@ -1028,6 +1029,27 @@ async function seeded() {
     reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
     releasedAt: null, releasedBy: null,
   });
+  // BP84-Lite workspace policies in force, decision policy pins/exceptions, and user views (migrations 820-821).
+  const decisionsPolicies = sqliteDecisionsPolicies(database);
+  await decisionsPolicies.putPolicy({
+    id: "pol-move-1", workspaceId: "default", slug: "travel-policy", title: "Travel Policy", category: "finance",
+    driveFileId: "doc", pinnedFileVersion: "1", versionNumber: 1,
+    summary: "Standard travel reimbursement limits.", rulesText: "Hotel limit is $200/night.",
+    policyLimits: { hotel_per_night: "$200/night" }, status: "approved_locked",
+    effectiveFrom: now - 86_400_000, effectiveUntil: null, supersedesPolicyId: null,
+    ownerUserId: "u-ada", departmentIds: [], decisionTypeIds: ["dtype-move-1"],
+    approvedBy: "u-ada", approvedAt: now - 86_400_000, approvalRequestId: null,
+    createdAt: now - 86_400_000, updatedAt: now - 86_400_000,
+  });
+  await decisionsPolicies.putDecisionPin({
+    id: "ppin-move-1", workspaceId: "default", decisionId: "dec-move-1", policyId: "pol-move-1",
+    policyVersionNumber: 1, policyTitle: "Travel Policy", policyEffectiveFrom: now - 86_400_000,
+    pinnedFileVersion: "1", isException: true, exceptionReason: "Client summit overflow rate",
+    exceptionScope: "this_case_only", approvedByUserId: "u-ada", pinnedBy: "u-ada", pinnedAt: now + 11,
+  });
+  await decisionsPolicies.upsertUserView({
+    workspaceId: "default", policySlug: "travel-policy", userId: "u-ada", lastSeenVersion: 1, lastSeenAt: now + 12,
+  });
   // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
   const evidenceExtraction = sqliteEvidenceExtraction(database);
   await evidenceExtraction.upsertPlace({
@@ -1624,6 +1646,9 @@ function expectedTables() {
     { table: "decision_types", rows: 1 },
     { table: "decision_reviews", rows: 1 },
     { table: "decision_retention_holds", rows: 1 },
+    { table: "workspace_policies", rows: 1 },
+    { table: "decision_policy_pins", rows: 1 },
+    { table: "policy_user_views", rows: 1 },
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
@@ -1879,6 +1904,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
   assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
   assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
+  const [policiesBefore, policiesMoved] = [sqliteDecisionsPolicies(source), postgresDecisionsPolicies(target)];
+  assert.deepEqual(await policiesMoved.listPolicies("default"), await policiesBefore.listPolicies("default"));
+  assert.deepEqual(await policiesMoved.listDecisionPins("default", "dec-move-1"), await policiesBefore.listDecisionPins("default", "dec-move-1"));
+  assert.deepEqual(await policiesMoved.listUserViews("default", "u-ada"), await policiesBefore.listUserViews("default", "u-ada"));
   const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
   assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
   assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));

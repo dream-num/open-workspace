@@ -57,7 +57,8 @@ import {
   DECISION_EXTRACTION_INTAKE_PORT,
   EVIDENCE_EXTRACTION_REPOSITORY,
 } from "@open-workspace/server-core/evidence-extraction";
-import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
+import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
+import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { BITEMPORAL_KNOWLEDGE_PORT, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LEARNING_GOVERNANCE } from "@open-workspace/server-core/learning";
@@ -107,6 +108,15 @@ import { registerDecisionGovernanceRoutes } from "./governance-routes.ts";
 import { createDecisionExtractionIntakeService } from "./extraction-intake.ts";
 import { buildExtractionCapabilities, decisionExtractionEvents } from "./extraction-capabilities.ts";
 import { registerExtractionRoutes } from "./extraction-routes.ts";
+import {
+  DECISIONS_POLICIES_REPOSITORY,
+  memoryDecisionsPoliciesRepository,
+  POLICY_RESOURCE,
+  POLICY_UPDATED_ATTENTION_KIND,
+} from "./policy-repository.ts";
+import { createPoliciesService, POLICY_EVENTS } from "./policy-service.ts";
+import { createDecisionPolicyCapabilities, decisionPolicyEvents } from "./policy-capabilities.ts";
+import { registerPolicyRoutes } from "./policy-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -130,6 +140,8 @@ const notificationTexts = {
     "decisions.notify.reviewDueBody": "Expected: {expected}. Actual: {actual}. Record whether the decision was kept, adjusted, or reversed.",
     "decisions.notify.extractionBatched": "{count, plural, one {# inferred evidence proposal} other {# inferred evidence proposals}} extracted for {question}",
     "decisions.notify.extractionBatchedBody": "Review inferred proposals with basis and confidence on the decision. Inferred items never count as anyone's position until confirmed.",
+    "decisions.notify.policyUpdated": "Policy updated: {title} (v{version})",
+    "decisions.notify.policyUpdatedBody": "Effective {effectiveFrom}: {summary}",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
@@ -146,6 +158,8 @@ const notificationTexts = {
     "decisions.notify.reviewDueBody": "预期：{expected}。实际：{actual}。请记录本次决策是维持、调整还是撤销及经验总结。",
     "decisions.notify.extractionBatched": "已为“{question}”提取 {count} 条推断依据建议",
     "decisions.notify.extractionBatchedBody": "请在决策详情中查看依据来源与置信度。未经当事人确认，推断项不计为任何人的立场。",
+    "decisions.notify.policyUpdated": "制度已更新：{title}（v{version}）",
+    "decisions.notify.policyUpdatedBody": "自 {effectiveFrom} 起生效：{summary}",
   },
 };
 
@@ -390,6 +404,7 @@ export const decisions: ServerModule = {
       DECISION_STANCES_REPOSITORY,
       DECISION_BRIEFS_REPOSITORY,
       DECISIONS_GOVERNANCE_REPOSITORY,
+      DECISIONS_POLICIES_REPOSITORY,
       EVIDENCE_EXTRACTION_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
@@ -408,6 +423,8 @@ export const decisions: ServerModule = {
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...AUDIT_LOG, lookup: "on-use" },
       { ...EDITOR_SNAPSHOTS, lookup: "on-use" },
+      { ...DOCUMENTS, lookup: "on-use" },
+      { ...FILE_LABELS, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
       { ...AGENT_ACCOUNTS, lookup: "on-use" },
       { ...AGENT_DELEGATIONS, lookup: "on-use" },
@@ -457,7 +474,7 @@ export const decisions: ServerModule = {
         name: "Decisions configuration, measures & legal holds",
         description: "Manages organization decision types, seeds starter templates, places and releases decision/project legal holds, checks decision retention, and reads aggregate S.1-protected decision value measures.",
         acts: ["read", "create", "edit", "delete", "set_policy", "revoke"],
-        resourceKinds: [DECISION_TYPE_RESOURCE, DECISION_HOLD_RESOURCE, DECISION_MEASURES_RESOURCE],
+        resourceKinds: [DECISION_TYPE_RESOURCE, DECISION_HOLD_RESOURCE, DECISION_MEASURES_RESOURCE, POLICY_RESOURCE],
         departmentScopable: false,
       },
     ],
@@ -470,6 +487,7 @@ export const decisions: ServerModule = {
       ...decisionBriefEvents,
       ...decisionGovernanceEvents,
       ...decisionExtractionEvents,
+      ...decisionPolicyEvents,
     ],
     knowledge: {
       facts: [
@@ -483,6 +501,13 @@ export const decisions: ServerModule = {
             { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Message", resource: "chat.message", id: "messageId" } },
             { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Document", resource: "drive.file", id: "documentId" } },
             { type: "partOf", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Project", resource: "drive.file", id: "projectId" } },
+          ],
+        },
+        {
+          event: POLICY_EVENTS.policyApproved,
+          source: { resource: POLICY_RESOURCE, id: "policyId" },
+          relations: [
+            { type: "supersedes", from: { type: "Policy", resource: POLICY_RESOURCE, id: "policyId" }, to: { type: "Policy", resource: POLICY_RESOURCE, id: "supersedesPolicyId" } },
           ],
         },
       ],
@@ -538,6 +563,15 @@ export const decisions: ServerModule = {
           { role: "viewer", coreRole: "viewer", description: "Read aggregate S.1-protected decision value measures." },
         ],
       },
+      {
+        resourceKind: POLICY_RESOURCE,
+        label: "Workspace policy in force",
+        roles: [
+          { role: "viewer", coreRole: "viewer", description: "Read applicable in-force organization and department policies." },
+          { role: "owner", coreRole: "editor", description: "Draft and maintain policy versions." },
+          { role: "manager", coreRole: "manager", description: "Approve, lock, and supersede immutable policy versions." },
+        ],
+      },
     ],
     attentionKinds: [
       {
@@ -572,6 +606,14 @@ export const decisions: ServerModule = {
         p0Criteria: "Never P0; forward-only evidence extraction proposals always batch into one P2 review item per decision owner per window.",
         description: "One batched review notice summarizing inferred evidence proposals extracted for a decision owner.",
       },
+      {
+        id: POLICY_UPDATED_ATTENTION_KIND,
+        defaultLevel: "P2",
+        decision: false,
+        defaultActions: ["decisions.policy.mine"],
+        p0Criteria: "Policy update notices are lightweight informational P2 alerts and never escalate to P0.",
+        description: "A light P2 update notice informing applicable members when a new version of an in-force policy takes effect.",
+      },
     ],
   },
 
@@ -583,6 +625,7 @@ export const decisions: ServerModule = {
     const decisionsRepository = services.get(DECISIONS_REPOSITORY);
     const evidenceRepository = services.find(DECISION_EVIDENCE_REPOSITORY) ?? memoryDecisionEvidenceRepository();
     const governanceRepository = services.find(DECISIONS_GOVERNANCE_REPOSITORY) ?? memoryDecisionsGovernanceRepository();
+    const policiesRepository = services.find(DECISIONS_POLICIES_REPOSITORY) ?? memoryDecisionsPoliciesRepository();
     const authorization = services.find(AUTHORIZATION);
     const events = services.get(EVENTS);
     const getCapabilities = () => services.find(CAPABILITIES);
@@ -737,6 +780,29 @@ export const decisions: ServerModule = {
     });
     canReadMaterialFn = service.canReadStoredMaterial;
 
+    const policyService = createPoliciesService({
+      policiesRepository,
+      decisionsRepository,
+      events,
+      memberships: services.find(MEMBERSHIPS),
+      notifications,
+      documents: () => services.find(DOCUMENTS),
+      fileLabels: () => services.find(FILE_LABELS),
+      bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      requireReadableDecision: service.requireReadableDecision,
+      requireEditableDecision: service.requireEditableDecision,
+      now: server.now,
+    });
+
+    const decisionsPortWithPolicies = {
+      ...service.decisionsPort,
+      listPoliciesInForce: (
+        ctx: ExecutionContext,
+        filter?: { decisionTypeId?: string; departmentId?: string; asOf?: string },
+      ) => policyService.listPoliciesInForceForPort(ctx, filter),
+    };
+
     const briefsRepository = services.find(DECISION_BRIEFS_REPOSITORY) ?? memoryDecisionBriefsRepository();
     const precedentService = createPrecedentService({
       decisionsRepository,
@@ -757,7 +823,7 @@ export const decisions: ServerModule = {
       briefsRepository,
       precedentService,
       evidenceService,
-      decisionsPort: () => service.decisionsPort,
+      decisionsPort: () => decisionsPortWithPolicies,
       events,
       models: () => services.find(MODELS),
       aiFeedback: () => services.find(AI_FEEDBACK_PORT),
@@ -773,6 +839,11 @@ export const decisions: ServerModule = {
     briefServiceRef = briefService;
 
     if (server.app) {
+      registerPolicyRoutes({
+        app: server.app,
+        allow: server.allow,
+        capabilities: getCapabilities,
+      });
       registerBriefRoutes({
         app: server.app,
         allow: server.allow,
@@ -819,7 +890,7 @@ export const decisions: ServerModule = {
     });
     if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));
 
-    services.provide(DECISIONS_PORT, service.decisionsPort);
+    services.provide(DECISIONS_PORT, decisionsPortWithPolicies);
     services.provide(DECISION_SOURCE_PORT, {
       ...service.sourcePort,
       syncApprovalTemplate: async (ctx, tpl) => {
@@ -840,6 +911,7 @@ export const decisions: ServerModule = {
     });
     services.provide(DECISION_EXTRACTION_INTAKE_PORT, extractionIntake.intakePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
+    services.find(PASSAGE_SOURCES)?.register(POLICY_RESOURCE, policyService.createPolicyPassageSource());
 
     if (server.app) {
       registerDecisionGovernanceRoutes({
@@ -1673,6 +1745,10 @@ export const decisions: ServerModule = {
         }),
         ...buildExtractionCapabilities({
           service: extractionIntake,
+          memberAvailability,
+        }),
+        ...createDecisionPolicyCapabilities({
+          policyService,
           memberAvailability,
         }),
       ],

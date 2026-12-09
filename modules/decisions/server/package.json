@@ -13,7 +13,9 @@
     "./knowledge-decision-anchor": "./knowledge-decision-anchor.ts",
     "./stance-repository": "./stance-repository.ts",
     "./brief-repository": "./brief-repository.ts",
-    "./governance-repository": "./governance-repository.ts"
+    "./governance-repository": "./governance-repository.ts",
+    "./policy-repository": "./policy-repository.ts",
+    "./policy-service": "./policy-service.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

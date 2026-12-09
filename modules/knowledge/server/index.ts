@@ -276,6 +276,7 @@ export const knowledge: ServerModule = {
         };
       },
       flagSourceReview: (workspace, input) => bitemporal.flagSourceReview(workspace, input),
+      recordFact: (context, input) => bitemporal.recordFact(input, context),
     });
     async function ownProfile(context: ExecutionContext) {
       if (context.actor.kind !== "person" || !memberships) return false;

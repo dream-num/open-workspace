@@ -9,14 +9,27 @@ export type HairlineVariant =
   | "starter"
   | "profile"
   | "agent"
-  | "skills";
+  | "skills"
+  | "meet-empty"
+  | "calls-empty";
+
+export type HairlineTone =
+  | "neutral"
+  | "primary"
+  | "secondary"
+  | "success"
+  | "warning"
+  | "tertiary"
+  | "error";
 
 export interface HairlineStageProps {
   variant: HairlineVariant;
-  /** Activates subtle focal hairline luminance when an AI model answers. */
+  /** Activates subtle focal hairline luminance when an AI model answers or in live empty states. */
   alive?: boolean;
   /** Tighter framing for sidebar rails. */
   compact?: boolean;
+  /** Borderless floating stage for empty-state illustrations inside apps. */
+  frameless?: boolean;
   /** Enables damped pointer parallax on fine-pointer devices. */
   interactive?: boolean;
   className?: string;
@@ -130,11 +143,63 @@ const INK = {
 } as const;
 
 /**
- * Hairline rounded-solid prism: outer convex hull of top + base rounded rings (no vertical corner lines),
- * opaque hidden-line occlusion fill, and subtle indented inward top crease (.lo).
+ * Whisper-clean architectural palette for colorized 3D Hairline figures:
+ * 90% neutral monochrome linework + ONE restrained hero accent (~10% translucent tint + crisp hairline edge),
+ * matching the refined editorial isometric aesthetic and adapting automatically to light, dark, and brand themes.
  */
-function Solid({ x, y, z, rx, ry, h, r = 8, accent = false, dashed = false }: {
-  x: number; y: number; z: number; rx: number; ry: number; h: number; r?: number; accent?: boolean; dashed?: boolean;
+const DRAFT = {
+  outer: "color-mix(in srgb, var(--ow-color-on-surface) 30%, transparent)",
+  inner: "color-mix(in srgb, var(--ow-color-on-surface) 16%, transparent)",
+  soft: "color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent)",
+  surface: "var(--ow-color-surface)",
+} as const;
+
+const TONES: Record<HairlineTone, { fill: string; hi: string; lo: string; dot: string }> = {
+  neutral: { fill: DRAFT.surface, hi: DRAFT.outer, lo: DRAFT.inner, dot: INK.accent },
+  primary: {
+    fill: "color-mix(in srgb, var(--ow-color-primary) 10%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-primary) 72%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-primary) 34%, transparent)",
+    dot: "var(--ow-color-primary)",
+  },
+  secondary: {
+    fill: "color-mix(in srgb, var(--ow-color-secondary) 11%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-secondary) 72%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-secondary) 34%, transparent)",
+    dot: "var(--ow-color-secondary)",
+  },
+  success: {
+    fill: "color-mix(in srgb, var(--ow-color-success) 11%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-success) 74%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-success) 34%, transparent)",
+    dot: "var(--ow-color-success)",
+  },
+  warning: {
+    fill: "color-mix(in srgb, var(--ow-color-warning) 11%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-warning) 70%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-warning) 34%, transparent)",
+    dot: "var(--ow-color-warning)",
+  },
+  tertiary: {
+    fill: "color-mix(in srgb, var(--ow-color-tertiary) 11%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-tertiary) 72%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-tertiary) 34%, transparent)",
+    dot: "var(--ow-color-tertiary)",
+  },
+  error: {
+    fill: "color-mix(in srgb, var(--ow-color-error) 10%, var(--ow-color-surface))",
+    hi: "color-mix(in srgb, var(--ow-color-error) 68%, transparent)",
+    lo: "color-mix(in srgb, var(--ow-color-error) 34%, transparent)",
+    dot: "var(--ow-color-error)",
+  },
+};
+
+/**
+ * Hairline rounded-solid prism: outer convex hull of top + base rounded rings (no vertical corner lines),
+ * opaque hidden-line occlusion fill (neutral or tonal), and subtle indented inward top crease (.lo).
+ */
+function Solid({ x, y, z, rx, ry, h, r = 8, accent = false, tone, dashed = false }: {
+  x: number; y: number; z: number; rx: number; ry: number; h: number; r?: number; accent?: boolean; tone?: HairlineTone; dashed?: boolean;
 }) {
   const top = roundedRectRing(x, y, z + h, rx, ry, r);
   const base = roundedRectRing(x, y, z, rx, ry, r);
@@ -143,27 +208,86 @@ function Solid({ x, y, z, rx, ry, h, r = 8, accent = false, dashed = false }: {
   const crease = rx > inset + 2 && ry > inset + 2
     ? roundedRectRing(x, y, z + h, rx - inset, ry - inset, Math.max(1.5, r - inset * 0.8))
     : undefined;
-  const strokeHi = accent ? INK.accent : INK.hi;
-  const strokeLo = accent ? INK.accentLo : INK.lo;
+  const palette = tone ? TONES[tone] : undefined;
+  const fill = palette ? palette.fill : INK.occlude;
+  const strokeHi = palette ? palette.hi : accent ? INK.accent : INK.hi;
+  const strokeLo = palette ? palette.lo : accent ? INK.accentLo : INK.lo;
   const dash = dashed ? "3 3" : undefined;
   return <g>
-    <path d={closedPath(hull)} fill={INK.occlude} stroke={strokeHi} strokeWidth="1.2" strokeLinejoin="round" strokeLinecap="round" strokeDasharray={dash}/>
+    <path d={closedPath(hull)} fill={fill} stroke={strokeHi} strokeWidth="1.2" strokeLinejoin="round" strokeLinecap="round" strokeDasharray={dash}/>
     {crease && <path d={closedPath(crease)} fill="none" stroke={strokeLo} strokeWidth="0.85" strokeLinejoin="round" strokeDasharray={dash}/>}
   </g>;
 }
 
 /** Hairline rounded disc / cylinder: hull of two horizontal circles (no vertical seams) + inset top ring. */
-function Disc({ x, y, z, radius, h, accent = false }: {
-  x: number; y: number; z: number; radius: number; h: number; accent?: boolean;
+function Disc({ x, y, z, radius, h, accent = false, tone }: {
+  x: number; y: number; z: number; radius: number; h: number; accent?: boolean; tone?: HairlineTone;
 }) {
   const top = circleRing(x, y, z + h, radius);
   const base = circleRing(x, y, z, radius);
   const hull = convexHull([...top, ...base]);
   const inner = radius > 6 ? circleRing(x, y, z + h, radius - Math.min(4, radius * 0.22)) : undefined;
+  const palette = tone ? TONES[tone] : undefined;
+  const fill = palette ? palette.fill : INK.occlude;
+  const strokeHi = palette ? palette.hi : accent ? INK.accent : INK.hi;
+  const strokeLo = palette ? palette.lo : accent ? INK.accentLo : INK.lo;
   return <g>
-    <path d={closedPath(hull)} fill={INK.occlude} stroke={accent ? INK.accent : INK.hi} strokeWidth="1.2" strokeLinejoin="round"/>
-    {inner && <path d={closedPath(inner)} fill="none" stroke={accent ? INK.accentLo : INK.lo} strokeWidth="0.85"/>}
+    <path d={closedPath(hull)} fill={fill} stroke={strokeHi} strokeWidth="1.2" strokeLinejoin="round"/>
+    {inner && <path d={closedPath(inner)} fill="none" stroke={strokeLo} strokeWidth="0.85"/>}
   </g>;
+}
+
+/** Projects an arc onto a horizontal isometric plane at z (great for spacious flat-lying tablet/board UI glyphs). */
+function planeArc(x: number, y: number, z: number, rx: number, ry: number, start: number, end: number, segments = 18): Pt[] {
+  const out: Pt[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = start + ((end - start) * i) / segments;
+    out.push(isoPoint(x + Math.cos(a) * rx, y + Math.sin(a) * ry, z));
+  }
+  return out;
+}
+
+/** Projects a clean horizontal hairline line segment between two points on plane z. */
+function planeSegment(x1: number, y1: number, x2: number, y2: number, z: number): string {
+  const [px1, py1] = isoPoint(x1, y1, z);
+  const [px2, py2] = isoPoint(x2, y2, z);
+  return `M ${px1} ${py1} L ${px2} ${py2}`;
+}
+
+/** Minimalist person avatar (head + shoulder arc) lying flat on an isometric horizontal board at z. */
+function PlaneAvatar({ x, y, z, scale = 1, stroke }: { x: number; y: number; z: number; scale?: number; stroke: string }) {
+  const head = circleRing(x, y - 5.5 * scale, z, 4.8 * scale, 20);
+  const shoulders = planeArc(x, y + 10.5 * scale, z, 11 * scale, 9.5 * scale, Math.PI * 1.15, Math.PI * 1.85, 16);
+  return <g>
+    <path d={closedPath(head)} fill="none" stroke={stroke} strokeWidth="1.05"/>
+    <path d={openPath(shoulders)} fill="none" stroke={stroke} strokeWidth="1.05" strokeLinecap="round"/>
+  </g>;
+}
+
+/** Crisp video camera outline lying flat on an isometric horizontal plane at z. */
+function PlaneCamera({ x, y, z, scale = 1, stroke }: { x: number; y: number; z: number; scale?: number; stroke: string }) {
+  const body = roundedRectRing(x - 4 * scale, y, z, 11 * scale, 8 * scale, 2.8 * scale, 4);
+  const lens: Pt[] = [
+    isoPoint(x + 8 * scale, y - 3 * scale, z),
+    isoPoint(x + 16.5 * scale, y - 7 * scale, z),
+    isoPoint(x + 16.5 * scale, y + 7 * scale, z),
+    isoPoint(x + 8 * scale, y + 3 * scale, z),
+  ];
+  return <g>
+    <path d={closedPath(body)} fill="none" stroke={stroke} strokeWidth="1.15" strokeLinejoin="round"/>
+    <path d={closedPath(lens)} fill="none" stroke={stroke} strokeWidth="1.15" strokeLinejoin="round"/>
+  </g>;
+}
+
+/** Crisp telephone handset silhouette lying flat on an isometric horizontal plane at z. */
+function PlaneHandset({ x, y, z, scale = 1, stroke }: { x: number; y: number; z: number; scale?: number; stroke: string }) {
+  const pts: readonly [number, number][] = [
+    [-14, -4], [-13, -10], [-7, -11], [-4, -6], [-6.5, -3],
+    [-2, 2], [3, 6.5], [6, 4], [11, 7], [10, 13],
+    [4, 14], [-5, 9], [-10.5, 2.5],
+  ];
+  const projected = pts.map(([u, v]) => isoPoint(x + u * scale, y + v * scale, z));
+  return <path d={closedPath(projected)} fill="none" stroke={stroke} strokeWidth="1.15" strokeLinejoin="round"/>;
 }
 
 /** Hairline precision datum ring on the ground plane (replaces cluttered square checkerboards). */
@@ -183,11 +307,12 @@ function DatumBase({ radius = 78, z = -44 }: { radius?: number; z?: number }) {
 }
 
 /** Precision focal point marker without cartoon glow blobs. */
-function FocalDot({ x, y, z, pulse = false }: { x: number; y: number; z: number; pulse?: boolean }) {
+function FocalDot({ x, y, z, pulse = false, tone = "primary" }: { x: number; y: number; z: number; pulse?: boolean; tone?: HairlineTone }) {
   const [px, py] = isoPoint(x, y, z);
+  const palette = TONES[tone];
   return <g className={pulse ? "atmo-hairline-node atmo-hairline-pulse" : "atmo-hairline-node"}>
-    <circle cx={px} cy={py} r="5.5" fill="none" stroke={INK.accentLo} strokeWidth="0.9"/>
-    <circle cx={px} cy={py} r="2.2" fill={INK.accent}/>
+    <circle cx={px} cy={py} r="6" fill="none" stroke={palette.lo} strokeWidth="1"/>
+    <circle cx={px} cy={py} r="2.4" fill={palette.dot}/>
   </g>;
 }
 
@@ -364,6 +489,108 @@ export function buildScene(variant: HairlineVariant): SceneLayers {
         </>,
       };
     }
+
+    case "meet-empty": {
+      // Expansive architectural isometric video meeting board: wide neutral slab, 3 crisp neutral participant tiles,
+      // ONE luminous emerald active-speaker tile floating slightly higher with camera & voice bars, and minimalist call bar.
+      const baseZ = -24;
+      const topZ = -14;
+      const passiveTiles: readonly { x: number; y: number }[] = [
+        { x: -34, y: -24 },
+        { x: -34, y: 18 },
+        { x: 34, y: 18 },
+      ];
+      const baseSlabTop = roundedRectRing(0, 0, topZ, 94, 62, 13, 6);
+      const baseSlabBottom = roundedRectRing(0, 0, baseZ, 94, 62, 13, 6);
+      const baseHull = convexHull([...baseSlabTop, ...baseSlabBottom]);
+      const heroZ = topZ + 12;
+      const heroTop = roundedRectRing(34, -24, heroZ, 30, 19, 6, 5);
+      const heroBot = roundedRectRing(34, -24, topZ + 4, 30, 19, 6, 5);
+      const heroHull = convexHull([...heroTop, ...heroBot]);
+      return {
+        back: <>
+          {/* Subtle lower shadow shelf for effortless 3D floating elevation */}
+          <path d={closedPath(roundedRectRing(0, 0, baseZ - 10, 86, 54, 12, 5))} fill="none" stroke={DRAFT.soft} strokeWidth="0.9"/>
+          {/* Wide architectural tablet slab */}
+          <path d={closedPath(baseHull)} fill={DRAFT.surface} stroke={DRAFT.outer} strokeWidth="1.15" strokeLinejoin="round"/>
+          <path d={closedPath(baseSlabTop)} fill="none" stroke={DRAFT.inner} strokeWidth="0.9" strokeLinejoin="round"/>
+        </>,
+        mid: <>
+          {/* Three whisper-clean neutral participant video frames */}
+          {passiveTiles.map((tile) => (
+            <g key={`${tile.x},${tile.y}`}>
+              <path d={closedPath(roundedRectRing(tile.x, tile.y, topZ, 28, 17, 5, 4))} fill={DRAFT.surface} stroke={DRAFT.outer} strokeWidth="1"/>
+              <PlaneAvatar x={tile.x - 4} y={tile.y} z={topZ} scale={0.78} stroke={DRAFT.inner}/>
+              <path d={planeSegment(tile.x - 20, tile.y + 12, tile.x + 2, tile.y + 12, topZ)} stroke={DRAFT.soft} strokeWidth="1" strokeLinecap="round"/>
+            </g>
+          ))}
+          {/* Minimalist bottom in-call control dock */}
+          <path d={closedPath(roundedRectRing(0, 47, topZ, 36, 6.5, 6, 4))} fill={DRAFT.surface} stroke={DRAFT.outer} strokeWidth="0.95"/>
+          <path d={closedPath(circleRing(-20, 47, topZ, 3.2, 16))} fill="none" stroke={DRAFT.inner} strokeWidth="0.95"/>
+          <path d={closedPath(circleRing(-7, 47, topZ, 3.2, 16))} fill="none" stroke={DRAFT.inner} strokeWidth="0.95"/>
+          <path d={closedPath(circleRing(6, 47, topZ, 3.2, 16))} fill="none" stroke={DRAFT.inner} strokeWidth="0.95"/>
+          <path d={closedPath(roundedRectRing(21, 47, topZ, 6.5, 3, 2.8, 4))} fill={TONES.success.fill} stroke={TONES.success.hi} strokeWidth="1"/>
+        </>,
+        front: <>
+          {/* ONE Hero Accent: elevated emerald active-speaker video tile with crisp video camera + live audio lines */}
+          <path d={closedPath(heroHull)} fill={TONES.success.fill} stroke={TONES.success.hi} strokeWidth="1.2" strokeLinejoin="round"/>
+          <path d={closedPath(heroTop)} fill="none" stroke={TONES.success.lo} strokeWidth="0.9" strokeLinejoin="round"/>
+          <PlaneCamera x={30} y={-24} z={heroZ} scale={0.85} stroke={TONES.success.hi}/>
+          <path d={planeSegment(14, -12, 34, -12, heroZ)} stroke={TONES.success.lo} strokeWidth="1.05" strokeLinecap="round"/>
+          <FocalDot x={54} y={-36} z={heroZ + 1} tone="success" pulse/>
+        </>,
+      };
+    }
+
+    case "calls-empty": {
+      // Expansive architectural isometric Calls sheets: wide clean neutral contact/dialer tray below +
+      // ONE floating sky-blue elevated call card above with crisp handset silhouette and acoustic waves.
+      const baseZ = -26;
+      const topZ = -18;
+      const sheetTop = roundedRectRing(-6, 8, topZ, 88, 56, 13, 6);
+      const sheetBot = roundedRectRing(-6, 8, baseZ, 88, 56, 13, 6);
+      const sheetHull = convexHull([...sheetTop, ...sheetBot]);
+      const cardZ = topZ + 22;
+      const cardTop = roundedRectRing(14, -12, cardZ, 54, 34, 10, 5);
+      const cardBot = roundedRectRing(14, -12, cardZ - 7, 54, 34, 10, 5);
+      const cardHull = convexHull([...cardTop, ...cardBot]);
+      const rows = [-26, -4, 18];
+      return {
+        back: <>
+          {/* Subtle grounded depth frame */}
+          <path d={closedPath(roundedRectRing(-6, 8, baseZ - 10, 82, 50, 12, 5))} fill="none" stroke={DRAFT.soft} strokeWidth="0.9"/>
+          {/* Wide crisp neutral contact directory / dialer board */}
+          <path d={closedPath(sheetHull)} fill={DRAFT.surface} stroke={DRAFT.outer} strokeWidth="1.15" strokeLinejoin="round"/>
+          <path d={closedPath(sheetTop)} fill="none" stroke={DRAFT.inner} strokeWidth="0.9" strokeLinejoin="round"/>
+        </>,
+        mid: <>
+          {/* Minimalist contact list lines on the lower board */}
+          {rows.map((ry) => (
+            <g key={ry}>
+              <path d={closedPath(circleRing(-64, ry + 14, topZ, 7.5, 18))} fill="none" stroke={DRAFT.outer} strokeWidth="1"/>
+              <path d={planeSegment(-48, ry + 11, -12, ry + 11, topZ)} stroke={DRAFT.outer} strokeWidth="1.05" strokeLinecap="round"/>
+              <path d={planeSegment(-48, ry + 18, -24, ry + 18, topZ)} stroke={DRAFT.soft} strokeWidth="1" strokeLinecap="round"/>
+            </g>
+          ))}
+          {/* Subtle dial-pad dot grid at lower-right */}
+          {[28, 42, 56].flatMap((dx) => [30, 42].map((dy) => (
+            <path key={`${dx},${dy}`} d={closedPath(circleRing(dx, dy, topZ, 2.2, 12))} fill="none" stroke={DRAFT.inner} strokeWidth="0.95"/>
+          )))}
+        </>,
+        front: <>
+          {/* ONE Hero Accent: floating sky-blue isometric active-call card with handset + ringing waves + caller avatar */}
+          <path d={closedPath(cardHull)} fill={TONES.primary.fill} stroke={TONES.primary.hi} strokeWidth="1.2" strokeLinejoin="round"/>
+          <path d={closedPath(cardTop)} fill="none" stroke={TONES.primary.lo} strokeWidth="0.9" strokeLinejoin="round"/>
+          <PlaneAvatar x={-16} y={-14} z={cardZ} scale={0.95} stroke={TONES.primary.hi}/>
+          <path d={planeSegment(-28, 6, -4, 6, cardZ)} stroke={TONES.primary.lo} strokeWidth="1.05" strokeLinecap="round"/>
+          {/* Crisp handset & concentric ringing arcs on the right side of the hero card */}
+          <PlaneHandset x={32} y={-10} z={cardZ} scale={0.92} stroke={TONES.primary.hi}/>
+          <path d={openPath(planeArc(30, -12, cardZ, 18, 15, -Math.PI * 0.65, -Math.PI * 0.08, 14))} fill="none" stroke={TONES.primary.hi} strokeWidth="1.05" strokeLinecap="round"/>
+          <path d={openPath(planeArc(30, -12, cardZ, 24, 20, -Math.PI * 0.65, -Math.PI * 0.08, 14))} fill="none" stroke={TONES.primary.lo} strokeWidth="0.95" strokeLinecap="round"/>
+          <FocalDot x={56} y={-34} z={cardZ + 1} tone="primary" pulse/>
+        </>,
+      };
+    }
   }
 }
 
@@ -375,7 +602,7 @@ const prefersReducedMotion = () =>
  * rounded solids rendered as outer tangent hulls with zero vertical corner edges, crisp hi/lo
  * monochrome strokes, and damped spring pointer physics anchored strictly to the rest-pose frame.
  */
-export function HairlineStage({ variant, alive = false, compact = false, interactive = true, className }: HairlineStageProps) {
+export function HairlineStage({ variant, alive = false, compact = false, frameless = false, interactive = true, className }: HairlineStageProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const backRef = useRef<SVGGElement>(null);
   const midRef = useRef<SVGGElement>(null);
@@ -449,6 +676,7 @@ export function HairlineStage({ variant, alive = false, compact = false, interac
   const classes = [
     "atmo-hairline",
     compact ? "atmo-hairline-compact" : "",
+    frameless ? "atmo-hairline-frameless" : "",
     alive ? "atmo-hairline-alive" : "",
     className ?? "",
   ].filter(Boolean).join(" ");

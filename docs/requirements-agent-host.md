@@ -255,6 +255,15 @@ A person who presents a deck in a call gets next, previous, the list of slides a
 **AGH-135 P1 A change asked for while presenting**
 "Add that to the document" is made through the document's ordinary capabilities under the host's access, into a worktree where the document asks for review (AGP-050).
 
+**AGH-136 P0 A follower's rights are their own (MP1)**
+Followers of a presented file mount the editor with the capabilities Drive gives them (inheriting edit, comment, copy, print, download, history, and guest policy; never raising rights). Only participants without access receive AGH-131's temporary view-only grant, with no copy, print, download, or offline cache. Edits travel as ordinary mutations in the collaboration room, noted `"Edited during <meeting title>"` in history, and detach the follower while showing where the presenter is; `"Follow the presenter"` re-syncs without discarding edits. Revoking edit access takes effect at the next mutation within 5 seconds; stopping the presentation evicts temporary viewers only.
+
+**AGH-137 P1 Read-only presentations (MP1)**
+Admin › Apps › Meet provides `meet.present.followerRights` (`"own"` default, or `"view_only"`), and the present dialog offers `"View only for this presentation"`. When active, followers mount view-only with the reason shown; policy changes emit `meet.policy.changed` and are audited.
+
+**AGH-138 P1 Open in the editor, and measurement (MP1)**
+`"Open in Docs / Sheets / Slides"` opens the presented file in a new tab under the caller's own access at the presenter's position (disabled with reason for temporary viewers). `tests/perf/meet-media-room.md` records follower bandwidth per minute for a 40-slide deck and a 10,000-row workbook against 1080p and 720p screen sharing.
+
 ### 5.5 Hosting by the agenda (MA5)
 
 **AGH-140 P0 The agenda is the plan**

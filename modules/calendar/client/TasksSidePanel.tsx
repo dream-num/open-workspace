@@ -27,11 +27,12 @@ interface DetectedContext {
 
 export { extractSelectionAnchor };
 
-function detectContext(surface: SurfaceDescription): DetectedContext | undefined {
-  const fileRes = surface.resources.find((r) => r.type === FILE_RESOURCE);
+function detectContext(surface: SurfaceDescription | undefined): DetectedContext | undefined {
+  const resources = Array.isArray(surface?.resources) ? surface.resources : [];
+  const fileRes = resources.find((r) => r.type === FILE_RESOURCE);
   if (fileRes) {
-    const selectionAnchor = extractSelectionAnchor(surface.selection);
-    const view = surface.viewState as { file?: { name?: string }; pdf?: { name?: string }; folder?: { name?: string } } | undefined;
+    const selectionAnchor = extractSelectionAnchor(surface?.selection);
+    const view = surface?.viewState as { file?: { name?: string }; pdf?: { name?: string }; folder?: { name?: string } } | undefined;
     const name = view?.file?.name ?? view?.pdf?.name ?? view?.folder?.name;
     return {
       source: {
@@ -43,14 +44,14 @@ function detectContext(surface: SurfaceDescription): DetectedContext | undefined
       detail: selectionAnchor ?? name,
     };
   }
-  const chatRes = surface.resources.find((r) => r.type === "chat.conversation");
+  const chatRes = resources.find((r) => r.type === "chat.conversation");
   if (chatRes) {
     return {
       source: { type: "chat.conversation", id: chatRes.id },
       labelKey: "calendar.tasksPanel.contextChat",
     };
   }
-  const mailRes = surface.resources.find((r) => r.type === MAILBOX_SOURCE_TYPE);
+  const mailRes = resources.find((r) => r.type === MAILBOX_SOURCE_TYPE);
   if (mailRes) {
     return {
       source: { type: MAILBOX_SOURCE_TYPE, id: mailRes.id },
@@ -88,7 +89,7 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
     setError("");
     try {
       const next = await todosApi.items({ view: filter });
-      setItems(next.filter((entry) => !entry.parent));
+      setItems((Array.isArray(next) ? next : []).filter((entry) => entry && !entry.parent));
     } catch (failure) {
       setError(errorText(failure));
     }
@@ -222,23 +223,32 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
       {items && items.length > 0 && <ul className="cal-tp-list" aria-label={t("calendar.tasks.title")}>
         {items.map((todo) => {
           const href = sourceLink(todo.source);
+          const taskTitle = todo.title ?? "";
+          const checkLabel = todo.state === "done"
+            ? t("calendar.tasks.markUncompletedNamed", { title: taskTitle })
+            : t("calendar.tasks.markCompletedNamed", { title: taskTitle });
+          const starLabel = todo.starred
+            ? t("calendar.tasks.unstarNamed", { title: taskTitle })
+            : t("calendar.tasks.starNamed", { title: taskTitle });
+          const dueDate = todo.due && typeof todo.due === "object" ? (todo.due.date ?? "") : "";
           return <li key={todo.id} className={`cal-tp-item ${todo.state === "done" ? "done" : ""}`} data-testid={`tasks-panel-item-${todo.id}`}>
             <button
               type="button"
               className="cal-tp-check"
-              aria-label={todo.state === "done" ? t("calendar.tasks.markUncompletedNamed", { title: todo.title }) : t("calendar.tasks.markCompletedNamed", { title: todo.title })}
+              aria-label={checkLabel}
+              title={checkLabel}
               onClick={() => void toggleDone(todo)}
             >
               {todo.state === "done" && <Check size={14}/>}
             </button>
             <div className="cal-tp-item-main">
-              <div className="cal-tp-item-title">{todo.title}</div>
+              <div className="cal-tp-item-title">{taskTitle}</div>
               <div className="cal-tp-item-meta">
                 <input
                   type="date"
                   className={`cal-tp-inline-date ${todo.overdue ? "overdue" : ""}`}
                   aria-label={t("calendar.tasksPanel.dueDate")}
-                  value={todo.due?.date ?? ""}
+                  value={dueDate}
                   onChange={(event) => void changeDue(todo, event.target.value)}
                 />
                 {href && <a className="cal-tp-source" href={href} title={t("calendar.tasks.openSource")}>
@@ -250,7 +260,8 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
             <button
               type="button"
               className="cal-tp-icon-btn"
-              aria-label={todo.starred ? t("calendar.tasks.unstarNamed", { title: todo.title }) : t("calendar.tasks.starNamed", { title: todo.title })}
+              aria-label={starLabel}
+              title={starLabel}
               onClick={() => void toggleStar(todo)}
             >
               {todo.starred ? <StarFilled size={16}/> : <Star size={16}/>}

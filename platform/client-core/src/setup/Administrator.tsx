@@ -16,7 +16,13 @@ import { SignInField } from "../SignInCard";
 const browserFormats = () => (typeof navigator !== "undefined" && navigator.language) || "en-US";
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 
-export function Administrator({ token, begun, known, done }: { token?: string; begun: boolean; known?: { name?: string; organization?: string }; done(): void }) {
+export function Administrator({ token, begun, known, done, onTokenUsed }: {
+  token?: string;
+  begun: boolean;
+  known?: { name?: string; organization?: string };
+  done(): void;
+  onTokenUsed?(): void;
+}) {
   const t = useT();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -57,7 +63,17 @@ export function Administrator({ token, begun, known, done }: { token?: string; b
     try {
       if (!opened) {
         if (!token) throw new Error("workspace.setup.linkEndedLead");
-        await accountStep(setupRoutes.begin, { token });
+        try {
+          await accountStep(setupRoutes.begin, { token });
+        } catch (beginError) {
+          // A token that the server explicitly refused as used/expired must not stay cached in sessionStorage.
+          if (beginError instanceof Error && "status" in beginError) {
+            const status = Number((beginError as { status?: unknown }).status);
+            if (status >= 400 && status < 500 && status !== 429) onTokenUsed?.();
+          }
+          throw beginError;
+        }
+        onTokenUsed?.();
         setOpened(true);
       }
       // Done again while the account has no way in: the same address, or another one given here.

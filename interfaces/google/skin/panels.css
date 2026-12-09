@@ -2,7 +2,7 @@
 :root { --side-panel-width: 360px; }
 .panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle);
   background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.panel-button:hover { background: var(--ow-color-state-hover-variant); }
+.panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .panel-button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .panel-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 body.panel-open #root { margin-inline-end: var(--side-panel-width); }
@@ -11,6 +11,9 @@ body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px)
   border-inline-start: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .side-panel-loading { flex: 1; }
+.side-panel-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex: 1; padding: 24px; text-align: center; color: var(--ow-color-on-surface-variant); }
+.side-panel-error p { margin: 0; }
+.side-panel-error > div { display: flex; align-items: center; gap: 8px; }
 /* An editor on a phone keeps one row above its own controls: the panels wait for the desktop frame there. */
 .editor-mobile .editor-header-actions .panel-button { display: none; }
 @media (min-width: 600px) {

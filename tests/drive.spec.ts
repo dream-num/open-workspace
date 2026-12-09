@@ -38,8 +38,24 @@ test("sizes desktop cards around the Drive side column and gives narrow screens 
   await expect(folder).toHaveCSS("height", "48px");
   expect(await file.evaluate(element => {
     const { width, height } = element.getBoundingClientRect();
-    return width === height;
+    return Math.abs(width - height) < 0.5;
   })).toBe(true);
+
+  // Aligns column breakpoints with Google Drive (236px track pitch, 219px min card, 2-column desktop floor).
+  for (const [width, expectedRounded] of [
+    [1280, 297],
+    [1281, 219],
+    [1044, 337],
+    [1045, 219],
+  ] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await file.evaluate(element => Math.round(element.getBoundingClientRect().width))).toBe(expectedRounded);
+  }
+  // Narrow desktop windows above the 720px drawer breakpoint keep at least 2 columns instead of blowing up to 1 card.
+  await page.setViewportSize({ width: 760, height: 800 });
+  const narrowCardWidth = await file.evaluate(element => element.getBoundingClientRect().width);
+  expect(narrowCardWidth).toBeGreaterThanOrEqual(190);
+  expect(narrowCardWidth).toBeLessThanOrEqual(220);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.locator("main.dr-panel")).toHaveCSS("width", "390px");

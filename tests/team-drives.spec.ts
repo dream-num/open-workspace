@@ -110,6 +110,8 @@ test("a shared drive retains files when its last manager leaves and an administr
   const driveRow = ada.getByRole("row").filter({ hasText: projectName });
   await expect(driveRow.getByText("1 person", { exact: true })).toBeVisible();
   expect((await driveRow.boundingBox())?.height).toBe(48);
+  const rowTheme = await driveRow.locator(".dr-drive-picture").getAttribute("data-drive-theme");
+  expect(rowTheme).toBeTruthy();
   const actions = driveRow.getByRole("button", { name: `Actions for ${projectName}` });
   expect((await actions.boundingBox())?.width).toBe(36);
   await ada.setViewportSize({ width: 390, height: 844 });
@@ -121,12 +123,18 @@ test("a shared drive retains files when its last manager leaves and an administr
   const cardBounds = await driveCard.boundingBox();
   expect(cardBounds).not.toBeNull();
   expect(Math.abs(cardBounds!.width - cardBounds!.height)).toBeLessThan(1);
-  expect(await driveCard.locator(".dr-card-glyph svg").boundingBox()).toMatchObject({ width: 64, height: 64 });
+  const cover = driveCard.locator(".dr-drive-cover");
+  expect(await cover.getAttribute("data-drive-theme")).toBe(rowTheme);
+  const coverBox = await cover.locator("svg").boundingBox();
+  expect(coverBox).not.toBeNull();
+  expect(coverBox!.width).toBeGreaterThan(200);
+  expect(coverBox!.height).toBeGreaterThan(160);
   await driveCard.getByRole("button", { name: `Actions for ${projectName}` }).click();
   await expect(menuItem(ada, "Rename")).toBeVisible();
   await ada.keyboard.press("Escape");
   await driveCard.press("Enter");
   await expect(ada.getByRole("heading", { name: projectName })).toBeVisible();
+  expect(await ada.locator(".dr-drive-head .dr-drive-picture").getAttribute("data-drive-theme")).toBe(rowTheme);
   await expect(ada.getByRole("button", { name: "1 person", exact: true })).toBeVisible();
   await ada.getByRole("button", { name: projectName, exact: true }).click();
   await expect(menuItem(ada, "Manage members")).toBeVisible();

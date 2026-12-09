@@ -1,9 +1,10 @@
-import { ArrangeTypeEnum, HorizontalAlign, IAuthzIoService, IImageIoService, IMentionIOService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { ArrangeTypeEnum, HorizontalAlign, IAuthzIoService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { UnitAction } from "@univerjs/protocol";
 import { FUniver } from "@univerjs/core/facade";
 import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
 import { UniverLicensePlugin } from "@univerjs-pro/license";
 import {
-  AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, SetSlideZoomRatioOperation,
+  AddSlidePageCommand, createSlideByLayout, RemoveSlidePageCommand, setSlidePermissionValue, SetSlideZoomRatioOperation,
   PageElementTypeEnum, PlaceholderTypeEnum, resolveSlideElementTextDocument, SlidePageLayoutTypeEnum, UniverSlidesPlugin, type ISlideData,
 } from "@univerjs-pro/slides";
 import type { FSlide } from "@univerjs-pro/slides/facade";
@@ -236,7 +237,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     univer.registerPlugin(UniverDrawingPlugin, { override: together ? [[IImageIoService, null]] : [] });
     univer.registerPlugin(UniverDrawingUIPlugin);
     univer.registerPlugin(UniverSlidesPlugin);
-    univer.registerPlugin(UniverSlidesUIPlugin, { editor: { enabled: true } });
+    univer.registerPlugin(UniverSlidesUIPlugin, { editor: { enabled: !options.readOnly } });
     // The rest follows the Univer `all-unit` example: charts and tables, comments, then print.
     univer.registerPlugin(UniverSlidesChartPlugin);
     univer.registerPlugin(UniverSlidesChartUIPlugin);
@@ -339,8 +340,12 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
       front: ArrangeTypeEnum.front, back: ArrangeTypeEnum.back, forward: ArrangeTypeEnum.forward, backward: ArrangeTypeEnum.backward,
     };
 
+    const permissionService = injector.get(IPermissionService);
+    if (options.readOnly) setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
+
     return {
       api, commands: commandBridge(univer),
+      readOnly: (locked) => setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       focusPassage({ anchor }) {
         if (anchor.kind !== "slide") return false;

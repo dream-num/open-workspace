@@ -451,7 +451,7 @@ export default {
   "chat.unreadThreads": "{count} 个话题有未读回复",
   "chat.unstar": "移除星标",
   "chat.uploadFromDevice": "从设备上传",
-  "chat.uploading": "正在上传 {name}…",
+  "chat.uploading": "正在上传…",
   "chat.videoMeeting": "视频会议",
   "chat.viewMembers": "查看成员",
   "chat.voice.again": "重新录制",

@@ -676,7 +676,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
             </span>
             <span className="ch-queue-meta">
               <span className="ch-queue-name" title={entry.name}>{entry.name}</span>
-              {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading", { name: entry.name })}</small>}
+              {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading")}</small>}
               {entry.state === "ready" && <small className="ch-queue-status ready">{t("chat.upload.ready")}</small>}
               {entry.state === "failed" && <small className="ch-queue-status failed" role="alert">{entry.error || t("chat.upload.failed")}</small>}
             </span>

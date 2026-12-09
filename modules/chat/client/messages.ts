@@ -448,7 +448,7 @@ export default {
   "chat.unreadThreads": "{count, plural, one {# thread with unread replies} other {# threads with unread replies}}",
   "chat.unstar": "Remove star",
   "chat.uploadFromDevice": "Upload from device",
-  "chat.uploading": "Uploading {name}…",
+  "chat.uploading": "Uploading…",
   "chat.videoMeeting": "Video meeting",
   "chat.viewMembers": "View members",
   "chat.voice.again": "Record again",

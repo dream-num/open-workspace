@@ -70,7 +70,9 @@
     "./voice/capture": "./src/voice/capture.ts",
     "./workspace": "./src/workspace.tsx",
     "./decision-stance-slot": "./src/decision-stance-slot.tsx",
-    "./decision-evidence-menu": "./src/decision-evidence-menu.ts"
+    "./decision-evidence-menu": "./src/decision-evidence-menu.ts",
+    "./resource-links": "./src/resource-links.ts",
+    "./resource-card-slot": "./src/ResourceCardSlot.tsx"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

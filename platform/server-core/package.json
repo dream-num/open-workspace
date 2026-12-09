@@ -165,7 +165,9 @@
     "./translation": "./src/translation.ts",
     "./trusted-domains": "./src/trusted-domains.ts",
     "./outside-connections": "./src/outside-connections.ts",
-    "./decisions": "./src/decisions.ts"
+    "./decisions": "./src/decisions.ts",
+    "./resource-links": "./src/resource-links.ts",
+    "./inbox-forward": "./src/inbox-forward.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

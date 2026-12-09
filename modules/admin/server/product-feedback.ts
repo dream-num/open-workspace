@@ -181,8 +181,8 @@ const getDefinition: CapabilityDefinition = {
 
 async function requireActiveNonGuestMember(context: ExecutionContext, memberships?: Memberships): Promise<void> {
   if (context.actor?.kind === "system") return;
-  if (context.role === "guest") {
-    throw new WorkspaceError("forbidden", "Guests cannot submit or read workspace product feedback.");
+  if (context.role === "guest" || context.actor?.kind !== "person") {
+    throw new WorkspaceError("forbidden", "Only active non-guest organization members can submit or read workspace product feedback.");
   }
   if (memberships?.membership && context.actor?.id && context.actor.id !== "local-user") {
     const member = await memberships.membership(context.workspace, context.actor.id).catch(() => undefined);
@@ -313,9 +313,13 @@ export function productFeedbackCapabilities(options: {
 }): Capability[] {
   const { repository, events, memberships, adminPrivileges, config, now = Date.now } = options;
 
-  const availability = () => repository
-    ? { state: "ready" as const }
-    : { state: "unavailable" as const, reason: "Product feedback store is not configured on this server." };
+  const availability = (context: ExecutionContext) => {
+    if (!repository) return { state: "unavailable" as const, reason: "Product feedback store is not configured on this server." };
+    if (context.role === "guest" || (context.actor?.kind !== "person" && context.actor?.kind !== "system")) {
+      return { state: "not_enabled" as const, reason: "Product feedback is only available to active organization members." };
+    }
+    return { state: "ready" as const };
+  };
 
   return [
     {

@@ -19,7 +19,7 @@ const HTTP_STATUS: Record<ErrorCode, number> = {
   not_found: 404,
   conflict: 409,
   precondition_failed: 412,
-  unsupported: 415,
+  unsupported: 501,
   not_enabled: 403,
   not_configured: 503,
   unavailable: 503,
@@ -60,10 +60,11 @@ export function registerExtractionRoutes(options: {
     if (!registry) {
       throw new WorkspaceError("unavailable", "Capability registry is not available.");
     }
+    const channel = request.headers["x-workspace-client"] === "cli" ? "cli" : "http";
     const ctx = contextFor(
       request.principal!,
-      "http",
-      (request.headers["x-request-id"] as string | undefined) ?? randomUUID(),
+      channel,
+      (request.headers["x-request-id"] as string | undefined) ?? request.id ?? randomUUID(),
     );
     return registry.execute(EVIDENCE_EXTRACTION_CAPABILITIES.inbox, input, ctx);
   };
@@ -72,7 +73,7 @@ export function registerExtractionRoutes(options: {
     Params: { decisionId: string };
     Querystring: { includeResolved?: string; limit?: string };
   }>(`${API}/decisions/:decisionId/extraction-inbox`, {
-    preHandler: allow("read"),
+    preHandler: allow("read", { pipeline: true }),
     schema: {
       tags: ["decisions"],
       summary: "List inferred evidence extraction proposals and batched review state for one decision",
@@ -94,7 +95,7 @@ export function registerExtractionRoutes(options: {
   app.get<{
     Querystring: { includeResolved?: string; limit?: string };
   }>(`${API}/decisions/extraction-inbox`, {
-    preHandler: allow("read"),
+    preHandler: allow("read", { pipeline: true }),
     schema: {
       tags: ["decisions"],
       summary: "List inferred evidence extraction proposals attributed to or owned by the signed-in caller",

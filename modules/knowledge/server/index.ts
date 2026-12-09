@@ -22,6 +22,7 @@ import { secretKey } from "@open-workspace/server-core/config/secrets";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MODELS, MODEL_ROLES_PORT, translateFeatures } from "@open-workspace/server-core/models";
 import { DECISIONS_PORT, DECISION_EVIDENCE_PORT, DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
+import { DOCUMENTS, EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { DECISION_EXTRACTION_INTAKE_PORT, EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
@@ -60,7 +61,7 @@ const extractionSources = [
 export const knowledge: ServerModule = {
   manifest: {
     id: "knowledge", version: "0.1.0", platform: PLATFORM_API,
-    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
+    requires: [KNOWLEDGE_REPOSITORY, TASKS, EVENTS, CONFIGURATION], optional: [MODELS, { ...MODEL_ROLES_PORT, lookup: "on-use" }, EVIDENCE_EXTRACTION_REPOSITORY, { ...DECISIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_EVIDENCE_PORT, lookup: "on-use" }, { ...DECISION_EXTRACTION_INTAKE_PORT, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, SERVER_SKILLS, CAPABILITIES, AUTHORIZATION, AUDIENCES, IDENTITY, REGION_POLICY, PDF_PASSAGES, SERVICE_LABELS, LEARNING_GOVERNANCE, AUDIT_LOG, NOTIFICATIONS], provides: [UPLOAD_PASSAGES, PASSAGE_SOURCES, INDEXING_CONTROLS, SHARED_FILE_ANSWERS, AUDIENCE_ANSWERS, ONTOLOGY_INFO, BITEMPORAL_KNOWLEDGE_PORT, KNOWLEDGE_ERASURE_PORT],
     privileges: [
       {
         id: "knowledge.ontology.manage",
@@ -724,6 +725,8 @@ export const knowledge: ServerModule = {
       decisionSources: () => services.find(DECISION_SOURCE_PORT),
       decisionEvidence: () => services.find(DECISION_EVIDENCE_PORT),
       extractionIntake: () => services.find(DECISION_EXTRACTION_INTAKE_PORT),
+      documents: () => services.find(DOCUMENTS),
+      editorSnapshots: () => services.find(EDITOR_SNAPSHOTS),
       authorization: services.find(AUTHORIZATION),
       adminPrivileges,
       capabilities: () => services.find(CAPABILITIES),

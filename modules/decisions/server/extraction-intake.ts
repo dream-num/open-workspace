@@ -189,9 +189,20 @@ function memoryBatchesStore(): Pick<
 > {
   const map = new Map<string, StoredEvidenceExtractionBatch>();
   const keyOf = (w: string, d: string, o: string, wk: string) => `${w}\u0000${d}\u0000${o}\u0000${wk}`;
+  let queue: Promise<void> = Promise.resolve();
   const store = {
     async atomically<T>(work: (s: EvidenceExtractionRepository) => Promise<T>): Promise<T> {
-      return work(store as unknown as EvidenceExtractionRepository);
+      const prev = queue;
+      let release!: () => void;
+      queue = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await prev;
+      try {
+        return await work(store as unknown as EvidenceExtractionRepository);
+      } finally {
+        release();
+      }
     },
     async getBatchByWindow(w: string, d: string, o: string, wk: string) {
       const hit = map.get(keyOf(w, d, o, wk));
@@ -401,10 +412,11 @@ export function createDecisionExtractionIntakeService(options: DecisionExtractio
     }
 
     // 2. Pending inferred extraction items on decisions owned by caller (batched owner review).
+    // E.14 invariant: NEVER expose another person's unconfirmed inferred `position` in cross-decision inbox!
     const ownerBatches = await batchesStore.listBatchesForOwner(context.workspace, context.actor.id, 50);
     const ownedDecisionIds = [...new Set(ownerBatches.map((b) => b.decisionId))];
+    const readableOwnedDecisionIds = new Set<string>();
     for (const decId of ownedDecisionIds) {
-      if (inboxItems.length >= limit) break;
       const dec = await decisionsRepository.getDecision(context.workspace, decId);
       if (!dec) continue;
       try {
@@ -413,8 +425,11 @@ export function createDecisionExtractionIntakeService(options: DecisionExtractio
           ...(input.includeResolved ? {} : { assertion: "inferred" }),
           limit: Math.max(1, limit - inboxItems.length),
         });
+        readableOwnedDecisionIds.add(decId);
+        if (inboxItems.length >= limit) continue;
         for (const entry of detailed.entries) {
           if (!isExtractionOriginated(entry.item)) continue;
+          if (entry.item.kind === "position" && entry.item.authorId !== context.actor.id) continue;
           if (seenEvidenceIds.has(entry.item.id)) continue;
           seenEvidenceIds.add(entry.item.id);
           inboxItems.push(toInboxEntry(context, dec, entry.item, entry.redacted, entry.redactedReason));
@@ -426,11 +441,12 @@ export function createDecisionExtractionIntakeService(options: DecisionExtractio
     }
 
     const pendingCount = inboxItems.filter((e) => e.item.assertion === "inferred").length;
+    const visibleOwnerBatches = ownerBatches.filter((b) => readableOwnedDecisionIds.has(b.decisionId));
     return {
       modelsConfigured,
       pendingCount,
       items: inboxItems,
-      batches: ownerBatches.map(formatBatchView),
+      batches: visibleOwnerBatches.map(formatBatchView),
     };
   }
 

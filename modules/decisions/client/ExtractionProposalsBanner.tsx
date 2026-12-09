@@ -35,6 +35,7 @@ export function ExtractionProposalsBanner({
   const t = useT();
   const modelsConfigured = useModelsConfigured();
   const [items, setItems] = useState<ExtractionInboxItemView[]>([]);
+  const [serverModelsConfigured, setServerModelsConfigured] = useState(true);
   const [resolvedMap, setResolvedMap] = useState<Record<string, "confirmed" | "rejected">>({});
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -54,7 +55,8 @@ export function ExtractionProposalsBanner({
         includeResolved: false,
         limit: 100,
       });
-      setItems(res.items);
+      setServerModelsConfigured(res.modelsConfigured);
+      setItems(res.modelsConfigured ? res.items : []);
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -70,7 +72,7 @@ export function ExtractionProposalsBanner({
   }, [loadInbox]);
 
   // P.3 strict model-free rule: NEVER render any extraction UI when no model is configured.
-  if (!modelsConfigured) return null;
+  if (!modelsConfigured || !serverModelsConfigured) return null;
   if (!loaded) return null;
 
   const pendingCount = items.filter((entry) => {

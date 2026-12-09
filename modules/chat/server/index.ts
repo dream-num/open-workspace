@@ -101,6 +101,7 @@ import { matrixProvider } from "./providers/matrix.ts";
 import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatSearch } from "./search.ts";
+import { createLinkPreviewService, LINK_PREVIEW_FETCHER, registerLinkPreviewRoute, type LinkPreviewService } from "./link-preview.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
 import { createChat } from "./service.ts";
 import { chatSettings, chatSettingsOf } from "./settings.ts";
@@ -120,7 +121,7 @@ export const chat: ServerModule = {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, { ...LINK_PREVIEW_FETCHER, lookup: "on-use" }],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
     privileges: [
       {
@@ -230,7 +231,7 @@ export const chat: ServerModule = {
       },
     ],
   },
-  async start({ config, app, isOn }, services) {
+  async start({ config, app, allow, isOn }, services) {
     // Its runbooks for administrators' agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
     services.find(SERVER_SKILLS)?.add("chat", new URL("../skills/", import.meta.url));
     const region = services.find(REGION_POLICY);
@@ -263,6 +264,7 @@ export const chat: ServerModule = {
     let pollCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatPollView>>) | undefined;
     let surveyCardReader: ((context: ExecutionContext, messages: readonly string[]) => Promise<Map<string, ChatSurveyView>>) | undefined;
     let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<import("@open-workspace/chat-contracts").BridgeRecallWarning[]>) | undefined;
+    let linkPreviewService: LinkPreviewService | undefined;
     const service = createChat({
       spaceAgents: {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
@@ -299,8 +301,23 @@ export const chat: ServerModule = {
       ...(rtc?.available ? { callsAvailable: (context: ExecutionContext) => rtc.available!(context) } : {}),
       // Without the models module a voice message is its recording alone.
       models: services.find(MODELS), log: (error) => app.log.error(error),
+      linkPreviews: () => linkPreviewService,
+      configuration,
+      publicUrl: config.url,
       now: () => Date.parse(time.now()),
     });
+    linkPreviewService = createLinkPreviewService({
+      repository,
+      settings,
+      configuration,
+      blobs: services.find(BLOB_STORAGE)?.area("chat-link-previews"),
+      regionPolicy: region,
+      transport: () => services.find(LINK_PREVIEW_FETCHER),
+      publicUrl: config.url,
+      now: () => Date.parse(time.now()),
+      checkConversation: (context, conversationId) => service.conversationGuestCheck(context, conversationId),
+    });
+    registerLinkPreviewRoute({ app, allow }, linkPreviewService);
     // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
     async function admit(input: ChatPostTarget) {
       if (await isOn(input.workspace)) return service.admitApp(input);
@@ -922,7 +939,7 @@ export const chat: ServerModule = {
       },
     });
     return {
-      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, configuration, events, memberships, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
+      capabilities: [...chatCapabilities(service, { search, recipients, forward, rules, settings, provider, repository, agents: spaceAgent, configuration, events, memberships, linkPreviews: linkPreviewService, ...(calls ? { calls } : {}) }), ...flowMessage.capabilities, announcements.grant as Capability,
         ...[...spaceAgent.capabilities, ...answers.capabilities].map((capability) => ({ ...capability, availability: chatAvailability(settings) }) as Capability),
         ...[false, true].map(sourcesOnly => ({ ...spaceQuestions(service, repository, () => services.find(ORGANIZATION_GOALS), () => services.find(SHARED_FILE_ANSWERS), sourcesOnly), availability: chatAvailability(settings) }) as Capability),
         { ...spaceAgentHome(service, services.find(SERVICE_ACCOUNTS), () => services.find(ORGANIZATION_GOALS)), availability: chatAvailability(settings) },

@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 711,
-  "migrationCount": 292,
+  "lastMigrationId": 776,
+  "migrationCount": 293,
   "migrations": {
     "1": {
       "name": "files",
@@ -1170,9 +1170,13 @@
     "711": {
       "name": "member external calendar accounts and minimal busy-span cache (BP81)",
       "sha256": "12cbcbc8bd062333af6ec3c6cff6f42120bae4cab1d9faa90ff4d72a88f34b63"
+    },
+    "776": {
+      "name": "chat: outside link preview cache and message preview storage (LK4; CHAT-131 to CHAT-133)",
+      "sha256": "ef2e479cd7c1be019c02fa92146f3c99939c934d3956c0ba0673b9af078e8fbd"
     }
   },
-  "migrationsHash": "b8957eccfebbe300368d29da90e06f6e4305b3ad3b1e6a8f6a93214d73ca87e1",
+  "migrationsHash": "88dc4f8d0883d66d00fd33b0674ab589c32bcc2e5272722ad43ef8068567cc83",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -10802,6 +10806,97 @@
       ],
       "uniqueConstraints": []
     },
+    "chat_link_previews": {
+      "columns": {
+        "description": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "favicon_url": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "fetched_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "image_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "site_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "title": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "url": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "url_hash": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_link_previews_image": {
+          "definition": "CREATE INDEX chat_link_previews_image ON chat_link_previews (workspace_id, image_key) WHERE image_key IS NOT NULL",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "url_hash"
+      ],
+      "uniqueConstraints": []
+    },
     "chat_members": {
       "columns": {
         "added_at": {
@@ -11068,6 +11163,13 @@
           "notNull": true,
           "primaryKey": 0,
           "type": "INTEGER"
+        },
+        "preview_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
         },
         "removed_at": {
           "default": null,

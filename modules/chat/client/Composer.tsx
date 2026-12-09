@@ -1,7 +1,8 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type RecalledText } from "@open-workspace/chat-contracts";
+import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
+import { parseResourceLink } from "@open-workspace/client-core/resource-links";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
@@ -23,6 +24,7 @@ import { MessageText } from "./Text";
 import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
+import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
 /*
  * The composer, as Google Chat's: a rounded field with formatting, emoji, files from Drive or the device, a meeting, and
@@ -61,6 +63,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   }
   const [attached, setAttached] = useState<Attached[]>([]);
   const [meeting, setMeeting] = useState<MeetingCard>();
+  const [linkPreview, setLinkPreview] = useState<OutsideLinkPreview | null | undefined>(undefined);
+  const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string>();
   const [formatting, setFormatting] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -120,8 +124,40 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   useEffect(() => {
     setEdited(undefined);
     setMention(undefined);
+    setLinkPreview(editing?.linkPreview);
+    setDismissedPreviewUrl(undefined);
     if (editing) field.current?.focus();
   }, [editing?.id]);
+
+  // Detect the first outside https URL (excluding workspace links) after a 500 ms typing pause (CHAT-131).
+  useEffect(() => {
+    if (conversation.encrypted) {
+      setLinkPreview(undefined);
+      return;
+    }
+    const origin = typeof window !== "undefined" ? window.location.origin : undefined;
+    const detected = extractFirstOutsideUrl(text, origin);
+    const outsideUrl = detected && !parseResourceLink(detected, origin) ? detected : undefined;
+    if (!outsideUrl) {
+      setLinkPreview(editing?.linkPreview ? null : undefined);
+      setDismissedPreviewUrl(undefined);
+      return;
+    }
+    if (outsideUrl === dismissedPreviewUrl) {
+      setLinkPreview(null);
+      return;
+    }
+    if (linkPreview && linkPreview.url === outsideUrl) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void chatApi.previewLink(outsideUrl, conversation.id).then(
+        (result) => { if (active) setLinkPreview(result.preview ?? undefined); },
+        () => { if (active) setLinkPreview(undefined); },
+      );
+    }, 500);
+    return () => { active = false; window.clearTimeout(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, conversation.id, conversation.encrypted, dismissedPreviewUrl]);
   useEffect(() => {
     if (!quotePick) return;
     setQuoteId(quotePick.message.id);
@@ -302,7 +338,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
       ...(attached.length ? { files: attached.filter((entry) => !entry.uploading).map((entry) => entry.id) } : {}),
-      ...(meeting ? { meeting } : {}), ...(thread ? { thread } : {}), ...(!editing && quoteId && { quote: quoteId }),
+      ...(meeting ? { meeting } : {}),
+      ...(linkPreview !== undefined ? { linkPreview } : {}),
+      ...(thread ? { thread } : {}), ...(!editing && quoteId && { quote: quoteId }),
     };
   }
   const empty = !text.trim() && !attached.length && !meeting;
@@ -359,6 +397,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     setMention(undefined);
     setAttached([]);
     setMeeting(undefined);
+    setLinkPreview(undefined);
+    setDismissedPreviewUrl(undefined);
     drafts.clear(conversation.id, thread);
     try {
       await onSend(draft);
@@ -494,6 +534,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       </div>
       <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { void uploadFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
     </div>
+    {linkPreview && <OutsideLinkPreviewCard preview={linkPreview} onRemove={() => { setDismissedPreviewUrl(linkPreview.url); setLinkPreview(null); }}/>}
     {error && <p className="ch-error" role="alert">{error}</p>}
     {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
       setPicking(false);

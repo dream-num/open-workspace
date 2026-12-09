@@ -120,6 +120,91 @@ export type SharedRole = (typeof sharedRoles)[number];
 /** A meeting in a message (CHAT-073, AGH-252): it starts or joins a meeting where Meet provides one. */
 export interface MeetingCard { title?: string; link?: string; code?: string; start?: string; end?: string; agenda?: string }
 
+/** Authenticated route prefix serving re-encoded outside link preview images from workspace blob storage (CHAT-131). */
+export const CHAT_LINK_PREVIEW_IMAGES = "/workspace-api/chat/link-previews";
+/** Public image key format stored in `chat-link-previews`: SHA-256 hex plus raster extension (never SVG). */
+export const CHAT_LINK_PREVIEW_IMAGE_KEY = /^[a-f0-9]{64}\.(png|jpg|webp|gif)$/;
+
+/** Returns the authenticated workspace URL for a stored outside link preview image key. */
+export function chatLinkPreviewImageUrl(imageKey: string): string {
+  return `${CHAT_LINK_PREVIEW_IMAGES}/${imageKey}`;
+}
+
+/** An outside `https` link preview accepted by the sender and stored on a message (CHAT-131 to CHAT-133). */
+export interface OutsideLinkPreview {
+  url: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+  /** Workspace-hosted favicon path when a raster favicon was cached; never fetched directly from the outside origin by readers. */
+  faviconUrl?: string;
+  /** Key of the sanitized raster image kept in `BLOB_STORAGE` area `chat-link-previews`. */
+  imageKey?: string;
+}
+
+export const outsideLinkPreviewSchema: JsonSchema = {
+  type: "object",
+  required: ["url", "title"],
+  additionalProperties: false,
+  properties: {
+    url: { type: "string", minLength: 10, maxLength: 2048, description: "The outside https URL that was previewed." },
+    title: { type: "string", minLength: 1, maxLength: 300, description: "Page title from Open Graph, Twitter card, or HTML <title>." },
+    description: { type: "string", maxLength: 600, description: "Optional short description from page metadata." },
+    siteName: { type: "string", maxLength: 120, description: "Site name or host of the outside page." },
+    faviconUrl: { type: "string", maxLength: 256, description: "Workspace-hosted path to the cached raster favicon, if available." },
+    imageKey: { type: "string", pattern: CHAT_LINK_PREVIEW_IMAGE_KEY.source, description: "Blob key of the workspace-hosted preview image." },
+  },
+};
+
+const OUTSIDE_URL_IN_TEXT = /https:\/\/[^\s<>"'`\]]+/gi;
+const OUTSIDE_MARKDOWN_LINK = /\[[^\]]*\]\((https:\/\/[^\s)]+)\)/gi;
+
+function trimUrlTrailingPunctuation(raw: string): string {
+  let out = raw;
+  while (out.length > 0 && /[.,;:!?)]$/.test(out)) {
+    if (out.endsWith(")") && (out.match(/\(/g)?.length ?? 0) >= (out.match(/\)/g)?.length ?? 0)) break;
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
+/**
+ * Extracts the first outside `https://` URL from message text (plain URL or markdown `[label](url)`),
+ * skipping URLs on `publicOrigin` (workspace links) and malformed or credential-bearing URLs.
+ */
+export function extractFirstOutsideUrl(text: string, publicOrigin?: string): string | undefined {
+  if (!text) return undefined;
+  let workspaceOrigin: string | undefined;
+  if (publicOrigin) {
+    try {
+      workspaceOrigin = new URL(publicOrigin).origin;
+    } catch {
+      workspaceOrigin = undefined;
+    }
+  }
+  const candidates: { index: number; url: string }[] = [];
+  for (const match of text.matchAll(OUTSIDE_MARKDOWN_LINK)) {
+    if (match[1]) candidates.push({ index: match.index ?? 0, url: match[1] });
+  }
+  for (const match of text.matchAll(OUTSIDE_URL_IN_TEXT)) {
+    const cleaned = trimUrlTrailingPunctuation(match[0]);
+    if (cleaned) candidates.push({ index: match.index ?? 0, url: cleaned });
+  }
+  candidates.sort((a, b) => a.index - b.index);
+  for (const candidate of candidates) {
+    if (candidate.url.length > 2048 || /[\u0000-\u001f\u007f]/.test(candidate.url)) continue;
+    try {
+      const parsed = new URL(candidate.url);
+      if (parsed.protocol !== "https:" || parsed.username || parsed.password) continue;
+      if (workspaceOrigin && parsed.origin === workspaceOrigin) continue;
+      return parsed.href;
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
 export interface Reaction { emoji: string; count: number; mine: boolean; people: string[] }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -288,6 +373,8 @@ export interface ChatMessage {
   everyone: boolean;
   files: FileCard[];
   meeting?: MeetingCard;
+  /** Outside `https` link preview accepted by the sender and served from workspace storage (CHAT-131). */
+  linkPreview?: OutsideLinkPreview;
   edited?: number;
   removed?: {
     at: number;
@@ -687,6 +774,18 @@ export interface ChatPolicyView {
   recallReedit: boolean;
   /** How many minutes after recalling an author may re-edit recalled text (1 to 60, default 5; CHAT-112). */
   recallReeditMinutes: number;
+  /** Whether workspace resource links render as permission-checked rich cards in Chat (CHAT-132). */
+  linkCardsWorkspace: boolean;
+  /** Whether outside https links generate server-fetched preview cards in Chat (CHAT-132). */
+  outsideLinkPreviews: boolean;
+  /** Whether outside link previews are permitted in conversations with guests or external members (CHAT-132). */
+  outsideLinkPreviewsWithGuests: boolean;
+  /** Domains blocked from outside link preview fetching (CHAT-132). */
+  linkPreviewBlockedDomains: string[];
+  /** Optional allowlist of domains permitted for outside link previews; empty allows any non-blocked public domain (CHAT-132). */
+  linkPreviewAllowedDomains: string[];
+  /** Per-organization link preview cache lifetime in minutes (default 60; CHAT-132). */
+  linkPreviewCacheMinutes: number;
 }
 
 /** A pending or answered Chat invitation when `chat.autoAcceptInvitations` is off (CHT-BP-004). */

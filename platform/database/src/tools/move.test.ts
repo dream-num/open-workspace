@@ -51,6 +51,7 @@ import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-e
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
+import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresSites } from "../postgres/sites.ts";
@@ -1027,6 +1028,24 @@ async function seeded() {
     reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
     releasedAt: null, releasedBy: null,
   });
+  // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
+  const evidenceExtraction = sqliteEvidenceExtraction(database);
+  await evidenceExtraction.upsertPlace({
+    workspaceId: "default", placeKey: "channel:studio", sourceKind: "chat_message",
+    enabled: true, enabledAt: now + 10, disabledAt: null, updatedBy: "u-ada", updatedAt: now + 10,
+  });
+  await evidenceExtraction.insertRun({
+    id: "erun-move-1", workspaceId: "default", placeKey: "channel:studio",
+    modelUse: "knowledge.evidence_extract", modelId: "gpt-4.1-mini", releaseId: "rel-1",
+    status: "completed", scannedCount: 4, skippedHistoricalCount: 1, proposedEvidenceCount: 2,
+    proposedDecisionCount: 0, batchedAttentionIds: ["decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10"],
+    startedAt: now + 11, endedAt: now + 12,
+  });
+  await evidenceExtraction.upsertBatch({
+    id: "ebatch-move-1", workspaceId: "default", decisionId: "dec-move-1", ownerUserId: "u-ada",
+    attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
+    windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1603,6 +1622,9 @@ function expectedTables() {
     { table: "decision_types", rows: 1 },
     { table: "decision_reviews", rows: 1 },
     { table: "decision_retention_holds", rows: 1 },
+    { table: "evidence_extraction_places", rows: 1 },
+    { table: "evidence_extraction_runs", rows: 1 },
+    { table: "evidence_extraction_batches", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -1855,6 +1877,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
   assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
   assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
+  const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
+  assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
+  assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));
+  assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

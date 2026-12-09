@@ -53,6 +53,11 @@ import {
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
+import {
+  DECISION_EXTRACTION_INTAKE_PORT,
+  EVIDENCE_EXTRACTION_REPOSITORY,
+} from "@open-workspace/server-core/evidence-extraction";
+import { MODELS } from "@open-workspace/server-core/models";
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { BITEMPORAL_KNOWLEDGE_PORT, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
@@ -100,6 +105,9 @@ import { createDecisionReviewGovernanceService, DECISION_HOLD_RESOURCE, DECISION
 import { createDecisionMeasuresService, DECISION_MEASURES_RESOURCE } from "./measures-service.ts";
 import { createDecisionGovernanceCapabilities, decisionGovernanceEvents } from "./governance-capabilities.ts";
 import { registerDecisionGovernanceRoutes } from "./governance-routes.ts";
+import { createDecisionExtractionIntakeService } from "./extraction-intake.ts";
+import { buildExtractionCapabilities, decisionExtractionEvents } from "./extraction-capabilities.ts";
+import { registerExtractionRoutes } from "./extraction-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -121,6 +129,8 @@ const notificationTexts = {
     "decisions.notify.briefSharedBody": "Compiled under your current access permissions ({count, plural, =0 {all sources readable} one {# restricted source omitted} other {# restricted sources omitted}}).",
     "decisions.notify.reviewDue": "Post-decision review due: {question}",
     "decisions.notify.reviewDueBody": "Expected: {expected}. Actual: {actual}. Record whether the decision was kept, adjusted, or reversed.",
+    "decisions.notify.extractionBatched": "{count, plural, one {# inferred evidence proposal} other {# inferred evidence proposals}} extracted for {question}",
+    "decisions.notify.extractionBatchedBody": "Review inferred proposals with basis and confidence on the decision. Inferred items never count as anyone's position until confirmed.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
@@ -135,6 +145,8 @@ const notificationTexts = {
     "decisions.notify.briefSharedBody": "已按您的实时权限重新生成（{count, plural, =0 {所有来源均可见} other {已省略 # 项受限来源}}）。",
     "decisions.notify.reviewDue": "决策复盘已到期：{question}",
     "decisions.notify.reviewDueBody": "预期：{expected}。实际：{actual}。请记录本次决策是维持、调整还是撤销及经验总结。",
+    "decisions.notify.extractionBatched": "已为“{question}”提取 {count} 条推断依据建议",
+    "decisions.notify.extractionBatchedBody": "请在决策详情中查看依据来源与置信度。未经当事人确认，推断项不计为任何人的立场。",
   },
 };
 
@@ -366,12 +378,20 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT, DECISION_TRACE_EXPORT_PORT],
+    provides: [
+      DECISIONS_PORT,
+      DECISION_SOURCE_PORT,
+      DECISION_EVIDENCE_PORT,
+      DECISION_AGENT_REVIEW_PORT,
+      DECISION_TRACE_EXPORT_PORT,
+      DECISION_EXTRACTION_INTAKE_PORT,
+    ],
     optional: [
       DECISION_EVIDENCE_REPOSITORY,
       DECISION_STANCES_REPOSITORY,
       DECISION_BRIEFS_REPOSITORY,
       DECISIONS_GOVERNANCE_REPOSITORY,
+      EVIDENCE_EXTRACTION_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
       NOTIFICATIONS,
@@ -450,6 +470,7 @@ export const decisions: ServerModule = {
       ...decisionStanceEvents,
       ...decisionBriefEvents,
       ...decisionGovernanceEvents,
+      ...decisionExtractionEvents,
     ],
     knowledge: {
       facts: [
@@ -543,6 +564,14 @@ export const decisions: ServerModule = {
         defaultActions: ["decisions.review.complete"],
         p0Criteria: "Post-decision reviews never escalate to P0; they arrive as P2 expected-vs-actual check items.",
         description: "A single P2 post-decision review item delivered to the decision owner with expected versus actual outcomes.",
+      },
+      {
+        id: "decisions.extraction.batched",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["decisions.extraction.inbox"],
+        p0Criteria: "Never P0; forward-only evidence extraction proposals always batch into one P2 review item per decision owner per window.",
+        description: "One batched review notice summarizing inferred evidence proposals extracted for a decision owner.",
       },
     ],
   },
@@ -801,6 +830,16 @@ export const decisions: ServerModule = {
     services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
     services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
     services.provide(DECISION_TRACE_EXPORT_PORT, measuresService.traceExportPort);
+    const extractionIntake = createDecisionExtractionIntakeService({
+      extractionRepository: services.find(EVIDENCE_EXTRACTION_REPOSITORY),
+      decisionsRepository,
+      evidenceService,
+      events,
+      notifications,
+      models: () => services.find(MODELS),
+      now: server.now,
+    });
+    services.provide(DECISION_EXTRACTION_INTAKE_PORT, extractionIntake.intakePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
 
     if (server.app) {
@@ -812,6 +851,11 @@ export const decisions: ServerModule = {
     }
 
     registerEvidenceRoutes({
+      app: server.app,
+      allow: server.allow,
+      capabilities: getCapabilities,
+    });
+    registerExtractionRoutes({
       app: server.app,
       allow: server.allow,
       capabilities: getCapabilities,
@@ -1626,6 +1670,10 @@ export const decisions: ServerModule = {
             const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
             return found?.decisionId;
           },
+          memberAvailability,
+        }),
+        ...buildExtractionCapabilities({
+          service: extractionIntake,
           memberAvailability,
         }),
       ],

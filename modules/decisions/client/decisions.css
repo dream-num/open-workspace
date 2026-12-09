@@ -282,6 +282,43 @@
 .dc-stage-waiting_for_outside_system { background: var(--ow-color-secondary); }
 .dc-stage-queued { background: var(--ow-color-outline); }
 
+/* BP92 Forward-Only Evidence Extraction Batched Proposals Banner (GM3 tokens) */
+.dc-extraction-banner {
+  display: grid; gap: 10px; padding: 12px 16px; border-radius: var(--ow-radius-16);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-tonal);
+}
+.dc-extraction-banner-header {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+}
+.dc-extraction-toggle {
+  display: inline-flex; align-items: center; gap: 8px; padding: 4px 6px;
+  border: none; background: transparent; color: var(--ow-color-on-surface);
+  font-size: var(--ow-font-size-14); font-weight: var(--ow-font-weight-medium);
+  cursor: pointer; border-radius: var(--ow-radius-8);
+}
+.dc-extraction-toggle:hover { background: var(--ow-color-surface-hover); }
+.dc-extraction-title { color: var(--ow-color-on-surface); }
+.dc-extraction-list { display: grid; gap: 10px; padding-top: 8px; border-top: 1px solid var(--ow-color-outline-variant); }
+.dc-extraction-item {
+  display: grid; gap: 8px; padding: 12px 14px; border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
+}
+.dc-extraction-item-rejected { border-color: var(--ow-color-error); opacity: 0.9; }
+.dc-extraction-item-confirmed { border-color: var(--ow-color-primary); }
+.dc-extraction-item-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+}
+.dc-extraction-summary { margin: 0; font-size: var(--ow-font-size-14); color: var(--ow-color-on-surface); }
+.dc-extraction-quote {
+  margin: 0; padding: 6px 10px; border-inline-start: 3px solid var(--ow-color-outline-variant);
+  color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13);
+}
+.dc-extraction-basis { display: grid; gap: 4px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.dc-extraction-basis-label { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.dc-extraction-basis-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 2px; }
+.dc-extraction-redacted { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: var(--ow-font-size-13); }
+
 @media (max-width: 860px) {
   .dc-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
   .dc-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }

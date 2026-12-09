@@ -53,6 +53,7 @@ interface DecisionEvidencePanelProps {
   currentUserId?: string;
   locale: string;
   focusedEvidenceId?: string;
+  refreshKey?: number;
   onRecommendationLabelsLoaded?: (labels: RecommendationLabelView[]) => void;
   onDecisionRefresh?: () => Promise<void>;
 }
@@ -83,6 +84,7 @@ export function DecisionEvidencePanel({
   currentUserId,
   locale,
   focusedEvidenceId,
+  refreshKey = 0,
   onRecommendationLabelsLoaded,
   onDecisionRefresh,
 }: DecisionEvidencePanelProps) {
@@ -134,7 +136,7 @@ export function DecisionEvidencePanel({
 
   useEffect(() => {
     void loadEvidence();
-  }, [loadEvidence]);
+  }, [loadEvidence, refreshKey]);
 
   useEffect(() => {
     if (decision.options.length > 0 && !optionChoice) {

@@ -89,6 +89,7 @@
     "./identity": "./src/identity.ts",
     "./knowledge-query": "./src/knowledge-query.ts",
     "./knowledge": "./src/knowledge.ts",
+    "./evidence-extraction": "./src/evidence-extraction.ts",
     "./learning": "./src/learning.ts",
     "./localization": "./src/localization.ts",
     "./malware": "./src/malware.ts",

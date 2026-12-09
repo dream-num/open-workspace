@@ -14,6 +14,7 @@
     "./ai-feedback": "./src/ai-feedback.ts",
     "./aiops": "./src/aiops.ts",
     "./outcomes-stages": "./src/outcomes-stages.ts",
+    "./trace-propagation": "./src/trace-propagation.ts",
     "./address-book": "./src/address-book.ts",
     "./approvals": "./src/approvals.ts",
     "./handovers": "./src/handovers.ts",

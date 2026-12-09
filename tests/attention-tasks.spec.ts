@@ -120,14 +120,19 @@ test("Part T: no separate Tasks app in launcher; Tasks side panel from Drive cre
       text: "Release checklist items",
     });
 
-    // Verify there is NO separate "Tasks" app in the Apps launcher.
+    // Tasks is NOT shown in the top-right header bar by default and has no duplicate app tile;
+    // it lives inside the Apps menu where users can open it directly or pin it to the top bar.
     await visit(hedy, "#/files");
+    await expect(hedy.locator('button[data-panel="calendar"]')).toHaveCount(0);
     await hedy.getByLabel("Apps").click();
     await expect(hedy.locator(".apps-card").getByRole("link", { name: "Calendar", exact: true })).toBeVisible();
     await expect(hedy.locator(".apps-card").getByRole("link", { name: "Tasks", exact: true })).toHaveCount(0);
+    await expect(hedy.locator(".apps-panels").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+    await hedy.locator('button[data-panel-pin="calendar"]').click();
+    await expect(hedy.locator('button[data-panel="calendar"]')).toBeVisible();
     await hedy.keyboard.press("Escape");
 
-    // Open the document in the Office editor and toggle the persistent Tasks side panel!
+    // Open the document in the Office editor and toggle the pinned Tasks side panel!
     await visit(hedy, `#/file/${created.id}`);
     await hedy.locator('button[data-panel="calendar"]').click();
     const panel = hedy.getByTestId("tasks-side-panel");

@@ -2,22 +2,24 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { errorText } from "@open-workspace/client-core/shell";
 import { describeSurface, watchSurface, type SurfaceDescription } from "@open-workspace/client-core/surface";
-import { Check, ExternalLink, Link, ListChecks, Plus, Star, StarFilled, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ExternalLink, Link, ListChecks, Plus, Star, StarFilled, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
+import { addDays, createTimeService } from "@open-workspace/intl/time";
 import { extractSelectionAnchor } from "./tasks-layout";
-import { MAILBOX_SOURCE_TYPE, sourceLink, todosApi, type Todo, type TodoSourceInput, type TodoView } from "./todos";
+import { MAILBOX_SOURCE_TYPE, sourceLink, todosApi, type Todo, type TodoList, type TodoSourceInput, type TodoView } from "./todos";
 import "./calendar.css";
 
 /*
- * Part T: Persistent, toggleable Tasks side panel accessible from Drive, Office editors,
- * Chat, Mail, and Calendar without adding a separate Tasks app in the launcher.
- * Lists the person's tasks, toggles done/star/due date, and creates a task directly from
- * the current document, selection, conversation, or mailbox context while preserving `source`.
+ * Part T: Persistent, toggleable Tasks side panel accessible from the Apps menu (and pinnable to the top bar).
+ * Lists the person's tasks by list/filter, supports quick Today/Tomorrow scheduling, toggles done/star/due date,
+ * and creates tasks directly from the current document, selection, conversation, or mailbox context.
  */
 
 type PanelFilter = Extract<TodoView, "open" | "today" | "starred" | "done">;
+const clock = createTimeService();
 
 interface DetectedContext {
   source: TodoSourceInput;
@@ -64,7 +66,13 @@ function detectContext(surface: SurfaceDescription | undefined): DetectedContext
 
 export default function TasksSidePanel({ close }: SidePanelProps) {
   const t = useT();
+  const preferences = useLocalizationPreferences();
+  const zone = preferences?.context.timeZone ?? deviceTimeZone();
+  const today = clock.today(zone);
+  const tomorrow = addDays(today, 1);
   const [filter, setFilter] = useState<PanelFilter>("open");
+  const [lists, setLists] = useState<TodoList[]>([]);
+  const [listId, setListId] = useState<string>("");
   const [items, setItems] = useState<Todo[]>();
   const [title, setTitle] = useState("");
   const [due, setDue] = useState("");
@@ -88,12 +96,16 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
   const load = useCallback(async () => {
     setError("");
     try {
-      const next = await todosApi.items({ view: filter });
+      const [foundLists, next] = await Promise.all([
+        todosApi.lists().catch(() => [] as TodoList[]),
+        todosApi.items({ view: filter, ...(listId ? { list: listId } : {}) }),
+      ]);
+      setLists(foundLists);
       setItems((Array.isArray(next) ? next : []).filter((entry) => entry && !entry.parent));
     } catch (failure) {
       setError(errorText(failure));
     }
-  }, [filter]);
+  }, [filter, listId]);
 
   useEffect(() => { void load(); }, [load]);
   useLiveEvents(["todos.*"], () => { void load(); });
@@ -107,7 +119,8 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
     try {
       await todosApi.create({
         title: clean,
-        ...(due ? { due } : {}),
+        ...(listId ? { list: listId } : {}),
+        ...(due ? { due, ...(due.includes("T") ? { dueTimeZone: zone } : {}) } : {}),
         ...(linkContext && detected ? { source: detected.source } : {}),
       });
       setTitle("");
@@ -144,18 +157,36 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
   async function changeDue(todo: Todo, nextDue: string) {
     setError("");
     try {
-      await todosApi.update(todo.id, { due: nextDue || null, expectedVersion: todo.version });
+      await todosApi.update(todo.id, { due: nextDue || null, dueTimeZone: zone, expectedVersion: todo.version });
       await load();
     } catch (failure) {
       setError(errorText(failure));
     }
   }
 
+  async function removeTask(todo: Todo) {
+    setError("");
+    try {
+      await todosApi.remove(todo.id);
+      await load();
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
+
+  const listLabel = (list: TodoList) => list.primary && list.title === "My tasks" ? t("calendar.tasks.myTasks") : list.title;
+
   return <div className="cal-tp" data-testid="tasks-side-panel">
     <header className="cal-tp-head">
       <div className="cal-tp-title">
         <ListChecks size={20}/>
-        <h2>{t("calendar.tasks.title")}</h2>
+        <div>
+          <h2>{t("calendar.tasks.title")}</h2>
+          {lists.length > 0 && <select className="cal-tp-list-select" aria-label={t("calendar.tasks.list")} value={listId} onChange={(event) => setListId(event.target.value)}>
+            <option value="">{t("calendar.tasks.allLists")}</option>
+            {lists.map((entry) => <option key={entry.id} value={entry.id}>{listLabel(entry)}</option>)}
+          </select>}
+        </div>
       </div>
       <div className="cal-tp-head-actions">
         <a className="cal-tp-link" href="#/calendar/tasks" title={t("calendar.tasksPanel.openFull")}>
@@ -178,6 +209,10 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
         data-testid="tasks-panel-title"
         onChange={(event) => setTitle(event.target.value)}
       />
+      <div className="cal-tp-quick-dates">
+        <button type="button" className={`cal-quick-pill ${due === today ? "active" : ""}`} onClick={() => setDue(due === today ? "" : today)}>{t("calendar.tasks.today")}</button>
+        <button type="button" className={`cal-quick-pill ${due === tomorrow ? "active" : ""}`} onClick={() => setDue(due === tomorrow ? "" : tomorrow)}>{t("calendar.tasks.tomorrow")}</button>
+      </div>
       <div className="cal-tp-form-row">
         <input
           type="date"
@@ -242,7 +277,8 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
               {todo.state === "done" && <Check size={14}/>}
             </button>
             <div className="cal-tp-item-main">
-              <div className="cal-tp-item-title">{taskTitle}</div>
+              <a className="cal-tp-item-title" href={`#/calendar/tasks/item/${encodeURIComponent(todo.id)}`}>{taskTitle}</a>
+              {todo.notes && <span className="cal-tp-item-notes">{todo.notes}</span>}
               <div className="cal-tp-item-meta">
                 <input
                   type="date"
@@ -257,15 +293,26 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
                 </a>}
               </div>
             </div>
-            <button
-              type="button"
-              className="cal-tp-icon-btn"
-              aria-label={starLabel}
-              title={starLabel}
-              onClick={() => void toggleStar(todo)}
-            >
-              {todo.starred ? <StarFilled size={16}/> : <Star size={16}/>}
-            </button>
+            <div className="cal-tp-item-actions">
+              <button
+                type="button"
+                className={`cal-tp-icon-btn ${todo.starred ? "starred" : ""}`}
+                aria-label={starLabel}
+                title={starLabel}
+                onClick={() => void toggleStar(todo)}
+              >
+                {todo.starred ? <StarFilled size={16}/> : <Star size={16}/>}
+              </button>
+              {todo.access === "manage" && <button
+                type="button"
+                className="cal-tp-icon-btn cal-tp-del"
+                aria-label={t("calendar.tasks.delete")}
+                title={t("calendar.tasks.delete")}
+                onClick={() => void removeTask(todo)}
+              >
+                <Trash2 size={15}/>
+              </button>}
+            </div>
           </li>;
         })}
       </ul>}

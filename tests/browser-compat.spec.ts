@@ -219,17 +219,19 @@ test("Calendar, Chat and native select/dialog controls behave consistently acros
   const errors = await recordRuntimeErrors(page);
   await clearCalendarRange(request, "2026-11-15T00:00:00.000Z", "2026-11-29T00:00:00.000Z");
 
-  // Calendar: native <select> view switcher (base-select in Chromium/Edge, styled fallback in Firefox/WebKit).
+  // Calendar: Material 3 View menu button (Day / Week / Month / Year / Schedule / 4 days).
   await page.goto("/#/calendar/week/2026-11-20");
   await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
-  const viewSelect = page.getByLabel("View", { exact: true });
-  await expect(viewSelect).toBeVisible();
-  const selectBox = await viewSelect.boundingBox();
+  const viewMenu = page.getByRole("button", { name: /^View:/ });
+  await expect(viewMenu).toBeVisible();
+  const selectBox = await viewMenu.boundingBox();
   expect(Math.round(selectBox?.height ?? 0)).toBeGreaterThanOrEqual(36);
 
-  await viewSelect.selectOption("month");
+  await viewMenu.click();
+  await page.getByRole("menuitem", { name: /^Month/ }).click();
   await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-20$/);
-  await viewSelect.selectOption("week");
+  await viewMenu.click();
+  await page.getByRole("menuitem", { name: /^Week/ }).click();
   await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-20$/);
 
   // Calendar event dialog: open, fill date/time/text fields, save, inspect details and delete.

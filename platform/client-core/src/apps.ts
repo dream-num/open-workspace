@@ -152,6 +152,10 @@ export interface SidePanel {
   Identity?: ComponentType<IdentityProps>;
   /** Message for the button when the app supplies a personal name. */
   namedLabel?: string;
+  /** Whether the panel button appears pinned in the top-right header by default (true unless false). */
+  defaultPinned?: boolean;
+  /** Optional full-page route for this panel (e.g. `#/calendar/tasks`), offered in the Apps menu. */
+  route?: string;
   /** Heavy, so wrapped in `lazy` by the app: it loads when first opened. */
   Panel: ComponentType<SidePanelProps>;
 }

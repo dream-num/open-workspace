@@ -19,6 +19,7 @@ import { removeTestDirectory } from "../testing/directory.ts";
 import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
+import { postgresDecisionRights, sqliteDecisionRights } from "../authorization-decision-rights.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
@@ -224,6 +225,65 @@ async function seeded() {
   const access = sqliteAccess(database);
   await access.putGrant("default", { type: "drive.file", resource: "folder", subject: { kind: "user", id: "u-grace" }, role: "commenter", grantedBy: "u-ada", grantedAt: now });
   await access.putSetting("default", { type: "drive.file", resource: "folder", key: "collaborators.view", value: "editor", changedBy: "u-ada", changedAt: now }, 0);
+  // BP74: Decision rights rules, atomic daily cap + usage, and AX1 agent decision delegation in unified authorization.
+  const decisionRights = sqliteDecisionRights(database);
+  await decisionRights.putRule({
+    id: "dr-rule-move-1",
+    workspaceId: "default",
+    decisionTypeId: "expense-exception",
+    name: "Expense exceptions up to 500",
+    priority: 10,
+    departmentId: "dept-eng",
+    includeDescendants: true,
+    condition: { departmentId: "dept-eng", includeDescendants: true, maxAmount: 500, currency: "USD" },
+    deciders: [{ kind: "user", id: "u-ada" }],
+    consulted: [{ kind: "user", id: "u-grace" }],
+    informed: [],
+    agentDecision: "with_review",
+    createdBy: "u-ada",
+    updatedBy: "u-ada",
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  });
+  await decisionRights.consumeWithoutReviewDailyCap({
+    workspaceId: "default",
+    scopeKey: "expense-exception::u-ada",
+    dayKey: "2026-12-09",
+    dailyCap: 5,
+    usage: {
+      id: "dr-usage-move-1",
+      workspaceId: "default",
+      decisionId: "dec-move-1",
+      decisionTypeId: "expense-exception",
+      ruleId: "dr-rule-move-1",
+      scopeKey: "expense-exception::u-ada",
+      dayKey: "2026-12-09",
+      mode: "without_review",
+      agentId: "agent:move-1",
+      delegatingUserId: "u-ada",
+      delegationId: "dr-del-move-1",
+      amount: 250,
+      currency: "USD",
+      metadata: { source: "move-test" },
+      createdAt: now,
+    },
+  });
+  await decisionRights.putDelegation({
+    id: "dr-del-move-1",
+    workspaceId: "default",
+    delegatingUserId: "u-ada",
+    agentId: "agent:move-1",
+    decisionTypeId: "expense-exception",
+    departmentId: "dept-eng",
+    maxAmount: 500,
+    currency: "USD",
+    allowWithoutReview: false,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  });
   await files.putMark("default", "u-grace", "folder", { starred: true });
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
@@ -1227,6 +1287,7 @@ function expectedTables() {
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
+    { table: "authorization_decision_rights_rules", rows: 1 }, { table: "authorization_agent_decision_caps", rows: 1 }, { table: "authorization_agent_decision_usage", rows: 1 }, { table: "authorization_agent_decision_delegations", rows: 1 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
@@ -1591,6 +1652,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
+  const [drBefore, drMoved] = [sqliteDecisionRights(source), postgresDecisionRights(target)];
+  assert.deepEqual(await drMoved.listRules("default"), await drBefore.listRules("default"));
+  assert.equal(await drMoved.getDailyCapUsed("default", "expense-exception::u-ada", "2026-12-09"), await drBefore.getDailyCapUsed("default", "expense-exception::u-ada", "2026-12-09"));
+  assert.deepEqual(await drMoved.listUsage("default"), await drBefore.listUsage("default"));
+  assert.deepEqual(await drMoved.listDelegations("default"), await drBefore.listDelegations("default"));
   assert.deepEqual(await postgresOrganization(target).adminScopes("default"), await sqliteOrganization(source).adminScopes("default"));
   assert.deepEqual(await postgresOrganization(target).adminRoles("default"), await sqliteOrganization(source).adminRoles("default"));
   assert.deepEqual(await postgresOrganization(target).adminRoleAssignments("default"), await sqliteOrganization(source).adminRoleAssignments("default"));

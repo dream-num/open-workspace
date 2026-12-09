@@ -1090,6 +1090,136 @@ export function createPendingChangesService(options: PendingChangesServiceOption
       }).catch(() => undefined);
       return { blocked: false, pendingChange: await enrichView(record) };
     },
+
+    async createDecisionPendingChange(context, input) {
+      if (!repository) {
+        throw new WorkspaceError("unavailable", "Pending changes repository is not configured.");
+      }
+      const store = repository;
+      const at = now();
+      const facts: PendingChangeComputedFacts = {
+        kind: "request",
+        capability: "decisions.agent.decide",
+        ...(input.amount !== undefined ? { amounts: [`${input.amount}${input.currency ? ` ${input.currency}` : ""}`] } : {}),
+        reachesExternal: false,
+        irreversible: false,
+        summaryLines: [
+          `Proposed choice: ${input.optionTitle} (v${input.optionVersion})`,
+          `Agent: ${input.agentId} under delegation ${input.delegationId}`,
+          ...(input.rightsSummary ? [`Rights: ${input.rightsSummary}`] : []),
+          ...(input.briefSummary ? [`Brief: ${input.briefSummary}`] : []),
+          ...(input.rationale ? [`Rationale: ${input.rationale}`] : []),
+        ],
+      };
+      const provenance: PendingChangeProvenance = {
+        triggerKind: "person",
+        sourceKind: "decisions.agent_decision",
+        sourceId: input.decisionId,
+        sourceLabel: input.decisionQuestion,
+        outsideOrg: false,
+        suggestedByContent: false,
+      };
+      const priority: PendingChangePriority = input.priority ?? "P1";
+      const summary = `Agent ${input.agentId} proposes deciding "${input.decisionQuestion}" -> "${input.optionTitle}"`;
+      const shownSnapshot: PendingChangeShownSnapshot = {
+        summary,
+        computedFacts: facts,
+        provenance,
+        requiresDetailReview: false,
+        requireDetailReasons: [],
+        canUndo: true,
+        targetLabel: input.decisionQuestion,
+        capturedAt: at,
+      };
+      const fingerprint = contentDigest({
+        targetKind: "decisions.decision",
+        targetId: input.decisionId,
+        optionId: input.optionId,
+        optionVersion: input.optionVersion,
+        agentId: input.agentId,
+        delegationId: input.delegationId,
+        matchedRuleIds: input.matchedRuleIds,
+      });
+      const record: PendingChangeRecord = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        ownerUserId: input.ownerUserId,
+        targetKind: "decisions.decision",
+        targetId: input.decisionId,
+        targetLabel: input.decisionQuestion,
+        summary,
+        priority,
+        computedFactsJson: JSON.stringify(facts),
+        provenanceJson: JSON.stringify(provenance),
+        requiresDetailReview: false,
+        requireDetailReasonsJson: JSON.stringify([]),
+        canUndo: true,
+        status: "pending",
+        shownSnapshotJson: JSON.stringify(shownSnapshot),
+        fingerprint,
+        storageBytes: 0,
+        changesRequestedCount: 0,
+        editedBeforeConfirm: false,
+        knownAt: at,
+        createdAt: at,
+        updatedAt: at,
+      };
+      await store.savePendingChange(record);
+      await events?.publish(context, "copilot.pendingchange.created", {
+        id: record.id,
+        targetKind: record.targetKind,
+        targetId: record.targetId,
+        priority: record.priority,
+        requiresDetailReview: false,
+        outsideOrg: false,
+      }, { subject: record.id }).catch(() => undefined);
+      return enrichView(record);
+    },
+
+    async resolveDecisionPendingChange(context, pendingChangeId, resolution, note) {
+      if (!repository) return undefined;
+      const existing = await repository.getPendingChange(context.workspace, pendingChangeId);
+      if (!existing) return undefined;
+      const at = now();
+      const decisionLabel: PendingChangeDecisionLabel =
+        resolution === "confirmed"
+          ? {
+              kind: "card_confirm",
+              weight: "medium",
+              recordedAt: at,
+              changesRequestedCount: existing.changesRequestedCount,
+              knownAt: existing.knownAt,
+            }
+          : {
+              kind: "negative",
+              weight: "high",
+              recordedAt: at,
+              changesRequestedCount: existing.changesRequestedCount,
+              knownAt: existing.knownAt,
+            };
+      const updated: PendingChangeRecord = {
+        ...existing,
+        status: resolution,
+        ...(resolution === "confirmed" ? { confirmedAt: at } : { discardedAt: at }),
+        decisionLabelJson: JSON.stringify(decisionLabel),
+        updatedAt: at,
+      };
+      await repository.savePendingChange(updated);
+      await events?.publish(
+        context,
+        resolution === "confirmed" ? "copilot.pendingchange.confirmed" : "copilot.pendingchange.discarded",
+        {
+          id: updated.id,
+          targetKind: updated.targetKind,
+          targetId: updated.targetId,
+          labelKind: decisionLabel.kind,
+          weight: decisionLabel.weight,
+          ...(note ? { reason: note } : {}),
+        },
+        { subject: updated.id },
+      ).catch(() => undefined);
+      return enrichView(updated);
+    },
   };
 
   // Bridge AP3 confirmation requests created by agents/apps into unified Pending Changes automatically,

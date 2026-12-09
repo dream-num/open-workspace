@@ -22,11 +22,26 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AGENT_DELEGATIONS } from "@open-workspace/server-core/agent-delegations";
+import { AWAY_DELEGATE_PORT, CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { BROWSER_KEYS } from "@open-workspace/server-core/browsers";
+import { DECISION_RIGHTS_PORT } from "@open-workspace/server-core/decisions";
 import { protectionEvent } from "@open-workspace/core/protection";
 import { withinAudience } from "./audience.ts";
 import { AUDIENCE_REUSE_SECONDS, createAudiences } from "./audiences.ts";
+import {
+  DECISION_RIGHTS_ADMIN_CAPABILITY_IDS,
+  decisionRightsCapabilities,
+  decisionRightsEvents,
+} from "./decision-rights-capabilities.ts";
+import { DECISION_RIGHTS_REPOSITORY, memoryDecisionRightsRepository } from "./decision-rights-repository.ts";
+import { registerDecisionRightsRoutes } from "./decision-rights-routes.ts";
+import {
+  createDecisionRightsService,
+  DECISION_RIGHTS_MANAGE_PRIVILEGE,
+  DECISION_RIGHTS_RESOURCE,
+} from "./decision-rights-service.ts";
 import { protectionOf } from "./protection.ts";
 import { ACCESS_REPOSITORY } from "./repository.ts";
 import { createAccessReview } from "./review.ts";
@@ -165,8 +180,8 @@ const grantList: CapabilityDefinition = {
 
 export const authorization: ServerModule = {
   manifest: {
-    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
-    provides: [AUTHORIZATION, AUDIENCES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
+    id: "authorization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ACCESS_REPOSITORY, CONFIGURATION], optional: [CAPABILITIES, TASKS, MEMBERSHIPS, DECISION_RIGHTS_REPOSITORY, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...AWAY_DELEGATE_PORT, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, TRUSTED_DOMAINS, EVENTS, SERVICE_ACCOUNTS, AGENT_ACCOUNTS, BROWSER_KEYS, AUDIT_LOG, ACCESS_REASONS, SERVER_SKILLS],
+    provides: [AUTHORIZATION, AUDIENCES, DECISION_RIGHTS_PORT], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
         id: "authorization.grants.read",
@@ -185,12 +200,22 @@ export const authorization: ServerModule = {
         capabilities: ["admin.role.list"],
         departmentScopable: false,
       },
+      {
+        id: DECISION_RIGHTS_MANAGE_PRIVILEGE,
+        name: "Decision rights matrix",
+        description: "Manages unified authorization decision-rights rules and CSV import/export. Department administrators stay within their assigned department scope and cannot enable agent decisions without review.",
+        acts: ["read", "set_policy", "delete", "export", "import"],
+        resourceKinds: [DECISION_RIGHTS_RESOURCE],
+        capabilities: [...DECISION_RIGHTS_ADMIN_CAPABILITY_IDS],
+        departmentScopable: true,
+      },
     ],
     resourceRoles: [
       { resourceKind: "authorization.grant", label: "Resource access grant", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "authorization.approval", label: "Protected content approval", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "authorization.protection", label: "Protected place rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "authorization.review", label: "Cross-app Access Review", roles: [{ role: "viewer", coreRole: "viewer" }] },
+      { resourceKind: DECISION_RIGHTS_RESOURCE, label: "Decision rights matrix rule", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
     events: [protectionEvent, {
       type: "authorization.access.changed", version: 1, description: "Who may do what to a resource changed: a grant was given, changed or removed, or a setting changed.",
@@ -199,7 +224,7 @@ export const authorization: ServerModule = {
         owner: { type: "string", description: "The new owner whose ownership replaces their named grant." },
         byAdministrator: { type: "boolean", description: "Done from Admin by one of the organization's administrators." }, locked: { type: "boolean" },
       } },
-    }],
+    }, ...decisionRightsEvents],
   },
   start(context, services) {
     // Its skills for agents, beside its code (AGF-018, X9): the registry is the server's, absent in a test that binds none.
@@ -320,10 +345,24 @@ export const authorization: ServerModule = {
       manifests: context.modules ?? [],
       now: context.now,
     });
+    const decisionRights = createDecisionRightsService({
+      repository: services.find(DECISION_RIGHTS_REPOSITORY) ?? memoryDecisionRightsRepository(),
+      memberships,
+      orgRoles: () => services.find(ORGANIZATION_ROLES),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      calendarOoo: () => services.find(CALENDAR_OOO_PORT),
+      awayDelegate: () => services.find(AWAY_DELEGATE_PORT),
+      agentDelegations: () => services.find(AGENT_DELEGATIONS),
+      events,
+      audit: services.find(AUDIT_LOG),
+      now: context.now,
+    });
+    services.provide(DECISION_RIGHTS_PORT, decisionRights.port);
+    if (context.app) registerDecisionRightsRoutes(context, decisionRights);
     const capabilities: Capability[] = [{
       definition: grantList,
       run: (async (input: { subject: Subject }, context) => ({ grants: await service.grantedTo!(context, input.subject) })) as Capability["run"],
-    }, ...protection.capabilities, ...review.capabilities];
+    }, ...protection.capabilities, ...review.capabilities, ...decisionRightsCapabilities(decisionRights)];
     return { capabilities, close: () => audiences.close() };
   },
 };

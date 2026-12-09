@@ -39,6 +39,7 @@ import {
   type DecisionState,
 } from "@open-workspace/core/decisions";
 import { decisionsApi, type DecisionProposalView } from "./api";
+import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import "./decisions.css";
 
 type NavSection = "all" | "waiting" | "decided" | "proposals";
@@ -902,6 +903,8 @@ function DecisionDetailView({
 
       {notice && <p className="dc-status" role="status">{notice}</p>}
       {error && <p className="dc-error" role="alert">{error}</p>}
+
+      <WhoDecidesBadge decision={decision} onUpdated={setDecision} />
 
       <div className="dc-detail-grid">
         <div className="dc-stack">

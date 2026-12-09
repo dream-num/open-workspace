@@ -121,6 +121,7 @@ export const DECISION_RIGHTS_SUBJECT_KINDS = [
   "group",
   "organization_role",
   "department_head",
+  "manager_of_requester",
 ] as const;
 export type DecisionRightsSubjectKind = (typeof DECISION_RIGHTS_SUBJECT_KINDS)[number];
 
@@ -251,12 +252,33 @@ export const DECISION_CAPABILITIES = {
   rightsList: "decisions.rights.list",
   rightsSet: "decisions.rights.set",
   rightsWhoDecides: "decisions.rights.whoDecides",
+  agentDecide: "decisions.agent.decide",
+  agentReview: "decisions.agent.review",
+  agentReopen: "decisions.agent.reopen",
+  agentListUnreviewed: "decisions.agent.listUnreviewed",
   policyList: "decisions.policy.list",
   policyGet: "decisions.policy.get",
   policyApplicable: "decisions.policy.applicable",
   policyAcknowledge: "decisions.policy.acknowledge",
 } as const;
 export type DecisionCapabilityId = (typeof DECISION_CAPABILITIES)[keyof typeof DECISION_CAPABILITIES];
+
+export const AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES = {
+  list: "authorization.decisionRights.list",
+  get: "authorization.decisionRights.get",
+  upsert: "authorization.decisionRights.upsert",
+  delete: "authorization.decisionRights.delete",
+  exportCsv: "authorization.decisionRights.exportCsv",
+  importCsv: "authorization.decisionRights.importCsv",
+  delegationGrant: "authorization.decisionRights.delegation.grant",
+  delegationList: "authorization.decisionRights.delegation.list",
+  delegationRevoke: "authorization.decisionRights.delegation.revoke",
+} as const;
+
+export const AUTHORIZATION_DECISION_RIGHTS_EVENTS = {
+  updated: "authorization.decisionRights.updated",
+  deleted: "authorization.decisionRights.deleted",
+} as const;
 
 export const DECISION_EVENTS = {
   decisionOpened: "decisions.decision.opened",
@@ -276,6 +298,9 @@ export const DECISION_EVENTS = {
   policyInForce: "decisions.policy.inForce",
   policySuperseded: "decisions.policy.superseded",
   policyAcknowledged: "decisions.policy.acknowledged",
+  agentDecisionProposed: "decisions.agentDecision.proposed",
+  agentDecisionDecided: "decisions.agentDecision.decided",
+  agentDecisionReopened: "decisions.agentDecision.reopened",
 } as const;
 export type DecisionEventType = (typeof DECISION_EVENTS)[keyof typeof DECISION_EVENTS];
 
@@ -584,6 +609,7 @@ export interface DecisionChoice {
     mode: Exclude<AgentDecisionMode, "not_allowed">;
     agentId: string;
     delegationId: string;
+    delegatingUserId?: string;
     effectiveRights?: {
       matchedRuleIds?: string[];
       summary?: string;
@@ -592,6 +618,8 @@ export interface DecisionChoice {
     reviewedAt?: string;
     pendingChangeId?: string;
     briefId?: string;
+    reopenUntil?: string;
+    badge?: string;
   };
 }
 
@@ -655,7 +683,9 @@ export interface DecisionType {
     currency?: string;
     dailyCap?: number;
     reviewReopenDays?: number;
+    reopenWindowDays?: number;
     fieldLimits?: Record<string, unknown>;
+    fieldBounds?: Record<string, unknown>;
   };
   defaultSensitivityLabelId?: string;
   retentionDays?: number;
@@ -676,15 +706,24 @@ export interface DecisionRightsSubject {
   label?: string;
 }
 
+export interface DecisionRightsFieldMatcher {
+  field: string;
+  operator: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "in" | "contains";
+  value: unknown;
+}
+
 export interface DecisionRightsCondition {
   departmentId?: string;
   includeDescendants?: boolean;
   minAmount?: number;
   maxAmount?: number;
+  amountMin?: number;
+  amountMax?: number;
   currency?: string;
   field?: string;
-  operator?: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "in";
+  operator?: "eq" | "neq" | "gt" | "gte" | "lt" | "lte" | "in" | "contains";
   value?: unknown;
+  fieldMatchers?: DecisionRightsFieldMatcher[];
   sensitivityLabelIds?: string[];
   reversibilities?: DecisionReversibility[];
 }
@@ -693,6 +732,8 @@ export interface DecisionRightsRule {
   id: string;
   workspaceId: string;
   decisionTypeId: string;
+  name?: string;
+  description?: string;
   priority: number;
   condition: DecisionRightsCondition;
   deciders: DecisionRightsSubject[];
@@ -700,6 +741,7 @@ export interface DecisionRightsRule {
   informed: DecisionRightsSubject[];
   driver?: DecisionRightsSubject;
   agentDecision?: AgentDecisionMode;
+  agentWithoutReviewLimits?: DecisionType["agentWithoutReviewLimits"];
   createdAt: string;
   updatedAt: string;
   version: number;
@@ -1133,6 +1175,7 @@ export const decisionChoiceSchema: JsonSchema = closedObject(
         mode: { type: "string", enum: ["with_review", "without_review"] },
         agentId: nonempty,
         delegationId: nonempty,
+        delegatingUserId: nonempty,
         effectiveRights: closedObject(
           {
             matchedRuleIds: stringList,
@@ -1144,6 +1187,8 @@ export const decisionChoiceSchema: JsonSchema = closedObject(
         reviewedAt: isoTimestamp,
         pendingChangeId: nonempty,
         briefId: nonempty,
+        reopenUntil: isoTimestamp,
+        badge: { type: "string" },
       },
       ["mode", "agentId", "delegationId"],
     ),
@@ -1243,7 +1288,9 @@ export const decisionTypeSchema: JsonSchema = closedObject(
         currency: { type: "string", pattern: "^[A-Z]{3}$" },
         dailyCap: posInt,
         reviewReopenDays: nonNegInt,
+        reopenWindowDays: nonNegInt,
         fieldLimits: freeObject,
+        fieldBounds: freeObject,
       },
       [],
     ),
@@ -1275,7 +1322,16 @@ export const decisionTypeSchema: JsonSchema = closedObject(
   ],
 );
 
-const decisionRightsSubjectSchema: JsonSchema = closedObject(
+export const decisionRightsFieldMatcherSchema: JsonSchema = closedObject(
+  {
+    field: nonempty,
+    operator: { type: "string", enum: ["eq", "neq", "gt", "gte", "lt", "lte", "in", "contains"] },
+    value: { description: "Comparison target value for the referenced decision field." },
+  },
+  ["field", "operator", "value"],
+);
+
+export const decisionRightsSubjectSchema: JsonSchema = closedObject(
   {
     kind: { type: "string", enum: [...DECISION_RIGHTS_SUBJECT_KINDS] },
     id: nonempty,
@@ -1284,37 +1340,85 @@ const decisionRightsSubjectSchema: JsonSchema = closedObject(
   ["kind", "id"],
 );
 
+export const agentWithoutReviewLimitsSchema: JsonSchema = closedObject(
+  {
+    maxAmount: nonNegNumber,
+    currency: { type: "string", pattern: "^[A-Z]{3}$" },
+    dailyCap: posInt,
+    reviewReopenDays: nonNegInt,
+    reopenWindowDays: nonNegInt,
+    fieldLimits: freeObject,
+    fieldBounds: freeObject,
+  },
+  [],
+);
+
+export const decisionRightsConditionSchema: JsonSchema = closedObject(
+  {
+    departmentId: nonempty,
+    includeDescendants: { type: "boolean" },
+    minAmount: nonNegNumber,
+    maxAmount: nonNegNumber,
+    amountMin: nonNegNumber,
+    amountMax: nonNegNumber,
+    currency: { type: "string", pattern: "^[A-Z]{3}$" },
+    field: nonempty,
+    operator: { type: "string", enum: ["eq", "neq", "gt", "gte", "lt", "lte", "in", "contains"] },
+    value: { description: "Comparison target value for the referenced decision field." },
+    fieldMatchers: { type: "array", items: decisionRightsFieldMatcherSchema },
+    sensitivityLabelIds: stringList,
+    reversibilities: { type: "array", items: { type: "string", enum: [...DECISION_REVERSIBILITIES] } },
+  },
+  [],
+);
+
 export const decisionRightsRuleSchema: JsonSchema = closedObject(
   {
     id: nonempty,
     workspaceId: nonempty,
     decisionTypeId: nonempty,
+    name: { type: "string" },
+    description: { type: "string" },
     priority: nonNegInt,
-    condition: closedObject(
-      {
-        departmentId: nonempty,
-        includeDescendants: { type: "boolean" },
-        minAmount: nonNegNumber,
-        maxAmount: nonNegNumber,
-        currency: { type: "string", pattern: "^[A-Z]{3}$" },
-        field: nonempty,
-        operator: { type: "string", enum: ["eq", "neq", "gt", "gte", "lt", "lte", "in"] },
-        value: { description: "Comparison target value for the referenced decision field." },
-        sensitivityLabelIds: stringList,
-        reversibilities: { type: "array", items: { type: "string", enum: [...DECISION_REVERSIBILITIES] } },
-      },
-      [],
-    ),
+    condition: decisionRightsConditionSchema,
     deciders: { type: "array", items: decisionRightsSubjectSchema },
     consulted: { type: "array", items: decisionRightsSubjectSchema },
     informed: { type: "array", items: decisionRightsSubjectSchema },
     driver: decisionRightsSubjectSchema,
     agentDecision: { type: "string", enum: [...AGENT_DECISION_MODES] },
+    agentWithoutReviewLimits: agentWithoutReviewLimitsSchema,
     createdAt: isoTimestamp,
     updatedAt: isoTimestamp,
     version: posInt,
   },
   ["id", "workspaceId", "decisionTypeId", "priority", "condition", "deciders", "consulted", "informed", "createdAt", "updatedAt", "version"],
+);
+
+export const resolvedDecisionRightsPersonSchema: JsonSchema = closedObject(
+  {
+    userId: nonempty,
+    name: { type: "string" },
+    sourceRuleId: nonempty,
+    viaSubject: decisionRightsSubjectSchema,
+    delegatedFromUserId: nonempty,
+  },
+  ["userId", "sourceRuleId"],
+);
+
+export const resolvedDecisionRightsSchema: JsonSchema = closedObject(
+  {
+    decisionTypeId: nonempty,
+    matchedRuleIds: { type: "array", items: nonempty },
+    deciders: { type: "array", items: resolvedDecisionRightsPersonSchema },
+    consulted: { type: "array", items: resolvedDecisionRightsPersonSchema },
+    informed: { type: "array", items: resolvedDecisionRightsPersonSchema },
+    drivers: { type: "array", items: resolvedDecisionRightsPersonSchema },
+    agentDecision: { type: "string", enum: [...AGENT_DECISION_MODES] },
+    agentWithoutReviewLimits: agentWithoutReviewLimitsSchema,
+    callerMayDecide: { type: "boolean" },
+    explanation: { type: "string" },
+  },
+  ["decisionTypeId", "matchedRuleIds", "deciders", "consulted", "informed", "drivers", "agentDecision", "callerMayDecide", "explanation"],
 );
 
 export const decisionReviewSchema: JsonSchema = closedObject(

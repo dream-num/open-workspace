@@ -809,6 +809,8 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const orgRolesPath = "/admin/p/organization.orgRoles";
   const orgRolesPageId = orgRolesPath.slice("/admin/p/".length);
   const orgRolesPage = adminPages().find((page) => page.id === orgRolesPageId);
+  const decisionRightsPageId = "authorization.decisionRights";
+  const decisionRightsPage = adminPages().find((page) => page.id === decisionRightsPageId);
   const accessReviewPath = "/admin/p/organization.accessReview";
   const accessReviewPageId = accessReviewPath.slice("/admin/p/".length);
   const accessReviewPage = adminPages().find((page) => page.id === accessReviewPageId);
@@ -837,6 +839,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
+  const canOpenDecisionRights = (privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) || scopes.length > 0) && Boolean(decisionRightsPage);
   const canOpenAccessReview = (orgWidePrivileges.has(adminPrivilegeIds.authorizationReviewRead) || orgWidePrivileges.has(adminPrivilegeIds.auditRead)) && Boolean(accessReviewPage);
   const canOpenAudit = (privileges.has("reports.read") || privileges.has(adminPrivilegeIds.auditRead) || privileges.has(adminPrivilegeIds.adminReportsRead)) && Boolean(auditPage);
   // Cover ALL 10 AIOps incident domain privileges plus incidents/emergency-stop management (Part O.6).
@@ -891,6 +894,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : canOpenAccessReview ? accessReviewPageId
     : canOpenRoles ? rolesPageId
     : canOpenOrgRoles ? orgRolesPageId
+    : canOpenDecisionRights ? decisionRightsPageId
     : canOpenDataSync ? dataSyncPageId
     : departmentPageId;
   const activePageId = pageId || defaultPageId;
@@ -911,6 +915,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       <a href={`#${departmentPath}`} aria-current={activePageId === departmentPageId ? "page" : undefined}>{t("organization.departments.title")}</a>
       {orgChartPage && <a href={`#${orgChartPath}`} aria-current={activePageId === orgChartPageId ? "page" : undefined}>{t("organization.orgchart.title")}</a>}
       {canOpenOrgRoles && <a href={`#/admin/p/${orgRolesPageId}`} aria-current={activePageId === orgRolesPageId ? "page" : undefined}>{t("organization.orgRoles.title")}</a>}
+      {canOpenDecisionRights && <a href={`#/admin/p/${decisionRightsPageId}`} aria-current={activePageId === decisionRightsPageId ? "page" : undefined}>{t("admin.admin.authorization.decisionRights.name")}</a>}
     </div>}
     {hasAppsNav && <div className="ad-nav-section">
       <h2>{sectionName("apps")}</h2>
@@ -940,6 +945,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const allowedPage = activePageId === departmentPageId ? deptPage
     : activePageId === orgChartPageId ? orgChartPage
     : activePageId === orgRolesPageId && canOpenOrgRoles ? orgRolesPage
+    : activePageId === decisionRightsPageId && canOpenDecisionRights ? decisionRightsPage
     : activePageId === alertsPageId && canOpenAlerts ? alertsPage
     : activePageId === accessReviewPageId && canOpenAccessReview ? accessReviewPage
     : activePageId === dataSyncPageId && canOpenDataSync ? dataSyncPage

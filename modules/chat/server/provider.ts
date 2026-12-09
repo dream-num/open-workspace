@@ -1,4 +1,5 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
+import type { StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, SharedRole } from "@open-workspace/chat-contracts";
 
 /*
@@ -26,6 +27,8 @@ export interface ProviderMessage {
   app?: { connector: string; name: string; organizationAgent?: true; personalFace?: AgentFace; platform?: string; requester: string; task?: string; state?: ChatTaskState; sequence?: number; kept?: AnswerKept };
   everyone: boolean;
   files: string[];
+  /** Workspace resource links recognized on this message (URL, ResourceRef, and optional target only; CHAT-130). */
+  links?: StoredResourceLink[];
   /**
    * What the server's own post gave the conversation on its files (the owner's answer of 2026-12-04, item 10). Never
    * sent to or read from the provider: set on the server's own send before it is projected, so that no client of the

@@ -3,6 +3,7 @@ import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-tar
 import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
+import type { StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { SpaceMeetingSlot, SpaceMeetingState } from "@open-workspace/core/space-meeting";
 import type { ChatSurveyQuestion, ChatSurveyQuestionSummary, PollState, StandupAnswerEntry, StandupRoundState } from "@open-workspace/core/space-async";
 import { token } from "@open-workspace/server-core/module";
@@ -116,6 +117,8 @@ export interface StoredMessage {
   mentions: string[];
   everyone: boolean;
   files: string[];
+  /** Workspace resource links recognized on this message: URL, ResourceRef, and optional target only (CHAT-130). */
+  links?: StoredResourceLink[];
   /**
    * What its posting gave the conversation's members on each file, by file id (the owner's answer of 2026-12-04, item
    * 10): a document posted into a conversation is a card sent as "can view" or "can edit".

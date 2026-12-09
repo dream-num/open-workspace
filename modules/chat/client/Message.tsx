@@ -2,18 +2,21 @@ import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatAp
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
+import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById, kindById } from "@open-workspace/client-core/apps";
-import type { Kind } from "@open-workspace/client-core/model";
+import { appById } from "@open-workspace/client-core/apps";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
+import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
-import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
+import { Bookmark, Check, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
+import { FileCardAccess } from "./FileCardAccess";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
@@ -50,59 +53,84 @@ export function External() {
   return <span className="ch-chip external" title={t("chat.externalMeans")}>{t("chat.external")}</span>;
 }
 
-/** The way back from a file to the message that sent it (CHAT-043). */
-export function fileLink(message: ChatMessage, file: string) {
+/** The way back from a file or resource link to the message that sent it (CHAT-043, CHAT-134). */
+export function fileLink(message: ChatMessage, file: string, target?: ResourceLinkTarget, type = DRIVE_FILE_TYPE) {
   const route = chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id });
-  return `#${withReturn(`/file/${encodeURIComponent(file)}`, { route, label: message.thread ? "thread" : "conversation" })}`;
+  const params = new URLSearchParams();
+  if (target?.range) params.set("range", target.range);
+  if (target?.slide) params.set("slide", target.slide);
+  if (target?.heading) params.set("heading", target.heading);
+  const query = params.toString();
+  const basePath = type === DRIVE_FOLDER_TYPE
+    ? `/drive/folder/${encodeURIComponent(file)}`
+    : `/file/${encodeURIComponent(file)}`;
+  const withTarget = query ? `${basePath}?${query}` : basePath;
+  return `#${withReturn(withTarget, { route, label: message.thread ? "thread" : "conversation" })}`;
 }
 
-/**
- * The cover of a document posted into the conversation (the owner's answer of 2026-12-04, item 10): drawn by the server
- * from its saved content and asked for again each time the conversation is entered, never kept, so that it shows the
- * document as it is now and only to a reader who may open it. Without a cover, the kind's icon.
- */
-function SharedCover({ card }: { card: FileCard }) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const unit = card.kind ? kindById(card.kind as Kind)?.cover?.unit : undefined;
-    if (!unit) return;
-    let live = true;
-    let made: string | undefined;
-    void (async () => {
-      const content = await fetch(routes.fileContent(card.id), { cache: "no-store" });
-      if (!content.ok || content.status === 204 || content.headers.get("Content-Type")?.includes("json") === false) return;
-      const drawn = await fetch(window.location.origin + routes.cover(unit), { method: "POST", headers: { "Content-Type": "application/json" }, body: await content.text(), cache: "no-store" });
-      if (!drawn.ok) return;
-      made = URL.createObjectURL(await drawn.blob());
-      if (live) setUrl(made);
-      else URL.revokeObjectURL(made);
-    })().catch(() => {});
-    return () => { live = false; if (made) URL.revokeObjectURL(made); };
-  }, [card.id, card.kind]);
-  return url ? <img className="ch-card-cover" src={url} alt="" draggable={false}/> : <span className="ch-card-cover none" aria-hidden><ProductIcon kind={card.kind ?? ""} size={32}/></span>;
-}
-
-export function Card({ card, message }: { card: FileCard; message: ChatMessage }) {
-  const t = useT();
-  if (card.state !== "ok") {
-    // A reader without access learns nothing of the file, not even its name (CHAT-040, CAT-15).
-    const text = card.state === "restricted" ? t("chat.fileRestricted") : card.state === "trashed" ? t("chat.fileTrashed", { name: card.name ?? "" }) : t("chat.fileDeleted");
-    return <div className={`ch-card ${card.state}`} role="group" aria-label={text}><Lock size={20}/><span>{text}</span></div>;
+function cardFromFile(file: FileCard): ResolvedCard {
+  const ref = { workspace: "", type: DRIVE_FILE_TYPE, id: file.id };
+  if (file.card) {
+    if (file.card.state === "ok" && file.kind === "upload" && !file.card.cover && viewerFor({ name: file.name ?? "", mediaType: file.mediaType }) === "image") {
+      return { ...file.card, cover: { image: routes.fileContent(file.id) } };
+    }
+    return file.card;
   }
-  const upload = card.kind === "upload";
-  const Icon = upload ? uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) : File;
-  const image = upload && viewerFor({ name: card.name ?? "", mediaType: card.mediaType }) === "image";
-  return <div className={`ch-card ${card.shared ? "shared" : ""}`} role="group" aria-label={t("chat.fileCard", { name: card.name ?? "" })}>
-    {card.shared && !upload && <a className="ch-preview" href={fileLink(message, card.id)} tabIndex={-1}><SharedCover card={card}/></a>}
-    {image && <a className="ch-preview" href={fileLink(message, card.id)}><img src={routes.fileContent(card.id)} alt={card.name} loading="lazy"/></a>}
-    <a className="ch-card-row" href={fileLink(message, card.id)}>
-      {upload ? <Icon size={20} className="ch-card-icon"/> : <ProductIcon kind={card.kind ?? ""} size={20}/>}
-      <span className="ch-card-name">{card.name}</span>
-      {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
-      {card.shared && <span className="ch-chip ch-card-shared" title={t("chat.shared.means")}>{t(`chat.shared.${card.shared}`)}</span>}
-      <span className="ch-card-open">{t("chat.open")}</span>
-    </a>
-  </div>;
+  if (file.state === "restricted") return { ref, state: "restricted" };
+  if (file.state === "deleted") return { ref, state: "deleted" };
+  if (file.state === "trashed") return { ref, state: "trashed", ...(file.name ? { name: file.name } : {}) };
+  const image = file.kind === "upload" && viewerFor({ name: file.name ?? "", mediaType: file.mediaType }) === "image";
+  const kind = (file.kind ?? "upload") as ResolvedCardKind;
+  return {
+    ref,
+    state: "ok",
+    kind,
+    name: file.name ?? "",
+    ...(image ? { cover: { image: routes.fileContent(file.id) } } : {}),
+    owner: { id: "", name: "", isCaller: false },
+    activity: { savedAt: 0 },
+    reader: { role: file.shared ?? "viewer", canShare: Boolean(file.canShare), canManage: false },
+    ...(file.shared ? { grant: { to: "conversation", role: file.shared } } : {}),
+    summarize: false,
+  };
+}
+
+export function MessageResourceCard({
+  card,
+  message,
+  conversation,
+  me,
+  aiDisclosure,
+}: {
+  card: ResolvedCard;
+  message: ChatMessage;
+  conversation?: ConversationView;
+  me?: string;
+  aiDisclosure?: FileCard["aiDisclosure"];
+}) {
+  const t = useT();
+  const [live, setLive] = useState<ResolvedCard>(card);
+  useEffect(() => setLive(card), [card]);
+  const href = isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE
+    ? fileLink(message, live.ref.id, live.target, live.ref.type)
+    : live.url;
+  const accessControl = live.state === "ok" && conversation && me !== undefined
+    ? <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
+    : undefined;
+  return (
+    <div className="ch-rc-wrap" onClick={(event) => event.stopPropagation()}>
+      <ResourceCard card={live} href={href} accessControl={accessControl}/>
+      {aiDisclosure?.containsAiGenerated && (
+        <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>
+          {t("chat.aiDisclosure.containsAi")}
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function Card({ card, message, conversation, me }: { card: FileCard; message: ChatMessage; conversation?: ConversationView; me?: string }) {
+  return <MessageResourceCard card={cardFromFile(card)} message={message} conversation={conversation} me={me} aiDisclosure={card.aiDisclosure}/>;
 }
 
 /**
@@ -500,8 +528,23 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>}
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
-        {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {/* File attachments and recognized workspace link cards hang underneath the bubble (CHAT-040, CHAT-130, CHAT-134). */}
+        {(message.files.filter((card) => !app || message.agentAnswer || card.shared).length > 0 || (message.links?.length ?? 0) > 0) && (
+          <div className="ch-cards">
+            {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => (
+              <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
+            ))}
+            {(message.links ?? []).map((card, index) => (
+              <MessageResourceCard
+                key={`link:${card.ref.type}:${card.ref.id}:${index}`}
+                card={card}
+                message={message}
+                conversation={conversation}
+                me={me}
+              />
+            ))}
+          </div>
+        )}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {message.approvalCard && <ApprovalCardView card={message.approvalCard} conversationId={conversation.id} messageId={message.id}/>}

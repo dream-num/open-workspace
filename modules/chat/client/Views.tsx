@@ -32,7 +32,11 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
       <span className="ch-row-text">
         <span className="ch-row-name">{name}{view.external && <External/>}</span>
         <span className="ch-row-last">{last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
-          : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment"))}</>}</span>
+          : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.card
+            ? (last.card.state === "ok"
+              ? t("chat.preview.card", { kind: t(`chat.kind.${last.card.kind}`), title: last.card.name })
+              : t("chat.preview.sharedFile"))
+            : (last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment")))}</>}</span>
       </span>
       <span className="ch-row-end">
         <span className="ch-row-time">{formatActivity(view.lastActivityAt, locale)}</span>

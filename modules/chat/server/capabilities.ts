@@ -17,6 +17,7 @@ import { agentFaceSchema } from "@open-workspace/core/agent-face";
 import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import { departmentSettingIdSchema } from "@open-workspace/core/configuration";
+import { resolvedCardKinds, resolvedCardSchema, storedResourceLinkSchema, type StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { Role } from "@open-workspace/core/access";
 import { grantedAdminPrivilege } from "@open-workspace/server-core/admin-roles";
 import { agentCall } from "@open-workspace/server-core/agents";
@@ -77,7 +78,22 @@ const conversation: JsonSchema = {
     starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
-    last: { type: "object", properties: { id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, snippet: { type: "string" }, voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." } } },
+    last: {
+      type: "object",
+      properties: {
+        id: { type: "string" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, snippet: { type: "string" },
+        voice: { type: "boolean", description: "A voice message; its snippet is its transcript once that is ready." },
+        card: {
+          type: "object",
+          required: ["state"],
+          properties: {
+            state: { type: "string", enum: ["ok", "restricted"] },
+            kind: { type: "string", enum: [...resolvedCardKinds] },
+            name: { type: "string" },
+          },
+        },
+      },
+    },
     may: { type: "object", description: "What the caller may do here, each with its reason when not.", additionalProperties: permission },
     history: { type: "object", properties: { member: policy, guest: policy } },
     voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
@@ -138,7 +154,8 @@ const chatInvitationSchema: JsonSchema = {
 const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
-    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." } },
+    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." },
+    card: resolvedCardSchema },
 };
 const waveform: JsonSchema = {
   type: "array", maxItems: 1024, items: { type: "number", minimum: 0, maximum: WAVEFORM_MAX },
@@ -163,7 +180,9 @@ const message = {
   properties: {
     id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string", description: "The root of the thread it replies in; absent in the main timeline." },
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
-    mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
+    mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard },
+    links: { type: "array", items: resolvedCardSchema, description: "Workspace resource links recognized in this message, resolved per reader." },
+    meeting, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
@@ -194,7 +213,20 @@ const message = {
 } satisfies JsonSchema;
 const notification: JsonSchema = {
   type: "object", required: ["id", "conversation", "message", "reason", "at", "read"],
-  properties: { id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] }, at: { type: "integer" }, read: { type: "boolean" } },
+  properties: {
+    id: { type: "string" }, conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" },
+    reason: { type: "string", enum: ["direct", "mention", "thread", "all"] }, at: { type: "integer" }, read: { type: "boolean" },
+    preview: { type: "string", description: "Per-reader preview text for the notification." },
+    card: {
+      type: "object",
+      required: ["state"],
+      properties: {
+        state: { type: "string", enum: ["ok", "restricted"] },
+        kind: { type: "string", enum: [...resolvedCardKinds] },
+        name: { type: "string" },
+      },
+    },
+  },
 };
 const object = (properties: Record<string, JsonSchema>, required: string[] = []) => ({ type: "object" as const, additionalProperties: false, properties, required });
 
@@ -537,7 +569,9 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({
         conversation: conversationId, text: { type: "string", maxLength: 4096 }, thread: threadRoot("The root of the thread to reply in."), quote: string("A readable message in this timeline to quote. Quoting alone does not create a thread."),
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean", description: "Mentions everyone, as @all in the text." },
-        files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." }, meeting,
+        files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." },
+        links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to attach as cards (re-parsed and capped at 5 by the server; omitted to auto-extract from text)." },
+        meeting,
         share: { type: "string", enum: ["viewer", "editor"], description: "Shares the files with the conversation as it posts them: its members can view or edit them for as long as they are in it." },
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
         expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
@@ -553,7 +587,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       const appointment = await deps.agents?.posting(context, String(input.conversation));
       const sent = appointment
         ? await deps.agents!.post(context, input, appointment)
-        : await chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
+        : await chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
       if (sent?.id) noteAudit(context, { resource: { workspace: context.workspace, type: MESSAGE, id: sent.id } });
       return sent;
     })),
@@ -591,9 +625,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       id: "chat.message.edit", version: 2, idempotent: true,
       acts: [{ act: "edit", resource: "chat.message", target: "message", reaches: ["people"] }],
       description: "Changes the text of a message the caller wrote; it then says it was edited. Mentions are given again, by reference and range in the new text.",
-      input: object({ conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 }, mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" } }, ["conversation", "message", "text"]),
+      input: object({
+        conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 },
+        mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" },
+        links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to keep on the edited message (re-parsed and capped at 5; omitted to auto-extract from text)." },
+      }, ["conversation", "message", "text"]),
       output: message,
-    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }))),
+    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[] }))),
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
@@ -699,13 +737,45 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 } }, ["conversation", "files"]),
       output: { type: "object", required: ["conversation", "external", "files"], properties: { conversation: { type: "string" }, external: { type: "boolean" }, files: { type: "array", items: { type: "object", properties: { file: fileCard, cannotOpen: { type: "array", items: person }, canShare: { type: "boolean" } } } } } },
     }, (input, context) => chat.checkFiles(context, input as { conversation: string; files: string[] }))),
+    query({
+      id: "chat.link.resolve",
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation", when: "conversation" }],
+      description: "Parses workspace resource URLs through module-declared link patterns and resolves per-reader cards via the authorization service. When `conversation` is given, enriches shareable Drive file cards with existing conversation grants and members who cannot open them. Unauthorized or unknown links return strictly state:\"restricted\".",
+      input: object({
+        urls: { type: "array", items: { type: "string", minLength: 1, maxLength: 2048 }, minItems: 1, maxItems: 20, description: "Workspace URLs to parse and resolve for the caller." },
+        conversation: { ...conversationId, description: "Optional Chat conversation id to enrich Drive file cards with conversation grant and cannotOpen counts." },
+      }, ["urls"]),
+      output: {
+        type: "object",
+        required: ["cards"],
+        properties: {
+          cards: { type: "array", items: resolvedCardSchema },
+        },
+      },
+    }, (input, context) => chat.resolveLinks(context, input as { urls: string[]; conversation?: string })),
     command({
       id: "chat.file.grant", idempotent: true,
       acts: [{ act: "share", resource: "drive.file", reaches: ["people"] }],
-      description: "Shares Drive files through Drive with a conversation, so that access follows its membership and ends for whoever leaves, or with its present members who cannot open them, with the role given. A guest gets no more than the guest policy allows.",
-      input: object({ conversation: conversationId, files: { type: "array", items: { type: "string" }, minItems: 1 }, to: { type: "string", enum: ["conversation", "members"] }, role: { type: "string", enum: ["viewer", "commenter", "editor"] } }, ["conversation", "files", "to", "role"]),
-      output: { type: "object", required: ["conversation", "granted"], properties: { conversation: { type: "string" }, granted: { type: "array", items: { type: "object", properties: { file: { type: "string" }, to: { type: "string" } } } } } },
-    }, (input, context) => chat.grantFiles(context, input as { conversation: string; files: string[]; to: "conversation" | "members"; role: Role })),
+      description: "Shares Drive files through Drive with a conversation or its members, updates an existing conversation grant (owner or manager only), or removes a conversation's grant (`remove: true`, owner or manager only). Never grants the manager role from Chat. A guest gets no more than the guest policy allows.",
+      input: object({
+        conversation: conversationId,
+        file: string("Single Drive file id to grant, update, or remove conversation access on."),
+        files: { type: "array", items: { type: "string" }, minItems: 1, description: "Drive file ids to grant, update, or remove conversation access on." },
+        to: { type: "string", enum: ["conversation", "members"], description: "Target of the grant (alias for scope)." },
+        scope: { type: "string", enum: ["conversation", "members"], description: "Target of the grant: conversation (default) or current members who cannot open." },
+        role: { type: "string", enum: ["viewer", "commenter", "editor"], description: "Role to grant (viewer, commenter, or editor; required unless remove is true)." },
+        remove: { type: "boolean", description: "When true, revokes the conversation's grant on the file(s); requires file owner or manager rights." },
+      }, ["conversation"]),
+      output: {
+        type: "object",
+        required: ["conversation", "granted"],
+        properties: {
+          conversation: { type: "string" },
+          granted: { type: "array", items: { type: "object", properties: { file: { type: "string" }, to: { type: "string" } } } },
+          removed: { type: "array", items: { type: "object", properties: { file: { type: "string" }, from: { type: "string" } } } },
+        },
+      },
+    }, (input, context) => chat.grantFiles(context, input as { conversation: string; file?: string; files?: string[]; to?: "conversation" | "members"; scope?: "conversation" | "members"; role?: Role; remove?: boolean })),
     command({
       id: "chat.upload.prepare", idempotent: true,
       acts: [{ act: "create", resource: "drive.folder" }],

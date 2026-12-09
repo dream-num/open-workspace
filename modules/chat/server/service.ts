@@ -6,6 +6,7 @@ import {
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
+import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { ChatPollView, ChatSurveyView } from "@open-workspace/core/space-async";
 import type { Availability } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
@@ -28,7 +29,9 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import { firstFace, type AgentFace } from "@open-workspace/core/agent-face";
 import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
+import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
+import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
@@ -69,6 +72,8 @@ export interface ChatDeps {
   /** The models, where they are installed: what makes a voice message's transcript (VOI-033). Without them there is none. */
   models?: ModelService;
   aiDisclosure?: AiDisclosurePort;
+  resourceLinks?: ResourceLinks;
+  localization?(workspace: string, user?: string): Promise<{ uiLocale: string }>;
   storageQuota?: StorageQuotaPort;
   /** Told when work that goes on after an answer fails, a transcript among it. */
   log?(error: unknown): void;
@@ -378,13 +383,58 @@ export function createChat(deps: ChatDeps) {
     }
     const people = await peopleOf(workspace, [...profileIds]);
     const organizations = await organizationAuthors(workspace, previews.map(entry => entry.last));
+    // Batch-resolve first file/link card of each conversation's latest message for per-reader CHAT-138 previews.
+    const cardTargets: { conversationId: string; item: ResourceLinkResolveItem; fileId?: string }[] = [];
+    for (const { conversation, last } of previews) {
+      if (!last || last.removedAt) continue;
+      if (last.files.length > 0) {
+        const fileId = last.files[0]!;
+        cardTargets.push({ conversationId: conversation.id, item: { ref: { workspace, type: "drive.file", id: fileId } }, fileId });
+      } else if (last.links && last.links.length > 0) {
+        const first = last.links[0]!;
+        cardTargets.push({ conversationId: conversation.id, item: { ref: first.ref, ...(first.target ? { target: first.target } : {}), url: first.url } });
+      }
+    }
+    const cardPreviewByConv = new Map<string, ReturnType<typeof formatCardPreview>>();
+    if (cardTargets.length > 0) {
+      const readerLocale = (await deps.localization?.(workspace, context.actor.id).catch(() => undefined))?.uiLocale ?? "en-US";
+      if (deps.resourceLinks) {
+        const resolved = await deps.resourceLinks.resolve(context, cardTargets.map((entry) => entry.item));
+        cardTargets.forEach((entry, idx) => {
+          cardPreviewByConv.set(entry.conversationId, formatCardPreview(resolved[idx], readerLocale));
+        });
+      } else {
+        const fileIds = cardTargets.map((entry) => entry.fileId).filter((id): id is string => Boolean(id));
+        const fallbackCards = fileIds.length ? await cardsFor(context, fileIds) : new Map<string, FileCard>();
+        for (const entry of cardTargets) {
+          const fc = entry.fileId ? fallbackCards.get(entry.fileId) : undefined;
+          const synthetic: ResolvedCard | undefined = fc?.state === "ok" && fc.name
+            ? {
+              ref: entry.item.ref, state: "ok", kind: cardKindFromFileKind(fc.kind), name: fc.name,
+              owner: { id: "", name: "", isCaller: false }, activity: { savedAt: 0 },
+              reader: { role: "viewer", canShare: Boolean(fc.canShare), canManage: false }, summarize: false,
+            }
+            : undefined;
+          cardPreviewByConv.set(entry.conversationId, formatCardPreview(synthetic, readerLocale));
+        }
+      }
+    }
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, last } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
       let lastView: ConversationView["last"];
       if (last) {
-        const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        const cardPreview = cardPreviewByConv.get(conversation.id);
+        if (cardPreview) {
+          lastView = {
+            id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt,
+            snippet: cardPreview.snippet, card: cardPreview.card,
+            ...(last.voice && !last.removedAt ? { voice: true } : {}),
+          };
+        } else {
+          const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
+          lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        }
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       const external = members.some(user => roles.get(user) === "guest");
@@ -522,6 +572,42 @@ export function createChat(deps: ChatDeps) {
       ...stored.flatMap((message) => message.notice && "people" in message.notice ? message.notice.people : []),
     ]);
     const cards = await cardsFor(context, readable.flatMap((message) => message.files));
+    // Resolve every file and workspace link on this page in ONE batch through RESOURCE_LINKS (CHAT-129, CHAT-134).
+    const resolvedFileCards = new Map<string, ResolvedCard>();
+    const resolvedLinkCards = new Map<string, ResolvedCard[]>();
+    if (deps.resourceLinks) {
+      const batchItems: ResourceLinkResolveItem[] = [];
+      const fileSlots = new Map<string, number>();
+      const linkSlots: { messageId: string; index: number }[] = [];
+      for (const message of readable) {
+        for (const fileId of message.files) {
+          if (!fileSlots.has(fileId)) {
+            fileSlots.set(fileId, batchItems.length);
+            batchItems.push({ ref: { workspace, type: "drive.file", id: fileId } });
+          }
+        }
+        for (const link of message.links ?? []) {
+          linkSlots.push({ messageId: message.id, index: batchItems.length });
+          batchItems.push({ ref: link.ref, ...(link.target ? { target: link.target } : {}), url: link.url });
+        }
+      }
+      if (batchItems.length > 0) {
+        const resolved = await resolveResourceCards(context, deps.resourceLinks, batchItems, conversation.id, {
+          repository, authorization, documents, rolesOf,
+        });
+        for (const [fileId, slot] of fileSlots) {
+          const entry = resolved[slot];
+          if (entry) resolvedFileCards.set(fileId, entry);
+        }
+        for (const { messageId, index } of linkSlots) {
+          const entry = resolved[index];
+          if (!entry) continue;
+          const list = resolvedLinkCards.get(messageId) ?? [];
+          list.push(entry);
+          resolvedLinkCards.set(messageId, list);
+        }
+      }
+    }
     const organizations = await organizationAuthors(workspace, stored);
     const mentions = readable.flatMap(message => visibleMentions(message, contentOf(contents.get(message.editEvent ?? message.eventId))));
     const names = await referenceNames(context, mentions, deps.registry, offersApps(context, conversation) ? deps.connectors : undefined, conversation);
@@ -568,10 +654,18 @@ export function createChat(deps: ChatDeps) {
           canCancel: personWriting(context) && context.actor.id === message.app.requester && ["queued", "running", "waiting_for_input"].includes(message.app.state),
         } } : {}),
         everyone: !removed && message.everyone, files: removed ? [] : message.files.map((id) => {
-          const card = cards.get(id) ?? { id, state: "restricted" as const };
+          const base = cards.get(id) ?? { id, state: "restricted" as const };
+          const resolved = resolvedFileCards.get(id);
+          const card: ResolvedCard | undefined = resolved
+            ? (base.state === "deleted" ? { ref: resolved.ref, state: "deleted" } : resolved)
+            : undefined;
           // What its posting gave the conversation is said on the card, to whoever may open the file (the owner's answer of 2026-12-04, item 10).
-          return card.state === "ok" && message.shared?.[id] ? { ...card, shared: message.shared[id] } : card;
+          return {
+            ...(base.state === "ok" && message.shared?.[id] ? { ...base, shared: message.shared[id] } : base),
+            ...(card ? { card } : {}),
+          };
         }),
+        ...(!removed && (resolvedLinkCards.get(message.id)?.length ?? 0) > 0 ? { links: resolvedLinkCards.get(message.id)! } : {}),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
@@ -1783,7 +1877,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
       must((await permissions(context, conversation, member)).post);
@@ -1801,6 +1895,8 @@ export function createChat(deps: ChatDeps) {
       }
       limitRate(context, await settings.perMinute(context.workspace));
       const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
+      const linksEnabled = await settings.linkCardsWorkspace(context.workspace);
+      const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, linksEnabled);
       let root: StoredMessage | undefined;
       if (input.thread) {
         root = await oneMessage(context, conversation, member, input.thread);
@@ -1808,7 +1904,7 @@ export function createChat(deps: ChatDeps) {
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       const plannedShared = input.share && draft.files.length ? Object.fromEntries(draft.files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
-      const message: ProviderMessage = { id, ...draft, ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const message: ProviderMessage = { id, ...draft, ...(links.length ? { links } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       if (input.share) await checkShare(context, draft.files, input.share);
       const { sent, shared } = await sendWithShare(context, conversation, draft.files, input.share, authorize, async (check) => {
         const written = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, check);
@@ -1866,8 +1962,9 @@ export function createChat(deps: ChatDeps) {
         if (root.thread || root.notice) throw new WorkspaceError("invalid_input", "Reply to a message of the main timeline.");
       }
       const plannedShared = input.share && files.length ? Object.fromEntries(files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
+      const agentLinks = normalizeMessageLinks(deps.resourceLinks, context.workspace, text, undefined, await settings.linkCardsWorkspace(context.workspace));
       const message: ProviderMessage = {
-        id, text, mentions, everyone: false, files, ...(plannedShared ? { shared: plannedShared } : {}), ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
+        id, text, mentions, everyone: false, files, ...(agentLinks.length ? { links: agentLinks } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(input.meeting ? { meeting: input.meeting } : {}), ...(root ? { root: root.eventId } : {}),
         app: { connector: agent.id, name: agent.name, requester: agent.reader, ...(agent.organization ? { organizationAgent: true as const } : { personalFace: agent.face ?? firstFace(agent.id) }) },
       };
       // The agent grants a file to the conversation only by posting its card (the owner's answer of 2026-12-04, items 10
@@ -1952,7 +2049,7 @@ export function createChat(deps: ChatDeps) {
       while (transcribing.size) await Promise.allSettled([...transcribing]);
     },
 
-    async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }) {
+    async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[] }) {
       const { conversation, member } = await within(context, input.conversation);
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
@@ -1960,7 +2057,8 @@ export function createChat(deps: ChatDeps) {
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
       must((await permissions(context, conversation, member)).post);
       const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) }, { checkFiles: false });
-      const message: ProviderMessage = { id: stored.id, ...draft };
+      const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, await settings.linkCardsWorkspace(context.workspace));
+      const message: ProviderMessage = { id: stored.id, ...draft, ...(links.length ? { links } : {}) };
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
@@ -2236,22 +2334,88 @@ export function createChat(deps: ChatDeps) {
       await callerRole(context);
       const found = await repository.notifications(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
       // A notification of a conversation the person no longer reads says nothing more (CHAT-034).
-      const shown: ChatNotification[] = [];
+      const kept: typeof found = [];
       for (const entry of found) {
         const reachable = await within(context, entry.conversation).then(() => true, () => false);
         if (!reachable) continue;
-        shown.push({ id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) });
+        kept.push(entry);
       }
-      return shown;
+      if (!kept.length) return [];
+      const msgs = await repository.messagesById(context.workspace, [...new Set(kept.map((entry) => entry.message))]);
+      const msgById = new Map(msgs.map((msg) => [msg.id, msg]));
+      const cardItems: { msgId: string; item: ResourceLinkResolveItem; fileId?: string }[] = [];
+      for (const msg of msgs) {
+        if (msg.removedAt) continue;
+        if (msg.files.length > 0) {
+          cardItems.push({ msgId: msg.id, item: { ref: { workspace: context.workspace, type: "drive.file", id: msg.files[0]! } }, fileId: msg.files[0]! });
+        } else if (msg.links && msg.links.length > 0) {
+          const first = msg.links[0]!;
+          cardItems.push({ msgId: msg.id, item: { ref: first.ref, ...(first.target ? { target: first.target } : {}), url: first.url } });
+        }
+      }
+      const previewByMsg = new Map<string, ReturnType<typeof formatCardPreview>>();
+      if (cardItems.length > 0) {
+        const readerLocale = (await deps.localization?.(context.workspace, context.actor.id).catch(() => undefined))?.uiLocale ?? "en-US";
+        if (deps.resourceLinks) {
+          const resolved = await deps.resourceLinks.resolve(context, cardItems.map((entry) => entry.item));
+          cardItems.forEach((entry, idx) => previewByMsg.set(entry.msgId, formatCardPreview(resolved[idx], readerLocale)));
+        } else {
+          const fileIds = cardItems.map((entry) => entry.fileId).filter((id): id is string => Boolean(id));
+          const fallbackCards = fileIds.length ? await cardsFor(context, fileIds) : new Map<string, FileCard>();
+          for (const entry of cardItems) {
+            const fc = entry.fileId ? fallbackCards.get(entry.fileId) : undefined;
+            const synthetic: ResolvedCard | undefined = fc?.state === "ok" && fc.name
+              ? {
+                ref: entry.item.ref, state: "ok", kind: cardKindFromFileKind(fc.kind), name: fc.name,
+                owner: { id: "", name: "", isCaller: false }, activity: { savedAt: 0 },
+                reader: { role: "viewer", canShare: Boolean(fc.canShare), canManage: false }, summarize: false,
+              }
+              : undefined;
+            previewByMsg.set(entry.msgId, formatCardPreview(synthetic, readerLocale));
+          }
+        }
+      }
+      return kept.map((entry) => {
+        const cardPreview = msgById.has(entry.message) ? previewByMsg.get(entry.message) : undefined;
+        return {
+          id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt),
+          ...(cardPreview ? { preview: cardPreview.snippet, card: cardPreview.card } : {}),
+        };
+      });
     },
 
-    async notification(context: ExecutionContext, id: string) {
+    async notification(context: ExecutionContext, id: string): Promise<ChatNotification> {
       await callerRole(context);
       const entry = await repository.notification(context.workspace, id);
       if (!entry || entry.user !== context.actor.id) throw new WorkspaceError("not_found", "There is no such notification.");
       const where = await service.locate(context, { conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message });
       if (where.conversation !== "ok") throw new WorkspaceError("not_found", "This notification can no longer be opened.");
-      return { id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt) };
+      const msg = await repository.message(context.workspace, entry.message);
+      let cardPreview: ReturnType<typeof formatCardPreview> | undefined;
+      if (msg && !msg.removedAt && (msg.files.length > 0 || (msg.links?.length ?? 0) > 0)) {
+        const readerLocale = (await deps.localization?.(context.workspace, context.actor.id).catch(() => undefined))?.uiLocale ?? "en-US";
+        const item: ResourceLinkResolveItem = msg.files.length > 0
+          ? { ref: { workspace: context.workspace, type: "drive.file", id: msg.files[0]! } }
+          : { ref: msg.links![0]!.ref, ...(msg.links![0]!.target ? { target: msg.links![0]!.target } : {}), url: msg.links![0]!.url };
+        if (deps.resourceLinks) {
+          const [resolved] = await deps.resourceLinks.resolve(context, [item]);
+          cardPreview = formatCardPreview(resolved, readerLocale);
+        } else if (msg.files.length > 0) {
+          const fc = (await cardsFor(context, [msg.files[0]!])).get(msg.files[0]!);
+          const synthetic: ResolvedCard | undefined = fc?.state === "ok" && fc.name
+            ? {
+              ref: item.ref, state: "ok", kind: cardKindFromFileKind(fc.kind), name: fc.name,
+              owner: { id: "", name: "", isCaller: false }, activity: { savedAt: 0 },
+              reader: { role: "viewer", canShare: Boolean(fc.canShare), canManage: false }, summarize: false,
+            }
+            : undefined;
+          cardPreview = formatCardPreview(synthetic, readerLocale);
+        }
+      }
+      return {
+        id: entry.id, conversation: entry.conversation, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.message, reason: entry.reason, at: entry.at, read: Boolean(entry.readAt),
+        ...(cardPreview ? { preview: cardPreview.snippet, card: cardPreview.card } : {}),
+      };
     },
 
     async files(context: ExecutionContext, input: { conversation: string; before?: number; limit?: number }) {
@@ -2284,17 +2448,80 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, external: members.some((member) => roles.get(member.user) === "guest"), files: out };
     },
 
-    /** Grants files through Drive (CHAT-041): to the conversation, so access follows its membership, or to its members who cannot open them. */
-    async grantFiles(context: ExecutionContext, input: { conversation: string; files: string[]; to: "conversation" | "members"; role: Role }) {
+    /** Parses workspace resource URLs and resolves per-reader cards, optionally enriched for a conversation (CHAT-130, CHAT-134). */
+    async resolveLinks(context: ExecutionContext, input: { urls: string[]; conversation?: string }): Promise<{ cards: ResolvedCard[] }> {
+      await callerRole(context);
+      if (input.conversation) await within(context, input.conversation);
+      if (!deps.resourceLinks || !input.urls.length) return { cards: [] };
+      const items: ResourceLinkResolveItem[] = [];
+      const seen = new Set<string>();
+      for (const raw of input.urls) {
+        if (typeof raw !== "string") continue;
+        const parsed = deps.resourceLinks.parse(raw, context.workspace);
+        if (!parsed) continue;
+        const dedupeKey = JSON.stringify([parsed.ref.type, parsed.ref.id, parsed.target ?? null]);
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        items.push({ ref: parsed.ref, ...(parsed.target ? { target: parsed.target } : {}), url: parsed.url });
+        if (items.length >= 20) break;
+      }
+      if (!items.length) return { cards: [] };
+      const cards = await resolveResourceCards(context, deps.resourceLinks, items, input.conversation, {
+        repository, authorization, documents, rolesOf,
+      });
+      return { cards };
+    },
+
+    /** Grants, updates, or removes Drive file access for a conversation or its members (CHAT-041, CHAT-136). */
+    async grantFiles(context: ExecutionContext, input: { conversation: string; file?: string; files?: string[]; to?: "conversation" | "members"; scope?: "conversation" | "members"; role?: Role; remove?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
-      must((await permissions(context, conversation, member)).shareFiles);
       if (!authorization) throw new WorkspaceError("unsupported", "Sharing needs the authorization service, which this server does not run.");
-      if (!["viewer", "commenter", "editor"].includes(input.role)) throw new WorkspaceError("invalid_input", "Grant viewer, commenter or editor.");
-      const checked = await service.checkFiles(context, { conversation: conversation.id, files: input.files });
+      const fileIds = [...new Set([...(input.files ?? []), ...(input.file ? [input.file] : [])])].filter(Boolean);
+      if (!fileIds.length) throw new WorkspaceError("invalid_input", "Name at least one file.");
+      const targetScope = input.scope ?? input.to ?? "conversation";
+
+      if (input.remove) {
+        if (targetScope !== "conversation") throw new WorkspaceError("invalid_input", "Only a conversation grant can be removed from Chat.");
+        const caller = callerOf(context);
+        const removed: { file: string; from: string }[] = [];
+        for (const fileId of fileIds) {
+          const caps = documents ? await documents.capabilities(caller, fileId).catch(() => undefined) : undefined;
+          if (documents && !caps?.canManageAccess) {
+            throw new WorkspaceError("forbidden", "Only the file's owner or a manager can remove the conversation's access.");
+          }
+          const resource = { workspace: context.workspace, type: "drive.file", id: fileId };
+          await authorization.revoke(context, resource, { kind: CONVERSATION_SUBJECT, id: conversation.id } as never);
+          removed.push({ file: fileId, from: `conversation:${conversation.id}` });
+        }
+        noteAudit(context, {
+          resource: { workspace: context.workspace, type: "drive.file", id: fileIds[0]! },
+          recipients: [`conversation:${conversation.id}`],
+        });
+        return { conversation: conversation.id, granted: [] as { file: string; to: string }[], removed };
+      }
+
+      must((await permissions(context, conversation, member)).shareFiles);
+      if (!input.role || !["viewer", "commenter", "editor"].includes(input.role)) {
+        throw new WorkspaceError("invalid_input", "Grant viewer, commenter or editor.");
+      }
+      const checked = await service.checkFiles(context, { conversation: conversation.id, files: fileIds });
+      const caller = callerOf(context);
       const granted: { file: string; to: string }[] = [];
       for (const entry of checked.files) {
         const resource = { workspace: context.workspace, type: "drive.file", id: entry.file.id };
-        if (input.to === "conversation") {
+        if (targetScope === "conversation") {
+          // Changing an existing conversation grant strictly requires owner/manager rights (canManageAccess; CHAT-136).
+          const caps = documents ? await documents.capabilities(caller, entry.file.id).catch(() => undefined) : undefined;
+          if (documents && !caps?.canManageAccess) {
+            const existingAccess = await authorization.access(context, resource).catch(() => undefined)
+              ?? await authorization.administer?.(systemContext(context.workspace), resource).catch(() => undefined);
+            const hasConversationGrant = Boolean(existingAccess?.grants.some(
+              (g) => !g.inherited && g.subject.kind === CONVERSATION_SUBJECT && g.subject.id === conversation.id,
+            ));
+            if (hasConversationGrant) {
+              throw new WorkspaceError("forbidden", "Only the file's owner or a manager can change the conversation's access.");
+            }
+          }
           await authorization.grant(context, resource, { kind: CONVERSATION_SUBJECT, id: conversation.id } as never, input.role);
           granted.push({ file: entry.file.id, to: `conversation:${conversation.id}` });
         } else {
@@ -2304,6 +2531,10 @@ export function createChat(deps: ChatDeps) {
           }
         }
       }
+      noteAudit(context, {
+        resource: { workspace: context.workspace, type: "drive.file", id: fileIds[0]! },
+        recipients: granted.map((entry) => entry.to),
+      });
       return { conversation: conversation.id, granted };
     },
 

@@ -105,8 +105,17 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const view = (conversations ?? []).find((entry) => entry.id === data.conversation) ?? await chatApi.conversation(data.conversation).catch(() => undefined);
     if (!message || !view) return;
     const sender = message.sender.kind === "app" && !message.sender.platform && !message.sender.personalAgent ? `${message.sender.name} (${t(message.sender.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")})` : message.sender.name;
+    const firstCard = message.files[0]?.card ?? message.links?.[0];
+    const hasCard = message.files.length > 0 || (message.links?.length ?? 0) > 0;
+    const cardBody = hasCard
+      ? (firstCard?.state === "ok"
+        ? t("chat.preview.card", { kind: t(`chat.kind.${firstCard.kind}`), title: firstCard.name })
+        : message.files[0]?.state === "ok" && message.files[0].name
+          ? t("chat.preview.card", { kind: t(`chat.kind.${message.files[0].kind ?? "upload"}`), title: message.files[0].name })
+          : t("chat.preview.sharedFile"))
+      : undefined;
     const shown = new Notification(view.kind === "space" ? `${sender} · ${nameOf(view, me, t)}` : sender, {
-      body: snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment")), tag: event.id,
+      body: cardBody ?? (snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment"))), tag: event.id,
     });
     shown.onclick = () => {
       window.focus();

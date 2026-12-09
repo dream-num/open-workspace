@@ -33,6 +33,8 @@ export const reportPages: AdminPage[] = [
   // leaves, above the outbound module's settings, and the notices administrators send.
   { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, Page: lazy(() => import("./mail-sending")) },
   { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
+  // Unified authorization decision rights matrix & "Who decides this?" tester (BP74; Z.3, Z.3a, ADR 0086).
+  { id: "authorization.decisionRights", section: "directory", name: "Decision rights", messages: "admin", order: 33, Page: lazy(() => import("./AdminDecisionRights")) },
   { id: "console.https", section: "account", name: "HTTPS and device trust", messages: "admin", order: 44, deployment: true, Page: lazy(() => import("./public-https")) },
   // The cluster's machines and join tokens (N2), the deployment's administrators' alone.
   { id: "console.cluster", section: "account", name: "Cluster", messages: "admin", order: 45, deployment: true, Page: lazy(() => import("./cluster")) },

@@ -30,6 +30,8 @@ export interface ConnectionOperation {
   secretaryRead?: boolean;
   /** Query fields required for a private question on this GET. */
   queryParameters?: string[];
+  /** Declared Y.3 outcome confirmation method (e.g. "http_2xx", "webhook_receipt", "poll_status", "erp_business_event"). */
+  confirmationMethod?: string;
 }
 
 export type ConnectionProof =
@@ -149,6 +151,7 @@ const operation = shape({
   queryParameters: { type: "array", maxItems: 24, uniqueItems: true, items: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" }, description: "Required query field names for an offered GET. When specified the secretary can send only these fields." },
   secretaryRead: { type: "boolean", description: "Offer this read-only GET as a source for a private secretary question, if connection rules allow it. Off by default." },
   writes: { type: "boolean", description: "Whether it changes something at the service. Left out: every method but GET does." },
+  confirmationMethod: { type: "string", minLength: 1, maxLength: 64, description: "Declared Y.3 confirmation method for this operation (e.g. http_2xx, webhook_receipt, poll_status, erp_business_event)." },
 }, ["name", "method", "path"]);
 const proof = {
   type: "object", required: ["kind"], additionalProperties: false,

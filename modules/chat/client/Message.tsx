@@ -6,6 +6,7 @@ import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import { appById, kindById } from "@open-workspace/client-core/apps";
+import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
@@ -345,6 +346,7 @@ export interface MessageActions {
   forward?(message: ChatMessage): void;
   pin?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
+  proposeForDecision?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
 }
 
@@ -375,7 +377,8 @@ function formatRecallReason(windowMinutes: number, t: ReturnType<typeof useT>): 
 
 interface MessageProps {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
-  compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void; children?: ReactNode;
+  compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void;
+  stanceTarget?: DecisionStanceProposalTarget; children?: ReactNode;
 }
 
 export function MessageView(props: MessageProps) {
@@ -405,7 +408,7 @@ export function TranslationToggle({ from, original, onToggle }: { from?: string;
   return <button type="button" className="ch-translation-toggle" onClick={onToggle}><Globe size={14}/>{label}</button>;
 }
 
-function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, children, locale }: MessageProps & { locale: string }) {
+function MessageRow({ message, time, conversation, me, people, actions, compact, highlighted, meetReady, takeBack, canReedit, onReedit, stanceTarget, children, locale }: MessageProps & { locale: string }) {
   const t = useT();
   // A3's action and A5's automatic translation show their result the same way: in place of the text, with the
   // control under it that shows the original and the translation again (docs/ui/chat.md, "Translate").
@@ -514,6 +517,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}
             onClick={() => actions.react(message, reaction.emoji, !reaction.mine)}>{reaction.emoji} <span>{reaction.count}</span></button>)}
         </div>}
+        {stanceTarget && <DecisionStanceSlot target={stanceTarget}/>}
       </>}
       {children}
     </div>
@@ -540,11 +544,12 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
           ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
           : null
       ) : (mine || manager) && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>)}
-      {(actions.quote || actions.forward || actions.pin || actions.makeDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
+      {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
         {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
         {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
         {actions.pin && conversation.kind !== "self" && <button type="button" onClick={() => actions.pin!(message)}><Bookmark size={18}/>{t("chat.pin.action")}</button>}
         {actions.makeDecision && <button type="button" data-testid="chat-make-decision" onClick={() => actions.makeDecision!(message)}><ListChecks size={18}/>{t("chat.makeDecision")}</button>}
+        {actions.proposeForDecision && <button type="button" data-testid="chat-propose-for-decision" onClick={() => actions.proposeForDecision!(message)}><ListChecks size={18}/>{t("chat.proposeForDecision")}</button>}
       </Popover>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}

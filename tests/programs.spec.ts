@@ -337,6 +337,20 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_material_attach", "decisions_material_detach",
     "decisions_recommend", "decisions_decide", "decisions_action_link",
     "decisions_proposal_list", "decisions_proposal_confirm", "decisions_proposal_decline",
+    // BP74: Unified decision rights delegations, "who decides this?", guidance routing, and delegated agent decisions (model-free ready).
+    "authorization_decisionRights_delegation_grant", "authorization_decisionRights_delegation_list", "authorization_decisionRights_delegation_revoke",
+    "copilot_decisions_route",
+    "decisions_rights_whoDecides", "decisions_agent_decide", "decisions_agent_review", "decisions_agent_reopen", "decisions_agent_listUnreviewed",
+    // BP77: Separated stage timings, graded outside outcomes, and bitemporal decision outcome ladder (model-free ready).
+    "automation_stages_record", "automation_stages_summary",
+    "automation_outcomes_record", "automation_outcomes_list", "automation_outcomes_summary",
+    "decisions_outcome_recordStep", "decisions_outcome_withdrawStep", "decisions_outcome_list",
+    // BP89: Bitemporal decision evidence items, PROV-O lineage, independent-origin counting, and decision anchor resolution (model-free ready).
+    "decisions_anchor_resolve",
+    "decisions_evidence_list", "decisions_evidence_add", "decisions_evidence_update", "decisions_evidence_withdraw",
+    "decisions_evidence_confirm", "decisions_evidence_explain", "decisions_evidence_mine",
+    // BP90: Non-voting one-action stances, proposals, and S.1 stance measures (model-free ready).
+    "decisions_stance_propose", "decisions_stance_set", "decisions_stance_withdraw", "decisions_stance_list", "decisions_stance_measures",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

@@ -304,6 +304,13 @@ export function postgresAiFeedback(database: PostgresDatabase): AiFeedbackReposi
       )).rows[0];
       return row ? aiOutputRegistryFromRow(row) : undefined;
     },
+    listOutputsByCorrelation: async (on, workspace, correlationId) => {
+      const rows = (await on.query<AiOutputRegistryRow>(
+        'SELECT * FROM ai_output_registry WHERE workspace_id = $1 AND correlation_id = $2 ORDER BY created_at ASC, output_id COLLATE "C" ASC',
+        [workspace, correlationId],
+      )).rows;
+      return rows.map(aiOutputRegistryFromRow);
+    },
     deleteOutputsByUser: async (on, workspace, userId) => {
       const res = await on.query(
         "DELETE FROM ai_output_registry WHERE workspace_id = $1 AND recipient_user_id = $2",

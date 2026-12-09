@@ -7,6 +7,7 @@ import { wecomAuthorized, wecomHost, wecomIdentified, wecomRequests, wecomSent }
 export { decryptWecom, decodeEncodingAesKey, encryptWecom, openWecom, validWecomDelivery, verifyWecomSignature, wecomSignature, wecomTimestampWindow } from "./crypto.ts";
 export { directConversation, wecomDeliveryId, wecomInstallation } from "./receive.ts";
 export { wecomHost } from "./requests.ts";
+export { buildWecomStanceTemplateCard, parseWecomStanceAction } from "./stances.ts";
 
 /**
  * WeCom's plain text app and appchat messages cannot be edited in place and do not thread replies.

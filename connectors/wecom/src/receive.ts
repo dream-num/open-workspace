@@ -1,5 +1,6 @@
 import type { PlatformDelivery, PlatformEvent } from "@open-workspace/core/chat-platform";
 import { parseTimestampMs, verifiedCorpHeader } from "./crypto.ts";
+import { parseWecomStanceAction } from "./stances.ts";
 import { parseWecomXml } from "./xml.ts";
 
 /** Prefix distinguishing 1-on-1 direct app conversations (`user:<UserId>`) from group chats (`<ChatId>`). */
@@ -40,7 +41,10 @@ export function wecomDeliveryId(delivery: PlatformDelivery): string | undefined 
   const from = id(xml.fields.FromUserName) ? xml.fields.FromUserName : xml.children.From?.UserId;
   const createTime = xml.fields.CreateTime;
   const event = xml.fields.Event;
-  if (id(from) && id(createTime) && id(event)) return `event:${from}:${createTime}:${event}`;
+  if (id(from) && id(createTime) && id(event)) {
+    const keySuffix = event === "template_card_event" && id(xml.fields.EventKey) ? `:${xml.fields.EventKey}` : "";
+    return `event:${from}:${createTime}:${event}${keySuffix}`;
+  }
   return undefined;
 }
 
@@ -60,6 +64,16 @@ export function readWecom(delivery: PlatformDelivery, botUserId?: string): Platf
 
   const msgType = xml.fields.MsgType;
   if (!id(msgType)) return { kind: "ignored", reason: "incomplete" };
+  if (msgType === "event" && xml.fields.Event === "template_card_event") {
+    const corpId = id(xml.fields.ToUserName) ? xml.fields.ToUserName : verifiedCorp(delivery);
+    if (!id(corpId)) return { kind: "ignored", reason: "incomplete" };
+    const agentId = xml.fields.AgentID;
+    if (id(agentId) && id(botUserId) && agentId !== botUserId) {
+      return { kind: "ignored", reason: "outside_installation" };
+    }
+    const parsedStance = parseWecomStanceAction({ ...xml.fields, ToUserName: corpId }, botUserId);
+    return parsedStance ? { kind: "stance", stance: parsedStance } : { kind: "ignored", reason: "not_a_mention" };
+  }
   if (msgType !== "text") return { kind: "ignored", reason: "not_a_mention" };
 
   const corpId = id(xml.fields.ToUserName) ? xml.fields.ToUserName : verifiedCorp(delivery);

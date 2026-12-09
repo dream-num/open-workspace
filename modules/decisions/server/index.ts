@@ -34,16 +34,48 @@ import {
 } from "@open-workspace/core/decisions";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { AGENT_DELEGATIONS, appointmentPlace, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
+import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { DECISIONS_PORT, DECISION_SOURCE_PORT, type DecisionProposalOptionInput, type DecisionSourceKind } from "@open-workspace/server-core/decisions";
+import {
+  DECISIONS_PORT,
+  DECISION_AGENT_REVIEW_PORT,
+  DECISION_EVIDENCE_PORT,
+  DECISION_RIGHTS_PORT,
+  DECISION_SOURCE_PORT,
+  type DecisionProposalOptionInput,
+  type DecisionSourceKind,
+} from "@open-workspace/server-core/decisions";
+import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
+import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
+import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
+import { agentDecisionCapabilities, agentDecisionEvents } from "./agent-decision-capabilities.ts";
+import { registerAgentDecisionRoutes } from "./agent-decision-routes.ts";
+import { createAgentDecisionService } from "./agent-decision-service.ts";
 import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
+import { DECISION_EVIDENCE_REPOSITORY, memoryDecisionEvidenceRepository } from "./evidence-repository.ts";
+import { createDecisionEvidenceService } from "./evidence-service.ts";
+import { buildEvidenceCapabilities, decisionEvidenceEvents } from "./evidence-capabilities.ts";
+import { registerEvidenceRoutes } from "./evidence-routes.ts";
+import { createDecisionAnchorResolver, createDecisionPassageSource } from "./knowledge-decision-anchor.ts";
 import { createDecisionsService, DECISION_RESOURCE, PROPOSAL_RESOURCE } from "./service.ts";
+import { outcomeLadderFromCrossSystem } from "./outcome-ladder-repository.ts";
+import { createOutcomeLadderService } from "./outcome-ladder-service.ts";
+import { createOutcomeLadderCapabilities, outcomeLadderEvents } from "./outcome-ladder-capabilities.ts";
+import { registerOutcomeLadderRoutes } from "./outcome-ladder-routes.ts";
+import { createDecisionStanceCapabilities, decisionStanceEvents } from "./stance-capabilities.ts";
+import { DECISION_STANCES_REPOSITORY, memoryDecisionStancesRepository } from "./stance-repository.ts";
+import { registerDecisionStanceRoutes } from "./stance-routes.ts";
+import { createDecisionStanceService } from "./stance-service.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -55,10 +87,22 @@ const notificationTexts = {
   "en-US": {
     "decisions.notify.waiting": "Decision waiting for you: {question}",
     "decisions.notify.waitingBody": "Current state: {state}. Review options, materials, and record your decision.",
+    "decisions.notify.agentPending": "Agent proposed a decision for your review: {question}",
+    "decisions.notify.agentPendingBody": "Proposed choice: {option}. Confirm or decline in one click.",
+    "decisions.notify.agentDecided": "Decided by an agent without review: {question}",
+    "decisions.notify.agentDecidedBody": "Chosen option: {option}. Review or reopen during the review window.",
+    "decisions.notify.stanceRequested": "Stance requested as consulted: {question}",
+    "decisions.notify.stanceRequestedBody": "Share your stated stance on {option} (v{version}). Stances inform the decision and are not a vote.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
     "decisions.notify.waitingBody": "当前状态：{state}。请查看选项与依据材料并记录您的决定。",
+    "decisions.notify.agentPending": "智能体提交了待您确认的决策：{question}",
+    "decisions.notify.agentPendingBody": "建议方案：{option}。您可一键确认或退回。",
+    "decisions.notify.agentDecided": "智能体已在授权范围内自动决策：{question}",
+    "decisions.notify.agentDecidedBody": "所选方案：{option}。可在复核期内随时查看或重开。",
+    "decisions.notify.stanceRequested": "请作为咨询对象表态：{question}",
+    "decisions.notify.stanceRequestedBody": "请就“{option}”（v{version}）表明您的立场。表态仅供决策参考，不构成投票。",
   },
 };
 
@@ -290,9 +334,27 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT],
-    optional: [AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
-    events: decisionEvents,
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT],
+    optional: [
+      DECISION_EVIDENCE_REPOSITORY,
+      DECISION_STANCES_REPOSITORY,
+      CROSS_SYSTEM_OUTCOMES_REPOSITORY,
+      AUTHORIZATION,
+      NOTIFICATIONS,
+      MEMBERSHIPS,
+      PASSAGE_SOURCES,
+      CAPABILITIES,
+      { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+      { ...PENDING_CHANGES_PORT, lookup: "on-use" },
+      { ...ADMIN_PRIVILEGES, lookup: "on-use" },
+      { ...AUDIT_LOG, lookup: "on-use" },
+      { ...EDITOR_SNAPSHOTS, lookup: "on-use" },
+      { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
+      { ...AGENT_ACCOUNTS, lookup: "on-use" },
+      { ...AGENT_DELEGATIONS, lookup: "on-use" },
+      { ...HOST_ACTS, lookup: "on-use" },
+    ],
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents],
     knowledge: {
       facts: [
         {
@@ -339,6 +401,14 @@ export const decisions: ServerModule = {
         p0Criteria: "Decision deadline or an option's closing time is within 24 hours.",
         description: "A working decision waiting for a named decider to review options and record a choice.",
       },
+      {
+        id: "decisions.stance.requested",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["decisions.stance.set"],
+        p0Criteria: "Stance requests never escalate to P0; only final decision deadlines within 24 hours qualify as P0.",
+        description: "A single consultation reminder sent strictly to consulted people asking for their stated stance on a linked proposal.",
+      },
     ],
   },
 
@@ -346,20 +416,187 @@ export const decisions: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("decisions", notificationTexts);
 
+    const decisionsRepository = services.get(DECISIONS_REPOSITORY);
+    const evidenceRepository = services.find(DECISION_EVIDENCE_REPOSITORY) ?? memoryDecisionEvidenceRepository();
+    const authorization = services.find(AUTHORIZATION);
+    const events = services.get(EVENTS);
+    const getCapabilities = () => services.find(CAPABILITIES);
+    const getDecisionRights = () => services.find(DECISION_RIGHTS_PORT);
+    const isOn = (workspace: string) => server.isOn(workspace, { fresh: true });
+
+    const evidenceService = createDecisionEvidenceService({
+      evidenceRepository,
+      decisionsRepository,
+      events,
+      authorization,
+      decisionRights: getDecisionRights,
+      capabilities: getCapabilities,
+      now: server.now,
+    });
+
     const service = createDecisionsService({
+      repository: decisionsRepository,
+      events,
+      authorization,
+      notifications,
+      memberships: services.find(MEMBERSHIPS),
+      decisionRights: getDecisionRights,
+      capabilities: getCapabilities,
+      isOn,
+      now: server.now,
+      hasEvidence: async (workspaceId, decisionId, evidenceId) => {
+        const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
+        if (!found || found.decisionId !== decisionId) return false;
+        if (found.supersededAt !== null) return false;
+        if (found.assertion === "rejected") return false;
+        if (found.validTo !== null && found.validTo <= (server.now ?? Date.now)()) return false;
+        if (found.metadata?.withdrawn === true) return false;
+        return true;
+      },
+      onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs, versions) => {
+        await evidenceService.recordRecommendationLabelsForDecision(
+          workspaceId,
+          decision,
+          chosenOptionId,
+          chosenOptionVersion,
+          decidedAtMs,
+          versions,
+        );
+      },
+      onReopened: async (workspaceId, decisionId) => {
+        await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
+      },
+    });
+
+    const decisionPassageSource = createDecisionPassageSource({
+      repository: decisionsRepository,
+      authorization,
+      decisionRights: getDecisionRights,
+      capabilities: getCapabilities,
+      isOn,
+    });
+    const decisionAnchorResolver = createDecisionAnchorResolver({
+      repository: decisionsRepository,
+      authorization,
+      decisionRights: getDecisionRights,
+    });
+
+    const agentDecisions = createAgentDecisionService({
       repository: services.get(DECISIONS_REPOSITORY),
+      events: services.get(EVENTS),
+      decisionRights: () => services.find(DECISION_RIGHTS_PORT),
+      pendingChanges: () => services.find(PENDING_CHANGES_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      notifications,
+      audit: services.find(AUDIT_LOG),
+      hydrateDecision: service.hydrateDecision,
+      requireReadableDecision: service.requireReadableDecision,
+      now: server.now,
+    });
+    if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));
+
+    services.provide(DECISIONS_PORT, service.decisionsPort);
+    services.provide(DECISION_SOURCE_PORT, service.sourcePort);
+    services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
+    services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
+    services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
+
+    registerEvidenceRoutes({
+      app: server.app,
+      allow: server.allow,
+      capabilities: getCapabilities,
+    });
+
+    const outcomeLadder = createOutcomeLadderService({
+      decisionsRepository: services.get(DECISIONS_REPOSITORY),
+      ladderRepository: outcomeLadderFromCrossSystem(services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY)),
+      events: services.get(EVENTS),
+      authorization: services.find(AUTHORIZATION),
+      capabilities: () => services.find(CAPABILITIES),
+      decisionRights: getDecisionRights,
+      evidencePort: () => evidenceService.evidencePort,
+      now: server.now,
+    });
+    registerOutcomeLadderRoutes(server, () => services.find(CAPABILITIES));
+
+    const stancesRepo = services.find(DECISION_STANCES_REPOSITORY) ?? memoryDecisionStancesRepository();
+    const stanceService = createDecisionStanceService({
+      decisionsRepository: services.get(DECISIONS_REPOSITORY),
+      stancesRepository: stancesRepo,
       events: services.get(EVENTS),
       authorization: services.find(AUTHORIZATION),
       notifications,
       memberships: services.find(MEMBERSHIPS),
       capabilities: () => services.find(CAPABILITIES),
+      editorSnapshots: () => services.find(EDITOR_SNAPSHOTS),
+      evidencePort: () => evidenceService.evidencePort,
+      rightsPort: () => services.find(DECISION_RIGHTS_PORT),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      agentAccounts: () => services.find(AGENT_ACCOUNTS),
+      agentDelegations: () => services.find(AGENT_DELEGATIONS),
       isOn: (workspace) => server.isOn(workspace, { fresh: true }),
       now: server.now,
     });
-
-    services.provide(DECISIONS_PORT, service.decisionsPort);
-    services.provide(DECISION_SOURCE_PORT, service.sourcePort);
-    services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
+    const hostActs = services.find(HOST_ACTS);
+    if (hostActs) {
+      const stancePlaceOf = async (input: Readonly<Record<string, unknown>>, context: ExecutionContext) => {
+        const proposalId = typeof input.proposalId === "string" ? input.proposalId.trim() : undefined;
+        if (proposalId) {
+          const prop = await stancesRepo.getProposal(context.workspace, proposalId);
+          if (prop?.sourceKind === "chat_message" && prop.anchor.anchor.kind === "message") {
+            return { type: "chat.conversation" as const, id: prop.anchor.anchor.conversation };
+          }
+          return undefined;
+        }
+        const anchor = input.anchor as PinnedAnchor | undefined;
+        if (anchor?.anchor?.kind === "message") {
+          return { type: "chat.conversation" as const, id: anchor.anchor.conversation };
+        }
+        const markedPlace = appointmentPlace(context);
+        if (markedPlace?.type === "chat.conversation") {
+          const decisionId = typeof input.decisionId === "string" ? input.decisionId.trim() : undefined;
+          if (!decisionId) return undefined;
+          const props = await stancesRepo.listProposalsForDecision(context.workspace, decisionId);
+          if (
+            props.some(
+              (p) =>
+                p.sourceKind === "chat_message" &&
+                p.anchor.anchor.kind === "message" &&
+                p.anchor.anchor.conversation === markedPlace.id,
+            )
+          ) {
+            return markedPlace;
+          }
+        }
+        return undefined;
+      };
+      for (const act of [
+        {
+          capability: "decisions.stance.set",
+          starts: "never" as const,
+          most: "free" as const,
+          when: "Record a stated non-voting stance for your person on a decision proposal in this space.",
+        },
+        {
+          capability: "decisions.stance.withdraw",
+          starts: "never" as const,
+          most: "free" as const,
+          when: "Withdraw your person's active stance on a decision proposal in this space.",
+        },
+      ]) {
+        try {
+          hostActs.register({ ...act, role: "spaceAgent", placeOf: stancePlaceOf });
+        } catch {
+          // Already registered or refused by host acts policy.
+        }
+      }
+    }
+    registerDecisionStanceRoutes({
+      app: server.app,
+      allow: server.allow,
+      service: stanceService,
+      capabilities: () => services.find(CAPABILITIES),
+    });
 
     const define = <Input,>(
       definition: CapabilityDefinition,
@@ -1046,8 +1283,27 @@ export const decisions: ServerModule = {
         },
         output: proposalViewSchema,
       }, (input, context) => service.declineProposal(context, input)),
+      ...agentDecisionCapabilities(agentDecisions).map((cap) => ({
+        ...cap,
+        availability: memberAvailability,
+      })),
+      ...createOutcomeLadderCapabilities(outcomeLadder),
+      ...createDecisionStanceCapabilities(stanceService, memberAvailability),
     ];
 
-    return { capabilities };
+    return {
+      capabilities: [
+        ...capabilities,
+        ...buildEvidenceCapabilities({
+          service: evidenceService,
+          anchorResolver: decisionAnchorResolver,
+          resolveDecisionForEvidence: async (workspaceId, evidenceId) => {
+            const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
+            return found?.decisionId;
+          },
+          memberAvailability,
+        }),
+      ],
+    };
   },
 };

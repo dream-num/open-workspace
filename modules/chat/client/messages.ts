@@ -913,4 +913,12 @@ export default {
   "chat.policy.takeBack.helpDefaults": "Defaults follow common workplace conventions: 24 hours (1,440 minutes) matches Feishu's organization default, the 2-minute minimum and 5-minute re-edit window match WeChat, and the maximum window is 7 days (10,080 minutes).",
   "chat.policy.takeBack.helpGuide": "See the Chat administrator guide for retention, legal hold and cross-platform bridge recall behavior.",
   "chat.makeDecision": "Make this a decision",
+  "chat.proposeForDecision": "Propose for decision…",
+  "chat.proposeForDecision.title": "Propose message for decision",
+  "chat.proposeForDecision.loading": "Loading active decisions…",
+  "chat.proposeForDecision.empty": "No active decisions with options are available to link.",
+  "chat.proposeForDecision.decision": "Decision",
+  "chat.proposeForDecision.option": "Option",
+  "chat.proposeForDecision.optionVersionLabel": "{title} (v{version})",
+  "chat.proposeForDecision.submit": "Propose for decision",
 } satisfies Record<string, string>;

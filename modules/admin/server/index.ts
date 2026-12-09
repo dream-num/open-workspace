@@ -44,6 +44,7 @@ import {
   AIOPS_BACKUP_STATUS_PORT,
   AIOPS_MODELS_HEALTH_PORT,
   AIOPS_REPOSITORY,
+  AIOPS_SIGNAL_INGESTION_PORT,
 } from "@open-workspace/server-core/aiops";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { DATA_EXPORT_AREA, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
@@ -527,7 +528,7 @@ export const admin: ServerModule = {
   manifest: {
     id: "admin", version: "0.1.0", platform: PLATFORM_API, essential: true,
     requires: [CONFIGURATION, SETUP_REPOSITORY],
-    provides: [SETUP],
+    provides: [SETUP, AIOPS_SIGNAL_INGESTION_PORT],
     optional: [{ ...IDENTITY, lookup: "on-use" }, { ...CAPABILITIES, lookup: "on-use" }, TASKS, AUDIT_LOG, EVENTS, LOCALIZATION, MEMBERSHIPS, ADMIN_PRIVILEGES, ADMIN_ROLE_REPOSITORY, MINIMUM_GROUP_SIZE, INDEXING_CONTROLS, BLOB_STORAGE, AUTHORIZATION, ACCESS_REASONS, SERVER_SKILLS, SETUP_PROBES, DATA_EXPORT_REPOSITORY, DATA_EXPORTERS, EXPORT_IMPORT_REPOSITORY, { ...DRIVE_IMPORT_PORT, lookup: "on-use" }, { ...CALENDAR_IMPORT_PORT, lookup: "on-use" }, { ...CONTACTS_IMPORT_PORT, lookup: "on-use" }, SECURITY_ALERT_REPOSITORY, AIOPS_REPOSITORY, AIOPS_BACKUP_STATUS_PORT, { ...AIOPS_AUTOMATION_HEALTH_PORT, lookup: "on-use" }, { ...AIOPS_MODELS_HEALTH_PORT, lookup: "on-use" }, { ...MODELS, lookup: "on-use" }, NOTIFICATIONS, POSTURE_SIGNALS, RETENTION_PORT, STORAGE_QUOTA_PORT, SERVICE_LABELS, MONITORING_HEALTH, REGION_POLICY],
     configuration: translateSettings(dataExportSettings, { "zh-CN": settingsZhCN }),
     attentionKinds: [
@@ -820,6 +821,7 @@ export const admin: ServerModule = {
       now: context.now,
     });
     aiops.serve(context.app, context.allow);
+    services.provide(AIOPS_SIGNAL_INGESTION_PORT, aiops.signalIngestionPort);
     // Active non-guest members may subscribe to live emergency-stop state changes for their own organization.
     const adminMemberships = services.find(MEMBERSHIPS);
     services.find(AUTHORIZATION)?.register({

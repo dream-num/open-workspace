@@ -14,7 +14,7 @@ export function installCli(home: string) {
   const installation = join(home, "installation");
   mkdirSync(installation);
   execSync("npm install --prefix . --offline --ignore-scripts --no-audit --no-fund --no-package-lock ../source", { cwd: installation, stdio: "pipe" });
-  accessSync(join(installation, "node_modules/.bin", process.platform === "win32" ? "open-workspace.cmd" : "open-workspace"), constants.F_OK);
+  accessSync(join(installation, "node_modules/.bin", process.platform === "win32" ? "openworkspace.cmd" : "openworkspace"), constants.F_OK);
 }
 
 export function cli(home: string, ...args: string[]) {
@@ -23,7 +23,7 @@ export function cli(home: string, ...args: string[]) {
   const env = { ...process.env, XDG_CONFIG_HOME: home, WORKSPACE_SERVER: PAGE };
   // Windows installs a .cmd shim. Invoke its installed Node entry directly without interpreting arguments in a shell.
   const child = fromPackage && process.platform !== "win32"
-    ? spawn(join(home, "installation/node_modules/.bin/open-workspace"), args, { env })
+    ? spawn(join(home, "installation/node_modules/.bin/openworkspace"), args, { env })
     : spawn(process.execPath, ["--experimental-strip-types", "--no-warnings=ExperimentalWarning",
       fromPackage ? installed : "apps/cli/src/main.ts", ...args], { env });
   let out = "";

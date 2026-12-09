@@ -762,4 +762,5 @@ export default {
   "meet.minutes.proposeSubmit": "Propose for decision",
   "meet.minutes.proposeLoading": "Loading decisions…",
   "meet.minutes.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
+  "meet.evidence.useAsEvidence": "Use as evidence…",
 } satisfies Record<string, string>;

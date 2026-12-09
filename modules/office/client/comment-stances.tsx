@@ -1,7 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useSession } from "@open-workspace/client-core/account";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -11,6 +16,7 @@ import { API } from "@open-workspace/core/api";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { buildOfficeCommentEvidenceTarget } from "./evidence-anchor";
 import type { EditorSession } from "./session";
 
 const STANCE_PROPOSED_EVENT = [["decisions", "stance", "proposed"].join(".")];
@@ -31,11 +37,13 @@ export interface ActiveOfficeComment {
  */
 export function OfficeCommentStanceOverlay({
   fileId,
+  fileName,
   activeComment,
   canPropose,
   initialTargets,
 }: {
   fileId: string;
+  fileName?: string;
   activeComment: ActiveOfficeComment | null;
   canPropose: boolean;
   initialTargets?: ReadonlyMap<string, DecisionStanceProposalTarget>;
@@ -43,6 +51,10 @@ export function OfficeCommentStanceOverlay({
   const t = useT();
   const session = useSession();
   const workspace = session?.principal?.workspace?.id ?? "default";
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
   const [targets, setTargets] = useState<Map<string, DecisionStanceProposalTarget>>(
     () => new Map(initialTargets ?? []),
   );
@@ -201,7 +213,22 @@ export function OfficeCommentStanceOverlay({
     }
   }
 
-  if (!linkedTarget && !canPropose) return null;
+  if (!linkedTarget && !canPropose && !evidencePickerReady) return null;
+
+  function openCommentAsEvidence() {
+    if (!activeComment) return;
+    openDecisionEvidencePicker(
+      buildOfficeCommentEvidenceTarget({
+        workspace,
+        fileId,
+        fileName,
+        subUnitId: activeComment.subUnitId,
+        threadId: activeComment.threadId,
+        commentId: activeComment.commentId,
+        text: activeComment.text,
+      }),
+    );
+  }
 
   return (
     <div
@@ -210,8 +237,8 @@ export function OfficeCommentStanceOverlay({
       style={{
         position: "absolute",
         insetInlineEnd: 16,
-        bottom: 16,
-        zIndex: 40,
+        bottom: 52,
+        zIndex: 1100,
         maxWidth: 420,
         background: "var(--ow-color-surface, #ffffff)",
         border: "1px solid var(--ow-color-outline-variant, #dadce0)",
@@ -221,7 +248,19 @@ export function OfficeCommentStanceOverlay({
       }}
     >
       {linkedTarget ? (
-        <DecisionStanceSlot target={linkedTarget} />
+        <div style={{ display: "grid", gap: 6 }}>
+          <DecisionStanceSlot target={linkedTarget} />
+          {evidencePickerReady && (
+            <button
+              type="button"
+              className="text-button"
+              data-testid="office-comment-use-as-evidence"
+              onClick={openCommentAsEvidence}
+            >
+              {t("office.comment.useAsEvidence")}
+            </button>
+          )}
+        </div>
       ) : pickerOpen ? (
         <form onSubmit={(e) => void submitProposal(e)} data-testid="office-comment-propose-form">
           <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -275,14 +314,28 @@ export function OfficeCommentStanceOverlay({
           </div>
         </form>
       ) : (
-        <button
-          type="button"
-          className="text-button"
-          data-testid="office-comment-propose-btn"
-          onClick={() => void openPicker()}
-        >
-          {t("office.comment.proposeForDecision")}
-        </button>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+          {evidencePickerReady && (
+            <button
+              type="button"
+              className="text-button"
+              data-testid="office-comment-use-as-evidence"
+              onClick={openCommentAsEvidence}
+            >
+              {t("office.comment.useAsEvidence")}
+            </button>
+          )}
+          {canPropose && (
+            <button
+              type="button"
+              className="text-button"
+              data-testid="office-comment-propose-btn"
+              onClick={() => void openPicker()}
+            >
+              {t("office.comment.proposeForDecision")}
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -297,6 +350,7 @@ export function watchCommentStances(
   session: EditorSession,
   fileId: string,
   canPropose: boolean,
+  fileName?: string,
 ): () => void {
   if (!session.commands.watchActiveComment) return () => {};
   const mountNode = document.createElement("div");
@@ -307,7 +361,12 @@ export function watchCommentStances(
 
   const render = () => {
     root?.render(
-      <OfficeCommentStanceOverlay fileId={fileId} activeComment={activeComment} canPropose={canPropose} />,
+      <OfficeCommentStanceOverlay
+        fileId={fileId}
+        fileName={fileName}
+        activeComment={activeComment}
+        canPropose={canPropose}
+      />,
     );
   };
   render();

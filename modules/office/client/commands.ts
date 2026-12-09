@@ -36,7 +36,7 @@ export function commandBridge(univer: Univer): CommandBridge {
         const panel = injector.get(ThreadCommentPanelService);
         const model = injector.get(ThreadCommentModel);
         const emit = (info: { unitId: string; subUnitId: string; commentId: string } | null | undefined | void) => {
-          if (!info) {
+          if (!info || !info.commentId) {
             listener(null);
             return;
           }
@@ -53,7 +53,11 @@ export function commandBridge(univer: Univer): CommandBridge {
         };
         emit(panel.activeCommentId);
         const sub = panel.activeCommentId$.subscribe((info) => emit(info));
-        unsubscribe = () => sub.unsubscribe();
+        const updateSub = model.commentUpdate$.subscribe(() => emit(panel.activeCommentId));
+        unsubscribe = () => {
+          sub.unsubscribe();
+          updateSub.unsubscribe();
+        };
       }).catch(() => {});
       return () => {
         active = false;

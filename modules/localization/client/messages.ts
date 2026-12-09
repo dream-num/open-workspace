@@ -90,4 +90,10 @@ export default {
   "localization.learning.requestErasure": "Erase my learning data",
   "localization.learning.saved": "Learning data privacy preference saved.",
   "localization.learning.erased": "Your learning data erasure request has been recorded.",
+  "localization.startPage.sectionTitle": "General",
+  "localization.startPage.title": "Start page",
+  "localization.startPage.lead": "Where people land after signing in",
+  "localization.startPage.companyHome": "Company home",
+  "localization.startPage.useOrganization": "Use my organization's start page",
+  "localization.startPage.saved": "Start page preference saved.",
 };

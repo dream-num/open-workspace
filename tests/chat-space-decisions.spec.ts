@@ -64,9 +64,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await call(bob, "chat.thread.resolve", { conversation: space.id, thread: root.id });
 
       await bob.goto(href);
-      const card = bob.getByRole("group", { name: "File: Decision log · Sales" });
+      const card = bob.getByRole("group", { name: "Decision log · Sales" });
       await expect(card).toBeVisible({ timeout: 30_000 });
-      await expect(card.getByText("Can edit")).toBeVisible();
+      await expect(card.getByText(/You can edit|Can edit/)).toBeVisible();
       const message = bob.locator(".ch-message").filter({ has: card });
       await expect(message.locator(".ch-agent-mark")).toHaveText("AI");
       await test.info().attach(`space-decision-log-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });

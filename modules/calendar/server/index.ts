@@ -37,7 +37,9 @@ import { TASKS } from "@open-workspace/server-core/tasks";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { CALENDAR_IMPORT_PORT } from "@open-workspace/server-core/export-import/ports";
 import { CALENDAR_OOO_PORT } from "@open-workspace/server-core/approvals";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { calendarIcsImportCapability, createCalendarImportPort } from "./ics-import.ts";
+import { calendarResourceLinkResolver, calendarResourceLinks } from "./resource-links.ts";
 import { calendarKnowledge } from "./knowledge.ts";
 import { eventReminders } from "./reminders.ts";
 import { calendarAccess } from "./access.ts";
@@ -410,7 +412,8 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY, RESOURCE_LINKS], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
+    resourceLinks: [calendarResourceLinks],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
@@ -504,6 +507,7 @@ export const calendar: ServerModule = {
       return (await memberships.of(person)).some(membership => membership.id === workspace);
     };
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
+    services.find(RESOURCE_LINKS)?.register(calendarResourceLinkResolver({ repository, access, nameOf }));
     const coexistence = createCalendarCoexistence({
       repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
       calendarRepository: repository,

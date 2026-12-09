@@ -91,9 +91,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
-      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
+      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.links?.length ? { links: event.message.links } : {}), ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
+      ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(message);
     await store.putConversation({
@@ -174,10 +175,13 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         || (await store.editState(workspace, target.id))?.retaining) return undefined;
     } else if (app || event.sender !== target.sender) return undefined;
     const memberIds = new Set((await store.members(workspace, conversation.id)).filter((member) => member.state === "active").map((member) => member.user));
+    const { links: _priorLinks, linkPreview: _oldPreview, ...targetBase } = target;
     const edited: StoredMessage = {
-      ...target, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
+      ...targetBase, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
       everyone: event.message.everyone, files: event.message.files,
+      ...(event.message.links?.length ? { links: event.message.links } : {}),
+      ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
@@ -217,7 +221,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
   const removedKind: RemovalKind = kind ?? "remove";
   const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
-  const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = target;
+  const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, ...rest } = target;
   const removed: StoredMessage = {
     ...rest,
     removedAt: event.at,

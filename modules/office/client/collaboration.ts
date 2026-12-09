@@ -10,6 +10,7 @@ import "./collaboration.css";
 import { flushCollaborationCache, waitForCollaborationFlush } from "./collaboration-cache";
 import type { CollaborationState } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
+import type { FileCapabilities } from "@open-workspace/core/access";
 import { routes } from "@open-workspace/core/api";
 import { isPresentableKind, type PresentableKind } from "@open-workspace/core/call-presentation";
 import { officeReviewCapabilities, type DocumentWorktree } from "@open-workspace/core/office-review";
@@ -143,6 +144,7 @@ export async function collaborationPlugins(
   unit?: string,
   view?: OfficeMountOptions["view"],
   presentation?: OfficeMountOptions["presentation"],
+  fileCapabilities?: FileCapabilities,
 ) {
   // The session's ticket and WebSocket name the unit, as its other requests do in their paths, so that the way in of
   // a cluster sends them to the collab process its consistent hashing gives the unit (N4, cluster/gateway.ts): the
@@ -168,8 +170,12 @@ export async function collaborationPlugins(
       // Several tabs of one person each take part on their own, as several people do.
       enableSingleActiveInstanceLock: false,
       enableAuthServer: true,
-      // A document only shown, or a follower in a call presentation, is held as view-only by the workspace's answer.
-      authzUrl: view || presentation?.role === "follower" ? `${base()}/authz/view` : `${base()}/authz`,
+      // A document only shown, or a follower without edit/comment rights (view-only presentation, Drive viewer, or
+      // temporary viewer), is held view-only via `/authz/view`; a follower with own Drive edit or comment rights uses
+      // `/authz` so Univer enforces their exact Drive permissions (AGH-136, AGH-137).
+      authzUrl: view || (presentation?.role === "follower" && !(fileCapabilities?.canEdit || fileCapabilities?.canComment))
+        ? `${base()}/authz/view`
+        : `${base()}/authz`,
       // Shown from the SDK's own configuration, such as the merge preview's snapshot in memory: no session, no saves.
       ...(view ? { enableCollaboration: false, ...(view.override ? { override: view.override } : {}) } : {}),
       snapshotServerUrl: view?.snapshotServerUrl ?? branch?.snapshotServerUrl ?? `${base()}/snapshot`,

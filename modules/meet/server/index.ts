@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import { AFTER_MEETING_DEFAULTS, callAfterMeetingEvents } from "@open-workspace/core/call-after-meeting";
@@ -39,10 +41,13 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { createMeetAssistant } from "./assistant.ts";
+import { meetResourceLinkResolver, meetResourceLinks } from "./resource-links.ts";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { createMeetMediaApi } from "./media-api.ts";
@@ -73,6 +78,8 @@ const settings: ServerConfigDefinition[] = [
     description: "Whether authorized programs may access meeting media metadata, recordings and transcripts over HTTP, MCP and CLI (still enforcing per-artifact permissions and auditing every read)." },
   { ...organization, key: "meet.presentationThrottleMs", type: "integer", default: PRESENTATION_DEFAULTS.throttleMs, minimum: 50, maximum: 5000, label: "Presentation view throttle (ms)",
     description: "Minimum interval in milliseconds between presenter view operations of the same type sent to followers (default 200 ms, matching Univer's SAME_OPERATION_SHARE_INTERVAL)." },
+  { ...organization, key: "meet.present.followerRights", type: "enum", options: ["own", "view_only"], default: "own", label: "Follower rights in presentations",
+    description: "Whether participants following a presented file use their own Drive rights (own, default) or are restricted to view-only for every presentation (view_only)." },
   { ...organization, key: "meet.agentHosting", type: "boolean", default: true, narrows: true, label: "Agents host meetings",
     description: "Whether a meeting's host may appoint their own Workspace Agent to host it. Turned off, nobody appoints one, and appointing is shown disabled with this reason." },
   { ...organization, key: "meet.agentAttending", type: "boolean", default: true, narrows: true, label: "Agents attend meetings for absent invitees",
@@ -94,6 +101,14 @@ const events: EventDefinition[] = [
     data: { type: "object", properties: { meeting: { type: "string" }, revision: { type: "integer" }, fields: { type: "array", items: { type: "string" } } }, required: ["meeting"] } },
   { type: "meet.message.posted", version: 1, description: "Someone wrote in the chat of a call; read it with meet.message.list.", resource: CALL_RESOURCE,
     data: { type: "object", properties: { call: { type: "string" }, message: { type: "string" } }, required: ["call", "message"] } },
+  { type: "meet.policy.changed", version: 1, description: "An organization's Meet policy setting changed, such as follower rights during presentations.", resource: "meet.meeting",
+    data: {
+      type: "object", additionalProperties: false, required: ["scope", "settings"],
+      properties: {
+        scope: { enum: ["organization"], description: "Whose Meet policy setting changed." },
+        settings: { type: "array", items: { type: "string" }, description: "The Meet policy setting keys that changed, such as meet.present.followerRights." },
+      },
+    } },
   ...presentationEvents,
   // In-call interaction (MA7: polls, quick quizzes, Q&A queue, breakout rooms; reactions stay off the business bus).
   ...interactionEvents,
@@ -111,7 +126,7 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY,
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY, RESOURCE_LINKS, SERVER_SKILLS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
@@ -120,6 +135,7 @@ export const meet: ServerModule = {
       { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
+    resourceLinks: [meetResourceLinks],
     resourceRoles: [
       {
         resourceKind: "meet.meeting",
@@ -190,6 +206,26 @@ export const meet: ServerModule = {
     const configuration = services.get(CONFIGURATION);
     const calls = services.get(CALLS);
     const repository = services.get(MEET_REPOSITORY);
+    services.find(SERVER_SKILLS)?.add("meet", new URL("../skills/", import.meta.url));
+    const meetPolicyKeys = new Set<string>([
+      "meet.present.followerRights",
+      "meet.defaultAccess",
+      "meet.guests",
+      "meet.mediaApiAccess",
+      "meet.presentationThrottleMs",
+      "meet.agentHosting",
+      "meet.agentAttending",
+      "meet.agentHostingMinutes",
+      "meet.agentHearing",
+      "meet.agentHearingWithGuests",
+    ]);
+    configuration.onChange("meet", async (scope, at, changes, _reader, ctx) => {
+      const changedKeys = changes.map(({ key }) => key).filter((key) => meetPolicyKeys.has(key));
+      const workspace = ctx?.workspace ?? at.organization;
+      if (!changedKeys.length || !workspace || scope !== "organization") return;
+      const teller: ExecutionContext = ctx ?? { workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID() };
+      await services.find(EVENTS)?.publish(teller, "meet.policy.changed", { scope: "organization", settings: changedKeys }, { subject: `organization:${workspace}` });
+    });
     const region = services.find(REGION_POLICY);
     region?.declareProviders("meet", async () => [{
       id: "meet.sessions",
@@ -249,6 +285,18 @@ export const meet: ServerModule = {
         };
       },
     });
+    services.find(RESOURCE_LINKS)?.register(meetResourceLinkResolver({
+      repository,
+      calls,
+      memberships: services.find(MEMBERSHIPS),
+      trustedDomains: () => services.find(TRUSTED_DOMAINS),
+      async defaults(workspace) {
+        return {
+          access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
+          guests: await configuration.value<boolean>("meet.guests", placesOf(workspace)) ?? true,
+        };
+      },
+    }));
     services.provide(APPOINTMENT_MEETINGS, { async reserve(caller, input) {
       if (!await context.isOn(caller.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meet is turned off for this organization.");
       return service.appointments.reserve(caller, input);
@@ -328,6 +376,7 @@ export const meet: ServerModule = {
     const presentation = createPresentationService({
       calls,
       documents: () => services.find(DOCUMENTS),
+      authorization: () => services.find(AUTHORIZATION),
       collab: () => services.find(PRESENTATION_COLLAB),
       events: services.find(EVENTS),
       audiences: () => services.find(AUDIENCES),
@@ -340,6 +389,15 @@ export const meet: ServerModule = {
       onUse: () => { delegations(); },
       available,
       throttleMs: async (workspace) => await configuration.value<number>("meet.presentationThrottleMs", placesOf(workspace)) ?? PRESENTATION_DEFAULTS.throttleMs,
+      followerRights: async (workspace) => await configuration.value<"own" | "view_only">("meet.present.followerRights", placesOf(workspace)) ?? "own",
+      callTitle: async (workspace, callId) => {
+        const origin = await calls.originOf?.(workspace, callId);
+        if (origin?.type === MEETING_ORIGIN) {
+          const meeting = await repository.meeting(workspace, origin.id);
+          return meeting?.title?.trim() || meeting?.code;
+        }
+        return undefined;
+      },
     });
     services.provide(CALL_PRESENTATIONS, presentation.port);
     const interaction = createInteractionService({

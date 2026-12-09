@@ -118,7 +118,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await expect(msgRow).toBeVisible();
       await msgRow.hover();
       await msgRow.getByRole("button", { name: "More options" }).click();
-      await page.getByRole("button", { name: "Pin message" }).click();
+      await page.getByRole("menuitem", { name: "Pin to board" }).click();
 
       const pinsBtn = page.locator(".ch-conversation-head").getByRole("button", { name: "Pinned messages" });
       const pinsBtnBox = await pinsBtn.boundingBox();

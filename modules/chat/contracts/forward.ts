@@ -19,10 +19,22 @@ export interface ForwardSend extends ForwardInput {
   operation: string;
 }
 export type ForwardRefusal = "encrypted" | "guest" | "platform" | "policy" | "unavailable" | "copyPolicy" | "copyUnsupported" | "copyUnavailable" | "textLimit";
-export interface ForwardFile { id: string; name: string; mode: "link" | "copy"; url?: string; allCanOpen: boolean }
+export interface ForwardFile {
+  id: string;
+  name: string;
+  mode: "link" | "copy";
+  url?: string;
+  allCanOpen: boolean;
+  /** Number of destination members who cannot open this file (CHAT-137). */
+  cannotOpen?: number;
+  /** Whether the forwarder may grant access to this file (CHAT-137). */
+  canShare?: boolean;
+  /** True when the file came from a workspace link in message text rather than an attached file. */
+  fromLink?: boolean;
+}
 export interface ForwardPreview {
   preview: string;
-  destinations: { recipient: RecipientRef; name: string; originalAuthor?: string; text: string; files: ForwardFile[]; refusal?: ForwardRefusal }[];
+  destinations: { recipient: RecipientRef; name: string; conversationId?: string; originalAuthor?: string; text: string; files: ForwardFile[]; refusal?: ForwardRefusal }[];
 }
 export interface ForwardReceipt {
   deliveries: { recipient: RecipientRef; state: "sent" | "queued" | "refused"; message?: string; task?: string; refusal?: ForwardRefusal }[];
@@ -40,12 +52,14 @@ const fields = {
 };
 const sourceFields = ["conversation", "message", "recipients"];
 const fingerprint: JsonSchema = { type: "string", pattern: "^[0-9a-f]{64}$" };
-const file = object({ id, name: id, mode: { enum: ["link", "copy"] }, url: id, allCanOpen: { type: "boolean" } },
-  ["id", "name", "mode", "allCanOpen"]);
+const file = object({
+  id, name: id, mode: { enum: ["link", "copy"] }, url: id, allCanOpen: { type: "boolean" },
+  cannotOpen: { type: "integer", minimum: 0 }, canShare: { type: "boolean" }, fromLink: { type: "boolean" },
+}, ["id", "name", "mode", "allCanOpen"]);
 export const previewForward = {
   id: "chat.forward.preview", input: object(fields, sourceFields),
   output: object({ preview: fingerprint, destinations: { type: "array", items: object({
-    recipient: recipientRefSchema, name: id, originalAuthor: id, text: { type: "string" }, files: { type: "array", items: file }, refusal,
+    recipient: recipientRefSchema, name: id, conversationId: id, originalAuthor: id, text: { type: "string" }, files: { type: "array", items: file }, refusal,
   }, ["recipient", "name", "text", "files"]) } }),
 } as const;
 export const sendForward = {

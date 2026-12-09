@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { useModelsConfigured } from "@open-workspace/client-core/account";
-import type { AppPageProps } from "@open-workspace/client-core/apps";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { appName, panelLabel, startPageApps, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
-import { localeNames, useT } from "@open-workspace/client-core/i18n";
+import { localeNames, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { applyLocalization, deviceTimeZone, refreshLocalization, useLocalizationPreferences } from "@open-workspace/client-core/localization";
 import { localizationPreferencesCapabilities as capabilities, type LocalizationPreferencesView } from "@open-workspace/core/localization-settings";
 import type { LearningEmployeeNotice, LearningErasureRecord } from "@open-workspace/core/learning";
@@ -24,8 +24,21 @@ const labels = {
 } as const;
 const zones = () => ["UTC", ...Intl.supportedValuesOf("timeZone")];
 
+interface StartPagePreferenceView {
+  startPage: string;
+  address: string;
+  reason: string;
+  organizationDefault: string;
+  personalAllowed: boolean;
+  personalChoice: string | null;
+  companyHomeAvailable: boolean;
+}
+
 export default function LanguageAndRegion({ app }: AppPageProps) {
   const t = useT();
+  const locale = useLocale();
+  const who = useSession();
+  const servicesOff = who?.servicesOff;
   const modelsConfigured = useModelsConfigured();
   const initial = useLocalizationPreferences();
   const [view, setView] = useState(initial);
@@ -35,10 +48,49 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ code: string; message: string }>();
   const [saved, setSaved] = useState(false);
+  const [startPage, setStartPage] = useState<StartPagePreferenceView>();
+  const [startPageBusy, setStartPageBusy] = useState(false);
+  const [startPageMessage, setStartPageMessage] = useState("");
   const [learningNotice, setLearningNotice] = useState<LearningEmployeeNotice>();
   const [learningBusy, setLearningBusy] = useState(false);
   const [learningMessage, setLearningMessage] = useState("");
   const [erasureResult, setErasureResult] = useState<LearningErasureRecord>();
+  useEffect(() => {
+    let active = true;
+    void callCapability<StartPagePreferenceView>("workspace.startpage.get", {})
+      .then((res) => { if (active) setStartPage(res); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  const startPageOptions = useMemo(() => {
+    const list: { id: string; label: string }[] = [];
+    if (startPage?.companyHomeAvailable) {
+      list.push({ id: "company", label: t("localization.startPage.companyHome") });
+    }
+    for (const entry of startPageApps(servicesOff)) {
+      list.push({ id: entry.id, label: appName(entry, locale) });
+      if (entry.id === "calendar" && entry.sidePanel?.route === "#/calendar/tasks" && !servicesOff?.includes("todos")) {
+        list.push({ id: "tasks", label: panelLabel(entry, locale) });
+      }
+    }
+    return list;
+  }, [startPage?.companyHomeAvailable, servicesOff, locale, t]);
+  async function updateStartPage(next: string) {
+    setStartPageBusy(true);
+    setStartPageMessage("");
+    try {
+      const updated = await callCapability<StartPagePreferenceView>("workspace.startpage.set", {
+        scope: "personal",
+        target: next || null,
+      });
+      setStartPage(updated);
+      setStartPageMessage(t("localization.startPage.saved"));
+    } catch (err) {
+      setStartPageMessage(err instanceof Error ? err.message : String(err));
+    } finally {
+      setStartPageBusy(false);
+    }
+  }
   useEffect(() => {
     if (!modelsConfigured) { setLearningNotice(undefined); return; }
     let active = true;
@@ -156,6 +208,9 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
     <ProductBar app={app}/>
     <div className="lr-layout">
       <nav className="lr-nav" aria-label={t("localization.title")}>
+        {startPage?.personalAllowed && (
+          <button type="button" onClick={() => document.getElementById("settings-startPage")?.focus()}>{t("localization.startPage.title")}</button>
+        )}
         {(["uiLocale", "formatLocale", "timeZone"] as const).map(name =>
           <button type="button" key={name} disabled={!prefs} onClick={() => document.getElementById(`settings-${name}`)?.focus()}>{t(labels[name])}</button>)}
       </nav>
@@ -194,6 +249,29 @@ export default function LanguageAndRegion({ app }: AppPageProps) {
         {choosingLanguage && prefs && view && !prefs.uiLocale.locked && <LanguageChooser
           options={view.allowedUiLocales.length ? view.allowedUiLocales : [prefs.uiLocale.value]} value={edits.uiLocale?.value ?? prefs.uiLocale.value}
           onClose={() => setChoosingLanguage(false)} onChoose={tag => { edit("uiLocale", tag); setChoosingLanguage(false); }}/>}
+        {startPage?.personalAllowed && <section id="settings-startPage" tabIndex={-1} className="lr-form" aria-label={t("localization.startPage.sectionTitle")}>
+          <h2>{t("localization.startPage.sectionTitle")}</h2>
+          <div className="lr-field">
+            <div className="lr-control">
+              <label htmlFor="startPage">{t("localization.startPage.title")}</label>
+              <select
+                id="startPage"
+                value={startPage.personalChoice ?? ""}
+                disabled={startPageBusy}
+                onChange={(event) => void updateStartPage(event.target.value)}
+              >
+                <option value="">{t("localization.startPage.useOrganization")}</option>
+                {startPageOptions.map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            </div>
+            <div className="lr-detail">
+              <small>{t("localization.startPage.lead")}</small>
+            </div>
+          </div>
+          {startPageMessage && <p role="status">{startPageMessage}</p>}
+        </section>}
         {learningNotice && <section id="settings-learning" className="lr-form" aria-label={t("localization.learning.title")}>
           <h2>{t("localization.learning.title")}</h2>
           <p>{learningNotice.notice}</p>

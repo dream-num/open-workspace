@@ -352,11 +352,12 @@ test("VAT-17: a voice message is recorded, heard, recorded again and sent; membe
     await reply.press("Enter");
     await expect(message(thread(ada), "Noted, I moved my calendar")).toBeVisible();
     await expect(timeline(grace).getByRole("article", { name: /^Message from / }).filter({ has: grace.getByRole("group", { name: "Voice message" }) }).getByRole("link", { name: /1 reply/ })).toBeVisible();
-    // A voice message's words are not edited: its author is offered no Edit.
+    // A voice message's words are not edited: its author is offered no Edit, and Delete is in More options.
     const own = timeline(grace).getByRole("article", { name: /^Message from / }).filter({ has: grace.getByRole("group", { name: "Voice message" }) });
     await own.hover();
-    await expect(own.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
     await expect(own.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+    await own.getByRole("button", { name: "More options" }).click();
+    await expect(own.getByRole("menuitem", { name: "Delete", exact: true })).toBeVisible();
 
     // The organization turns voice messages off, apart from voice input: the microphone is the voice input's again,
     // and its menu says why the other choice is not offered (VOI-033, VOI-010).

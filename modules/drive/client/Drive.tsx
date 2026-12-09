@@ -181,7 +181,9 @@ export function Drive({ route, files }: AppPageProps) {
   const extensions = session?.extensions ?? [];
   const locales = messageFallbacks(locale);
   const brand = extensions.find(extension => extension.brand)?.brand;
-  const [, page = "", id] = route.split("/");
+  const routeParts = route.split("/");
+  const page = routeParts[1] === "drive" && routeParts[2] === "folder" ? "folder" : (routeParts[1] ?? "");
+  const id = routeParts[1] === "drive" && routeParts[2] === "folder" ? routeParts[3] : routeParts[2];
   const [query, setQuery] = useState("");
   const [driveName, setDriveName] = useState("");
   const [type, setType] = useState<TypeFilter>();

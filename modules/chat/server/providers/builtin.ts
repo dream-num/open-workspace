@@ -60,9 +60,10 @@ function cloneMessage(message: ProviderMessage, includeThread: boolean): Provide
   return copy;
 }
 
-function searchTextOf(text: string | undefined): string | undefined {
-  if (!text) return undefined;
-  const normalized = text.trim().toLowerCase();
+function searchTextOf(text: string | undefined, previewTitle?: string): string | undefined {
+  const combined = [text?.trim(), previewTitle?.trim()].filter(Boolean).join("\n");
+  if (!combined) return undefined;
+  const normalized = combined.toLowerCase();
   return normalized.length ? normalized : undefined;
 }
 
@@ -177,7 +178,10 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
           at,
           payload: { message: storedMessage },
           // Voice messages are found by their transcript event, never their placeholder body.
-          ...(!storedMessage.voice && searchTextOf(storedMessage.text) ? { searchText: searchTextOf(storedMessage.text) } : {}),
+          // Outside link preview titles are searchable alongside message text (CHAT-133).
+          ...(!storedMessage.voice && searchTextOf(storedMessage.text, storedMessage.linkPreview?.title)
+            ? { searchText: searchTextOf(storedMessage.text, storedMessage.linkPreview?.title) }
+            : {}),
         };
         await store.putProviderEvent(row);
         return toProviderEvent(row) as Extract<ProviderEvent, { type: "message" }>;
@@ -197,7 +201,7 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
         const at = now();
         const storedMessage = cloneMessage(message, false);
         const eventSender = storedMessage.app ? storedMessage.app.connector : sender;
-        const searchText = searchTextOf(storedMessage.text);
+        const searchText = searchTextOf(storedMessage.text, storedMessage.linkPreview?.title);
         await store.putProviderEvent({
           workspace,
           seq,

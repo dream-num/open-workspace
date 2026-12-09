@@ -16,6 +16,7 @@ export const meet: AppManifest = {
   color: "#00897b",
   icon: Video,
   description: "Video meetings with screen sharing, captions and recordings.",
+  startPage: true,
   // One shared page adapts through useFormFactor so resizing across 600px keeps an active call mounted (RTC-058).
   Page: lazy(() => import("./Meet")),
   // A meeting's recording saved in Drive, as Google Meet saves one in its organizer's Meet Recordings (R5); the recording module makes it.
@@ -30,4 +31,16 @@ export const meet: AppManifest = {
     if (part === "call") return t("meet.call.title");
     return part;
   },
+  resourceLinks: [
+    {
+      module: "meet",
+      patterns: [
+        "#/meet/call/:meeting",
+        "#/meet/join/:meeting",
+        "#/meet/:meeting",
+      ],
+      types: [["meet", "meeting"].join(".")],
+      idParam: "meeting",
+    },
+  ],
 };

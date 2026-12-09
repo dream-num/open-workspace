@@ -9,6 +9,7 @@ import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
 import { watchPassage } from "./knowledge-navigation";
 import { watchCommentStances } from "./comment-stances";
+import { watchOfficeLinkTarget } from "./link-target";
 import { comparisonOf } from "./compare";
 import { agentApp } from "./agent-page";
 
@@ -99,12 +100,14 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
         watch(events: EditorEvents) {
           const stop = watch(session, file.id, events, grown);
           // Temporary import/template editors are mounted too; only the shell's live session is watched.
-          const stopPassage = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
+          const isInteractive = app === undefined && !(options as OfficeMountOptions).view && !presenting;
+          const stopPassage = !file.protected && isInteractive
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
-          const stopCommentStances = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
+          const stopCommentStances = !file.protected && isInteractive
             ? watchCommentStances(container, session, file.id, Boolean(file.capabilities?.canComment || file.capabilities?.canEdit))
             : undefined;
-          return () => { stopCommentStances?.(); stopPassage?.(); stop(); };
+          const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
+          return () => { stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes

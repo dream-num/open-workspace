@@ -53,6 +53,19 @@ export function ForwardDialog({ message, onClose }: { message: ChatMessage; onCl
       return { ...old, [key]: selected.includes(file) ? selected.filter(id => id !== file) : [...selected, file] };
     });
   }
+  async function grantForDestination(conversationId: string, fileId: string) {
+    if (!review || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await chatApi.setFileAccess(conversationId, fileId, "viewer", "conversation");
+      setReview({ ...review, shown: await chatApi.previewForward(review.input) });
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
   return <Dialog title={t("chat.forward.action")} onClose={onClose} className="ch-forward">
     {review ? review.shown.destinations.map((dest, index) => <section key={JSON.stringify(dest.recipient)} aria-label={dest.name}>
       <h3>{dest.name}</h3>
@@ -60,7 +73,16 @@ export function ForwardDialog({ message, onClose }: { message: ChatMessage; onCl
         {dest.originalAuthor && <p className="ch-forward-origin" dir="auto">{dest.originalAuthor}</p>}
         {dest.refusal ? <p role="alert">{t(`chat.forward.refusal.${dest.refusal}`)}</p> : <p className="ch-forward-text" dir="auto">{dest.text}</p>}
         {dest.files.map(file => file.mode === "copy" ? <p key={file.id}>{t("chat.forward.fileCopy", { file: file.name })}</p>
-          : !file.allCanOpen && <p key={file.id}>{file.name} · {t("chat.forward.restricted")}</p>)}
+          : !file.allCanOpen && (
+            <p key={file.id} className="ch-forward-access">
+              <span>{file.cannotOpen ? t("chat.forward.cannotOpen", { file: file.name, count: file.cannotOpen }) : `${file.name} · ${t("chat.forward.restricted")}`}</span>
+              {dest.conversationId && file.canShare && (
+                <button type="button" className="text-button" disabled={busy} onClick={() => void grantForDestination(dest.conversationId!, file.id)}>
+                  {t("chat.forward.grantViewer")}
+                </button>
+              )}
+            </p>
+          ))}
       </>}
     </section>) : <>
       <RecipientPicker autoFocus label={t("chat.forward.recipients")} chosen={chosen} purpose="forward" from={message.conversation} message={message.id}

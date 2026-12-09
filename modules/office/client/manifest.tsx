@@ -5,6 +5,7 @@ import { registerMessages } from "@open-workspace/client-core/i18n";
 import { SmartDoc, Whiteboard } from "./glyphs";
 import { officeKinds, type OfficeKind } from "./kinds";
 import { watchAgentToken } from "./agent-page";
+import { officeResourceLinks, watchOfficeLinkRoutes } from "./link-target";
 import { templates } from "./templates";
 import { Thumbnail } from "./Thumbnail";
 
@@ -51,8 +52,12 @@ const products: Record<OfficeKind, Product> = {
 };
 
 // A browser agent's page carries the app's token in its address: it is taken out before the page draws, and before the
-// shell reads an address the page moves to (AGP-053).
-if (typeof window !== "undefined") watchAgentToken(window);
+// shell reads an address the page moves to (AGP-053). Office deep-link aliases (#/sheets/:id, #/slides/:id, #/docs/:id)
+// normalize to #/file/:id while preserving ?range=, ?slide=, and ?heading= targets (LK1; CHAT-129).
+if (typeof window !== "undefined") {
+  watchAgentToken(window);
+  watchOfficeLinkRoutes(window);
+}
 
 // The editors share one set of messages under `office.*`: the names of the apps, their files and templates, and
 // what the editors say. The menus' translations are a set of their own, which the editors load when one opens.
@@ -62,6 +67,7 @@ export const office: AppManifest[] = officeKinds.map((id) => {
   const { name, ...kind } = products[id];
   return {
     id, name, messages: "office", service: "office", color: kind.color, icon: kind.icon, Page: FileAppHome,
+    resourceLinks: [officeResourceLinks],
     kinds: [{
       // The registry imports the SDK: it loads when a file opens, not with the manifest.
       ...kind, id, editor: async () => (await import("./registry")).load(id), Miniature: Thumbnail,

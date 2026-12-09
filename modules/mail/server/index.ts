@@ -1,6 +1,7 @@
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
+import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -23,6 +24,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { INBOX_FORWARD } from "@open-workspace/server-core/inbox-forward";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { REQUESTS } from "@open-workspace/server-core/requests";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -68,7 +70,7 @@ export { mailMessageRevision, resolveMailPartAnchor, type MailAnchorReader } fro
  */
 export const mail = {
   manifest: {
-    id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS],
+    id: "mail", version: "0.3.0", platform: PLATFORM_API, provides: [ORGANIZATION_SENDERS, INBOX_FORWARD],
     requires: [CONFIGURATION, MAIL_REPOSITORY], optional: [ADDRESS_BOOK, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, REQUESTS, FLOW_TASK_REVIEWERS, SERVICE_ACCOUNTS, TASKS, NOTIFICATIONS, EVENTS, AUDIT_LOG, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, SECRETS, CAPABILITIES, DOCUMENTS, AUTHORIZATION, REGION_POLICY, OUTBOUND_MAIL, SERVER_SKILLS, LOCALIZATION, MODELS, STORAGE_QUOTA_PORT, TIME, DATA_EXPORTERS, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     privileges: [
       {
@@ -377,6 +379,44 @@ export const mail = {
     // organization's administrators did, and hands each message here. Mail names the port as optional, so it starts
     // after its provider and offers nothing where there is none.
     sender?.register?.({ server: stalwartOutbound({ connection: (workspace) => settings.connection(workspace) }) });
+
+    // LK5 (CHAT-144): deliver a forwarded workspace message strictly into the caller's own workspace mailbox.
+    const ownWorkspaceMailbox = async (asked: ExecutionContext) => {
+      if (asked.actor.kind === "service" || asked.actor.kind === "system") return undefined;
+      if (!await context.isOn(asked.workspace, { fresh: true })) return undefined;
+      if (await settings.mode(asked.workspace) === "off") return undefined;
+      const list = await service.mailboxes(asked).catch(() => []);
+      return list.find((mailbox) => mailbox.provider === "stalwart" && mailbox.kind === "personal");
+    };
+    services.provide(INBOX_FORWARD, {
+      async available(asked) {
+        return Boolean(await ownWorkspaceMailbox(asked));
+      },
+      async deliver(asked, message) {
+        if (!await context.isOn(asked.workspace, { fresh: true })) {
+          throw new WorkspaceError("not_enabled", "Mail is turned off for this organization.");
+        }
+        const mailbox = await ownWorkspaceMailbox(asked);
+        if (!mailbox) {
+          throw new WorkspaceError("not_configured", "You do not have a workspace mailbox to forward messages to.");
+        }
+        await regions.check(asked, "stalwart");
+        const subject = message.subject.trim().slice(0, 300) || "Forwarded message";
+        const bodyText = message.link && !message.text.includes(message.link)
+          ? `${message.text}\n\n${message.link}`
+          : message.text;
+        const client = await provider.client(asked.workspace);
+        const delivered = await client.deliverInbound(mailbox.address, {
+          from: mailbox.address,
+          to: [mailbox.address],
+          subject,
+          text: bodyText,
+          ...(message.html ? { html: message.html } : {}),
+          folder: "inbox",
+        });
+        return { id: delivered.id };
+      },
+    });
 
     // Where Google and Microsoft send a person back after they signed in (MAIL-007): their own session finishes the
     // connection through mail.account.finish, and Web Mail opens the mailbox or says why it was not connected.

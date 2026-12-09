@@ -55,6 +55,11 @@ export default {
     label: "允许程序化访问会议媒体",
     description: "允许授权程序通过 HTTP、MCP 和命令行读取会议媒体概览、录制内容与转写记录（仍严格遵守每项内容的权限并记录审计日志）。",
   },
+  "meet.present.followerRights": {
+    label: "演示中的跟随者权限",
+    description: "跟随演示文件的参会者是按自身云端硬盘权限操作（默认：自身权限），还是在所有演示中统一限制为仅查看（仅查看）。",
+    options: { "own": "自身权限", "view_only": "仅查看" },
+  },
   "meet.presentationThrottleMs": {
     label: "演示视图节流间隔（毫秒）",
     description: "演示者向跟随者发送同类视图操作的最小间隔（毫秒），默认 200 毫秒。",

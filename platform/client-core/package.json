@@ -73,7 +73,9 @@
     "./decision-stance-slot": "./src/decision-stance-slot.tsx",
     "./decision-evidence-menu": "./src/decision-evidence-menu.ts",
     "./resource-links": "./src/resource-links.ts",
-    "./resource-card-slot": "./src/ResourceCardSlot.tsx"
+    "./resource-card-slot": "./src/ResourceCardSlot.tsx",
+    "./ResourceCard": "./src/ResourceCard.tsx",
+    "./sharing/ShareDialog": "./src/sharing/ShareDialog.tsx"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

@@ -9,9 +9,10 @@ import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/c
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
 import type {
-  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, SpaceSettings,
+  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings, StarredMessageView,
 } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
+import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { KnowledgeAnswer, KnowledgeAnswerInput, KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import type { PlaceMemoryCategory, PlaceMemoryEntry } from "@open-workspace/core/place-memory";
 import type { CatalogEntry } from "@open-workspace/core/capability";
@@ -32,7 +33,7 @@ export interface Member extends ChatPerson { role: ConversationRole; addedAt: nu
 export interface FileCheck { conversation: string; external: boolean; files: { file: FileCard; cannotOpen: ChatPerson[]; canShare: boolean }[] }
 /** A recording ready to be sent as a voice message: its bytes in base64, and what a player draws of it. */
 export interface VoiceDraft { quote?: string; audio: string; mediaType: string; seconds: number; waveform: number[]; language?: string }
-export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; thread?: string; id?: string }
+export interface Draft { quote?: string; text: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; thread?: string; id?: string }
 
 const capability = (id: string) => id;
 
@@ -91,7 +92,7 @@ export const chatApi = {
     callCapability<TranslatedMessages>("translation.message.translate", { conversation, messages, to }),
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
-  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
@@ -119,6 +120,12 @@ export const chatApi = {
     recallWindowMinutes: number;
     recallReedit: boolean;
     recallReeditMinutes: number;
+    linkCardsWorkspace: boolean;
+    outsideLinkPreviews: boolean;
+    outsideLinkPreviewsWithGuests: boolean;
+    linkPreviewBlockedDomains: string[];
+    linkPreviewAllowedDomains: string[];
+    linkPreviewCacheMinutes: number;
   }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
   retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
   summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>
@@ -147,8 +154,10 @@ export const chatApi = {
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) =>
-    callCapability<{ pausedUntil: number | null }>("chat.preference.update", input),
+  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+    callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
+  previewLink: (url: string, conversation?: string) =>
+    callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
   message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
@@ -158,11 +167,23 @@ export const chatApi = {
     callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),
   sendVoice: (conversation: string, clip: VoiceDraft & { thread?: string; id: string }) => callCapability<ChatMessage>("chat.voice.send", { conversation, ...clip }),
   voice: (conversation: string, message: string) => callCapability<{ audio: string; mediaType: string; size: number; seconds: number }>("chat.voice.get", { conversation, message }),
-  edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean) =>
-    callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone }),
+  edit: (conversation: string, message: string, text: string, mentions: Mention[], everyone: boolean, links?: StoredResourceLink[], linkPreview?: OutsideLinkPreview | null) =>
+    callCapability<ChatMessage>("chat.message.edit", { conversation, message, text, mentions, everyone, ...(links !== undefined ? { links } : {}), ...(linkPreview !== undefined ? { linkPreview } : {}) }),
   removeMessage: (conversation: string, message: string) => callCapability<RemoveMessageResult>("chat.message.remove", { conversation, message }),
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
+  markUnread: (conversation: string, message: string, thread?: string) =>
+    callCapability<{ conversation: string; thread: string | null; position: number; moved: boolean }>("chat.unread.mark", { conversation, message, ...(thread ? { thread } : {}) }),
+  starMessage: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; starred: boolean; starredAt: number }>("chat.message.star", { conversation, message }),
+  unstarMessage: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; starred: boolean }>("chat.message.unstar", { conversation, message }),
+  starredMessages: (input: { limit?: number; cursor?: string } = {}) =>
+    callCapability<{ messages: StarredMessageView[]; cursor?: string }>("chat.starred.list", input),
+  toInbox: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; delivered: boolean; mailId?: string }>("chat.message.to.inbox", { conversation, message }),
+  toTask: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; task: { id: string; list: string; title: string } }>("chat.message.to.task", { conversation, message }),
   task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),
   answerTask: (reply: MentionTaskAnswer) => callCapability(mentionTaskCapabilities.answer, reply),
   cancelTask: (id: string) => callCapability(mentionTaskCapabilities.cancel, { id }),
@@ -267,5 +288,11 @@ export const chatApi = {
   checkFiles: (conversation: string, files: string[]) => callCapability<FileCheck>("chat.file.check", { conversation, files }),
   grantFiles: (conversation: string, files: string[], to: "conversation" | "members", role: "viewer" | "commenter" | "editor") =>
     callCapability("chat.file.grant", { conversation, files, to, role }),
+  setFileAccess: (conversation: string, file: string, role: "viewer" | "commenter" | "editor", scope: "conversation" | "members" = "conversation") =>
+    callCapability<{ conversation: string; granted: { file: string; to: string }[] }>("chat.file.grant", { conversation, file, scope, role }),
+  removeFileAccess: (conversation: string, file: string) =>
+    callCapability<{ conversation: string; granted: { file: string; to: string }[]; removed?: { file: string; from: string }[] }>("chat.file.grant", { conversation, file, scope: "conversation", remove: true }),
+  resolveLinks: (urls: string[], conversation?: string) =>
+    callCapability<{ cards: ResolvedCard[] }>("chat.link.resolve", { urls, ...(conversation ? { conversation } : {}) }),
   uploadFolder: (conversation: string) => callCapability<{ folder: string }>("chat.upload.prepare", { conversation }),
 };

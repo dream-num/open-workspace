@@ -85,6 +85,7 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MODELS } from "@open-workspace/server-core/models";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { SKILLS } from "@open-workspace/server-core/skills";
 import { chatPosts } from "./app-posts.ts";
@@ -100,6 +101,7 @@ import { builtinChatProvider } from "./providers/builtin.ts";
 import { matrixProvider } from "./providers/matrix.ts";
 import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
+import { chatResourceLinkResolver, chatResourceLinks } from "./resource-links.ts";
 import { chatSearch } from "./search.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
 import { createChat } from "./service.ts";
@@ -118,10 +120,11 @@ const RETENTION_MS = 60 * 60 * 1000;
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
-    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY,
+    provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY, RESOURCE_LINKS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
       { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
+    resourceLinks: [chatResourceLinks],
     privileges: [
       {
         id: "chat.policy.manage",
@@ -301,6 +304,7 @@ export const chat: ServerModule = {
       models: services.find(MODELS), log: (error) => app.log.error(error),
       now: () => Date.parse(time.now()),
     });
+    services.find(RESOURCE_LINKS)?.register(chatResourceLinkResolver({ repository, chat: service }));
     // App posts and queued mentions enter through ports, outside the capability pipeline's module check.
     async function admit(input: ChatPostTarget) {
       if (await isOn(input.workspace)) return service.admitApp(input);

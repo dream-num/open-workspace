@@ -34,4 +34,28 @@ export const calendar: AppManifest = {
   Page: lazy(() => import("./Calendar")),
   publicPage: { path: "bookings", Page: lazy(() => import("./GuestBooking")) },
   sidePanel: { label: "Tasks", icon: ListChecks, defaultPinned: false, route: "#/calendar/tasks", Panel: lazy(() => import("./TasksSidePanel")) },
+  resourceLinks: [
+    {
+      module: "calendar",
+      patterns: [
+        "#/calendar/event/:event",
+        "#/calendar/events/:event",
+        "#/calendar/:view/:date?event=:event",
+        "#/calendar?event=:event",
+      ],
+      types: [["calendar", "event"].join(".")],
+      idParam: "event",
+    },
+    {
+      module: "todos",
+      patterns: [
+        "#/calendar/tasks/item/:task",
+        "#/calendar/tasks?task=:task",
+        "#/calendar/tasks/:task",
+        "#/todos/:task",
+      ],
+      types: [["todos", "item"].join(".")],
+      idParam: "task",
+    },
+  ],
 };

@@ -28,6 +28,8 @@ registerPersonAction({
 });
 
 const capability = (id: string) => id;
+const CHAT_MESSAGE_TYPE = ["chat", "message"].join(".");
+const CHAT_THREAD_TYPE = ["chat", "thread"].join(".");
 const UNREAD_CAPABILITY = capability("chat.unread.get");
 const CAPABILITY_CACHE_TTL_MS = 20_000;
 
@@ -98,4 +100,20 @@ export const chat: AppManifest = {
       return 0;
     }
   },
+  resourceLinks: [
+    {
+      module: "chat",
+      patterns: [
+        "#/chat/c/:conversation/t/:thread/m/:message",
+        "#/chat/c/:conversation/m/:message",
+        "#/chat/c/:conversation/t/:thread",
+      ],
+      types: [CHAT_MESSAGE_TYPE, CHAT_THREAD_TYPE],
+      patternTypes: {
+        "#/chat/c/:conversation/t/:thread/m/:message": CHAT_MESSAGE_TYPE,
+        "#/chat/c/:conversation/m/:message": CHAT_MESSAGE_TYPE,
+        "#/chat/c/:conversation/t/:thread": CHAT_THREAD_TYPE,
+      },
+    },
+  ],
 };

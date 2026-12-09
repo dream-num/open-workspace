@@ -3,7 +3,9 @@ import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/ap
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { AppWindow, Building } from "@open-workspace/client-core/ui/icons";
-import { COMPANY_HOME, SITE_KIND, type CompanyHomeEntry } from "@open-workspace/sites-contracts";
+import { COMPANY_HOME, PUBLISHED_SITE, SITE_KIND, type CompanyHomeEntry } from "@open-workspace/sites-contracts";
+
+const SITE_PAGE_TYPE = ["sites", "page"].join(".");
 
 registerMessages("sites", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
 
@@ -48,6 +50,29 @@ export const sites: AppManifest = {
       { id: "help-center", name: "Help center", subtitle: "Work" },
     ],
   }],
+  resourceLinks: [
+    {
+      module: "sites",
+      patterns: [
+        "#/sites/view/:site/:page",
+        "#/sites/view/:site",
+        "#/sites/preview/:site/:version",
+        "/s/:site",
+        "#/sites/:site/:page",
+        "#/sites/:site",
+      ],
+      types: [PUBLISHED_SITE, SITE_PAGE_TYPE],
+      patternTypes: {
+        "#/sites/view/:site/:page": SITE_PAGE_TYPE,
+        "#/sites/view/:site": PUBLISHED_SITE,
+        "#/sites/preview/:site/:version": PUBLISHED_SITE,
+        "/s/:site": PUBLISHED_SITE,
+        "#/sites/:site/:page": SITE_PAGE_TYPE,
+        "#/sites/:site": PUBLISHED_SITE,
+      },
+      idParam: "site",
+    },
+  ],
 };
 
 /** Whether there is a company home for this person to open, and whether they start on it: an answer, never a refusal. */

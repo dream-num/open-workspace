@@ -5,6 +5,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
 import type { MentionCreated } from "@open-workspace/core/mention";
+import type { ResolvedCard, ResolvedCardReader } from "@open-workspace/core/resource-links";
 import { administers } from "@open-workspace/core/organization";
 import { spaceIdOfTodoList, spaceTodoListId, type TodoListSubject } from "@open-workspace/core/space-todos";
 import { localOccurrences, parseRecurrence } from "@open-workspace/intl/recurrence";
@@ -21,6 +22,7 @@ import type { LocalizationService } from "@open-workspace/server-core/localizati
 import type { LearningCapturePort } from "@open-workspace/server-core/learning";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { Notifications } from "@open-workspace/server-core/notifications";
+import type { ResourceLinkResolveItem } from "@open-workspace/server-core/resource-links";
 import type { SpaceTodoItem, SpaceTodoProposal, SpaceTodos } from "@open-workspace/server-core/space-todos";
 import { LIST, TODO, todoEvents, todoOperations, type ListAccess, type PersonView, type TodoAccess, type TodoListView, type TodoView } from "./definitions.ts";
 import { meetingTodos } from "./meeting-todos.ts";
@@ -87,6 +89,8 @@ export interface TodoService {
   notifyDueAttention(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord): Promise<boolean>;
   /** Sweeps open tasks with due dates and surfaces any that rolled into due-today or overdue (idempotent per day). */
   sweepDueAttention(workspace?: string): Promise<{ checked: number; notified: number }>;
+  /** Batch-resolves `todos.item` resource links for one caller under Todos' real access rules (LK2; CHAT-129). */
+  resolveResourceLinks(context: ExecutionContext, items: readonly ResourceLinkResolveItem[]): Promise<readonly ResolvedCard[]>;
 }
 
 export function todoService(options: {
@@ -1256,6 +1260,61 @@ export function todoService(options: {
         if (await notifyDueAttention(ctx, undefined, record)) notified += 1;
       }
       return { checked: openWithDue.length, notified };
+    },
+    async resolveResourceLinks(context, items) {
+      const restrictedOf = (item: ResourceLinkResolveItem): ResolvedCard => ({
+        ref: item.ref,
+        ...(item.target ? { target: item.target } : {}),
+        ...(item.url ? { url: item.url } : {}),
+        state: "restricted",
+      });
+      const readerFor = (level: TodoAccess): ResolvedCardReader => {
+        if (level === "manage") return { role: "manager", canShare: true, canManage: true };
+        if (level === "edit") return { role: "editor", canShare: false, canManage: false };
+        return { role: "viewer", canShare: false, canManage: false };
+      };
+      const results: ResolvedCard[] = [];
+      for (const item of items) {
+        if (item.ref.type !== TODO || (item.ref.workspace && item.ref.workspace !== context.workspace)) {
+          results.push(restrictedOf(item));
+          continue;
+        }
+        const reached = await reach(context, item.ref.id, "read").catch(() => undefined);
+        if (!reached) {
+          results.push(restrictedOf(item));
+          continue;
+        }
+        const { record, level } = reached;
+        const known = await names(context.workspace, [record.owner]);
+        const ownerId = record.owner || "unknown";
+        results.push({
+          ref: item.ref,
+          ...(item.target ? { target: item.target } : {}),
+          ...(item.url ? { url: item.url } : {}),
+          state: "ok",
+          kind: "task",
+          name: record.title,
+          owner: {
+            id: ownerId,
+            name: known.get(ownerId) ?? ownerId,
+            isCaller: ownerId === context.actor.id,
+          },
+          activity: {
+            savedAt: Math.max(0, Math.floor(record.updatedAt || record.createdAt || 0)),
+          },
+          reader: readerFor(level),
+          summarize: false,
+          details: {
+            state: record.state,
+            listId: record.list,
+            starred: record.starred,
+            ...(record.due ? { due: record.due } : {}),
+            ...(record.planned ? { planned: record.planned } : {}),
+            ...(record.completedAt ? { completedAt: record.completedAt } : {}),
+          },
+        });
+      }
+      return results;
     },
   };
 }

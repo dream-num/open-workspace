@@ -296,6 +296,10 @@ export function spacePolls(deps: PollsDeps) {
       createdBy = under.record.agent?.id ?? context.actor.id;
       createdByAgent = true;
     } else {
+      const { conversation: targetConv } = await chat.within(context, conversationId);
+      if (targetConv.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Polls aren't available in ephemeral conversations.");
+      }
       const sent = await chat.send(context, {
         conversation: conversationId, ...(thread ? { thread } : {}), text: pollText,
       });

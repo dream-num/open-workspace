@@ -197,8 +197,13 @@ export const translation: ServerModule = {
       definition: translationCapabilities.status,
       async run(input, context): Promise<TranslationStatus> {
         let forMessages = await messageAvailability(context);
-        if (input.conversation && forMessages.state === "ready" && translator && (await translator.conversation(input.conversation, context)).encrypted) {
-          forMessages = { state: "unsupported", reason: "This conversation is end-to-end encrypted: its messages are never sent to a translator." };
+        if (input.conversation && forMessages.state === "ready" && translator) {
+          const conv = await translator.conversation(input.conversation, context);
+          if (conv.encrypted) {
+            forMessages = { state: "unsupported", reason: "This conversation is end-to-end encrypted: its messages are never sent to a translator." };
+          } else if (conv.ephemeral) {
+            forMessages = { state: "unsupported", reason: "This conversation is ephemeral: its messages are never sent to a translator." };
+          }
         }
         return {
           message: forMessages,

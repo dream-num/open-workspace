@@ -114,6 +114,8 @@ import { chatSettings, chatSettingsOf } from "./settings.ts";
 
 /** How often retention is applied, per organization. */
 const RETENTION_MS = 60 * 60 * 1000;
+/** How often due-time expiry cleanup runs for ephemeral and history-off messages when the worker is active. */
+const EXPIRY_SWEEP_MS = 30 * 1000;
 
 export const chat: ServerModule = {
   manifest: {
@@ -823,6 +825,7 @@ export const chat: ServerModule = {
       },
     });
     let retention: NodeJS.Timeout | undefined;
+    let expirySweep: NodeJS.Timeout | undefined;
     if (working) {
       retention = setInterval(() => {
         void repository.workspaces().then(async (workspaces) => {
@@ -837,6 +840,14 @@ export const chat: ServerModule = {
         }).catch(log);
       }, RETENTION_MS);
       retention.unref();
+      expirySweep = setInterval(() => {
+        void repository.workspaces().then(async (workspaces) => {
+          for (const workspace of workspaces) {
+            await service.expireDue(workspace).catch(log);
+          }
+        }).catch(log);
+      }, EXPIRY_SWEEP_MS);
+      expirySweep.unref();
     }
     // Organization data export (Takeout; BP18, ADP-050): exports Chat conversations, memberships and messages.
     services.find(DATA_EXPORTERS)?.register({
@@ -861,6 +872,67 @@ export const chat: ServerModule = {
         for (const conv of conversations) {
           if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
           if (isPersonal && conv.deletedAt !== undefined) continue;
+          // Routine exports exclude ephemeral conversations unless an active legal hold covers them (CHAT-161, CHAT-162).
+          if (conv.kind === "ephemeral") {
+            if (isPersonal) continue;
+            const retentionPort = services.find(RETENTION_PORT);
+            if (!retentionPort) continue;
+            const members = await repository.members(request.workspace, conv.id);
+            const participantIds = members.map((entry) => entry.user);
+            if (userFilter && !participantIds.some((userId) => userFilter.has(userId))) continue;
+            const asOf = Date.parse(time.now());
+            const exportCtx = systemContext(request.workspace);
+            let convExported = false;
+            let position = 0;
+            for (;;) {
+              if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+              const batch = await repository.messagesAfter(request.workspace, position, 200, conv.id);
+              if (batch.length === 0) break;
+              position = batch[batch.length - 1].position;
+              const heldMessages = [];
+              for (const msg of batch) {
+                if (msg.notice) continue;
+                const decision = await retentionPort.canDeleteByPolicy(exportCtx, {
+                  app: "chat",
+                  resourceId: msg.id,
+                  containerId: conv.id,
+                  userIds: [...new Set([msg.sender, ...participantIds])],
+                  createdAt: msg.sentAt,
+                  asOf,
+                });
+                if (!decision.allowed && decision.blockedBy === "hold") heldMessages.push(msg);
+              }
+              if (heldMessages.length > 0) {
+                if (!convExported) {
+                  convExported = true;
+                  exportedConversations.push({
+                    id: conv.id, kind: conv.kind, name: conv.name,
+                    allowsGuests: conv.allowsGuests, discoverable: conv.discoverable,
+                    createdBy: conv.createdBy, createdAt: conv.createdAt, lastActivityAt: conv.lastActivityAt,
+                    members: members.map((entry) => ({
+                      user: entry.user, role: entry.role, state: entry.state, addedAt: entry.addedAt,
+                    })),
+                  });
+                }
+                const eventIds = conv.room ? heldMessages.map((entry) => entry.editEvent ?? entry.eventId).filter((id) => !id.startsWith("notice:")) : [];
+                const contents = conv.room && eventIds.length > 0
+                  ? await provider.read(request.workspace, conv.room, eventIds).catch(() => new Map())
+                  : new Map();
+                for (const msg of heldMessages) {
+                  const event = contents.get(msg.editEvent ?? msg.eventId);
+                  const text = event && "message" in event ? event.message.text : undefined;
+                  exportedMessages.push({
+                    id: msg.id, conversation: conv.id, position: msg.position,
+                    sender: msg.sender, sentAt: msg.sentAt,
+                    ...(msg.removedAt !== undefined ? { removedAt: msg.removedAt, removedBy: msg.removedBy } : {}),
+                    ...(text !== undefined ? { text } : {}),
+                  });
+                }
+              }
+              if (batch.length < 200) break;
+            }
+            continue;
+          }
           const members = await repository.members(request.workspace, conv.id);
           let minPosition = 0;
           if (isPersonal) {
@@ -940,6 +1012,7 @@ export const chat: ServerModule = {
       status: () => ({ ready: true }),
       async close() {
         if (retention) clearInterval(retention);
+        if (expirySweep) clearInterval(expirySweep);
         // A transcript being written is finished before the provider's sessions go.
         await service.settled();
         await consumer.stop();

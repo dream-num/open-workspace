@@ -1,7 +1,7 @@
 import {
-  forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
+  defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
   historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
-  type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
+  type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { ConfigDefinition, ConfigValue } from "@open-workspace/core/configuration";
@@ -147,6 +147,21 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether an author may restore recalled text into the composer for a brief window after recalling a text message (CHAT-112, CHAT-114)." }),
   setting({ key: "chat.recallReeditMinutes", scopes: [...organization], type: "integer", default: 5, minimum: 1, maximum: 60, label: "Re-edit window after recall (minutes)",
     description: "How many minutes after recalling a message the author's client offers to re-edit its text (1 to 60, default 5; CHAT-112)." }),
+  // CHAT-158: 1:1 ephemeral plain-text conversation policy (ships default-off).
+  setting({ key: "chat.ephemeral.enabled", scopes: [...organization], type: "boolean", default: defaultEphemeralPolicy.enabled, label: "Ephemeral conversations",
+    description: "Whether people may start distinct one-to-one ephemeral plain-text conversations alongside ordinary direct messages. Ships off by default (CHAT-158)." }),
+  setting({ key: "chat.ephemeral.minReadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.minReadSeconds, minimum: 5, maximum: 604_800, label: "Shortest ephemeral read timer (seconds)",
+    description: "Minimum read-triggered self-destruct duration in seconds allowed for ephemeral conversations (5 to 604800, default 5; CHAT-158)." }),
+  setting({ key: "chat.ephemeral.maxReadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.maxReadSeconds, minimum: 5, maximum: 2_592_000, label: "Longest ephemeral read timer (seconds)",
+    description: "Maximum read-triggered self-destruct duration in seconds allowed for ephemeral conversations (5 to 2592000, default 604800 / 7 days; CHAT-158)." }),
+  setting({ key: "chat.ephemeral.defaultReadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.defaultReadSeconds, minimum: 5, maximum: 2_592_000, label: "Default ephemeral read timer (seconds)",
+    description: "Default read-triggered self-destruct duration in seconds offered when starting an ephemeral conversation (5 to 2592000, default 30; CHAT-158)." }),
+  setting({ key: "chat.ephemeral.minUnreadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.minUnreadSeconds, minimum: 60, maximum: 2_592_000, label: "Shortest ephemeral unread lifetime (seconds)",
+    description: "Minimum unread message lifetime in seconds allowed for ephemeral conversations (60 to 2592000, default 300 / 5 minutes; CHAT-158)." }),
+  setting({ key: "chat.ephemeral.maxUnreadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.maxUnreadSeconds, minimum: 60, maximum: 2_592_000, label: "Longest ephemeral unread lifetime (seconds)",
+    description: "Maximum unread message lifetime in seconds allowed for ephemeral conversations (60 to 2592000, default 604800 / 7 days; CHAT-158)." }),
+  setting({ key: "chat.ephemeral.defaultUnreadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.defaultUnreadSeconds, minimum: 60, maximum: 2_592_000, label: "Default ephemeral unread lifetime (seconds)",
+    description: "Default unread message lifetime in seconds offered when starting an ephemeral conversation (60 to 2592000, default 86400 / 24 hours; CHAT-158)." }),
 ];
 
 /** How a module reads a setting for an organization or department. */
@@ -238,6 +253,29 @@ export function chatSettingsOf(reader: SettingsReader) {
       ]);
       return { mode, windowMinutes, reedit, reeditMinutes };
     },
+    async ephemeral(workspace: string): Promise<EphemeralPolicy> {
+      const [
+        enabled, minReadSeconds, maxReadSeconds, defaultReadSeconds,
+        minUnreadSeconds, maxUnreadSeconds, defaultUnreadSeconds,
+      ] = await Promise.all([
+        value<boolean>(workspace, "chat.ephemeral.enabled"),
+        value<number>(workspace, "chat.ephemeral.minReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.maxReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.defaultReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.minUnreadSeconds"),
+        value<number>(workspace, "chat.ephemeral.maxUnreadSeconds"),
+        value<number>(workspace, "chat.ephemeral.defaultUnreadSeconds"),
+      ]);
+      return {
+        enabled: Boolean(enabled),
+        minReadSeconds,
+        maxReadSeconds,
+        defaultReadSeconds,
+        minUnreadSeconds,
+        maxUnreadSeconds,
+        defaultUnreadSeconds,
+      };
+    },
     async policies(workspace: string, departmentId?: string): Promise<ChatPolicyView> {
       const place = departmentId ? { organization: workspace, department: departmentId } : { organization: workspace };
       const atValue = async <T extends ConfigValue>(key: string) =>
@@ -246,6 +284,8 @@ export function chatSettingsOf(reader: SettingsReader) {
         historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
+        ephemeralEnabled, ephemeralMinReadSeconds, ephemeralMaxReadSeconds, ephemeralDefaultReadSeconds,
+        ephemeralMinUnreadSeconds, ephemeralMaxUnreadSeconds, ephemeralDefaultUnreadSeconds,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -264,6 +304,13 @@ export function chatSettingsOf(reader: SettingsReader) {
         value<number>(workspace, "chat.recallWindowMinutes"),
         value<boolean>(workspace, "chat.recallReedit"),
         value<number>(workspace, "chat.recallReeditMinutes"),
+        value<boolean>(workspace, "chat.ephemeral.enabled"),
+        value<number>(workspace, "chat.ephemeral.minReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.maxReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.defaultReadSeconds"),
+        value<number>(workspace, "chat.ephemeral.minUnreadSeconds"),
+        value<number>(workspace, "chat.ephemeral.maxUnreadSeconds"),
+        value<number>(workspace, "chat.ephemeral.defaultUnreadSeconds"),
       ]);
       return {
         historyDefault,
@@ -282,6 +329,15 @@ export function chatSettingsOf(reader: SettingsReader) {
         recallWindowMinutes,
         recallReedit,
         recallReeditMinutes,
+        ephemeral: {
+          enabled: Boolean(ephemeralEnabled),
+          minReadSeconds: ephemeralMinReadSeconds,
+          maxReadSeconds: ephemeralMaxReadSeconds,
+          defaultReadSeconds: ephemeralDefaultReadSeconds,
+          minUnreadSeconds: ephemeralMinUnreadSeconds,
+          maxUnreadSeconds: ephemeralMaxUnreadSeconds,
+          defaultUnreadSeconds: ephemeralDefaultUnreadSeconds,
+        },
       };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),

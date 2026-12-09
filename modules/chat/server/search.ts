@@ -87,11 +87,12 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
     const readable = new Map<string, { conversation: StoredConversation; member: StoredMember }>();
     if (input.conversation) {
       const { conversation, member } = await chat.within(context, input.conversation);
-      readable.set(conversation.id, { conversation, member });
+      if (conversation.kind !== "ephemeral") readable.set(conversation.id, { conversation, member });
     } else {
       for (const view of await chat.conversations(context)) {
+        if (view.kind === "ephemeral") continue;
         const { conversation, member } = await chat.within(context, view.id);
-        readable.set(conversation.id, { conversation, member });
+        if (conversation.kind !== "ephemeral") readable.set(conversation.id, { conversation, member });
       }
     }
     const rooms: Readable = new Map([...readable.values()].filter(({ conversation }) => conversation.room).map((entry) => [entry.conversation.room!, entry]));

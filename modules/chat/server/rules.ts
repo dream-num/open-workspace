@@ -22,6 +22,7 @@ export interface PolicyRules {
   thirdPartyApps: ThirdPartyAppsPolicy;
   historyDefaultLocked: boolean;
   hasExternal?: boolean;
+  ephemeralEnabled?: boolean;
 }
 
 const defaultPolicyRules: PolicyRules = {
@@ -32,6 +33,7 @@ const defaultPolicyRules: PolicyRules = {
   thirdPartyApps: "allowed",
   historyDefaultLocked: false,
   hasExternal: false,
+  ephemeralEnabled: false,
 };
 
 export function permissionsOf(conversation: StoredConversation, member: StoredMember, role: WorkspaceRole | undefined, guests: GuestRules, calls: boolean | Availability = false, voiceMessages = true,
@@ -41,25 +43,32 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
   const space = conversation.kind === "space";
   const direct = conversation.kind === "direct";
   const group = conversation.kind === "group";
+  const ephemeral = conversation.kind === "ephemeral";
+  const ephemeralEnded = ephemeral && conversation.ephemeralEndedAt !== undefined;
   // A person's conversation with themselves is theirs alone: nobody is added, removed, mentioned or called there (BRG-012).
   const own = conversation.kind === "self";
   const externalConversation = Boolean(policy.hasExternal || conversation.allowsGuests);
   const onlyManagers = (why: string, reason: string) => manager ? allowed : refused(why, reason);
-  const shareFiles = policy.fileSharing === "off"
+  const shareFiles = ephemeral ? refused("ephemeral", "Files and attachments aren't available in ephemeral conversations.")
+    : policy.fileSharing === "off"
     ? refused("fileSharingOff", "Your organization has turned off file sharing in Chat.")
     : (policy.fileSharing === "internal_only" || !policy.externalFileSharing) && externalConversation
       ? refused("fileSharingExternalOff", "Your organization does not allow file sharing in conversations with external people.")
       : allowed;
-  const toggleHistory = own ? refused("self", "Your conversation with yourself keeps its own history.")
+  const toggleHistory = ephemeral ? refused("ephemeral", "Ephemeral conversations always keep history off.")
+    : own ? refused("self", "Your conversation with yourself keeps its own history.")
     : guest ? refused("guest", "Guests can't change conversation history.")
     : policy.historyDefaultLocked ? refused("historyLocked", "Your organization has locked conversation history.")
     : space ? onlyManagers("managers", "Only the space's managers change conversation history.") : allowed;
-  const post = (direct || group) && policy.hasExternal && policy.externalMessaging === "off"
+  const post = ephemeralEnded ? refused("ephemeralEnded", "This ephemeral conversation has ended.")
+    : ephemeral && !policy.ephemeralEnabled ? refused("ephemeralOff", "Your organization has turned off ephemeral conversations.")
+    : (direct || group || ephemeral) && policy.hasExternal && policy.externalMessaging === "off"
     ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
     : allowed;
   return {
     post,
-    addMembers: own ? refused("self", "Nobody else can be added to your conversation with yourself.")
+    addMembers: ephemeral ? refused("ephemeral", "People can't be added to an ephemeral conversation.")
+      : own ? refused("self", "Nobody else can be added to your conversation with yourself.")
       : direct ? refused("direct", "People can't be added to a direct message. Start a group conversation instead.")
       : guest ? refused("guest", "Guests can't add people.")
       : space && !manager && !conversation.settings.membersMayAdd ? refused("managers", "Only the space's managers add people.") : allowed,
@@ -71,7 +80,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't add people.")
       : guests.whoMayAdd === "none" ? refused("guestsNobody", "Your organization doesn't let anyone add guests.")
       : guests.whoMayAdd === "managers" ? onlyManagers("guestsManagers", "Only the space's managers add guests.") : allowed,
-    removeMembers: own ? refused("self", "Your conversation with yourself has only you.")
+    removeMembers: ephemeral ? refused("ephemeral", "Nobody can be removed from an ephemeral conversation.")
+      : own ? refused("self", "Your conversation with yourself has only you.")
       : direct ? refused("direct", "Nobody can be removed from a direct message.")
       : guest ? refused("guest", "Guests can't remove people.")
       : space ? onlyManagers("managers", "Only the space's managers remove people.") : allowed,
@@ -79,29 +89,38 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : guest ? refused("guest", "Guests can't rename a space.") : onlyManagers("managers", "Only the space's managers rename it."),
     changeSettings: !space ? refused("notSpace", "Only a space has settings.")
       : guest ? refused("guest", "Guests can't change a space's settings.") : onlyManagers("managers", "Only the space's managers change its settings."),
-    mentionEveryone: guest ? refused("guest", "Guests can't mention everyone.")
+    mentionEveryone: ephemeral ? refused("ephemeral", "Ephemeral conversations are one-to-one plain text only.")
+      : guest ? refused("guest", "Guests can't mention everyone.")
       : own ? refused("self", "Your conversation with yourself has only you.")
       : direct ? refused("direct", "A direct message has only the two of you.")
       : space && conversation.settings.everyone === "managers" && !manager ? refused("managers", "Only the space's managers mention everyone here.") : allowed,
-    enableApps: guest ? refused("guest", "Guests can't add apps.")
+    enableApps: ephemeral ? refused("ephemeral", "Apps and integrations aren't available in ephemeral conversations.")
+      : guest ? refused("guest", "Guests can't add apps.")
       : policy.thirdPartyApps === "off" ? refused("thirdPartyAppsOff", "Your organization has turned off third-party Chat applications.")
       : space ? onlyManagers("managers", "Only the space's managers manage apps.") : allowed,
-    startTask: guest ? refused("guest", "Guests can't start agent tasks.")
+    startTask: ephemeral ? refused("ephemeral", "Agent tasks aren't available in ephemeral conversations.")
+      : guest ? refused("guest", "Guests can't start agent tasks.")
       : refused("later", "Agent tasks from a thread come after the first release (CHAT-100)."),
     deleteSpace: !space ? refused("notSpace", "Only a space can be deleted.")
       : guest ? refused("guest", "Guests can't delete a space.") : onlyManagers("managers", "Only the space's managers delete it."),
     manageRoles: !space ? refused("notSpace", "Only a space has managers.")
       : guest ? refused("guest", "Guests can't change who manages a space.") : onlyManagers("managers", "Only the space's managers change roles."),
-    leave: own ? refused("self", "Your conversation with yourself can't be left.")
+    leave: ephemeral ? refused("ephemeral", "Use End for both to end an ephemeral conversation.")
+      : own ? refused("self", "Your conversation with yourself can't be left.")
       : direct ? refused("direct", "A direct message can't be left.") : allowed,
     // Not installed, calls are not offered at all; turned off by the organization, they are offered and refused with the reason (R8).
-    call: !calls ? refused("noCalls", "Calls are not installed here.")
+    call: ephemeral ? refused("ephemeral", "Calls aren't available in ephemeral conversations.")
+      : !calls ? refused("noCalls", "Calls are not installed here.")
       : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
-    voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
+    voiceMessage: ephemeral ? refused("ephemeral", "Voice messages aren't available in ephemeral conversations.")
+      : voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
     appointAgent: appointPermission(conversation, member, role, agents),
     shareFiles,
     toggleHistory,
+    endEphemeral: ephemeral
+      ? (ephemeralEnded ? refused("ephemeralEnded", "This ephemeral conversation has already ended.") : allowed)
+      : refused("notEphemeral", "Only ephemeral conversations can be ended for both participants."),
   };
 }
 
@@ -122,9 +141,9 @@ export function appointPermission(conversation: Pick<StoredConversation, "kind" 
     : refused(agents.state === "not_enabled" ? "agentsOff" : agents.state === "not_configured" ? "agentsNoModel" : "agentsUnavailable", agents.reason ?? "Agents for spaces are turned off in your organization.");
 }
 
-/** Whether a guest may be in this conversation at all (CHAT-062, CHT-BP-008): direct, self, or a space/group that allows guests. */
+/** Whether a guest may be in this conversation at all (CHAT-062, CHT-BP-008): direct, ephemeral, self, or a space/group that allows guests. */
 export const admitsGuests = (conversation: StoredConversation) =>
-  conversation.kind === "direct" || conversation.kind === "self" || ((conversation.kind === "space" || conversation.kind === "group") && conversation.allowsGuests);
+  conversation.kind === "direct" || conversation.kind === "ephemeral" || conversation.kind === "self" || ((conversation.kind === "space" || conversation.kind === "group") && conversation.allowsGuests);
 
 /**
  * Why a new message notifies a member, or nothing (CHAT-032): direct and group messages, mentions, and replies in

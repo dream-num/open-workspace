@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type {
-  ChatPolicyView, ExternalPolicy, FileSharingPolicy, HistoryDefault, MessageTakeBackMode, RetentionSweepResult, ThirdPartyAppsPolicy,
+import {
+  defaultEphemeralPolicy,
+  type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type MessageTakeBackMode, type RetentionSweepResult, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -47,6 +48,7 @@ export function ChatPolicyPanel() {
   const [recallWindowUnit, setRecallWindowUnit] = useState<RecallWindowUnit>("hours");
   const [recallReedit, setRecallReedit] = useState(true);
   const [recallReeditMinutes, setRecallReeditMinutes] = useState(5);
+  const [ephemeral, setEphemeral] = useState<EphemeralPolicy>(() => ({ ...defaultEphemeralPolicy }));
   const [saving, setSaving] = useState(false);
   const [sweeping, setSweeping] = useState(false);
   const [confirmingSweep, setConfirmingSweep] = useState(false);
@@ -72,6 +74,7 @@ export function ChatPolicyPanel() {
     setRecallWindowUnit(split.unit);
     setRecallReedit(loaded.recallReedit);
     setRecallReeditMinutes(loaded.recallReeditMinutes);
+    setEphemeral(loaded.ephemeral ? { ...loaded.ephemeral } : { ...defaultEphemeralPolicy });
   }, []);
 
   function changeRecallUnit(nextUnit: RecallWindowUnit) {
@@ -108,6 +111,15 @@ export function ChatPolicyPanel() {
         recallWindowMinutes: clampRecallMinutes(recallWindowAmount, recallWindowUnit),
         recallReedit,
         recallReeditMinutes: Math.min(60, Math.max(1, Math.floor(Number(recallReeditMinutes) || 5))),
+        ephemeral: {
+          enabled: ephemeral.enabled,
+          minReadSeconds: Math.max(5, Math.floor(Number(ephemeral.minReadSeconds) || defaultEphemeralPolicy.minReadSeconds)),
+          maxReadSeconds: Math.max(5, Math.floor(Number(ephemeral.maxReadSeconds) || defaultEphemeralPolicy.maxReadSeconds)),
+          defaultReadSeconds: Math.max(5, Math.floor(Number(ephemeral.defaultReadSeconds) || defaultEphemeralPolicy.defaultReadSeconds)),
+          minUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.minUnreadSeconds) || defaultEphemeralPolicy.minUnreadSeconds)),
+          maxUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.maxUnreadSeconds) || defaultEphemeralPolicy.maxUnreadSeconds)),
+          defaultUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.defaultUnreadSeconds) || defaultEphemeralPolicy.defaultUnreadSeconds)),
+        },
       });
       apply(updated);
       setSaved(t("chat.policy.saved"));
@@ -268,6 +280,50 @@ export function ChatPolicyPanel() {
             <p>{t("chat.policy.takeBack.helpGuide")}</p>
           </div>
         </details>
+      </fieldset>
+      <fieldset className="ch-ephemeral-group">
+        <legend>{t("chat.policy.ephemeral.title")}</legend>
+        <label className="ch-policy-check">
+          <input
+            type="checkbox"
+            checked={ephemeral.enabled}
+            onChange={(event) => setEphemeral((current) => ({ ...current, enabled: event.target.checked }))}
+          />
+          <span>{t("chat.policy.ephemeral.enabled")}</span>
+        </label>
+        {ephemeral.enabled && <div className="ch-policy-grid">
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.minRead")}</span>
+            <input type="number" min={5} max={604800} step={1} value={ephemeral.minReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, minReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.defaultRead")}</span>
+            <input type="number" min={5} max={2592000} step={1} value={ephemeral.defaultReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, defaultReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.maxRead")}</span>
+            <input type="number" min={5} max={2592000} step={1} value={ephemeral.maxReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, maxReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.minUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.minUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, minUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.defaultUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.defaultUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, defaultUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.maxUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.maxUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, maxUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+        </div>}
+        <p className="ch-policy-note">{t("chat.policy.ephemeral.note")}</p>
       </fieldset>
       {policy?.trustedDomainsOnly && <p className="ch-policy-note">{t("chat.policy.trustedDomainsActive")}</p>}
       {policy?.identityAppAccess === "trusted" && <p className="ch-policy-note">{t("chat.policy.identityTrustedAppsActive")}</p>}

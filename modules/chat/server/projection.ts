@@ -87,8 +87,13 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
+    const ephemeralUnreadExpiresAt = conversation.kind === "ephemeral" && conversation.ephemeralConfig
+      ? event.at + conversation.ephemeralConfig.unreadSeconds * 1000
+      : undefined;
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
+      ...(conversation.kind === "ephemeral" ? { historyEnabled: false } : {}),
+      ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt, expiresAt: ephemeralUnreadExpiresAt } : {}),
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
@@ -140,7 +145,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
     }
-    if (!app && !namesAgent(context) && sender && event.message.picked) {
+    if (!app && !namesAgent(context) && sender && event.message.picked && conversation.kind !== "ephemeral") {
       const seen = new Set<string>();
       for (const { ref } of event.message.mentions) {
         if (ref.resource.type !== CONVERSATION || ref.resource.workspace !== workspace || ref.resource.id !== conversation.id

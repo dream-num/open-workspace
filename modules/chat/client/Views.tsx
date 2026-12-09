@@ -7,7 +7,7 @@ import { capability, provideSurface } from "@open-workspace/client-core/surface"
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatActivity } from "@open-workspace/client-core/model";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
+import { Clock3, MessageSquare, Search } from "@open-workspace/client-core/ui/icons";
 import { useEffect, useState, type FormEvent } from "react";
 import { chatApi } from "./api";
 import { nameOf } from "./Conversation";
@@ -24,14 +24,19 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
   const locale = useLocale();
   const name = nameOf(view, me, t);
   const unread = view.unread > 0 || view.threadUnread > 0;
-  const other = view.kind === "direct" ? view.people.find((person) => person.id !== me) : undefined;
+  const other = view.kind === "direct" || view.kind === "ephemeral" ? view.people.find((person) => person.id !== me) : undefined;
   const { last } = view;
   return <li className={onUnread ? "ch-row-with-summary" : undefined}>
-    <a className={`ch-row ${unread ? "unread" : ""}`} href={`#${chatRoute({ conversation: view.id })}`}>
+    <a className={`ch-row ${unread ? "unread" : ""}`} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`}>
       {view.kind === "space" ? <span className="ch-avatar space" aria-hidden>{name[0]?.toUpperCase()}</span> : <Avatar person={other ?? view.people[0]} size={40}/>}
       <span className="ch-row-text">
-        <span className="ch-row-name">{name}{view.external && <External/>}</span>
-        <span className="ch-row-last">{last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
+        <span className="ch-row-name">{name}
+          {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={12} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
+          {view.external && <External/>}
+        </span>
+        <span className="ch-row-last">{view.kind === "ephemeral"
+          ? (view.ephemeral?.endedAt ? t("chat.ephemeral.endedPreview") : last ? t("chat.ephemeral.preview") : "")
+          : last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
           : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.snippet || (last.voice ? t("chat.voice.message") : t("chat.attachment"))}</>}</span>
       </span>
       <span className="ch-row-end">
@@ -57,7 +62,7 @@ export function HomeList({ conversations, me, title, starred }: { conversations:
   const assistant = appById("copilot");
   const offered = !starred && assistant?.sidePanel && assistant.state !== "planned" && !turnedOff(assistant, session?.servicesOff);
   const [selected, setSelected] = useState<string>();
-  const eligible = (view: ConversationView) => !view.encrypted && (view.unread > 0 || view.threadUnread > 0);
+  const eligible = (view: ConversationView) => !view.encrypted && view.kind !== "ephemeral" && (view.unread > 0 || view.threadUnread > 0);
   const source = offered && conversations?.find(view => view.id === selected && eligible(view))?.id;
   useEffect(() => {
     if (!source || !workspace || panel !== "copilot") return;
@@ -174,7 +179,7 @@ export function SearchView({ place, conversations, me, people }: {
       <input aria-label={t("chat.searchWords")} placeholder={t("chat.searchWords")} value={query} onChange={(event) => setQuery(event.target.value)}/>
       <select aria-label={t("chat.searchIn")} value={conversation} onChange={(event) => setConversation(event.target.value)}>
         <option value="">{t("chat.allConversations")}</option>
-        {conversations.map((view) => <option key={view.id} value={view.id}>{nameOf(view, me, t)}</option>)}
+        {conversations.filter((view) => view.kind !== "ephemeral").map((view) => <option key={view.id} value={view.id}>{nameOf(view, me, t)}</option>)}
       </select>
       <select aria-label={t("chat.searchFrom")} value={sender} onChange={(event) => setSender(event.target.value)}>
         <option value="">{t("chat.anyone")}</option>

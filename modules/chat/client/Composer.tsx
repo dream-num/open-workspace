@@ -49,8 +49,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   label: string; placeholder: string;
 }) {
   const t = useT();
-  const [composing, setComposing] = useState(() => readDraft(drafts.get(conversation.id, thread)));
-  const [quoteId, setQuoteId] = useState(() => drafts.get(conversation.id, thread)?.quote);
+  const isEphemeral = conversation.kind === "ephemeral";
+  const [composing, setComposing] = useState<ComposerDraft>(() => isEphemeral ? { text: "", picked: [] } : readDraft(drafts.get(conversation.id, thread)));
+  const [quoteId, setQuoteId] = useState(() => isEphemeral ? undefined : drafts.get(conversation.id, thread)?.quote);
   const [quotePreview, setQuotePreview] = useState<MessageQuote>();
   const [edited, setEdited] = useState<{ id: string; draft: ComposerDraft }>();
   const writing = editing ? edited?.id === editing.id ? edited.draft : editMessage(editing) : composing;
@@ -89,7 +90,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   currentDraft.current = composing;
   const canDraft = conversation.may.post.allowed && !editing && !busy;
   useEffect(() => {
-    if (!activeSurface || conversation.encrypted) return;
+    if (!activeSurface || conversation.encrypted || isEphemeral) return;
     const resource = { workspace, type: CONVERSATION, id: conversation.id };
     return provideSurface(() => ({
       moduleId: "chat", surfaceId: thread ? "chat:thread" : "chat:conversation", providerId: "chat.conversation", resources: [resource],
@@ -157,7 +158,10 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     }, () => { if (here) setQuotePreview({ state: "unavailable" }); });
     return () => { here = false; };
   }, [conversation.id, quoteId]);
-  useEffect(() => { drafts.set(conversation.id, thread, { ...composing, ...(quoteId && { quote: quoteId }) }); }, [drafts, composing, conversation.id, thread, quoteId]);
+  useEffect(() => {
+    if (isEphemeral) { drafts.clear(conversation.id, thread); return; }
+    drafts.set(conversation.id, thread, { ...composing, ...(quoteId && { quote: quoteId }) });
+  }, [drafts, composing, conversation.id, thread, quoteId, isEphemeral]);
   // The field grows with what is written, up to a third of the window.
   useEffect(() => {
     const element = field.current;
@@ -174,16 +178,16 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       const duplicate = matches.some((other) => other.id !== person.id && other.name === person.name);
       options.push({ ...person, kind: "person", detail: person.email ?? (duplicate ? person.id : undefined) });
     }
-    if (conversation.may.mentionEveryone.allowed && "all".startsWith(query)) {
+    if (!isEphemeral && conversation.may.mentionEveryone.allowed && "all".startsWith(query)) {
       options.push({ kind: "everyone", id: "all", name: t("chat.everyone") });
     }
     // The space's own agent acts on a member's message that mentions it (AGH-202).
-    const own = conversation.agent;
+    const own = isEphemeral ? undefined : conversation.agent;
     if (own && own.name.toLowerCase().includes(query)) options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), ...(own.face ? { face: own.face } : {}) });
-    for (const agent of conversation.mentionableOrganizationAgents ?? []) {
+    for (const agent of isEphemeral ? [] : (conversation.mentionableOrganizationAgents ?? [])) {
       if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent") });
     }
-    for (const app of conversation.mentionableConnectors) {
+    for (const app of isEphemeral ? [] : conversation.mentionableConnectors) {
       if (!app.name.toLowerCase().includes(query)) continue;
       const disabled = app.kind === "mcp" && model !== "ready";
       const detail = !disabled ? app.description : model === "checking" ? t("chat.loading")
@@ -266,7 +270,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const postPermission = conversation.may.post ?? { allowed: true as const };
   const postReason = postPermission.allowed ? undefined : t(`chat.why.${postPermission.why}`);
   async function uploadFiles(files: File[]) {
-    if (!files.length) return;
+    if (!files.length || isEphemeral) return;
     if (!shareFiles.allowed) {
       setError(shareFilesReason ?? shareFiles.reason);
       return;
@@ -289,6 +293,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     }
   }
   function pasted(event: ClipboardEvent<HTMLTextAreaElement>) {
+    if (isEphemeral) return;
     const images = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
     if (!images.length) return;
     event.preventDefault();
@@ -470,20 +475,20 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         <MessageText text={preview.text} mentions={preview.mentions ?? []} everyone={preview.everyone ?? false} people={new Map(people.map((person) => [person.id, person]))} me={me}/>
       </section>}
       <div className="ch-tools" data-empty={empty}>
-        <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
+        {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
           <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
-        </Popover>
+        </Popover>}
         <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
         <span className="ch-emoji-holder">
           <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
           {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
-        <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!shareFiles.allowed} onClick={() => upload.current?.click()}><Upload size={20}/></button>
-        <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!shareFiles.allowed} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
-        {!editing && postPermission.allowed && <Suspense fallback={null}>
+        {!isEphemeral && <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!shareFiles.allowed} onClick={() => upload.current?.click()}><Upload size={20}/></button>}
+        {!isEphemeral && <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!shareFiles.allowed} onClick={() => setPicking(true)}><HardDrive size={20}/></button>}
+        {!isEphemeral && !editing && postPermission.allowed && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
             : <VoiceInput key={typedSends} use={CHAT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})} {...(conversation.encrypted ? { encrypted: true } : {})}>{choice}</VoiceInput>}

@@ -16,7 +16,7 @@ The owner's supplementary requirements on Mail ([requirements-mail.md](../requir
 2. **Stalwart is a named exception to item 4 of decision 0019**, under these conditions:
    - only the official, unmodified Community release, pinned by version and checked by its checksum;
    - run as a program of its own, never linked into or loaded by the workspace's code, and reached only over JMAP, SMTP, IMAP and its management interface;
-   - taken from upstream by the deployer's own command (`open-workspace add mail`) or the official container; the workspace's packages, page and images never contain it;
+   - taken from upstream by the deployer's own command (`openworkspace add mail`) or the official container; the workspace's packages, page and images never contain it;
    - its license and notices shown with the workspace's other notices; wherever the project does pass the binary on, in an npm or offline package, the corresponding source offered as section 6 of the AGPL allows;
    - the Mail contract's tests run against it and against an IMAP and SMTP server, so that the workspace never depends on Stalwart alone.
 

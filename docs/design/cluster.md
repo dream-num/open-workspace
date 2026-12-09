@@ -21,15 +21,15 @@ Today a machine runs the workspace from a copy of the repository: `pnpm install`
 
 ```text
 npx @open-workspace/server
-#   or: npm install -g @open-workspace/server && open-workspace start
+#   or: npm install -g @open-workspace/server && openworkspace start
 ```
 
 - It starts every core role in one process on port 3010, with SQLite and a data directory of its own, makes the secret key, and prints the address and a link, usable once, that makes the first administrator (ENV-05). The published package carries the built page, so nothing is built on the machine.
-- `open-workspace service install` starts it at boot: systemd on Linux, launchd on macOS.
-- `open-workspace add media` (or `recorder`, `speech`, `chat`) installs that optional service's package and runs it beside the workspace, joined to it by the same mechanism as a second machine, with a token the command makes and spends itself.
-- `open-workspace upgrade` installs the newer version and restarts; `open-workspace license set` adds a deployment's Univer license, without which the free tier's limits apply.
+- `openworkspace service install` starts it at boot: systemd on Linux, launchd on macOS.
+- `openworkspace add media` (or `recorder`, `speech`, `chat`) installs that optional service's package and runs it beside the workspace, joined to it by the same mechanism as a second machine, with a token the command makes and spends itself.
+- `openworkspace upgrade` installs the newer version and restarts; `openworkspace license set` adds a deployment's Univer license, without which the free tier's limits apply.
 - The container image is published too, for machines without Node: `docker run -p 3010:3010 -v workspace:/data <image>`, and `docker compose --profile media up` with the optional services.
-- When one machine is no longer enough, `open-workspace cluster enable --database postgres://… --bus redis://… --objects s3://…` moves SQLite to PostgreSQL (the move exists: `pnpm db:move`) and the bytes to the object store, and makes this machine the cluster's first; tokens bring the next ones. It runs with the server stopped, and `--check` only checks the stores; the capability `workspace.cluster.enable` asks the running server instead, which checks at once and moves as it next starts, before it opens anything. The settings of the stores go into the node file, beneath the environment, which must not set other stores itself. Both commands refuse a populated native store with the SDK in the default installation. The [private SDK transfer qualification](../../apps/server/PLAN.md) covers opening existing files on the second machine after conversion.
+- When one machine is no longer enough, `openworkspace cluster enable --database postgres://… --bus redis://… --objects s3://…` moves SQLite to PostgreSQL (the move exists: `pnpm db:move`) and the bytes to the object store, and makes this machine the cluster's first; tokens bring the next ones. It runs with the server stopped, and `--check` only checks the stores; the capability `workspace.cluster.enable` asks the running server instead, which checks at once and moves as it next starts, before it opens anything. The settings of the stores go into the node file, beneath the environment, which must not set other stores itself. Both commands refuse a populated native store with the SDK in the default installation. The [private SDK transfer qualification](../../apps/server/PLAN.md) covers opening existing files on the second machine after conversion.
 
 ## 3. Roles
 
@@ -93,19 +93,19 @@ Everything installs with npm; nothing but the shared stores needs another instal
 ```text
 # The first machine
 npm install -g @open-workspace/server
-open-workspace init --url https://work.example.com \
+openworkspace init --url https://work.example.com \
   --database postgres://… --objects s3://… --bus redis://…
 #   makes the cluster: its id and certificate authority, the secret key, the first administrator,
 #   the schema; prints the address of Admin › Cluster
 
 # A token for a new machine, in Admin › Cluster or here
-open-workspace token create --roles worker --expires 1h
+openworkspace token create --roles worker --expires 1h
 #   owj_<cluster id>.<secret>.<fingerprint of the cluster's certificate authority>, shown once
 
 # The new machine
 npm install -g @open-workspace/server       # or the optional service's own package
-open-workspace join https://work.example.com --token owj_…
-open-workspace service install               # a systemd unit, started at boot
+openworkspace join https://work.example.com --token owj_…
+openworkspace service install               # a systemd unit, started at boot
 ```
 
 **What joining does.**
@@ -114,7 +114,7 @@ open-workspace service install               # a systemd unit, started at boot
 2. It makes its own key pair and presents the token with a certificate request. The cluster checks the token: unused, not expired, for these roles. A token is used once by default, lives an hour by default, and names the roles it allows.
 3. The cluster signs the machine's certificate, records the machine in its table of nodes, and returns the configuration its roles need and nothing more (below). From then on the machines speak to each other over TLS with both sides' certificates, and the token is spent.
 4. The machine checks that it runs the cluster's version and has the features the cluster uses, starts its roles, and reports a heartbeat. Admin › Cluster lists every machine: roles, version, address, heartbeat, load.
-5. Removing a machine, from Admin or with `open-workspace node remove`, revokes its certificate; the others refuse it at once. `open-workspace leave` drains its roles first.
+5. Removing a machine, from Admin or with `openworkspace node remove`, revokes its certificate; the others refuse it at once. `openworkspace leave` drains its roles first.
 
 **Least privilege per role.**
 
@@ -140,7 +140,7 @@ Choosing a role is all a machine is told; everything else it finds through the c
 
 1. **Shared stores.** `api`, `collab` and `worker` connect to the same PostgreSQL, bus and object store, given to them at joining. That alone links them: a file saved through one `api` is read through another; a task an `api` writes is claimed by a `worker`, which the bus wakes; a change a `worker` makes reaches the right `api`'s live channel through the bus.
 2. **Control connections.** The optional services do not touch the stores. Each opens a connection to the cluster's address with its certificate, says which roles it runs, and keeps it open; the cluster records it in the roster. When an `api` needs one, a media machine for a call or a recorder, it picks one from the roster by load and calls it at its internal address, over TLS with certificates on both sides.
-3. **The way in.** The `gateway` role reads the roster and sends requests to the machines that can answer: the page and the API round robin among `api` machines, collaboration by consistent hashing on the unit id among `collab` machines, WebSocket upgrades kept where they land. It reloads the roster every few seconds and when the bus says it changed, and stops sending to a machine that drains or goes silent, so adding a machine needs no configuration. Two gateways behind a virtual address or a DNS name leave no single point of failure. A company that has its own load balancer runs `open-workspace lb nginx` (or `haproxy`, `caddy`) to print a configuration from the roster, again when machines change, or in a mode that keeps it current.
+3. **The way in.** The `gateway` role reads the roster and sends requests to the machines that can answer: the page and the API round robin among `api` machines, collaboration by consistent hashing on the unit id among `collab` machines, WebSocket upgrades kept where they land. It reloads the roster every few seconds and when the bus says it changed, and stops sending to a machine that drains or goes silent, so adding a machine needs no configuration. Two gateways behind a virtual address or a DNS name leave no single point of failure. A company that has its own load balancer runs `openworkspace lb nginx` (or `haproxy`, `caddy`) to print a configuration from the roster, again when machines change, or in a mode that keeps it current.
 
 **One call, from end to end.** A person opens a meeting: the gateway sends the request to an `api`; the `api` reads the roster, places the call on the `media` machine with the most room, tells it to make the room over the control connection, and gives the browser that machine's address; the browser sends its media straight there. The meeting is recorded: the `api` asks a `recorder` from the roster; when the recording is ready, a task is written to PostgreSQL; a `worker` claims it and calls the speech service; the transcript is written back, and the bus tells the person's `api` to show it.
 
@@ -160,7 +160,7 @@ A machine stops gracefully: readiness turns false, the load balancer stops sendi
 
 - Machines are upgraded one at a time; for a while version N and N+1 run side by side, and the protocols between them, the database included, are compatible across one version.
 - A schema change is made in two releases: first add what is new while the old still works, later remove the old once no N-1 machine is left. The migrations run once, on one machine, under the lock that exists today.
-- `open-workspace upgrade` upgrades a machine: drain, install the new version, run its checks, start, rejoin.
+- `openworkspace upgrade` upgrades a machine: drain, install the new version, run its checks, start, rejoin.
 
 ## 12. The database for a company
 

@@ -814,7 +814,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         search: "staging rollout",
       }, ada);
       flowDecision = flowDecs.decisions[0];
-      if (flowDecision) break;
+      if (flowDecision?.actions.some((a) => a.kind === "flow_run" && a.resource?.id === runId)) break;
       await new Promise((r) => setTimeout(r, 75));
     }
     assert.ok(flowDecision, "Flow decide step must register a structured decision");

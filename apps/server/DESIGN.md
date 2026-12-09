@@ -8,7 +8,7 @@ The official headless factory has a type-only dependency on the optional cover r
 
 ## The first start (FR1)
 
-`open-workspace start` asks the installer's choices on a data directory it has not set up, or takes them from `--features`, `--yes` and `--answers FILE`, then starts the server with accounts of the workspace's own on the loopback address and the modules of the chosen features, and prints the set-up link ([apps/cli/DESIGN.md](../cli/DESIGN.md), "The installer's choices"). The installation console of N0, a link that signed in a local administrator without an account, is what `WORKSPACE_AUTH=local` with `--login-link` still starts.
+`openworkspace start` asks the installer's choices on a data directory it has not set up, or takes them from `--features`, `--yes` and `--answers FILE`, then starts the server with accounts of the workspace's own on the loopback address and the modules of the chosen features, and prints the set-up link ([apps/cli/DESIGN.md](../cli/DESIGN.md), "The installer's choices"). The installation console of N0, a link that signed in a local administrator without an account, is what `WORKSPACE_AUTH=local` with `--login-link` still starts.
 
 ## Acceptance
 

@@ -17,7 +17,7 @@ The owner asked whether agents should reach the workspace by MCP or by the comma
 
 1. **Both, from the one catalog, each for whom it fits.** MCP is the way for every agent, and the endpoint is part of the workspace server, so a self-hosted deployment has it with nothing to install. The command line is the way for agents that run commands, scripts and CI; it keeps no tool list in their context and composes with other commands. A person's "Connect an AI assistant" page gives both.
 2. **Toolsets on MCP**, `core` by default, others by module or purpose in the address; scopes and access, not toolsets, decide what is allowed.
-3. **Guidance from the server**, versioned with it: server instructions, MCP skills with a fallback tool, and `open-workspace skills get` on the command line, from the same files.
+3. **Guidance from the server**, versioned with it: server instructions, MCP skills with a fallback tool, and `openworkspace skills get` on the command line, from the same files.
 4. **One error shape everywhere**: `code`, `message`, `detail`, `hint`, `retryable`, `retryAfter`; 401 for sign-in on MCP and exit code 3 on the command line, as X2 already has; unknown results retried with the same idempotency key.
 5. **Results that fit**: cut at 100,000 characters with a cursor, binaries as download addresses.
 6. **Not taken from it**: Univer Workspace runs code a model writes on its server; decision 0002 keeps this workspace from doing so. Its personal access tokens that never expire are not followed either: tokens here are OAuth grants that an organization can limit and revoke (decision 0023).

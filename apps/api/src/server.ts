@@ -35,6 +35,7 @@ import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repositor
 import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
 import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/stance-repository";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
+import { CROSS_SYSTEM_TRACES_REPOSITORY } from "@open-workspace/server-core/trace-propagation";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CALENDAR_COEXISTENCE_REPOSITORY } from "@open-workspace/calendar-server/coexistence-repository";
@@ -413,6 +414,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
   // Outside subscriptions and callbacks (X1): events delivered as signed webhooks, each as its subscriber may see it.
   const subscriptions = createSubscriptions({
     repository: database.work.subscriptions, outbox: database.work.outbox, events, tasks, sealer: keys, modulesOff, testing: config.testing,
+    traces: database.crossSystemTraces,
     authorization: () => started?.find(AUTHORIZATION),
     delegation: async (grant, user) => await identity?.delegation?.(grant, user) ?? null,
     async roleOf(workspace, user) {
@@ -569,6 +571,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISION_EVIDENCE_REPOSITORY, database.decisionEvidence)
     .bind(DECISION_STANCES_REPOSITORY, database.decisionStances)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
+    .bind(CROSS_SYSTEM_TRACES_REPOSITORY, database.crossSystemTraces)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CALENDAR_COEXISTENCE_REPOSITORY, database.calendarCoexistence)

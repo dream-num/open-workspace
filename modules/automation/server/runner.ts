@@ -20,6 +20,8 @@ import { isOfficeSource, isSheetRangeEvent, matchesSheet, sheetWatch, type Sheet
 import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
+import type { StageTimeClass } from "@open-workspace/core/outcomes-stages";
+import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
@@ -193,6 +195,8 @@ export interface RunnerOptions {
   standing?(workspace: string, actor: RunActor): Promise<string | undefined>;
   /** Told when a live run ended, for a flow that starts again some time after its last run (`schedule.after`). */
   ended?(run: DocumentRun): Promise<void>;
+  /** Cross-system traces & declared drivers repository for W3C trace propagation and Y.5 outside-driver enforcement (BP78). */
+  traces?: CrossSystemTracesRepository;
 }
 
 export function startRunner(options: RunnerOptions) {
@@ -473,7 +477,16 @@ export function startRunner(options: RunnerOptions) {
         : startsOnAgent(definition) && run.event?.startsWith("judgment:") && Array.isArray(workflowInput)
         ? (workflowInput as EventEnvelope[]).filter(event => scopedSource(event?.type)) : [];
       const state = { context: {} as Record<string, unknown> };
-      const last = task.attempts >= task.maxAttempts;
+      const declaredDriver = options.traces
+        ? await options.traces.findDriverByTarget(run.workspace, "flow", run.flow).catch(() => undefined)
+        : undefined;
+      // Y.5 (XSY-BP-AT-05): when an outside system drives the process, Open Workspace NEVER schedules retries.
+      const outsideDriven = declaredDriver?.driverKind === "outside_system";
+      const last = outsideDriven || task.attempts >= task.maxAttempts;
+      const runTrace = await resolveOutboundTrace(
+        { workspace: run.workspace, correlationId: run.correlationId, traceparent: context.traceparent, requestId: run.id },
+        { repository: options.traces, spanSeed: `run:${run.id}` },
+      );
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
       const caughtAt = new Map<string, FlowRunError>();
       const waitDays = (await options.waitDays?.(run.workspace)) ?? DAY_LIMIT;
@@ -790,7 +803,7 @@ export function startRunner(options: RunnerOptions) {
           if ((await options.blocked(run.workspace)).includes(definition.module)) throw new WorkspaceError("forbidden", `The organization keeps ${definition.module} from flows.`);
           // An organization's steps are asked as its service account, with a guest's standing (decision 0056).
           const acting: ExecutionContext = run.actor.kind === "service" ? { ...runContext(run), role: "guest" } : context;
-          const step: ExecutionContext = { ...acting, channel: "automation", flowStep, correlationId: run.correlationId, causationId: run.event ?? run.id };
+          const step: ExecutionContext = { ...acting, channel: "automation", flowStep, correlationId: run.correlationId, traceparent: runTrace.traceparent, causationId: run.event ?? run.id };
           // A run a person's own agent started was decided when it started, by the agent's rule on running the flow
           // (WSA-011, section 13 of the agent permissions, item 3); its steps are the flow's, as in a run the person
           // started, and are not asked about one by one: the rule that asks first has its answer in that decision,
@@ -832,7 +845,48 @@ export function startRunner(options: RunnerOptions) {
             const authorized = consequential ? askFirst(once, organizationTaskReviewReason) : once;
             output = await registry.execute(parsed.id, input, { ...authorized, ...(preview ? { preview: true as const } : {}) });
           }
-          await record({ ...base, state: "done", attempt, startedAt: started, durationMs: now() - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
+          const finishedAt = now();
+          await record({ ...base, state: "done", attempt, startedAt: started, durationMs: finishedAt - started, input, output: output === undefined ? null : JSON.parse(JSON.stringify(output)), ...(preview ? { preview: true as const } : {}) });
+          // Record a correlated flow step span for steps that do not already emit their own outbound connection span.
+          if (
+            options.traces
+            && parsed.id !== "automation.connection.call"
+            && parsed.id !== "automation.connection.wait"
+            && parsed.id !== "automation.connection.read"
+            && parsed.id !== "automation.connection.write"
+            && parsed.id !== "automation.agent.send"
+          ) {
+            const stepStageClass: StageTimeClass = parsed.id.startsWith("automation.ai.")
+              ? "model_processing"
+              : parsed.id === "automation.decision.ask" || parsed.id === "automation.approval.run"
+                ? "waiting_for_approval"
+                : waited
+                  ? "waiting_for_person"
+                  : "queued";
+            const stepTrace = await resolveOutboundTrace(step, {
+              repository: options.traces,
+              spanSeed: `step:${run.id}:${key}:${finishedAt}`,
+            });
+            await recordCrossSystemSpan(options.traces, events, step, {
+              traceId: stepTrace.traceId,
+              spanId: stepTrace.spanId,
+              ...(stepTrace.parentSpanId ? { parentSpanId: stepTrace.parentSpanId } : {}),
+              correlationId: stepTrace.correlationId,
+              traceparent: stepTrace.traceparent,
+              direction: "internal",
+              channel: "flow",
+              operationName: `${parsed.id}:${name}`,
+              flowRunId: run.id,
+              stageTimeClass: stepStageClass,
+              status: "ok",
+              startedAt: started,
+              endedAt: finishedAt,
+              durationMs: Math.max(0, finishedAt - started),
+              sourceResourceType: "automation.flow",
+              sourceResourceId: run.flow,
+              metadata: { flow: run.flow, stepKey: key, capability: parsed.id },
+            }).catch(() => undefined);
+          }
           exported(task, output, variables);
           return { kind: "next" };
         } catch (problem) {

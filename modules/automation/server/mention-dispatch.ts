@@ -13,6 +13,7 @@ import type { Identity } from "@open-workspace/server-core/identity";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { mentionGrantDetails, type TaskBinding, type TaskCredentials } from "@open-workspace/server-core/task-credentials";
 import { A2A_HEADER, cancelTask, errorOf, getTask, listContextTasks, NotA2a, readAnswer, readContextTask, sendMessage } from "./a2a.ts";
+import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { agentCardRules } from "./agent-card.ts";
 import type { Connectors } from "./connectors.ts";
 import { answerBody, send, type OutsideTransport } from "./outside.ts";
@@ -54,6 +55,7 @@ interface Options {
   now(): number;
   timeoutMs(workspace: string): Promise<number>;
   transport?: OutsideTransport;
+  traces?: CrossSystemTracesRepository;
 }
 
 // Only the worker supplies the bound task and the pending A2A operation. Neither is accepted as wire input.
@@ -174,12 +176,38 @@ export function startMentionDispatch(options: Options) {
     signal?.throwIfAborted();
     // Once the first send leaves, keep its bounded response so a concurrent cancellation can learn the remote id.
     const responseSignal = request.method === "send" && !request.remote ? undefined : signal;
-    const answer = await (options.transport ?? send)({ url: connector.address, method: "POST", rules: agentCardRules, timeoutMs: budget,
-      headers: { [A2A_HEADER]: A2A_VERSION, accept: "application/json", "content-type": "application/json" }, body: JSON.stringify(body), signal: responseSignal })
-      .catch(() => {
-        signal?.throwIfAborted();
-        throw new WorkspaceError("unavailable", "The outside agent could not be reached within the connection's time limit.");
-      });
+    const outboundTrace = await resolveOutboundTrace(context, { repository: options.traces, spanSeed: `a2a-mention:${task.id}:${id}` });
+    const callStartedAt = options.now();
+    let answer;
+    try {
+      answer = await (options.transport ?? send)({ url: connector.address, method: "POST", rules: agentCardRules, timeoutMs: budget,
+        headers: { [A2A_HEADER]: A2A_VERSION, accept: "application/json", "content-type": "application/json", ...outboundTrace.headers }, body: JSON.stringify(body), signal: responseSignal });
+    } catch {
+      const endedAt = options.now();
+      await recordCrossSystemSpan(options.traces, undefined, context, {
+        traceId: outboundTrace.traceId, spanId: outboundTrace.spanId, ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+        correlationId: outboundTrace.correlationId, traceparent: outboundTrace.traceparent,
+        direction: "outbound", channel: "a2a", operationName: `a2a.mention.${request.method}`,
+        connectionId: connector.id, stageTimeClass: "outside_call", failureClass: "outside_error", status: "error",
+        startedAt: callStartedAt, endedAt, durationMs: Math.max(0, endedAt - callStartedAt),
+        sourceResourceType: "automation.connector", sourceResourceId: connector.id,
+      }).catch(() => undefined);
+      signal?.throwIfAborted();
+      throw new WorkspaceError("unavailable", "The outside agent could not be reached within the connection's time limit.");
+    }
+    {
+      const endedAt = options.now();
+      const ok = answer.status >= 200 && answer.status < 300;
+      await recordCrossSystemSpan(options.traces, undefined, context, {
+        traceId: outboundTrace.traceId, spanId: outboundTrace.spanId, ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+        correlationId: outboundTrace.correlationId, traceparent: outboundTrace.traceparent,
+        direction: "outbound", channel: "a2a", operationName: `a2a.mention.${request.method}`,
+        connectionId: connector.id, stageTimeClass: "outside_call", ...(ok ? {} : { failureClass: "outside_error" as const }), status: ok ? "ok" : "error",
+        startedAt: callStartedAt, endedAt, durationMs: Math.max(0, endedAt - callStartedAt),
+        sourceResourceType: "automation.connector", sourceResourceId: connector.id,
+        metadata: { httpStatus: answer.status, mentionTaskId: task.id },
+      }).catch(() => undefined);
+    }
     if (answer.status < 200 || answer.status >= 300) {
       const code = answer.status === 408 || answer.status === 429 || answer.status >= 500 ? "unavailable" : "not_configured";
       throw new WorkspaceError(code, `The outside agent returned HTTP ${answer.status}.`);

@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 731,
-  "migrationCount": 302,
+  "lastMigrationId": 746,
+  "migrationCount": 304,
   "migrations": {
     "1": {
       "name": "files",
@@ -1210,9 +1210,17 @@
     "731": {
       "name": "decisions_stance_consulted_reminders",
       "sha256": "e2d266f9df1e0e9b56aa2fe10d6429aeacfa078284b636e894726e77c40b9b2a"
+    },
+    "745": {
+      "name": "cross_system_trace_spans_bp78",
+      "sha256": "dfa71f4b58411fcc2ad97eec674c2ca5b444bae9a48c4ff014e8f3505bb9465f"
+    },
+    "746": {
+      "name": "external_record_references_and_drivers_bp78",
+      "sha256": "3fbc36f1976fa338d1b4a870e29638636ba0af31c4e531a883108e1c957d3736"
     }
   },
-  "migrationsHash": "ec89b378d56f23686dd90015bd8e778a6efd02b04799e737ee8fb8f1eb735b2d",
+  "migrationsHash": "d9312ecd52e3dd3643998a563ab6e4308278aaa932bc7269aa1966c2f846e159",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -16430,6 +16438,218 @@
       ],
       "uniqueConstraints": []
     },
+    "cross_system_trace_spans": {
+      "columns": {
+        "channel": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "connection_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "correlation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "direction": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "duration_ms": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "ended_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "external_record_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "failure_class": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "flow_run_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "incident_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "metadata_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "operation_name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "parent_span_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_resource_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "source_resource_type": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "span_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "stage_time_class": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "started_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "status": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "trace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "traceparent": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "cross_system_trace_spans_correlation": {
+          "definition": "CREATE INDEX cross_system_trace_spans_correlation ON cross_system_trace_spans (workspace_id, correlation_id, started_at ASC)",
+          "unique": false
+        },
+        "cross_system_trace_spans_decision": {
+          "definition": "CREATE INDEX cross_system_trace_spans_decision ON cross_system_trace_spans (workspace_id, decision_id, started_at ASC)",
+          "unique": false
+        },
+        "cross_system_trace_spans_flow_run": {
+          "definition": "CREATE INDEX cross_system_trace_spans_flow_run ON cross_system_trace_spans (workspace_id, flow_run_id, started_at ASC)",
+          "unique": false
+        },
+        "cross_system_trace_spans_incident": {
+          "definition": "CREATE INDEX cross_system_trace_spans_incident ON cross_system_trace_spans (workspace_id, incident_id, started_at ASC)",
+          "unique": false
+        },
+        "cross_system_trace_spans_trace": {
+          "definition": "CREATE INDEX cross_system_trace_spans_trace ON cross_system_trace_spans (workspace_id, trace_id, started_at ASC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "data_exports": {
       "columns": {
         "apps": {
@@ -18840,6 +19060,149 @@
       ],
       "uniqueConstraints": []
     },
+    "declared_process_drivers": {
+      "columns": {
+        "completed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "completion_receipt_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "connection_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "driver_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "driver_system_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "end_handover_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "handover_state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "retry_policy_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "start_handover_json": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "target_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "target_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "declared_process_drivers_kind": {
+          "definition": "CREATE INDEX declared_process_drivers_kind ON declared_process_drivers (workspace_id, driver_kind, updated_at DESC)",
+          "unique": false
+        },
+        "declared_process_drivers_target": {
+          "definition": "CREATE INDEX declared_process_drivers_target ON declared_process_drivers (workspace_id, target_kind, target_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "target_kind",
+          "target_id"
+        ]
+      ]
+    },
     "drive_ai_organize_plans": {
       "columns": {
         "applied_at": {
@@ -20221,6 +20584,154 @@
       },
       "primaryKey": [
         "token_hash"
+      ],
+      "uniqueConstraints": []
+    },
+    "external_record_references": {
+      "columns": {
+        "connection_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "correlation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "decision_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "display_label": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "field": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "href": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "last_seen_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "last_seen_status": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "record_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "record_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "system_name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "updated_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "external_record_references_conn_rec": {
+          "definition": "CREATE INDEX external_record_references_conn_rec ON external_record_references (workspace_id, connection_id, record_id)",
+          "unique": false
+        },
+        "external_record_references_correlation": {
+          "definition": "CREATE INDEX external_record_references_correlation ON external_record_references (workspace_id, correlation_id, updated_at DESC)",
+          "unique": false
+        },
+        "external_record_references_decision": {
+          "definition": "CREATE INDEX external_record_references_decision ON external_record_references (workspace_id, decision_id, updated_at DESC)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
       ],
       "uniqueConstraints": []
     },

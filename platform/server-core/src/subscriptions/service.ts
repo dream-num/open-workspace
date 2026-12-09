@@ -13,6 +13,8 @@ import {
 } from "@open-workspace/core/subscription";
 import type { TaskView } from "@open-workspace/core/task";
 import { opaqueMemberRef, outboundAgentHeaders } from "../agents.ts";
+import { CORRELATION_HEADER, createChildTraceparent, TRACE_REFS_DRIVERS_EVENTS, TRACEPARENT_HEADER } from "@open-workspace/core/trace-propagation";
+import { recordCrossSystemSpan, type CrossSystemTracesRepository } from "../trace-propagation.ts";
 import type { Authorization } from "../authorization.ts";
 import { holdToConfirmed } from "../capabilities.ts";
 import type { Sealer } from "../config/secrets.ts";
@@ -138,6 +140,8 @@ export interface SubscriptionOptions {
   transport?: Transport;
   schedule?: number[];
   timeoutMs?: number;
+  /** Optional cross-system traces repository for recording outbound CloudEvents webhook delivery spans (BP78, Y.1). */
+  traces?: CrossSystemTracesRepository;
   now?(): number;
   random?(): number;
 }
@@ -309,13 +313,49 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
   }
   async function post(record: SubscriptionRecord, event: EventEnvelope, context?: ExecutionContext): Promise<{ answer: Answer; at: number; delivered: boolean; error?: string }> {
     const at = now();
-    const body = JSON.stringify(event);
+    const trace = createChildTraceparent({
+      ...(event.traceparent ? { traceparent: event.traceparent } : {}),
+      ...(context?.traceparent && !event.traceparent ? { traceparent: context.traceparent } : {}),
+      correlationId: event.correlationid,
+      spanSeed: `ce:${record.id}:${event.id}:${at}`,
+    });
+    const payloadEvent: EventEnvelope = { ...event, traceparent: trace.traceparent };
+    const body = JSON.stringify(payloadEvent);
     const headers = {
       ...signedHeaders(secretsOf(record, at), event.id, Math.floor(at / 1000), body),
-      ...webhookAgentHeaders(event, context),
+      ...webhookAgentHeaders(payloadEvent, context),
+      [TRACEPARENT_HEADER]: trace.traceparent,
+      [CORRELATION_HEADER]: trace.correlationId,
     };
     const answer = await transport({ address: record.address, headers, body, timeoutMs, rules: await rules() });
     const delivered = answer.status !== undefined && answer.status >= 200 && answer.status < 300;
+    if (options.traces && event.type !== TRACE_REFS_DRIVERS_EVENTS.spanRecorded) {
+      await recordCrossSystemSpan(options.traces, undefined, context ?? system(record.workspace), {
+        traceId: trace.traceId,
+        spanId: trace.spanId,
+        ...(trace.parentSpanId ? { parentSpanId: trace.parentSpanId } : {}),
+        correlationId: trace.correlationId,
+        traceparent: trace.traceparent,
+        direction: "outbound",
+        channel: "cloudevents",
+        operationName: `cloudevents.deliver:${event.type}`,
+        stageTimeClass: "outside_call",
+        ...(delivered ? {} : { failureClass: "outside_error" as const }),
+        status: delivered ? "ok" : "error",
+        startedAt: at,
+        endedAt: at + Math.max(0, answer.durationMs),
+        durationMs: Math.max(0, answer.durationMs),
+        sourceResourceType: SUBSCRIPTION_RESOURCE,
+        sourceResourceId: record.id,
+        metadata: {
+          subscriptionId: record.id,
+          eventId: event.id,
+          eventType: event.type,
+          ...(answer.status !== undefined ? { httpStatus: answer.status } : {}),
+        },
+        emitEvent: false,
+      }).catch(() => undefined);
+    }
     return { answer, at, delivered, ...(delivered ? {} : { error: answer.error ?? `The address answered ${answer.status}.` }) };
   }
   /** The pause before the next attempt: what the address asked for, within a second and a day, or the schedule's. */
@@ -375,7 +415,7 @@ export function createSubscriptions(options: SubscriptionOptions): Subscriptions
     name: SUBSCRIBER, types: ["*"],
     wants: async (event) => (await takers(event)).length > 0,
     async handle(event) {
-      const context: ExecutionContext = { ...system(event.workspace), correlationId: event.correlationid, causationId: event.id };
+      const context: ExecutionContext = { ...system(event.workspace), correlationId: event.correlationid, causationId: event.id, ...(event.traceparent ? { traceparent: event.traceparent } : {}) };
       for (const record of await takers(event)) {
         await tasks.enqueue(DELIVER, { event: event.id, subscription: record.id }, context, { idempotencyKey: `${event.id}:${record.id}` });
       }

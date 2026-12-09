@@ -19,9 +19,15 @@ import {
   OUTCOME_LABELS_PORT,
   STAGE_METRICS_PORT,
 } from "@open-workspace/server-core/outcomes-stages";
+import { CROSS_SYSTEM_TRACES_REPOSITORY, memoryCrossSystemTraces } from "@open-workspace/server-core/trace-propagation";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { createStageMetricsService, stageMetricsEvents } from "./stage-metrics.ts";
 import { createGradedOutcomesService, gradedOutcomesEvents } from "./graded-outcomes.ts";
+import { createExternalReferencesService, externalReferenceEvents } from "./external-references.ts";
+import { createOutsideRecordPassageSource, OUTSIDE_RECORD_ANCHOR_RESOURCE } from "./knowledge-outside-record-anchor.ts";
+import { createProcessDriversService, processDriverEvents } from "./process-drivers.ts";
+import { createTraceTimelineService, traceSpanEvents } from "./trace-timeline.ts";
 import { APPROVAL_FLOW_STEP, createApprovalFlowEngine } from "./approval-flows.ts";
 import { startDataSync, type DataSyncService } from "./data-sync.ts";
 import {
@@ -292,8 +298,8 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
-    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, CROSS_SYSTEM_TRACES_REPOSITORY, PASSAGE_SOURCES, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
+    events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, ...traceSpanEvents, ...externalReferenceEvents, ...processDriverEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
     aiFeatures: translateFeatures(automationFeatures, { "zh-CN": featuresZhCN }),
@@ -381,9 +387,10 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     };
     const engine = startEngine({ repository, events, tasks, registry, blocked: settings.blocked, migrated: (event) => runner.starting(event, true) });
     // Outside connections (X6) need the sealed secrets for their proofs and flows kept as files for their steps.
+    const traces = services.find(CROSS_SYSTEM_TRACES_REPOSITORY) ?? memoryCrossSystemTraces();
     const secrets = services.find(SECRETS);
     const connections: Connections | undefined = secrets && documents ? startConnections({
-      repository, secrets, events, tasks, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS),
+      repository, secrets, events, tasks, audit: services.find(AUDIT_LOG), memberships: services.find(MEMBERSHIPS), traces,
       settings: {
         callbackSeconds: (workspace) => value<number>("automation.callbackSeconds", workspace),
         privateOnly: (workspace) => value<boolean>("automation.connectionsPrivateOnly", workspace),
@@ -398,7 +405,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     notifications?.catalog("automation", notificationTexts);
     // Connectors to outside MCP/HTTP/Code services and the connections through them (X8, V.1-V.6), for flows, Copilot, Mail AI, and the agent.
     const connectors: Connectors | undefined = secrets ? startConnectors({
-      repository, secrets, events, transport, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
+      repository, secrets, events, transport, traces, now, questions: connections?.questions, audit: services.find(AUDIT_LOG), notifications,
       fileLabels: services.find(FILE_LABELS), configuration,
       memberships: services.find(MEMBERSHIPS), region: services.find(REGION_POLICY),
       settings: {
@@ -416,7 +423,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     // The AI steps (F2) ask a model through the models module alone, and make a file through the editors' own capability.
     const origin = () => new URL(context.config.url ?? `http://localhost:${context.config.port}`).origin;
     const timeoutMs = (workspace: string) => value<number>("automation.mentionTimeoutMs", workspace);
-    const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport,
+    const dispatch = startMentionDispatch({ repository, registry, mentionable, now, origin, timeoutMs, transport, traces,
       credentials: () => services.find(TASK_CREDENTIALS), authorization: services.find(AUTHORIZATION), identity: services.find(IDENTITY), checkSending: connectors?.checkSending });
     const mentionTasks = startMentionTasks({ repository, registry, mentionable, tasks, events, dispatch, now, audit: services.find(AUDIT_LOG), notifications,
       memberships: services.find(MEMBERSHIPS), posts: () => services.find(CHAT_POSTS), runs: () => services.find(AGENT_RUNS),
@@ -473,7 +480,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     const runner = startRunner({
       goals, documents, authorization: services.find(AUTHORIZATION),
       acceptsChat: chatStarter.accepts,
-      repository, events, tasks, registry, audit: services.find(AUDIT_LOG), limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays,
+      repository, events, tasks, registry, audit: services.find(AUDIT_LOG), limits: settings.limits, blocked: settings.blocked, now, time, steps, waitDays, traces,
       // A step a rule asks first about waits for its request and goes on when it is decided (AP3, #485).
       ...(services.find(REQUESTS) ? { requests: services.find(REQUESTS)! } : {}),
       standing: (workspace, actor) => durable.standing(workspace, actor),
@@ -508,6 +515,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       limits: async (workspace) => ({ runsPerDay: (await settings.limits(workspace)).runsPerDay }),
       origin,
       on: (workspace) => context.isOn(workspace),
+      traces,
       now,
     }) : undefined;
     if (documents) services.provide(FORWARD_RULE_FLOWS, forwardingFlows(flows, documents, registry, settings, events, repository, runner));
@@ -759,11 +767,64 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       summarizeStages: (ctx, filter) => stageMetrics.summarizeStages(ctx, filter),
       summarizeGradedOutcomes: (ctx, filter) => gradedOutcomes.summarizeOutcomes(ctx, filter),
     });
+    const flowsVisibleCheck = documents
+      ? async (ctx: ExecutionContext, flowId: string) => {
+          try { await flows.visible(ctx, flowId); return true; } catch { return false; }
+        }
+      : undefined;
+    const flowsEditableCheck = documents
+      ? async (ctx: ExecutionContext, flowId: string) => {
+          try { await flows.editable(ctx, flowId); return true; } catch { return false; }
+        }
+      : undefined;
+    const externalRefs = createExternalReferencesService({
+      repository: traces,
+      automationRepository: repository,
+      events,
+      adminPrivileges,
+      memberships: services.find(MEMBERSHIPS),
+      decisions: () => services.find(DECISIONS_PORT),
+      now,
+    });
+    const processDrivers = createProcessDriversService({
+      repository: traces,
+      automationRepository: repository,
+      events,
+      adminPrivileges,
+      decisions: () => services.find(DECISIONS_PORT),
+      flowsVisible: flowsVisibleCheck,
+      flowsEditable: flowsEditableCheck,
+      now,
+    });
+    const traceTimeline = createTraceTimelineService({
+      repository: traces,
+      outcomesRepository: services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY),
+      automationRepository: repository,
+      adminPrivileges,
+      memberships: services.find(MEMBERSHIPS),
+      decisions: () => services.find(DECISIONS_PORT),
+      flowsVisible: flowsVisibleCheck,
+    });
+    services.find(PASSAGE_SOURCES)?.register(
+      OUTSIDE_RECORD_ANCHOR_RESOURCE,
+      createOutsideRecordPassageSource({
+        repository: traces,
+        automationRepository: repository,
+        adminPrivileges,
+        memberships: services.find(MEMBERSHIPS),
+        decisions: () => services.find(DECISIONS_PORT),
+        capabilities: () => registry,
+        isOn: (workspace) => context.isOn(workspace),
+      }),
+    );
     return {
       capabilities: [
         ...automationCapabilities(repository, tasks, engine.checked, settings.allowed, events, documents ? withRemove : undefined),
         ...stageMetrics.capabilities,
         ...gradedOutcomes.capabilities,
+        ...traceTimeline.capabilities,
+        ...externalRefs.capabilities,
+        ...processDrivers.capabilities,
         ...(documents ? flowCapabilities(flows, { repository, runner, tasks, events, settings }) : []),
         ...(connections?.capabilities ?? []),
         ...(connectors?.capabilities ?? []),

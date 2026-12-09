@@ -17,6 +17,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
+import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { noteAudit, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -300,6 +301,7 @@ export interface ConnectorsOptions {
   rules(): Promise<AddressRules>;
   origin(): string;
   transport?: OutsideTransport;
+  traces?: CrossSystemTracesRepository;
   now?(): number;
 }
 
@@ -1002,19 +1004,26 @@ export function startConnectors(options: ConnectorsOptions) {
       }
       const shown = await presented(connector, link, context);
       const agentHeaders = outboundAgentHeaders(context);
+      const outboundTrace = await resolveOutboundTrace(context, {
+        repository: options.traces,
+        spanSeed: `mcp:${connector.id}:${input.operation}:${now()}`,
+      });
       const attribution = auditActorAttribution(context);
-      const mcpMeta = attribution.actedBy === "agent"
-        ? {
-            openWorkspaceActedBy: "agent",
-            openWorkspaceAgentKind: attribution.agentKind,
-            ...(agentHeaders["X-Open-Workspace-On-Behalf-Of"]
-              ? { openWorkspaceOnBehalfOf: agentHeaders["X-Open-Workspace-On-Behalf-Of"] }
-              : {}),
-          }
-        : undefined;
-      const mcpOptions = Object.keys(agentHeaders).length || mcpMeta
-        ? { ...(Object.keys(agentHeaders).length ? { headers: agentHeaders } : {}), ...(mcpMeta ? { meta: mcpMeta } : {}) }
-        : undefined;
+      const mcpMeta: Record<string, unknown> = {
+        traceparent: outboundTrace.traceparent,
+        openWorkspaceCorrelationId: outboundTrace.correlationId,
+        ...(attribution.actedBy === "agent"
+          ? {
+              openWorkspaceActedBy: "agent",
+              openWorkspaceAgentKind: attribution.agentKind,
+              ...(agentHeaders["X-Open-Workspace-On-Behalf-Of"]
+                ? { openWorkspaceOnBehalfOf: agentHeaders["X-Open-Workspace-On-Behalf-Of"] }
+                : {}),
+            }
+          : {}),
+      };
+      const mergedHeaders = { ...agentHeaders, ...outboundTrace.headers };
+      const mcpOptions = { headers: mergedHeaders, meta: mcpMeta };
       // The server is read before each call, so that what it says of the tool now is what was allowed (AGF-022).
       let listed: ListedTool[];
       try {
@@ -1058,11 +1067,58 @@ export function startConnectors(options: ConnectorsOptions) {
       else await sending(connector, context, kinds, sentArguments);
       await checkAndRecordUsage(connector, context);
       let answer;
+      const mcpStartedAt = now();
+      const runId = "run" in maker ? maker.run : undefined;
       try {
         answer = await mcp.call(connector.address, shown, operation.name, sentArguments, selected ? recheckSelection : undefined, mcpOptions);
       } catch (error) {
+        const mcpEndedAt = now();
+        await recordCrossSystemSpan(options.traces, events, context, {
+          traceId: outboundTrace.traceId,
+          spanId: outboundTrace.spanId,
+          ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+          correlationId: outboundTrace.correlationId,
+          traceparent: outboundTrace.traceparent,
+          direction: "outbound",
+          channel: "mcp",
+          operationName: `mcp.${operation.name}`,
+          connectionId: connector.id,
+          ...(runId ? { flowRunId: runId } : {}),
+          stageTimeClass: "outside_call",
+          failureClass: "outside_error",
+          status: "error",
+          startedAt: mcpStartedAt,
+          endedAt: mcpEndedAt,
+          durationMs: Math.max(0, mcpEndedAt - mcpStartedAt),
+          sourceResourceType: "automation.connector",
+          sourceResourceId: connector.id,
+        }).catch(() => undefined);
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);
         throw error;
+      }
+      {
+        const mcpEndedAt = now();
+        await recordCrossSystemSpan(options.traces, events, context, {
+          traceId: outboundTrace.traceId,
+          spanId: outboundTrace.spanId,
+          ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+          correlationId: outboundTrace.correlationId,
+          traceparent: outboundTrace.traceparent,
+          direction: "outbound",
+          channel: "mcp",
+          operationName: `mcp.${operation.name}`,
+          connectionId: connector.id,
+          ...(runId ? { flowRunId: runId } : {}),
+          stageTimeClass: "outside_call",
+          ...(answer.isError ? { failureClass: "outside_error" as const } : {}),
+          status: answer.isError ? "error" : "ok",
+          startedAt: mcpStartedAt,
+          endedAt: mcpEndedAt,
+          durationMs: Math.max(0, mcpEndedAt - mcpStartedAt),
+          ...(answer.records?.[0] ? { externalRecord: { ...answer.records[0], connectionId: connector.id, systemName: connector.name, lastSeenAt: new Date(mcpEndedAt).toISOString() } } : {}),
+          sourceResourceType: "automation.connector",
+          sourceResourceId: connector.id,
+        }).catch(() => undefined);
       }
       if (selected) await recheckSelection();
       if (link) await used(link, maker);

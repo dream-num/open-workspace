@@ -50,6 +50,7 @@ import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
+import { postgresCrossSystemTraces, sqliteCrossSystemTraces } from "../cross-system-traces.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -914,6 +915,32 @@ async function seeded() {
     validFrom: now + 3000, recordedAt: now + 3000, actorId: "u-ada", actorKind: "person",
     metadata: { source: "crm" },
   });
+  // BP78 cross-system trace spans, external record references, and declared process drivers (migrations 745-746).
+  const crossTraces = sqliteCrossSystemTraces(database);
+  await crossTraces.putSpan({
+    id: "span-move-1", workspaceId: "default",
+    traceId: "4bf92f3577b34da6a3ce929d0e0e4736", spanId: "00f067aa0ba902b7",
+    correlationId: "corr-move-1", traceparent: "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+    direction: "outbound", channel: "http", operationName: "crm.opportunity.get",
+    connectionId: "crm-conn-1", decisionId: "dec-move-1", flowRunId: "run-move-1",
+    stageTimeClass: "outside_call", status: "ok", startedAt: now, endedAt: now + 320, durationMs: 320,
+    externalRecord: { label: "Opp 101", recordId: "opp-101", connectionId: "crm-conn-1", systemName: "CRM", lastSeenStatus: "Negotiation", lastSeenAt: decNowIso },
+    metadata: { httpStatus: 200 },
+  });
+  await crossTraces.upsertExternalReference({
+    id: "extref-move-1", workspaceId: "default", connectionId: "crm-conn-1", systemName: "CRM",
+    recordType: "opportunity", recordId: "opp-101", displayLabel: "Acme Q4 Renewal", field: "discount_pct",
+    href: "https://crm.example/opps/opp-101", lastSeenStatus: "Negotiation", lastSeenAt: decNowIso,
+    decisionId: "dec-move-1", correlationId: "corr-move-1", createdAt: now, updatedAt: now + 100, createdBy: "u-ada",
+  });
+  await crossTraces.upsertDriver({
+    id: "drv-move-1", workspaceId: "default", targetKind: "flow", targetId: "flow-erp-1",
+    driverKind: "outside_system", driverSystemName: "SAP ERP", connectionId: "erp-conn-1",
+    startHandover: { kind: "webhook", name: "erp.purchase.review" },
+    endHandover: { kind: "cloudevent", name: "automation.driver.handoverCompleted", eventType: "automation.driver.handoverCompleted" },
+    handoverState: "completed_reported", completedAt: now + 500, completionReceipt: { purchaseOrderId: "PO-99" },
+    createdAt: now, updatedAt: now + 500,
+  });
   // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
   const decisionStances = sqliteDecisionStances(database);
   await decisionStances.putProposal({
@@ -1505,6 +1532,9 @@ function expectedTables() {
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
+    { table: "cross_system_trace_spans", rows: 1 },
+    { table: "external_record_references", rows: 1 },
+    { table: "declared_process_drivers", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1735,6 +1765,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await outcomesMoved.listStageTimings("default"), await outcomesBefore.listStageTimings("default"));
   assert.deepEqual(await outcomesMoved.listGradedOutcomes("default", { includeSuperseded: true }), await outcomesBefore.listGradedOutcomes("default", { includeSuperseded: true }));
   assert.deepEqual(await outcomesMoved.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }), await outcomesBefore.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }));
+  const [tracesBefore, tracesMoved] = [sqliteCrossSystemTraces(source), postgresCrossSystemTraces(target)];
+  assert.deepEqual(await tracesMoved.listSpans("default"), await tracesBefore.listSpans("default"));
+  assert.deepEqual(await tracesMoved.listExternalReferences("default"), await tracesBefore.listExternalReferences("default"));
+  assert.deepEqual(await tracesMoved.listDrivers("default"), await tracesBefore.listDrivers("default"));
   const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));

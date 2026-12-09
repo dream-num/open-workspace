@@ -73,6 +73,7 @@ export function PassageLinks({ passages, name, newTab, highlight, action }: {
     const position = anchor.kind === "cell" ? columnName(anchor.column) + (anchor.row + 1)
       : anchor.kind === "range" ? columnName(anchor.startColumn) + (anchor.startRow + 1) + "–" + columnName(anchor.endColumn) + (anchor.endRow + 1)
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })
+      : anchor.kind === "outsideRecord" ? (anchor.field ? `${anchor.recordId} · ${anchor.field}` : anchor.recordId)
       : anchor.kind === "minutes" || anchor.kind === "transcriptSegment" ? Math.floor(anchor.startMs / 60000) + ":" + String(Math.floor(anchor.startMs / 1000) % 60).padStart(2, "0") : "";
     const when = source.updatedAt > 0 ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(source.updatedAt) : "";
     return <li key={source.id} className="ws-result-card">

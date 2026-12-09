@@ -5,6 +5,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import { errorForChannel, isWorkspaceError, WorkspaceError, type ErrorBody } from "@open-workspace/core/errors";
 import type { AuthenticateTaskBearer } from "@open-workspace/server-core/task-credentials";
 import { contextFor, Picture, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import { withInboundTrace } from "@open-workspace/server-core/trace-propagation";
 import { NO_ORGANIZATION, WHOLE_FILE, type ServerContext } from "@open-workspace/server-core/module";
 import { continuation, createResultStore, textOf } from "./results.ts";
 import { skillText, type ServerSkills, type SkillReader } from "@open-workspace/server-core/server-skills";
@@ -149,7 +150,7 @@ export function serveTools({ app, config, identify }: ServerContext, registry: C
         if (error instanceof UnknownToolset) return reply.code(400).send(failure(error.message, message.id ?? null, -32602));
         throw error;
       }
-      const context = contextFor(principal, "mcp", request.id);
+      const context = withInboundTrace(contextFor(principal, "mcp", request.id), request.headers);
       const baseSkillReader: SkillReader = { scopes: principal.scopes, role: principal.workspace.role, ...(principal.via ? { delegation: principal.via } : {}) };
       const specialistAdmin = (!principal.via || principal.via.administer === true)
         && Boolean(options.hasAdminAccess && await options.hasAdminAccess(context).catch(() => false));

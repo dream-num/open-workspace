@@ -10,6 +10,8 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
 import { auditActorAttribution, outboundAgentHeaders } from "@open-workspace/server-core/agents";
+import { captureInboundTraceHeaders, createChildTraceparent } from "@open-workspace/core/trace-propagation";
+import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { SecretStore } from "@open-workspace/server-core/config/secrets";
@@ -89,6 +91,7 @@ export interface ConnectionsOptions {
   /** Whether the organization has automation on: a callback to one that turned it off is refused. */
   on?(workspace: string): Promise<boolean>;
   transport?: OutsideTransport;
+  traces?: CrossSystemTracesRepository;
   now?(): number;
   /** Waits between two reads of an outside agent's task (F4). Left out: a timer. */
   sleep?(ms: number, signal?: AbortSignal): Promise<void>;
@@ -209,8 +212,39 @@ export function startConnections(options: ConnectionsOptions) {
       };
       await beforeSend(connection);
       const agentHeaders = outboundAgentHeaders(context);
-      const response = await outside.call(connection, operation, await opened(connection), { id: context.requestId, body: args, ...(Object.keys(agentHeaders).length ? { headers: agentHeaders } : {}), authorize });
+      const outboundTrace = await resolveOutboundTrace(context, {
+        repository: options.traces,
+        spanSeed: `http-read:${connection.id}:${operation.name}:${context.requestId}`,
+      });
+      const callStart = now();
+      const response = await outside.call(connection, operation, await opened(connection), {
+        id: context.requestId,
+        body: args,
+        headers: { ...agentHeaders, ...outboundTrace.headers },
+        authorize,
+      });
+      const callEnd = now();
       const error = refusalOf(connection, operation, response);
+      await recordCrossSystemSpan(options.traces, events, context, {
+        traceId: outboundTrace.traceId,
+        spanId: outboundTrace.spanId,
+        ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+        correlationId: outboundTrace.correlationId,
+        traceparent: outboundTrace.traceparent,
+        direction: "outbound",
+        channel: "http",
+        operationName: `${connection.name}.${operation.name}`,
+        connectionId: connection.id,
+        stageTimeClass: "outside_call",
+        ...(error ? { failureClass: "outside_error" as const } : {}),
+        status: error ? "error" : "ok",
+        startedAt: callStart,
+        endedAt: callEnd,
+        durationMs: Math.max(0, callEnd - callStart),
+        sourceResourceType: "automation.connection",
+        sourceResourceId: connection.id,
+        metadata: { httpStatus: response.status, method: operation.method, path: operation.path },
+      }).catch(() => undefined);
       if (error) throw error;
       await authorize();
       if (response.truncated) throw new WorkspaceError("invalid_input", "The API response exceeded the connection limit. Narrow the query and try again.");
@@ -358,9 +392,68 @@ export function startConnections(options: ConnectionsOptions) {
       const proof = await opened(connection);
       const id = `${run.id}:${key}`;
       const agentHeaders = outboundAgentHeaders(context);
+      const outboundTrace = await resolveOutboundTrace(context, {
+        repository: options.traces,
+        spanSeed: `http:${run.id}:${key}:${now()}`,
+      });
       if (!waits) {
-        const answer = await outside.call(connection, operation, proof, { id, body: input.body, ...(Object.keys(agentHeaders).length ? { headers: agentHeaders } : {}), signal: given.signal });
+        const callStart = now();
+        let answer;
+        try {
+          answer = await outside.call(connection, operation, proof, {
+            id,
+            body: input.body,
+            headers: { ...agentHeaders, ...outboundTrace.headers },
+            signal: given.signal,
+          });
+        } catch (err) {
+          const callEnd = now();
+          await recordCrossSystemSpan(options.traces, events, context, {
+            traceId: outboundTrace.traceId,
+            spanId: outboundTrace.spanId,
+            ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+            correlationId: outboundTrace.correlationId,
+            traceparent: outboundTrace.traceparent,
+            direction: "outbound",
+            channel: "http",
+            operationName: `${connection.name}.${operation.name}`,
+            connectionId: connection.id,
+            flowRunId: run.id,
+            stageTimeClass: "outside_call",
+            failureClass: "outside_error",
+            status: "error",
+            startedAt: callStart,
+            endedAt: callEnd,
+            durationMs: Math.max(0, callEnd - callStart),
+            sourceResourceType: "automation.connection",
+            sourceResourceId: connection.id,
+            metadata: { flow: run.flow, stepKey: key, method: operation.method, path: operation.path },
+          }).catch(() => undefined);
+          throw err;
+        }
+        const callEnd = now();
         const refusal = refusalOf(connection, operation, answer);
+        await recordCrossSystemSpan(options.traces, events, context, {
+          traceId: outboundTrace.traceId,
+          spanId: outboundTrace.spanId,
+          ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+          correlationId: outboundTrace.correlationId,
+          traceparent: outboundTrace.traceparent,
+          direction: "outbound",
+          channel: "http",
+          operationName: `${connection.name}.${operation.name}`,
+          connectionId: connection.id,
+          flowRunId: run.id,
+          stageTimeClass: "outside_call",
+          ...(refusal ? { failureClass: "outside_error" as const } : {}),
+          status: refusal ? "error" : "ok",
+          startedAt: callStart,
+          endedAt: callEnd,
+          durationMs: Math.max(0, callEnd - callStart),
+          sourceResourceType: "automation.connection",
+          sourceResourceId: connection.id,
+          metadata: { httpStatus: answer.status, flow: run.flow, stepKey: key, method: operation.method, path: operation.path },
+        }).catch(() => undefined);
         if (refusal) {
           await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
           throw Object.assign(refusal, { recorded: true });
@@ -389,8 +482,36 @@ export function startConnections(options: ConnectionsOptions) {
       const callback = { url, expiresAt: expires };
       const sent = input.body === undefined || input.body === null ? { callback }
         : typeof input.body === "object" && !Array.isArray(input.body) ? { ...input.body as Record<string, unknown>, callback } : input.body;
-      const answer = await outside.call(connection, operation, proof, { id, body: sent, headers: { ...agentHeaders, [callbackHeaders.url]: url, [callbackHeaders.expires]: expires }, signal: given.signal });
+      const waitCallStart = now();
+      const answer = await outside.call(connection, operation, proof, {
+        id,
+        body: sent,
+        headers: { ...agentHeaders, ...outboundTrace.headers, [callbackHeaders.url]: url, [callbackHeaders.expires]: expires },
+        signal: given.signal,
+      });
+      const waitCallEnd = now();
       const refusal = refusalOf(connection, operation, answer);
+      await recordCrossSystemSpan(options.traces, events, context, {
+        traceId: outboundTrace.traceId,
+        spanId: outboundTrace.spanId,
+        ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+        correlationId: outboundTrace.correlationId,
+        traceparent: outboundTrace.traceparent,
+        direction: "outbound",
+        channel: "http",
+        operationName: `${connection.name}.${operation.name}`,
+        connectionId: connection.id,
+        flowRunId: run.id,
+        stageTimeClass: "outside_call",
+        ...(refusal ? { failureClass: "outside_error" as const } : {}),
+        status: refusal ? "error" : "ok",
+        startedAt: waitCallStart,
+        endedAt: waitCallEnd,
+        durationMs: Math.max(0, waitCallEnd - waitCallStart),
+        sourceResourceType: "automation.connection",
+        sourceResourceId: connection.id,
+        metadata: { httpStatus: answer.status, flow: run.flow, stepKey: key, waitsForCallback: true },
+      }).catch(() => undefined);
       if (refusal) {
         await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
         throw Object.assign(refusal, { recorded: true });
@@ -453,8 +574,40 @@ export function startConnections(options: ConnectionsOptions) {
       const started = now();
       let attempt = 0;
       const ask = async (body: unknown, requestId: string): Promise<AgentAnswer> => {
-        const answer = await outside.call(connection, operation, proof, { id: `${id}:${attempt++}`, body, headers: { ...agentHeaders, [A2A_HEADER]: A2A_VERSION }, signal: given.signal });
+        const a2aTrace = await resolveOutboundTrace(context, {
+          repository: options.traces,
+          spanSeed: `a2a:${run.id}:${key}:${attempt}`,
+        });
+        const callStart = now();
+        const answer = await outside.call(connection, operation, proof, {
+          id: `${id}:${attempt++}`,
+          body,
+          headers: { ...agentHeaders, ...a2aTrace.headers, [A2A_HEADER]: A2A_VERSION },
+          signal: given.signal,
+        });
+        const callEnd = now();
         const refusal = refusalOf(connection, operation, answer);
+        await recordCrossSystemSpan(options.traces, events, context, {
+          traceId: a2aTrace.traceId,
+          spanId: a2aTrace.spanId,
+          ...(a2aTrace.parentSpanId ? { parentSpanId: a2aTrace.parentSpanId } : {}),
+          correlationId: a2aTrace.correlationId,
+          traceparent: a2aTrace.traceparent,
+          direction: "outbound",
+          channel: "a2a",
+          operationName: `a2a.${connection.name}.${operation.name}`,
+          connectionId: connection.id,
+          flowRunId: run.id,
+          stageTimeClass: "outside_call",
+          ...(refusal ? { failureClass: "outside_error" as const } : {}),
+          status: refusal ? "error" : "ok",
+          startedAt: callStart,
+          endedAt: callEnd,
+          durationMs: Math.max(0, callEnd - callStart),
+          sourceResourceType: "automation.connection",
+          sourceResourceId: connection.id,
+          metadata: { httpStatus: answer.status, flow: run.flow, stepKey: key },
+        }).catch(() => undefined);
         if (refusal) {
           await record(context, capability, isWorkspaceError(refusal) ? refusal.code : "unavailable", { connection: connection.id, connectionName: connection.name, flow: run.flow, run: run.id, owner: run.actor.id, service: operation.name, ending: String(answer.status) });
           throw Object.assign(refusal, { recorded: true });
@@ -566,6 +719,35 @@ export function startConnections(options: ConnectionsOptions) {
       if (!valid(body)) return refuse(400, "invalid_input", "body", `The callback's body does not match what the step waits for: ${ajv.errorsText(valid.errors, { dataVar: "body" })}.`);
     }
     if (!await repository.settleCallback(wait.id, "received", at, body)) return refuse(409, "conflict", "used", "This address was called already: it is valid once.");
+    {
+      const inboundTrace = captureInboundTraceHeaders(headers);
+      const correlationId = run.correlationId ?? inboundTrace.correlationId ?? wait.run;
+      const cbTrace = createChildTraceparent({
+        ...(inboundTrace.traceparent ? { traceparent: inboundTrace.traceparent } : {}),
+        correlationId,
+        spanSeed: `callback:${wait.id}:${at}`,
+      });
+      await recordCrossSystemSpan(options.traces, events, { ...context, correlationId, traceparent: cbTrace.traceparent }, {
+        traceId: cbTrace.traceId,
+        spanId: cbTrace.spanId,
+        ...(cbTrace.parentSpanId ? { parentSpanId: cbTrace.parentSpanId } : {}),
+        correlationId,
+        traceparent: cbTrace.traceparent,
+        direction: "inbound",
+        channel: "webhook",
+        operationName: `callback.received:${connection.name}`,
+        connectionId: wait.connection,
+        flowRunId: wait.run,
+        stageTimeClass: "waiting_for_outside_system",
+        status: "ok",
+        startedAt: wait.createdAt,
+        endedAt: at,
+        durationMs: Math.max(0, at - wait.createdAt),
+        sourceResourceType: "automation.connection",
+        sourceResourceId: wait.connection,
+        metadata: { callbackId: wait.id, flow: wait.flow },
+      }).catch(() => undefined);
+    }
     await record(context, "automation.callback.received", "done", { connection: wait.connection, flow: wait.flow, run: wait.run, owner: run.actor.id });
     await events.publish(context, connectionEvents.callbackReceived.type, { id: wait.id, run: wait.run, flow: wait.flow, connection: wait.connection }, { subject: wait.run });
     await runner.wake(wait.workspace, wait.run);
@@ -770,7 +952,8 @@ export function startConnections(options: ConnectionsOptions) {
       const operation: ConnectionOperation = named ?? { name: "test", method: "GET", path: "", writes: false };
       let outcome: { ok: boolean; status?: number; message?: string };
       try {
-        const answer = await outside.call(connection, operation, await opened(connection), { id: `test:${randomUUID()}` });
+        const testTrace = await resolveOutboundTrace(context, { repository: options.traces, spanSeed: `test:${connection.id}:${now()}` });
+        const answer = await outside.call(connection, operation, await opened(connection), { id: `test:${randomUUID()}`, headers: testTrace.headers });
         const refused = answer.status === 401 || answer.status === 403;
         outcome = refused ? { ok: false, status: answer.status, message: `The service refused the workspace's proof (${answer.status}).` }
           : answer.status >= 500 ? { ok: false, status: answer.status, message: `The service failed (${answer.status}).` }

@@ -15,6 +15,8 @@ import {
 } from "@open-workspace/automation-contracts/incoming-webhooks";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
+import { captureInboundTraceHeaders, createChildTraceparent } from "@open-workspace/core/trace-propagation";
+import { recordCrossSystemSpan, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { SECRET_PREFIX, webhookHeaders } from "@open-workspace/core/subscription";
 import {
@@ -532,6 +534,7 @@ export interface IncomingWebhooksOptions {
   ipRateLimitPerMinute?: number;
   maxIpBuckets?: number;
   maxWebhookBuckets?: number;
+  traces?: CrossSystemTracesRepository;
   now?(): number;
 }
 
@@ -1074,6 +1077,18 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
 
     // 10. Queue the live flow run strictly as `actor` with validated payload as `$workflow.input`.
     // Re-verifies active flow binding (enabled, enabledBy identity match, incoming-webhook starter) inside the transaction.
+    const inboundTrace = captureInboundTraceHeaders(headers);
+    const runCorrelationId = inboundTrace.correlationId ?? randomUUID();
+    const webhookTrace = createChildTraceparent({
+      ...(inboundTrace.traceparent ? { traceparent: inboundTrace.traceparent } : {}),
+      correlationId: runCorrelationId,
+      spanSeed: `webhook:${webhook.id}:${sigResult.deliveryId}`,
+    });
+    const tracedSysCtx: ExecutionContext = {
+      ...sysCtx,
+      correlationId: runCorrelationId,
+      traceparent: webhookTrace.traceparent,
+    };
     const { runsPerDay } = await options.limits(webhook.workspace);
     const run: DocumentRun = {
       id: randomUUID(),
@@ -1084,7 +1099,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       state: "queued",
       at,
       event: `webhook:${webhook.id}:${sigResult.deliveryId}`,
-      correlationId: randomUUID(),
+      correlationId: runCorrelationId,
       actor,
       input: validated.payload,
     };
@@ -1104,7 +1119,7 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       const started = await runner.startIncomingWebhook(store, currentBinding.flow, run, runsPerDay);
       if (started.state !== "started") return started;
       await store.recordIncomingWebhookTriggered(webhook.workspace, webhook.id, at);
-      await events.publish(sysCtx, incomingWebhookEvents.triggered.type, {
+      await events.publish(tracedSysCtx, incomingWebhookEvents.triggered.type, {
         webhookId: webhook.id,
         flowId: binding.flow.id,
         runId: run.id,
@@ -1123,7 +1138,31 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       return reject(401, "unauthenticated", "replayed_webhook_id", "This webhook delivery ID has already been processed.");
     }
 
-    await recordAudit(sysCtx, "automation.webhook.receive", "done", {
+    await recordCrossSystemSpan(options.traces, events, tracedSysCtx, {
+      traceId: webhookTrace.traceId,
+      spanId: webhookTrace.spanId,
+      ...(webhookTrace.parentSpanId ? { parentSpanId: webhookTrace.parentSpanId } : {}),
+      correlationId: runCorrelationId,
+      traceparent: webhookTrace.traceparent,
+      direction: "inbound",
+      channel: "webhook",
+      operationName: `webhook.incoming:${webhook.id}`,
+      flowRunId: run.id,
+      status: "ok",
+      startedAt: at,
+      endedAt: now(),
+      durationMs: Math.max(0, now() - at),
+      sourceResourceType: "automation.webhook",
+      sourceResourceId: webhook.id,
+      metadata: {
+        webhookId: webhook.id,
+        flowId: binding.flow.id,
+        deliveryId: sigResult.deliveryId,
+        ...(inboundTrace.traceparent ? { inboundTraceparent: inboundTrace.traceparent } : {}),
+      },
+    }).catch(() => undefined);
+
+    await recordAudit(tracedSysCtx, "automation.webhook.receive", "done", {
       webhookId: webhook.id,
       flowId: binding.flow.id,
       runId: run.id,
@@ -1138,6 +1177,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         runId: run.id,
         taskId: queued.taskId,
         flowId: binding.flow.id,
+        correlationId: runCorrelationId,
+        traceparent: webhookTrace.traceparent,
         webhookId: webhook.id,
       },
     };

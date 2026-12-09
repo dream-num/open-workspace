@@ -64,6 +64,8 @@ export interface ExecutionContext {
    * request. Absent: the chain starts here, with `requestId`. Events carry it, and a starter ignores its own (EVT-06).
    */
   correlationId?: string;
+  /** Validated W3C Trace Context `traceparent` (`00-<32hex>-<16hex>-<2hex>`) carried across workspace and outside hops (BP78, Y.1). */
+  traceparent?: string;
   /** The event or request that caused this directly. */
   causationId?: string;
   /**

@@ -141,6 +141,9 @@ test("an appointer made a guest, suspended or removed ends their appointments; o
   assert.equal(await onEvent({ type: "organization.member.changed", workspace: "default", data: { userId: "ada", role: "guest", state: "active" } }), 1);
   assert.equal((await port.inForce("default", call.place)).length, 0);
   assert.deepEqual((await port.inForce("default", other.place)).map((each) => each.id), [other.id]);
+  // Departed members immediately lose all standing agent delegations (OFF1).
+  assert.equal(await onEvent({ type: "organization.member.departed", workspace: "default", data: { userId: "bob", departedBy: "ada", departedAt: 2000 } }), 1);
+  assert.equal((await port.inForce("default", other.place)).length, 0);
 });
 
 test("the sweep ends what ran out of time and what its place says no longer holds, tells listeners and withdraws what each asked", async () => {

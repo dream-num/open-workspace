@@ -10,7 +10,7 @@ import type { Group, GroupMember, Invitation, InvitationDestination, Member, Org
 import type { AppliedStarterPack } from "@open-workspace/core/starter-packs";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "./repository.ts";
-import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "./repository.ts";
+import type { AcceptedDestination, MemberDepartureSnapshot, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "./repository.ts";
 
 /*
  * The store of organizations kept in memory: a second implementation of the repository, for tests and for trying the
@@ -18,11 +18,15 @@ import type { AcceptedDestination, MembershipOf, OrganizationRepository } from "
  * stands for the accounts module's users, whose names and addresses a member is shown with.
  */
 type Person = { id: string; name: string; email?: string; picture?: string; bio?: string };
+type StoredMember = Omit<Member, "name" | "email" | "picture" | "bio"> & {
+  workspace: string;
+  snapshot?: MemberDepartureSnapshot;
+};
 
 export function memoryOrganization(people: Person[] = [], now = Date.now()): OrganizationRepository {
   let state = {
     organizations: new Map<string, Organization & { createdBy: string }>([["default", { id: "default", name: "My organization", joinPolicy: "anyone", createdAt: now, createdBy: "system" }]]),
-    members: new Map<string, Omit<Member, "name" | "email" | "picture" | "bio"> & { workspace: string }>(),
+    members: new Map<string, StoredMember>(),
     invitations: new Map<string, Invitation>(),
     destinations: new Map<string, InvitationDestination>(),
     arrivals: new Map<string, AcceptedDestination>(),
@@ -54,16 +58,43 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
   const key = (...parts: string[]) => parts.join("\u0000");
   const person = (id: string) => people.find((entry) => entry.id === id);
   const byName = (left: { name: string }, right: { name: string }) => left.name.localeCompare(right.name, "en", { sensitivity: "base" });
-  const member = (entry: Omit<Member, "name" | "email" | "picture" | "bio"> & { workspace: string }): Member => {
+  const memberSnapshot = (entry: StoredMember): MemberSnapshotRecord => {
     const who = person(entry.userId);
-    const { workspace: _workspace, ...rest } = entry;
+    const { workspace: _workspace, snapshot, ...rest } = entry;
+    const erased = entry.erasedAt !== undefined;
+    const departed = entry.state === "departed";
+    if (erased) {
+      return {
+        userId: rest.userId,
+        name: "",
+        role: rest.role,
+        state: rest.state,
+        source: rest.source,
+        joinedAt: rest.joinedAt,
+        ...(rest.hiddenFromDirectory ? { hiddenFromDirectory: true } : {}),
+        ...(rest.departedAt !== undefined ? { departedAt: rest.departedAt } : {}),
+        ...(rest.departedBy ? { departedBy: rest.departedBy } : {}),
+        erasedAt: rest.erasedAt,
+        erased: true,
+      };
+    }
+    const name = departed && snapshot ? snapshot.name : (who?.name ?? entry.userId);
+    const email = departed && snapshot ? snapshot.email : who?.email;
+    const picture = departed && snapshot ? snapshot.picture : who?.picture;
+    const title = departed && snapshot ? snapshot.title : rest.title;
     return {
       ...rest,
-      name: who?.name ?? entry.userId,
-      ...(who?.email ? { email: who.email } : {}),
-      ...(who?.picture ? { picture: who.picture } : {}),
-      ...(who?.bio ? { bio: who.bio } : {}),
+      name,
+      ...(email ? { email } : {}),
+      ...(picture ? { picture } : {}),
+      ...(!departed && who?.bio ? { bio: who.bio } : {}),
+      ...(title ? { title } : {}),
+      ...(departed && snapshot?.departmentPath ? { departmentPath: snapshot.departmentPath } : {}),
     };
+  };
+  const member = (entry: StoredMember): Member => {
+    const { departmentPath: _deptPath, ...rest } = memberSnapshot(entry);
+    return rest;
   };
   const organization = (id: string) => {
     const found = state.organizations.get(id);
@@ -152,6 +183,69 @@ export function memoryOrganization(people: Person[] = [], now = Date.now()): Org
       for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
       for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
       for (const [at, req] of state.groupJoinRequests) if (req.workspace === workspace && req.userId === userId) state.groupJoinRequests.delete(at);
+    },
+    offboardMember: async (workspace, userId, departedBy, departedAt, snapshot) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there || there.state === "departed") return false;
+      const { erasedAt: _erasedAt, erased: _erased, ...rest } = there;
+      state.members.set(key(workspace, userId), {
+        ...rest,
+        state: "departed",
+        departedAt,
+        departedBy,
+        snapshot: structuredClone(snapshot),
+      });
+      for (const entry of state.members.values()) {
+        if (entry.workspace === workspace && entry.managerId === userId) delete entry.managerId;
+      }
+      for (const [at, scope] of state.adminScopes) if (scope.workspaceId === workspace && scope.principalKind === "user" && scope.principalId === userId) state.adminScopes.delete(at);
+      for (const [at, assignment] of state.adminRoleAssignments) if (assignment.workspaceId === workspace && assignment.principalKind === "user" && assignment.principalId === userId) state.adminRoleAssignments.delete(at);
+      for (const [at, entry] of state.groupMembers) if (entry.workspace === workspace && entry.kind === "user" && entry.id === userId) state.groupMembers.delete(at);
+      for (const [at, holder] of state.orgRoleHolders) if (holder.workspaceId === workspace && holder.userId === userId) state.orgRoleHolders.delete(at);
+      for (const [at, dm] of state.departmentMembers) if (dm.workspace === workspace && dm.memberId === userId) state.departmentMembers.delete(at);
+      for (const [at, dh] of state.departmentHeads) if (dh.workspace === workspace && dh.memberId === userId) state.departmentHeads.delete(at);
+      return true;
+    },
+    rehireMember: async (workspace, userId, role) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there || there.state !== "departed" || there.erasedAt !== undefined) return false;
+      const { departedAt: _da, departedBy: _db, snapshot: _snap, ...rest } = there;
+      state.members.set(key(workspace, userId), { ...rest, role, state: "active" });
+      return true;
+    },
+    eraseDepartedMember: async (workspace, userId, erasedAt) => {
+      const there = state.members.get(key(workspace, userId));
+      if (!there || there.state !== "departed" || there.erasedAt !== undefined) return false;
+      const { snapshot: _snap, reading: _r, title: _t, phone: _p, location: _l, employeeId: _e, costCenter: _c, customAttributes: _ca, ...rest } = there;
+      state.members.set(key(workspace, userId), { ...rest, erasedAt, erased: true });
+      for (const [at, attr] of state.memberCustomAttributes) if (attr.workspaceId === workspace && attr.userId === userId) state.memberCustomAttributes.delete(at);
+      return true;
+    },
+    formerMembers: async (workspace, options) => {
+      const limit = Math.max(1, Math.min(options?.limit ?? 50, 200));
+      const offset = Math.max(0, options?.offset ?? 0);
+      const q = options?.query?.trim().toLowerCase();
+      const all = [...state.members.values()]
+        .filter((entry) => entry.workspace === workspace && entry.state === "departed")
+        .map(memberSnapshot)
+        .filter((entry) => {
+          if (!q) return true;
+          if (entry.erased) return false;
+          return (entry.name?.toLowerCase().includes(q) ?? false)
+            || (entry.email?.toLowerCase().includes(q) ?? false)
+            || (entry.title?.toLowerCase().includes(q) ?? false)
+            || (entry.departmentPath?.toLowerCase().includes(q) ?? false);
+        })
+        .sort((left, right) => (right.departedAt ?? 0) - (left.departedAt ?? 0) || left.userId.localeCompare(right.userId));
+      return { members: all.slice(offset, offset + limit), total: all.length };
+    },
+    memberSnapshots: async (workspace, userIds) => {
+      if (!userIds.length) return [];
+      const wanted = new Set(userIds);
+      return [...state.members.values()]
+        .filter((entry) => entry.workspace === workspace && wanted.has(entry.userId))
+        .map(memberSnapshot)
+        .sort(byName);
     },
     owners: async (workspace) => [...state.members.values()].filter((entry) => entry.workspace === workspace && entry.role === "owner" && entry.state === "active").length,
     invitations: async (workspace) => [...state.invitations.values()].filter((entry) => entry.workspace === workspace)

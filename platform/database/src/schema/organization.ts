@@ -481,6 +481,18 @@ const dynamicAccessReviewIndexes = `
   CREATE INDEX memberships_workspace_employee_type ON memberships (workspace_id, employee_type);
 `;
 
+const departedMembersColumns = (time: "INTEGER" | "BIGINT") => `
+  ALTER TABLE memberships ADD COLUMN departed_at ${time};
+  ALTER TABLE memberships ADD COLUMN departed_by TEXT;
+  ALTER TABLE memberships ADD COLUMN erased_at ${time};
+  ALTER TABLE memberships ADD COLUMN snapshot_name TEXT;
+  ALTER TABLE memberships ADD COLUMN snapshot_email TEXT;
+  ALTER TABLE memberships ADD COLUMN snapshot_picture TEXT;
+  ALTER TABLE memberships ADD COLUMN snapshot_title TEXT;
+  ALTER TABLE memberships ADD COLUMN snapshot_department_path TEXT;
+  CREATE INDEX memberships_workspace_state ON memberships (workspace_id, state);
+`;
+
 export const organizationMigrations: Migration[] = [{
   id: 5,
   name: "organizations",
@@ -540,6 +552,11 @@ export const organizationMigrations: Migration[] = [{
   name: "dynamic groups and access review indexes",
   sqlite: dynamicAccessReviewIndexes,
   postgres: dynamicAccessReviewIndexes,
+}, {
+  id: 797,
+  name: "departed member archive snapshots and erasure columns",
+  sqlite: departedMembersColumns("INTEGER"),
+  postgres: departedMembersColumns("BIGINT"),
 }];
 
 /** Rows as both databases hand them back, and what the module is given of them. */
@@ -553,19 +570,51 @@ export interface MemberRow {
   user_id: string; name: string; email: string | null; picture: string | null; bio?: string | null; reading?: string | null; role: string; state: string; source: string; joined_at: number;
   title?: string | null; manager_id?: string | null; employee_id?: string | null; cost_center?: string | null; employee_type?: string | null;
   phone?: string | null; location?: string | null; directory_hidden?: number | null; custom_attributes?: string | null;
+  departed_at?: number | null; departed_by?: string | null; erased_at?: number | null;
+  snapshot_name?: string | null; snapshot_email?: string | null; snapshot_picture?: string | null;
+  snapshot_title?: string | null; snapshot_department_path?: string | null;
 }
 export const memberRow = (row: MemberRow): Member => {
-  const customAttributes = row.custom_attributes ? JSON.parse(row.custom_attributes) as Record<string, DirectoryAttributeValue> : undefined;
+  const erased = row.erased_at !== null && row.erased_at !== undefined;
+  const departed = row.state === "departed";
+  const hasSnapshot = row.snapshot_name !== null && row.snapshot_name !== undefined;
+  const name = erased ? "" : departed && hasSnapshot ? row.snapshot_name! : row.name;
+  const email = erased ? undefined : departed && hasSnapshot ? (row.snapshot_email ?? undefined) : (row.email ?? undefined);
+  const picture = erased ? undefined : departed && hasSnapshot ? (row.snapshot_picture ?? undefined) : (row.picture ?? undefined);
+  const title = erased ? undefined : departed && hasSnapshot ? (row.snapshot_title ?? undefined) : (row.title ?? undefined);
+  const customAttributes = !erased && row.custom_attributes ? JSON.parse(row.custom_attributes) as Record<string, DirectoryAttributeValue> : undefined;
   return {
-    userId: row.user_id, name: row.name, ...(row.email ? { email: row.email } : {}), ...(row.picture ? { picture: row.picture } : {}),
-    ...(row.bio ? { bio: row.bio } : {}),
-    ...(row.reading ? { reading: row.reading } : {}), role: row.role as WorkspaceRole, state: row.state as MembershipState, source: row.source, joinedAt: Number(row.joined_at),
-    ...(row.title ? { title: row.title } : {}), ...(row.manager_id ? { managerId: row.manager_id } : {}),
-    ...(row.employee_id ? { employeeId: row.employee_id } : {}), ...(row.cost_center ? { costCenter: row.cost_center } : {}),
-    ...(row.employee_type ? { employeeType: row.employee_type } : {}),
-    ...(row.phone ? { phone: row.phone } : {}), ...(row.location ? { location: row.location } : {}),
+    userId: row.user_id,
+    name,
+    ...(email ? { email } : {}),
+    ...(picture ? { picture } : {}),
+    ...(!erased && !departed && row.bio ? { bio: row.bio } : {}),
+    ...(!erased && row.reading ? { reading: row.reading } : {}),
+    role: row.role as WorkspaceRole,
+    state: row.state as MembershipState,
+    source: row.source,
+    joinedAt: Number(row.joined_at),
+    ...(title ? { title } : {}),
+    ...(!erased && row.manager_id ? { managerId: row.manager_id } : {}),
+    ...(!erased && row.employee_id ? { employeeId: row.employee_id } : {}),
+    ...(!erased && row.cost_center ? { costCenter: row.cost_center } : {}),
+    ...(!erased && row.employee_type ? { employeeType: row.employee_type } : {}),
+    ...(!erased && row.phone ? { phone: row.phone } : {}),
+    ...(!erased && row.location ? { location: row.location } : {}),
     ...(Number(row.directory_hidden ?? 0) === 1 ? { hiddenFromDirectory: true } : {}),
     ...(customAttributes && Object.keys(customAttributes).length > 0 ? { customAttributes } : {}),
+    ...(row.departed_at !== null && row.departed_at !== undefined ? { departedAt: Number(row.departed_at) } : {}),
+    ...(row.departed_by ? { departedBy: row.departed_by } : {}),
+    ...(erased ? { erasedAt: Number(row.erased_at), erased: true } : {}),
+  };
+};
+
+export const memberSnapshotRow = (row: MemberRow): Member & { departmentPath?: string } => {
+  const base = memberRow(row);
+  const erased = row.erased_at !== null && row.erased_at !== undefined;
+  return {
+    ...base,
+    ...(!erased && row.snapshot_department_path ? { departmentPath: row.snapshot_department_path } : {}),
   };
 };
 

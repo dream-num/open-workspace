@@ -1,7 +1,7 @@
 import type { User } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { AdminScope, DelegatableAdminPrivilege, ScimEnterpriseUserInput } from "@open-workspace/core/departments";
-import type { GroupKind, InvitationDestination, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
+import type { GroupKind, InvitationDestination, MembershipState, PendingInvitation, WorkspaceRole, WorkspaceSummary } from "@open-workspace/core/organization";
 import { token } from "./module.ts";
 
 /*
@@ -10,6 +10,18 @@ import { token } from "./module.ts";
  * organizations, memberships and invitations; the accounts module keeps only people and sessions. Neither imports
  * the other: both name this port.
  */
+/** Historical display snapshot of a member (active, suspended, departed, or erased), honoring departed-avatar privacy policy (AGV0, OFF1). */
+export interface MemberDisplayInfo {
+  userId: string;
+  name: string;
+  email?: string;
+  picture?: string;
+  state: "active" | "suspended" | "departed" | "erased";
+  departedAt?: number;
+  title?: string;
+  departmentPath?: string;
+}
+
 export interface Memberships {
   /** Reads membership inside the database transaction that is already active. */
   withTransactionReads?<T>(work: () => Promise<T>): Promise<T>;
@@ -22,11 +34,16 @@ export interface Memberships {
   /** The active organization roles of these people, read together for a membership roster. */
   roles?(workspace: string, userIds: string[]): Promise<Map<string, WorkspaceRole>>;
   /**
-   * A person's role and state in an organization whatever the state, active or suspended: for an administrator's act
-   * on a member that must know the member's place even while they are suspended (BP18). `undefined` for someone who
+   * A person's role and state in an organization whatever the state, active, suspended or departed: for an administrator's act
+   * on a member that must know the member's place even while they are suspended or departed (BP18, OFF1). `undefined` for someone who
    * is not a member at all.
    */
-  membership?(workspace: string, userId: string): Promise<{ role: WorkspaceRole; state: "active" | "suspended" } | undefined>;
+  membership?(workspace: string, userId: string): Promise<{ role: WorkspaceRole; state: MembershipState; departedAt?: number; erasedAt?: number } | undefined>;
+  /**
+   * Historical display snapshots for a batch of member ids (including departed and erased members), honoring the
+   * organization's `organization.departed.showAvatar` privacy setting (AGV0, OFF1, OFF2).
+   */
+  memberDisplay?(workspace: string, userIds: string[]): Promise<Map<string, MemberDisplayInfo>>;
   /**
    * The mail addresses among these that belong to an active member of the organization, each with that member's
    * role, in lower case. An address counts only where an account holds it verified (`ACCOUNT_ADDRESSES`), so that an
@@ -160,7 +177,7 @@ export interface Memberships {
     name: string;
     email?: string;
     role: WorkspaceRole;
-    state: "active" | "suspended";
+    state: MembershipState;
     primaryDepartmentId?: string | null;
     secondaryDepartmentIds?: string[];
     primaryDepartmentPath?: string;

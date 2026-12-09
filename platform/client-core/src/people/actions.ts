@@ -18,6 +18,8 @@ export interface PersonAction {
   service?: string;
   /** Display order (lower first, default 50). */
   order?: number;
+  /** Whether this action remains available for departed or erased former members (default false; OFF2). */
+  allowDeparted?: boolean;
   /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
   applies?(entry: DirectoryCard): boolean;
   run(entry: DirectoryCard): void | Promise<void>;
@@ -30,6 +32,8 @@ export interface PersonCardSection {
   service?: string;
   /** Display order (lower first, default 50). */
   order?: number;
+  /** Whether this action remains available for departed or erased former members (default false; OFF2). */
+  allowDeparted?: boolean;
   /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
   applies?(entry: DirectoryCard): boolean;
   Component: ComponentType<{ card: DirectoryCard }>;
@@ -47,10 +51,15 @@ export function registerPersonAction(action: PersonAction): void {
   actions.set(action.id, action);
 }
 
-/** Actions applicable to `entry`, hiding disabled services and ordered by `order` (default 50). */
+/** Actions applicable to `entry`, hiding disabled services and active-only actions for departed members, ordered by `order` (default 50). */
 export function personActions(entry: DirectoryCard, servicesOff?: readonly string[]): PersonAction[] {
+  const departed = entry.memberState === "departed" || entry.memberState === "erased";
   return [...actions.values()]
-    .filter((action) => isServiceEnabled(action.service, servicesOff) && (action.applies?.(entry) ?? entry.kind === "person"))
+    .filter((action) =>
+      isServiceEnabled(action.service, servicesOff)
+      && (!departed || action.allowDeparted === true)
+      && (action.applies?.(entry) ?? entry.kind === "person"),
+    )
     .sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER));
 }
 

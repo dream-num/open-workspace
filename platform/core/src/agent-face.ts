@@ -99,3 +99,29 @@ export const organizationAgentProfileSchema: JsonSchema = {
     homeSpace: { type: "string", minLength: 1, maxLength: 200, description: "A Chat space to open from company home when both the member and this service have access." },
   },
 };
+
+/** Standing of the person or organization an agent belongs to (AGV0, OFF1). */
+export const agentOwnerStates = ["active", "suspended", "departed", "erased"] as const;
+export type AgentOwnerState = (typeof agentOwnerStates)[number];
+
+/** Who an agent belongs to, carried for composite agent avatars (owner avatar + AgentFace badge). */
+export interface AgentOwnerBadge {
+  kind: "person" | "organization";
+  id?: string;
+  name?: string;
+  picture?: string;
+  state?: AgentOwnerState;
+}
+
+export const agentOwnerBadgeSchema: JsonSchema = {
+  type: "object",
+  required: ["kind"],
+  additionalProperties: false,
+  properties: {
+    kind: { type: "string", enum: ["person", "organization"] },
+    id: { type: "string" },
+    name: { type: "string" },
+    picture: { type: "string" },
+    state: { type: "string", enum: [...agentOwnerStates] },
+  },
+};

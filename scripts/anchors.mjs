@@ -34,15 +34,12 @@ export const BASELINE_LEGACY_CITATION_SHAPE_NAMES = new Set([
 ]);
 
 /**
- * Only the 6 Wave 1/2 rollout kinds named in Z.17 P.3 may carry `"declared, producer pending"`
- * while their owning packages (`BP78`, `BP87`, `BP88`, `BP89`) are being built.
+ * Only the remaining Wave 2 rollout kinds named in Z.17 P.3 may carry `"declared, producer pending"`
+ * while their owning packages (`BP78`, `BP89`) are being built.
+ * Wave 1's `mailPart` (BP87) and `transcriptSegment`, `calendarEvent`, `task` (BP88) are verified.
  * Any other kind — including any new kind added to `PASSAGE_ANCHOR_KINDS` — MUST ship all 3 pieces.
  */
 export const ALLOWED_PENDING_ROLLOUT_KINDS = new Set([
-  "mailPart",
-  "transcriptSegment",
-  "calendarEvent",
-  "task",
   "outsideRecord",
   "decision",
 ]);
@@ -147,15 +144,17 @@ export const ANCHOR_REGISTRY = {
       quote: SAMPLE_QUOTE,
     },
   },
-  // Wave 1/2 rollout kinds explicitly marked "declared, producer pending" (Z.17 P.3).
+  // Wave 1 kinds verified by BP87 (`mailPart`) and BP88 (`transcriptSegment`, `calendarEvent`, `task`).
   mailPart: {
-    status: "declared, producer pending",
-    workPackage: "BP87",
+    producer: { file: "modules/mail/server/knowledge.ts", symbols: ["mailKnowledge", 'kind: "mailPart"'] },
+    navigation: { file: "modules/mail/client/knowledge-navigation.ts", symbols: ["openMailPartAnchor", 'kind: "mailPart"'] },
+    navigationTest: { file: "tests/mail-part-anchor.spec.ts", symbols: ["mailPartAnchorHref", "DEC-AT-105"] },
     sampleAnchor: { kind: "mailPart", mailboxId: "mbx-1", messageId: "msg-1", mimePart: "1.1", startOffset: 10, quote: SAMPLE_QUOTE },
   },
   transcriptSegment: {
-    status: "declared, producer pending",
-    workPackage: "BP88",
+    producer: { file: "modules/transcription/server/knowledge.ts", symbols: ["transcriptKnowledge", 'kind: "transcriptSegment"'] },
+    navigation: { file: "modules/meet/client/knowledge-navigation.ts", symbols: ["transcriptSegmentHref", "loadTranscriptSegmentAnchor"] },
+    navigationTest: { file: "tests/anchors-bp88.spec.ts", symbols: ["transcriptSegmentHref", "clickCitationLink"] },
     sampleAnchor: {
       kind: "transcriptSegment",
       callId: "call-1",
@@ -167,15 +166,18 @@ export const ANCHOR_REGISTRY = {
     },
   },
   calendarEvent: {
-    status: "declared, producer pending",
-    workPackage: "BP88",
+    producer: { file: "modules/calendar/server/knowledge.ts", symbols: ["calendarKnowledge", 'kind: "calendarEvent"'] },
+    navigation: { file: "modules/calendar/client/knowledge-navigation.ts", symbols: ["calendarEventHref", "parseCalendarEventRoute"] },
+    navigationTest: { file: "tests/anchors-bp88.spec.ts", symbols: ["calendarEventHref", "clickCitationLink"] },
     sampleAnchor: { kind: "calendarEvent", calendarId: "cal-1", eventId: "evt-1", occurrence: "2026-12-10T09:00:00Z" },
   },
   task: {
-    status: "declared, producer pending",
-    workPackage: "BP88",
+    producer: { file: "modules/todos/server/knowledge.ts", symbols: ["todoKnowledge", 'kind: "task"'] },
+    navigation: { file: "modules/calendar/client/knowledge-navigation.ts", symbols: ["taskAnchorHref", "parseTaskAnchorRoute"] },
+    navigationTest: { file: "tests/anchors-bp88.spec.ts", symbols: ["taskAnchorHref", "clickCitationLink"] },
     sampleAnchor: { kind: "task", listId: "list-1", taskId: "task-1" },
   },
+  // Wave 2 rollout kinds explicitly marked "declared, producer pending" (Z.17 P.3).
   outsideRecord: {
     status: "declared, producer pending",
     workPackage: "BP78",

@@ -14,17 +14,20 @@ const root = resolve(fileURLToPath(new URL("..", import.meta.url)));
 test("Acceptance #6: baseline anchor three-piece check and E.12 legacy guard pass (exit 0)", () => {
   const result = verifyAnchors({ root });
   assert.equal(result.ok, true, result.problems.join("\n"));
-  assert.equal(result.verifiedKinds.length, 13);
-  assert.equal(result.pendingKinds.length, 6);
+  assert.equal(result.verifiedKinds.length, 17);
+  assert.equal(result.pendingKinds.length, 2);
   assert.equal(result.legacyCount, 10);
+  for (const kind of ["mailPart", "transcriptSegment", "calendarEvent", "task"]) {
+    assert.ok(result.verifiedKinds.includes(kind), `Expected ${kind} to be verified`);
+  }
 
   const stdout = execFileSync(
     process.execPath,
     ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", "scripts/anchors.mjs"],
     { cwd: root, encoding: "utf8" },
   );
-  assert.match(stdout, /Anchors hold: 13 verified kinds/);
-  assert.match(stdout, /mailPart \(BP87\): declared, producer pending/);
+  assert.match(stdout, /Anchors hold: 17 verified kinds/);
+  assert.match(stdout, /outsideRecord \(BP78\): declared, producer pending/);
   assert.match(stdout, /decision \(BP89\): declared, producer pending/);
   assert.match(stdout, /10\/10 legacy citation shapes/);
 });

@@ -12,6 +12,7 @@ import {
   findQuoteInText,
   isPinnedAnchor,
   LEGACY_CITATION_SHAPES,
+  passageAnchorHref,
   pinnedAnchorSchema,
   resolvePinnedAnchor,
   RFC7111_CSV_CONFORMS_TO,
@@ -632,4 +633,50 @@ test("findQuoteInText handles CRLF/CR context, Unicode code-point comparison, an
   assert.equal(exact.start, needlePos + "[CTX]".length);
   assert.equal(exact.end, exact.start + 1);
   assert.ok(exactElapsed < 250, `Expected fast exact scan (<250ms), took ${exactElapsed.toFixed(1)}ms`);
+});
+
+test("passageAnchorHref produces canonical deep links for mailPart, transcriptSegment, calendarEvent, task, and quoted Office files", () => {
+  const mailHref = passageAnchorHref(
+    { workspace: "default", type: "mail.message", id: '["alice@test","msg-1"]' },
+    { kind: "mailPart", mailboxId: "alice@test", messageId: "msg-1", mimePart: "text/plain", startOffset: 12, quote: { exact: "85% approved", prefix: "Note: ", suffix: " today" } },
+    { revision: "rev-mail" },
+  );
+  assert.equal(
+    mailHref,
+    "#/mail/message/msg-1?mailbox=alice%40test&part=text%2Fplain&offset=12&quote=85%25+approved&prefix=Note%3A+&suffix=+today&revision=rev-mail",
+  );
+
+  const txHref = passageAnchorHref(
+    { workspace: "default", type: "transcription.transcript", id: "tx-1" },
+    { kind: "transcriptSegment", callId: "call-1", transcriptRevision: "2", segmentId: "mic-1:0", startMs: 1010, endMs: 1080, quote: { exact: "Revised résumé." } },
+    { passageId: "p-tx" },
+  );
+  assert.equal(
+    txHref,
+    "#/meet/transcript/tx-1/2?segment=mic-1%3A0&callId=call-1&startMs=1010&endMs=1080&quote=Revised+r%C3%A9sum%C3%A9.&passage=p-tx",
+  );
+
+  const calHref = passageAnchorHref(
+    { workspace: "default", type: "calendar.event", id: "evt-1" },
+    { kind: "calendarEvent", calendarId: "cal-1", eventId: "evt-1", occurrence: "2026-12-10T09:00:00Z" },
+    { passageId: "p-cal" },
+  );
+  assert.equal(
+    calHref,
+    "#/calendar/day/2026-12-10?event=evt-1&calendar=cal-1&occurrence=2026-12-10T09%3A00%3A00Z&start=2026-12-10T09%3A00%3A00Z&passage=p-cal&anchor=1",
+  );
+
+  const taskHref = passageAnchorHref(
+    { workspace: "default", type: "todos.todo", id: "todo-1" },
+    { kind: "task", listId: "list-1", taskId: "todo-1" },
+    { passageId: "p-todo" },
+  );
+  assert.equal(taskHref, "#/calendar/tasks/item/todo-1?list=list-1&anchor=1&passage=p-todo");
+
+  const officeHref = passageAnchorHref(
+    { workspace: "default", type: "drive.file", id: "doc-1" },
+    { kind: "paragraph", start: 42, quote: { exact: "85% discount" } },
+    { passageId: "p-doc", revision: "5" },
+  );
+  assert.equal(officeHref, "#/file/doc-1?passage=p-doc&revision=5&quote=85%25+discount&anchorKind=paragraph");
 });

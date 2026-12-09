@@ -1,11 +1,14 @@
 import type { JsonSchema } from "./capability.ts";
+import { FILE_RESOURCE_TYPE } from "./files.ts";
 import {
   isPassageAnchor,
   normalizeAnchorQuote,
   passageAnchorSchema,
+  QUOTE_CONTEXT_MAX_CHARS,
   type PassageAnchor,
   type PassageAnchorQuote,
 } from "./knowledge.ts";
+import { conversationRoute, documentRoute, isInternalRoute } from "./navigation.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
@@ -921,4 +924,114 @@ export async function resolvePinnedAnchor(
     "The pinned location could not be found in the current source.",
     inspection.currentRevision,
   );
+}
+
+const URL_QUOTE_EXACT_MAX_CHARS = 240;
+
+function capAnchorUrlQuote(quote: PassageAnchorQuote | undefined): PassageAnchorQuote | undefined {
+  const normalized = normalizeAnchorQuote(quote);
+  if (!normalized) return undefined;
+  const chars = [...normalized.exact];
+  if (chars.length <= URL_QUOTE_EXACT_MAX_CHARS) return normalized;
+  const exact = chars.slice(0, URL_QUOTE_EXACT_MAX_CHARS).join("");
+  const trailing = chars.slice(URL_QUOTE_EXACT_MAX_CHARS, URL_QUOTE_EXACT_MAX_CHARS + QUOTE_CONTEXT_MAX_CHARS).join("");
+  return normalizeAnchorQuote({
+    exact,
+    ...(normalized.prefix ? { prefix: normalized.prefix } : {}),
+    ...(trailing ? { suffix: trailing } : normalized.suffix ? { suffix: normalized.suffix } : {}),
+  });
+}
+
+function appendQuoteParams(params: URLSearchParams, quote: PassageAnchorQuote | undefined): boolean {
+  const capped = capAnchorUrlQuote(quote);
+  if (!capped) return false;
+  params.set("quote", capped.exact);
+  if (capped.prefix) params.set("prefix", capped.prefix);
+  if (capped.suffix) params.set("suffix", capped.suffix);
+  return true;
+}
+
+/**
+ * Canonical internal hash URL for any workspace `PassageAnchor` + `ResourceRef` pair (Z.17 E.8, E.9).
+ * Matches module-level navigation routes for Mail (`mailPart`), Meet (`transcriptSegment`),
+ * Calendar (`calendarEvent`), Tasks (`task`), Chat (`message`), Minutes (`minutes`), Decisions (`decision`),
+ * and Office/Drive files (`drive.file`, preserving bounded `?quote=` context for re-anchoring).
+ */
+export function passageAnchorHref(
+  resource: ResourceRef,
+  anchor: PassageAnchor,
+  options?: { passageId?: string; revision?: string },
+): string | undefined {
+  const passageId = options?.passageId?.trim() || undefined;
+  const revision = options?.revision?.trim() || undefined;
+
+  if (anchor.kind === "minutes" || anchor.kind === "source") {
+    return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
+  }
+  if (anchor.kind === "message") {
+    return "#" + conversationRoute(anchor.conversation, anchor.thread, resource.id);
+  }
+  if (anchor.kind === "mailPart") {
+    const params = new URLSearchParams();
+    if (anchor.mailboxId) params.set("mailbox", anchor.mailboxId);
+    params.set("part", anchor.mimePart);
+    params.set("offset", String(Math.max(0, Math.floor(anchor.startOffset))));
+    appendQuoteParams(params, anchor.quote);
+    if (revision) params.set("revision", revision);
+    return `#/mail/message/${encodeURIComponent(anchor.messageId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "transcriptSegment") {
+    const transcriptId = resource.type === "transcription.transcript" && resource.id.trim() ? resource.id.trim() : undefined;
+    const params = new URLSearchParams();
+    if (transcriptId) {
+      params.set("segment", anchor.segmentId);
+      params.set("callId", anchor.callId);
+    }
+    params.set("startMs", String(Math.max(0, Math.round(anchor.startMs))));
+    params.set("endMs", String(Math.max(Math.round(anchor.startMs), Math.round(anchor.endMs))));
+    appendQuoteParams(params, anchor.quote);
+    if (passageId) params.set("passage", passageId);
+    if (transcriptId) {
+      return `#/meet/transcript/${encodeURIComponent(transcriptId)}/${encodeURIComponent(anchor.transcriptRevision)}?${params.toString()}`;
+    }
+    return `#/meet/transcript-anchor/${encodeURIComponent(anchor.callId)}/${encodeURIComponent(anchor.transcriptRevision)}/${encodeURIComponent(anchor.segmentId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "calendarEvent") {
+    const occ = anchor.occurrence?.trim();
+    const date = occ && /^\d{4}-\d{2}-\d{2}/.test(occ) ? occ.slice(0, 10) : undefined;
+    const params = new URLSearchParams();
+    params.set("event", anchor.eventId);
+    params.set("calendar", anchor.calendarId);
+    if (anchor.occurrence) {
+      params.set("occurrence", anchor.occurrence);
+      params.set("start", anchor.occurrence);
+    }
+    if (passageId) params.set("passage", passageId);
+    params.set("anchor", "1");
+    const base = date ? `#/calendar/day/${date}` : "#/calendar";
+    return `${base}?${params.toString()}`;
+  }
+  if (anchor.kind === "task") {
+    const params = new URLSearchParams();
+    params.set("list", anchor.listId);
+    params.set("anchor", "1");
+    if (passageId) params.set("passage", passageId);
+    return `#/calendar/tasks/item/${encodeURIComponent(anchor.taskId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "decision") {
+    return `#/decisions/${encodeURIComponent(anchor.decisionId)}`;
+  }
+  if (resource.type === FILE_RESOURCE_TYPE) {
+    const params = new URLSearchParams();
+    if (passageId && revision) {
+      params.set("passage", passageId);
+      params.set("revision", revision);
+    }
+    if (appendQuoteParams(params, anchorQuoteOf(anchor))) {
+      params.set("anchorKind", anchor.kind);
+    }
+    const query = params.toString();
+    return "#" + documentRoute(resource.id) + (query ? `?${query}` : "");
+  }
+  return undefined;
 }

@@ -1,9 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
+import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { redactSearchQuery } from "@open-workspace/core/audit-families";
 import type { Availability, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
-import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import { textOfHtml } from "@open-workspace/core/html-text";
 import {
   knowledgeAnswerUse, knowledgeNotebookCapabilities,
@@ -13,7 +13,6 @@ import {
   type NotebookSource, type NotebookSourceAddInput, type NotebookSourceRemoveInput,
   type NotebookSummary, type NotebookUpdateInput, type PassageAnchor,
 } from "@open-workspace/core/knowledge";
-import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { noteAudit } from "@open-workspace/server-core/audit";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -111,17 +110,7 @@ const briefDirectives: Record<NotebookBriefKind, { label: string; prompt: string
 };
 
 function anchorHref(resource: ResourceRef, anchor: PassageAnchor, id?: string, revision?: string): string | undefined {
-  if (anchor.kind === "minutes" || anchor.kind === "source") {
-    return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
-  }
-  if (anchor.kind === "message") {
-    return "#" + conversationRoute(anchor.conversation, anchor.thread, resource.id);
-  }
-  if (resource.type === FILE_RESOURCE_TYPE) {
-    const query = id && revision ? "?" + new URLSearchParams({ passage: id, revision }).toString() : "";
-    return "#" + documentRoute(resource.id) + query;
-  }
-  return undefined;
+  return passageAnchorHref(resource, anchor, { passageId: id, revision });
 }
 
 function splitNoteChunks(text: string): string[] {

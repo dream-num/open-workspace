@@ -1376,23 +1376,18 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       }
       if (result.state !== "done" || live.stopping) result = { state: result.state, answer: "", ...(result.state === "failed" && { error: sourceUnavailable }) };
     }
-    record.state = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
-    if (record.state === "done" && live.identityVersion !== undefined && live.answer?.given && record.context && "providerId" in record.context) {
-      const draft = identityProposal(live.answer.value, live.identityVersion);
-      if (draft) record.context.identityProposal = draft;
-    }
-    if (record.state === "done" && live.slideParagraphs && record.context && "providerId" in record.context) record.context.slideParagraphs = live.slideParagraphs;
-    record.answer = result.answer || answerOf(live);
-    record.endedAt = now();
-    if (result.error) record.error = result.error;
+    const finalState = live.stopping && result.state !== "failed" ? "cancelled" : result.state;
+    const finalAnswer = result.answer || answerOf(live);
+    const finishedAt = now();
     // Z.14 Path 2 / BP73 (AC 9b): When a model answered a decision question in a person's conversation,
-    // offer a proposed decision (never recorded until the person confirms; declining leaves zero decision).
-    if (!closed && record.state === "done" && !live.background && live.base.actor.kind === "person" && live.base.role !== "guest") {
+    // offer a proposed decision before flipping `record.state` to `"done"` so callers observing `"done"`
+    // immediately see the pending proposal (never recorded until the person confirms; declining leaves zero decision).
+    if (!closed && finalState === "done" && !live.background && live.base.actor.kind === "person" && live.base.role !== "guest") {
       const decisionSources = options.decisionSources?.();
       const extractedOptions = decisionSources ? extractDecisionProposalOptions(record.prompt) : undefined;
       if (decisionSources && extractedOptions) {
         const materials: Array<{ kind: "document" | "other"; title: string; knownAt: string; sourcePath: "model" }> = [];
-        const knownAt = new Date(record.endedAt).toISOString();
+        const knownAt = new Date(finishedAt).toISOString();
         if (record.target?.resource) {
           materials.push({
             kind: record.target.resource.type === "drive.file" ? "document" : "other",
@@ -1417,11 +1412,20 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
             confirmAsDecided: false,
             copilotRunId: record.id,
             copilotSessionId: record.session,
-            rationale: record.answer.slice(0, 2000),
+            rationale: finalAnswer.slice(0, 2000),
           },
         }).catch(() => undefined);
       }
     }
+    record.state = finalState;
+    if (record.state === "done" && live.identityVersion !== undefined && live.answer?.given && record.context && "providerId" in record.context) {
+      const draft = identityProposal(live.answer.value, live.identityVersion);
+      if (draft) record.context.identityProposal = draft;
+    }
+    if (record.state === "done" && live.slideParagraphs && record.context && "providerId" in record.context) record.context.slideParagraphs = live.slideParagraphs;
+    record.answer = finalAnswer;
+    record.endedAt = finishedAt;
+    if (result.error) record.error = result.error;
     for (const step of record.steps) {
       delete step.pendingRequest;
       if (step.outcome === "running" || step.outcome === "waiting") Object.assign(step, { outcome: "failed", endedAt: record.endedAt, reason: "The run ended first." });

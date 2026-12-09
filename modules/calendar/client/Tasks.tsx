@@ -213,7 +213,7 @@ export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onO
           {primaryFilters.map((filter) => <li key={filter}>
             <button type="button" aria-current={view === filter ? "page" : undefined} className={view === filter ? "chosen" : ""} onClick={() => setView(filter)}>
               <span className="cal-filter-label">
-                {filter === "all" ? <ListChecks size={18} aria-hidden/> : <Star size={18} aria-hidden/>}
+                {filter === "all" ? <ListChecks size={18} filled={view === filter} aria-hidden/> : <Star size={18} filled={view === filter} aria-hidden/>}
                 <span>{t(`calendar.tasks.view.${filter}`)}</span>
               </span>
               {filter === "starred" && starredCount > 0 && <span className="cal-count" aria-hidden>{starredCount}</span>}
@@ -647,7 +647,7 @@ function ListCard({ list, allLists, listNameOf, name, todos, stepsOf, highlighte
           <div className="cal-inline-chips">
             {addDueDate ? (
               <span className="cal-date-chip">
-                <Clock3 size={13} aria-hidden/>
+                <Clock3 size={14} aria-hidden/>
                 <span>{addDueDate === today ? t("calendar.tasks.today") : addDueDate === tomorrow ? t("calendar.tasks.tomorrow") : dateText(addDueDate, locale, { month: "short", day: "numeric" })}{addDueTime ? `, ${addDueTime}` : ""}</span>
                 <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => { setAddDueDate(""); setAddDueTime(""); }}><X size={12}/></button>
               </span>
@@ -742,7 +742,7 @@ function InlineTaskEditor({ todo, zone, today, tomorrow, onSave, onOpenDetails, 
     <div className="cal-inline-chips">
       {dueDate ? (
         <span className={`cal-date-chip ${todo.overdue ? "overdue" : ""}`}>
-          <Clock3 size={13} aria-hidden/>
+          <Clock3 size={14} aria-hidden/>
           <span>{dueDate === today ? t("calendar.tasks.today") : dueDate === tomorrow ? t("calendar.tasks.tomorrow") : dateText(dueDate, locale, { month: "short", day: "numeric" })}{dueTime ? `, ${dueTime}` : ""}</span>
           <button type="button" className="cal-chip-clear" aria-label={t("calendar.tasks.clearDue")} onClick={() => applyDue("", "")}><X size={12}/></button>
         </span>

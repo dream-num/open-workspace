@@ -14,7 +14,7 @@ const extraColors = agentColors.filter((entry) => !PRIMARY_COLOR_NAMES.includes(
 export function FaceShuffleButton({ onShuffle, disabled }: { onShuffle(): void; disabled?: boolean }) {
   const t = useT();
   return <button type="button" className="cp-shuffle-btn" disabled={disabled} onClick={onShuffle}>
-    <RefreshCw size={15} aria-hidden="true"/>
+    <RefreshCw size={16} aria-hidden="true"/>
     <span>{t("copilot.agent.shuffle")}</span>
   </button>;
 }
@@ -83,7 +83,7 @@ export function FaceControls({ face, first, onChange, disabled, showShuffle = tr
 
     <details className="cp-face-more">
       <summary className="cp-face-more-toggle">
-        <SlidersHorizontal size={15} aria-hidden="true"/>
+        <SlidersHorizontal size={16} aria-hidden="true"/>
         <span>{t("copilot.agent.moreAppearance")}</span>
       </summary>
       <div className="cp-face-more-body">

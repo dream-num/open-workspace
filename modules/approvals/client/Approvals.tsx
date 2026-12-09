@@ -186,7 +186,7 @@ export default function Approvals({ app, route }: AppPageProps) {
             className={!isTemplatesRoute && !detailId && view === "awaiting_me" ? "ap-active" : undefined}
             onClick={() => openHubView("awaiting_me")}
           >
-            <Clock3 size={18} />
+            <Clock3 size={18} filled={!isTemplatesRoute && !detailId && view === "awaiting_me"} />
             <span>{t("approvals.view.awaiting_me")}</span>
             {awaitingCount > 0 && <span className="ap-badge-count">{awaitingCount}</span>}
           </button>
@@ -196,7 +196,7 @@ export default function Approvals({ app, route }: AppPageProps) {
             className={!isTemplatesRoute && !detailId && view === "sent" ? "ap-active" : undefined}
             onClick={() => openHubView("sent")}
           >
-            <Send size={18} />
+            <Send size={18} filled={!isTemplatesRoute && !detailId && view === "sent"} />
             <span>{t("approvals.view.sent")}</span>
           </button>
 
@@ -205,7 +205,7 @@ export default function Approvals({ app, route }: AppPageProps) {
             className={!isTemplatesRoute && !detailId && view === "decided_by_me" ? "ap-active" : undefined}
             onClick={() => openHubView("decided_by_me")}
           >
-            <CircleCheckBig size={18} />
+            <CircleCheckBig size={18} filled={!isTemplatesRoute && !detailId && view === "decided_by_me"} />
             <span>{t("approvals.view.decided_by_me")}</span>
           </button>
 
@@ -239,7 +239,7 @@ export default function Approvals({ app, route }: AppPageProps) {
           </button>
 
           <button type="button" onClick={() => setDelegationOpen(true)}>
-            <Settings size={18} />
+            <Settings size={18} filled={delegationOpen} />
             <span>{t("approvals.nav.delegations")}</span>
           </button>
         </nav>

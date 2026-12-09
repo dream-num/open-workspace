@@ -805,7 +805,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
         : saveState === "saving" ? <><CloudUpload size={18}/>{t("workspace.saving")}</>
         : saveState === "connecting" ? <><CloudUpload size={18}/>{t("workspace.connecting")}</>
-          : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={15}/> {t("workspace.retrySave")}</button>}
+          : <button className="icon-button" onClick={() => run(() => flushRef.current())}><CircleAlert size={16}/> {t("workspace.retrySave")}</button>}
     </span>}
     // While a menu is open the editor leaves the keyboard alone: one that is still settling after it opened would
     // otherwise take the focus for its canvas, which closes the submenu someone has just opened. An editor that can hold

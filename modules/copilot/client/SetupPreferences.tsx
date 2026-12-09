@@ -114,7 +114,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
           <span className="cp-pref-title">{t("copilot.setup.preferences.proactiveTitle")}</span>
           <p className="cp-pref-desc">{t("copilot.setup.preferences.proactiveDesc")}</p>
           {rule.locked && <p className="cp-pref-meta">
-            <Lock size={13} aria-hidden="true"/>
+            <Lock size={14} aria-hidden="true"/>
             <span>{t("copilot.rules.locked", { reason: rule.locked.reason })}</span>
           </p>}
           {!rule.locked && rule.overridden && <p className="cp-pref-meta">
@@ -165,7 +165,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
             disabled={busy}
             onClick={() => setPickerOpen(true)}
           >
-            <SlidersHorizontal size={15} aria-hidden="true"/>
+            <SlidersHorizontal size={16} aria-hidden="true"/>
             <span>{t("copilot.setup.preferences.chooseSkills")}</span>
           </button>}
         </div>
@@ -174,7 +174,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
           {!personalSkills && <p className="cp-pref-meta">{t("copilot.setup.preferences.skillsOff")}</p>}
           {activeSkills.length > 0 ? <ul className="cp-skill-chips" aria-label={t("copilot.setup.preferences.activeSkills")}>
             {visibleChips.map((skill) => <li key={skill.id} className="cp-skill-chip" data-scope={skill.scope}>
-              <AtSign size={13} aria-hidden="true"/>
+              <AtSign size={14} aria-hidden="true"/>
               <span className="cp-skill-chip-name">{skill.name}</span>
               {skill.scope === "organization" && <span className="cp-skill-chip-org">{t("copilot.skillPicker.badge.org")}</span>}
               <button
@@ -185,7 +185,7 @@ export function SetupPreferences({ agentId }: { agentId: string }) {
                 title={t("copilot.setup.preferences.turnOff", { name: skill.name })}
                 onClick={() => void turnOffSkill(skill)}
               >
-                <X size={13} aria-hidden="true"/>
+                <X size={14} aria-hidden="true"/>
               </button>
             </li>)}
             {overflowCount > 0 && <li>

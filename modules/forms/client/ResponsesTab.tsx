@@ -254,7 +254,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
       {aiResult && (
         <div className="fm-card fm-col">
           <h3 style={{ margin: 0, fontSize: 16 }}>
-            <Sparkles size={15} /> {t("forms.responses.aiSummaryHeading")}
+            <Sparkles size={16} /> {t("forms.responses.aiSummaryHeading")}
           </h3>
           <p style={{ margin: 0, fontSize: 14 }}>{aiResult.overview}</p>
           {aiResult.themes.map((th, i) => (
@@ -357,7 +357,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
                     disabled={busy}
                     onClick={() => void handleDeleteResponse(current.id)}
                   >
-                    <Trash2 size={13} /> {t("forms.action.delete")}
+                    <Trash2 size={14} /> {t("forms.action.delete")}
                   </button>
                 )}
               </div>

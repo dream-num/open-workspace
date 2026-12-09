@@ -243,7 +243,7 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
           data-testid="ai-feedback-good"
           onClick={() => void onGood()}
         >
-          <ThumbUp size={15} aria-hidden="true" />
+          <ThumbUp size={16} filled={verdict === "good"} aria-hidden="true" />
           <span>{t("workspace.feedback.good")}</span>
         </button>
         <button
@@ -254,7 +254,7 @@ export function AiFeedbackControls({ outputId, outputKind, className }: AiFeedba
           data-testid="ai-feedback-bad"
           onClick={() => void onBad()}
         >
-          <ThumbDown size={15} aria-hidden="true" />
+          <ThumbDown size={16} filled={verdict === "bad"} aria-hidden="true" />
           <span>{t("workspace.feedback.bad")}</span>
         </button>
         <span className="ow-fb-ack" role="status" aria-live="polite" data-testid="ai-feedback-ack">

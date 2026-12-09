@@ -612,7 +612,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
           {insightsOpen && <div className="cal-insights-side-body">
             <span className="cal-insights-range">{datesText(days[0], days[days.length - 1], locale, { month: "short", day: "numeric" })}</span>
             <button type="button" className="cal-text-button small cal-insights-link" onClick={() => setDialog({ kind: "insights" })}>
-              <ChartColumn size={15} aria-hidden/> {t("calendar.moreInsights")}
+              <ChartColumn size={16} aria-hidden/> {t("calendar.moreInsights")}
             </button>
           </div>}
         </section>

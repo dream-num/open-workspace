@@ -281,7 +281,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, sh
       <span className="ow-voice-words" aria-live="off">{text}</span>
       <button type="button" aria-label={t("workspace.voice.cancel")} onClick={cancel}><X aria-hidden="true" size={18} /></button>
       <button type="button" aria-label={t("workspace.voice.review")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("review")}><Stop aria-hidden="true" size={20} /></button>
-      <button type="button" className="ow-voice-send" aria-label={t("workspace.voice.send")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("send")}><Send aria-hidden="true" size={19} /></button>
+      <button type="button" className="ow-voice-send" aria-label={t("workspace.voice.send")} disabled={phase === "transcribing"} onClick={() => active.current?.stop("send")}><Send aria-hidden="true" size={20} /></button>
     </>}
     <span className="ow-voice-status" role="status" aria-live="polite" aria-atomic="true">{status || (settings && blocked ? reason : "")}</span>
   </div>;

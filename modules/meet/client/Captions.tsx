@@ -276,7 +276,7 @@ export function CaptionsButton({ captions, disabled }: { captions: CallCaptions;
   const why = disabled ?? (captions.on ? undefined : captions.why);
   return <button type="button" className={`mc-button ${captions.on ? "on" : ""}`} aria-label={label} aria-pressed={captions.on}
     disabled={!!why || captions.busy} title={why || label} onClick={() => void captions.toggle()}>
-    <ClosedCaption size={22}/>
+    <ClosedCaption size={22} filled={captions.on}/>
   </button>;
 }
 

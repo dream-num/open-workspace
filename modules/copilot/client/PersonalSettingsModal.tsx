@@ -32,7 +32,7 @@ export interface PersonalSettingsModalProps {
 interface NavItem {
   id: PersonalSettingsTab;
   label: string;
-  Icon: ComponentType<{ size?: number; "aria-hidden"?: boolean }>;
+  Icon: ComponentType<{ size?: number; filled?: boolean; "aria-hidden"?: boolean }>;
 }
 
 function VoiceSpeechSettings() {
@@ -262,7 +262,7 @@ export function PersonalSettingsModal({ open, onClose }: PersonalSettingsModalPr
           className="cp-settings-nav-item"
           onClick={() => setTab(id)}
         >
-          <Icon size={18} aria-hidden/>
+          <Icon size={18} filled={tab === id} aria-hidden/>
           <span>{label}</span>
         </button>
       ))}

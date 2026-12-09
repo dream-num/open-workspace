@@ -660,7 +660,7 @@ export default {
   "admin.brand.logoFile": "徽标图片",
   "admin.brand.logoRemove": "移除徽标",
   "admin.brand.mark": "标记",
-  "admin.brand.markHint": "一张宽高大致相同的小图片，在手机上放不下徽标时显示。",
+  "admin.brand.markHint": "一张宽高大致相同的小图片，在手机上放不下徽标时显示，并用作组织智能体的归属头像。",
   "admin.brand.markCurrent": "当前标记",
   "admin.brand.markFile": "标记图片",
   "admin.brand.markRemove": "移除标记",

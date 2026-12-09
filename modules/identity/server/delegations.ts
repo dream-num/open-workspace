@@ -409,8 +409,11 @@ export function agentDelegations(options: DelegationsOptions) {
    */
   async function onEvent(happened: Pick<EventEnvelope, "type" | "workspace" | "subject" | "data">): Promise<number> {
     const data = (happened.data ?? {}) as Record<string, unknown>;
-    // A member suspended, removed or made a guest may appoint no longer (AGH-002, AGH-004).
-    if (happened.type === "organization.member.changed" && typeof data.userId === "string" && (data.removed === true || data.state === "suspended" || data.role === "guest")) {
+    // A member suspended, departed, removed or made a guest may appoint no longer (AGH-002, AGH-004, OFF1).
+    if (happened.type === "organization.member.departed" && typeof data.userId === "string") {
+      return endAll(await repository.ofPerson(happened.workspace, data.userId), "appointer_left");
+    }
+    if (happened.type === "organization.member.changed" && typeof data.userId === "string" && (data.removed === true || data.state === "suspended" || data.state === "departed" || data.role === "guest")) {
       return endAll(await repository.ofPerson(happened.workspace, data.userId), "appointer_left");
     }
     if (happened.type === "identity.agent.paused" && typeof data.agent === "string") return endAll(await repository.ofAgent(happened.workspace, data.agent), "agent_paused");

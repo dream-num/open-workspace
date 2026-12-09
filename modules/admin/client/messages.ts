@@ -634,7 +634,7 @@ export default {
   "admin.brand.logoFile": "Logo picture",
   "admin.brand.logoRemove": "Remove logo",
   "admin.brand.mark": "Mark",
-  "admin.brand.markHint": "A small picture, about as wide as it is high, shown on a phone where the logo does not fit.",
+  "admin.brand.markHint": "A small square picture shown on a phone where the logo does not fit, and as the owner avatar for organization agents.",
   "admin.brand.markCurrent": "Current mark",
   "admin.brand.markFile": "Mark picture",
   "admin.brand.markRemove": "Remove mark",

@@ -29,6 +29,7 @@ import { PROCESS_CONTEXT_PORT } from "@open-workspace/server-core/process-standa
 import { REGION_POLICY } from "@open-workspace/server-core/region";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { DIRECTORY } from "@open-workspace/server-core/directory";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { EMERGENCY_STOP_PORT } from "@open-workspace/server-core/aiops";
@@ -189,7 +190,7 @@ const settings: ServerConfigDefinition[] = [
 export const copilot: ServerModule = {
   manifest: {
     id: "copilot", version: "0.1.0", platform: PLATFORM_API,
-    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, ADMIN_PRIVILEGES, EMERGENCY_STOP_PORT, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, AI_FEEDBACK_REPOSITORY, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, { ...RETENTION_PORT, lookup: "on-use" }, AUDIT_LOG, EVENTS, DOCUMENTS, FILE_LABELS, AUTHORIZATION, MEMBERSHIPS, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_RIGHTS_PORT, lookup: "on-use" }, { ...DECISION_AGENT_REVIEW_PORT, lookup: "on-use" }, { ...PROCESS_CONTEXT_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, PENDING_CHANGES_PORT, AI_FEEDBACK_PORT],
+    requires: [COPILOT_REPOSITORY, CAPABILITIES, MODELS, CONFIGURATION], optional: [SECRETS, ADMIN_PRIVILEGES, EMERGENCY_STOP_PORT, LEARNING_CAPTURE, { ...LEARNING_GOVERNANCE, lookup: "on-use" }, PENDING_CHANGES_REPOSITORY, { ...PENDING_CHANGE_WORKTREE_PORT, lookup: "on-use" }, AI_FEEDBACK_REPOSITORY, { ...CALENDAR_OOO_PORT, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }, { ...TRUSTED_DOMAINS, lookup: "on-use" }, PERSONAL_TASK_RULES, PERSONAL_REPORT_CHAT, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...CALL_MEETING_INFO, lookup: "on-use" }, CALLS, CALL_EXITS, CALL_VOICE_SESSIONS, { ...CALL_ATTENDEE_NOTES, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, BLOB_STORAGE, { ...RETENTION_PORT, lookup: "on-use" }, AUDIT_LOG, EVENTS, DOCUMENTS, FILE_LABELS, AUTHORIZATION, MEMBERSHIPS, DIRECTORY, LOCALIZATION, IDENTITY, AGENT_ACCOUNTS, TASKS, NOTIFICATIONS, TIME, SERVER_SKILLS, REQUESTS, SETUP, AUDIENCES, { ...AUDIENCE_ANSWERS, lookup: "on-use" }, MEETING_SERIES_MEMORY_POLICY, SPACE_MEMORY_POLICY, REGION_POLICY, { ...DATA_NODES_PORT, lookup: "on-use" }, { ...OUTSIDE_CONNECTIONS_PORT, lookup: "on-use" }, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISION_RIGHTS_PORT, lookup: "on-use" }, { ...DECISION_AGENT_REVIEW_PORT, lookup: "on-use" }, { ...PROCESS_CONTEXT_PORT, lookup: "on-use" }], provides: [COPILOT_RUNS, AGENT_RUNS, PERSONAL_TODO_AGENT, FLOW_AGENTS, SKILLS, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, SPACE_MEETING_PLANNER, DELEGATION_POLICY, CALL_AGENT_ANSWERS, ATTENDEE_NOTES_DELIVERY, PLACE_MEMORY, PENDING_CHANGES_PORT, AI_FEEDBACK_PORT],
     setup: [agentStep], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...copilotEvents, ...agentEvents, ...workEvents, ...skillEventDefinitions, ...placeMemoryEvents, ...gemEvents, ...researchEvents, ...briefingEvents, ...copilotImageEvents, ...scheduledActionEvents, ...pendingChangeEvents, ...aiFeedbackEvents],
     privileges: [
       {
@@ -663,7 +664,18 @@ export const copilot: ServerModule = {
         if (conversation) await placeMemory.port.purge(event.workspace, "space", conversation);
       },
     });
-    // A person removed or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
+    // Register members' Workspace Agents (with visual face metadata) into the organization directory (AGV0, OFF1).
+    services.find(DIRECTORY)?.registerAgents({
+      module: "copilot",
+      async agents(workspace, of) {
+        const all = await repository.agents(workspace);
+        const wanted = of ? new Set(of) : undefined;
+        return all
+          .filter((entry) => !wanted || wanted.has(entry.person))
+          .map((entry) => ({ id: entry.id, name: entry.name, of: entry.person, face: entry.face }));
+      },
+    });
+    // A person removed, departed, or suspended takes their agent with them at once: what it is doing stops, and what it asked lapses.
     events?.listen((event) => {
       // What a person undid in My agents is no longer among what their agent made: identity tells, Copilot never asks it.
       if (event.type === "identity.activity.undone") {
@@ -671,9 +683,17 @@ export const copilot: ServerModule = {
         if (undone && event.actorkind === "person") void work.undone(event.workspace, event.actorid, undone, Date.parse(event.time) || Date.now()).catch(() => undefined);
         return;
       }
+      if (event.type === "organization.member.departed") {
+        const data = event.data as { userId?: string };
+        if (data.userId) {
+          runs.lapse(event.workspace, data.userId);
+          void work.lapseAll(event.workspace, data.userId, "Its person is no longer an active member of the organization.").catch(() => undefined);
+        }
+        return;
+      }
       if (event.type !== "organization.member.changed") return;
       const data = event.data as { userId?: string; removed?: boolean; state?: string };
-      if (data.userId && (data.removed || data.state === "suspended")) {
+      if (data.userId && (data.removed || data.state === "suspended" || data.state === "departed")) {
         runs.lapse(event.workspace, data.userId);
         void work.lapseAll(event.workspace, data.userId, "Its person is no longer an active member of the organization.").catch(() => undefined);
       }

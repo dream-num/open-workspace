@@ -154,7 +154,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await ws.http<JoinAnswer>("rtc.call.join", { call: call.id }, ws.who.bob);
     const { account, delegation, participant } = await ws.appoint("ada", call.id);
     assert.equal(participant.kind, "agent");
-    assert.deepEqual(participant.agent, { of: "ada", hosting: true, role: "host", appointedBy: "ada", face: { shape: "cat", color: "#1a73e8", eyes: "#ffffff" } });
+    assert.deepEqual(participant.agent, { of: "ada", forName: "ada", hosting: true, role: "host", appointedBy: "ada", face: { shape: "cat", color: "#1a73e8", eyes: "#ffffff" } });
     assert.equal(participant.user.id, account.id, "its user is the agent's account");
     assert.match(participant.user.name, /^Mochi · .*agent$/, "a client that knows no kind still reads whose agent it is");
     assert.equal(participant.role, "cohost");

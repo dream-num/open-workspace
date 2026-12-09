@@ -138,7 +138,7 @@ export interface ParticipantRecord {
   /** Absent for a person. An agent's `user` is its agent account (AGH-100). */
   kind?: "agent";
   /** Whose agent it is, the appointment that put it here and the role it gives, and the face it is drawn with. */
-  agent?: { of: string; forName?: string; delegation: string; role: CallAgentRecord["role"]; face?: AgentFace };
+  agent?: { of: string; forName?: string; delegation: string; role: CallAgentRecord["role"]; face?: AgentFace; organizationAgent?: boolean };
 }
 
 /**

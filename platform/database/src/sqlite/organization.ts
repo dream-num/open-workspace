@@ -4,13 +4,13 @@ import type { GroupJoinRequestState, GroupRole, GroupSettings, TargetAudience } 
 import type { Group, GroupMember, Invitation, JoinPolicy, Organization, OrganizationDomain, WorkspaceRole } from "@open-workspace/core/organization";
 import type { TrustedDomain } from "@open-workspace/core/trusted-domains";
 import { publicDestination } from "@open-workspace/organization-server/repository";
-import type { ActiveMemberRole, InvitationFor, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
+import type { ActiveMemberRole, InvitationFor, MemberDepartureSnapshot, MemberSnapshotRecord, MembershipOf, OrganizationRepository } from "@open-workspace/organization-server/repository";
 import {
   adminRoleAssignmentRow, type AdminRoleAssignmentRow, adminRoleRow, type AdminRoleRow,
   adminScopeRow, type AdminScopeRow, departmentHeadRow, type DepartmentHeadRow, departmentMemberRow, type DepartmentMemberRow, departmentRow, type DepartmentRow, destinationOf, directoryAttributeRow, type DirectoryAttributeRow, domainRow,
   dynamicGroupRuleRow, type DynamicGroupRuleRow, encodeInvitationMeta,
   groupJoinRequestRow, type GroupJoinRequestRow, groupMemberRoleOf, groupPostRow, type GroupPostRow, groupRow, groupSettingsRow, type GroupSettingsRow, groupTopicRow, type GroupTopicRow,
-  invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
+  invitationRow, memberCustomAttributeRow, type MemberCustomAttributeRow, memberRow, memberSnapshotRow, orgRoleConflictRow, type OrgRoleConflictRow, orgRoleHolderRow, type OrgRoleHolderRow, orgRoleRow, type OrgRoleRow,
   organizationRow, targetAudienceRow, type TargetAudienceRow, trustedDomainRow, type DomainRow, type GroupRow, type InvitationRow, type MemberRow, type OrganizationRow, type TrustedDomainRow,
 } from "../schema/organization.ts";
 import { starterPackRow, type StarterPackDbRow } from "../schema/onboarding.ts";
@@ -32,13 +32,55 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
     SELECT memberships.workspace_id AS workspace, workspaces.name, memberships.role, memberships.state FROM memberships
     JOIN workspaces ON workspaces.id = memberships.workspace_id WHERE memberships.user_id = ? ORDER BY memberships.joined_at, workspaces.id
   `);
-  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes
+  const memberColumns = `memberships.user_id, users.name, users.email, users.picture, users.bio, memberships.reading, memberships.role, memberships.state, memberships.source, memberships.joined_at, memberships.title, memberships.manager_id, memberships.employee_id, memberships.cost_center, memberships.employee_type, memberships.phone, memberships.location, memberships.directory_hidden, memberships.custom_attributes, memberships.departed_at, memberships.departed_by, memberships.erased_at, memberships.snapshot_name, memberships.snapshot_email, memberships.snapshot_picture, memberships.snapshot_title, memberships.snapshot_department_path
     FROM memberships JOIN users ON users.id = memberships.user_id`;
   const member = sql(`SELECT ${memberColumns} WHERE memberships.workspace_id = ? AND memberships.user_id = ?`);
   const workspaceMembers = `SELECT ${memberColumns} WHERE memberships.workspace_id = ?`;
   const byName = "ORDER BY users.name COLLATE NOCASE, users.id";
   const members = sql(`${workspaceMembers} ${byName}`);
   const selectedMembers = sql(`${workspaceMembers} AND memberships.user_id IN (SELECT value FROM json_each(?)) ${byName}`);
+  const offboardMemberSql = sql(`
+    UPDATE memberships SET
+      state = 'departed', departed_at = ?, departed_by = ?, erased_at = NULL,
+      snapshot_name = ?, snapshot_email = ?, snapshot_picture = ?, snapshot_title = ?, snapshot_department_path = ?
+    WHERE workspace_id = ? AND user_id = ? AND state != 'departed'
+  `);
+  const rehireMemberSql = sql(`
+    UPDATE memberships SET
+      role = ?, state = 'active', departed_at = NULL, departed_by = NULL,
+      snapshot_name = NULL, snapshot_email = NULL, snapshot_picture = NULL, snapshot_title = NULL, snapshot_department_path = NULL
+    WHERE workspace_id = ? AND user_id = ? AND state = 'departed' AND erased_at IS NULL
+  `);
+  const eraseDepartedMemberSql = sql(`
+    UPDATE memberships SET
+      erased_at = ?,
+      snapshot_name = NULL, snapshot_email = NULL, snapshot_picture = NULL, snapshot_title = NULL, snapshot_department_path = NULL,
+      reading = NULL, title = NULL, phone = NULL, location = NULL, employee_id = NULL, cost_center = NULL, custom_attributes = NULL
+    WHERE workspace_id = ? AND user_id = ? AND state = 'departed' AND erased_at IS NULL
+  `);
+  const clearMemberCustomAttrsSql = sql("DELETE FROM workspace_member_custom_attributes WHERE workspace_id = ? AND user_id = ?");
+  const clearMemberDepartmentHeadsSql = sql("DELETE FROM workspace_department_heads WHERE workspace_id = ? AND member_id = ?");
+  const clearMemberOrgRoleHoldersSql = sql("DELETE FROM workspace_org_role_holders WHERE workspace_id = ? AND user_id = ?");
+  const formerMembersCountSql = sql("SELECT COUNT(*) AS count FROM memberships WHERE workspace_id = ? AND state = 'departed'");
+  const formerMembersPageSql = sql(`
+    SELECT ${memberColumns}
+    WHERE memberships.workspace_id = ? AND memberships.state = 'departed'
+    ORDER BY COALESCE(memberships.departed_at, 0) DESC, memberships.user_id ASC
+    LIMIT ? OFFSET ?
+  `);
+  const formerMembersSearchFilter = `memberships.workspace_id = ?1 AND memberships.state = 'departed' AND memberships.erased_at IS NULL AND (
+    lower(COALESCE(memberships.snapshot_name, users.name)) LIKE ?2 ESCAPE '\\'
+    OR lower(COALESCE(memberships.snapshot_email, users.email, '')) LIKE ?2 ESCAPE '\\'
+    OR lower(COALESCE(memberships.snapshot_title, '')) LIKE ?2 ESCAPE '\\'
+    OR lower(COALESCE(memberships.snapshot_department_path, '')) LIKE ?2 ESCAPE '\\'
+  )`;
+  const formerMembersSearchCountSql = sql(`SELECT COUNT(*) AS count FROM memberships JOIN users ON users.id = memberships.user_id WHERE ${formerMembersSearchFilter}`);
+  const formerMembersSearchPageSql = sql(`
+    SELECT ${memberColumns}
+    WHERE ${formerMembersSearchFilter}
+    ORDER BY COALESCE(memberships.departed_at, 0) DESC, memberships.user_id ASC
+    LIMIT ?3 OFFSET ?4
+  `);
   const activeRoles = sql(`SELECT user_id AS userId, role FROM memberships
     WHERE workspace_id = ? AND state = 'active' AND user_id IN (SELECT value FROM json_each(?))`);
   const putMember = sql(`
@@ -487,6 +529,55 @@ export function sqliteOrganization(database: SqliteDatabase): OrganizationReposi
       removePrincipalAdminRoleAssignments.run(workspace, "user", userId);
       removeMemberFromAllGroups.run(workspace, userId);
       removeMember.run(workspace, userId);
+    },
+    offboardMember: (workspace, userId, departedBy, departedAt, snapshot: MemberDepartureSnapshot) => {
+      const changed = offboardMemberSql.run(
+        departedAt,
+        departedBy,
+        snapshot.name,
+        snapshot.email ?? null,
+        snapshot.picture ?? null,
+        snapshot.title ?? null,
+        snapshot.departmentPath ?? null,
+        workspace,
+        userId,
+      ).changes > 0;
+      if (!changed) return false;
+      clearDirectReportManager.run(workspace, userId);
+      removePrincipalAdminScopes.run(workspace, "user", userId);
+      removePrincipalAdminRoleAssignments.run(workspace, "user", userId);
+      removeMemberFromAllGroups.run(workspace, userId);
+      clearMemberDepartments.run(workspace, userId);
+      clearMemberDepartmentHeadsSql.run(workspace, userId);
+      clearMemberOrgRoleHoldersSql.run(workspace, userId);
+      return true;
+    },
+    rehireMember: (workspace, userId, role: WorkspaceRole) => rehireMemberSql.run(role, workspace, userId).changes > 0,
+    eraseDepartedMember: (workspace, userId, erasedAt) => {
+      const changed = eraseDepartedMemberSql.run(erasedAt, workspace, userId).changes > 0;
+      if (!changed) return false;
+      clearMemberCustomAttrsSql.run(workspace, userId);
+      return true;
+    },
+    formerMembers: (workspace, options) => {
+      const limit = Math.max(1, Math.min(options?.limit ?? 50, 200));
+      const offset = Math.max(0, options?.offset ?? 0);
+      const q = options?.query?.trim().toLowerCase();
+      if (q) {
+        const escaped = q.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+        const pattern = `%${escaped}%`;
+        const total = Number((formerMembersSearchCountSql.get(workspace, pattern) as { count: number }).count);
+        const rows = formerMembersSearchPageSql.all(workspace, pattern, limit, offset) as MemberRow[];
+        return { members: rows.map(memberSnapshotRow) as MemberSnapshotRecord[], total };
+      }
+      const total = Number((formerMembersCountSql.get(workspace) as { count: number }).count);
+      const rows = formerMembersPageSql.all(workspace, limit, offset) as MemberRow[];
+      return { members: rows.map(memberSnapshotRow) as MemberSnapshotRecord[], total };
+    },
+    memberSnapshots: (workspace, userIds) => {
+      if (!userIds.length) return [];
+      const rows = selectedMembers.all(workspace, JSON.stringify(userIds)) as MemberRow[];
+      return rows.map(memberSnapshotRow) as MemberSnapshotRecord[];
     },
     setReading: (workspace, userId, reading) => setReading.run(reading ?? null, workspace, userId).changes > 0,
     owners: (workspace) => (owners.get(workspace) as { owners: number }).owners,

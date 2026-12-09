@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
   "lastMigrationId": 821,
-  "migrationCount": 322,
+  "migrationCount": 323,
   "migrations": {
     "1": {
       "name": "files",
@@ -1259,6 +1259,10 @@
       "name": "knowledge_evidence_extraction_runs_and_batches",
       "sha256": "ecd509fd16636bba93e76f6fe0abaaa05a8e027c1c4c531813a3adc16db87a12"
     },
+    "797": {
+      "name": "departed member archive snapshots and erasure columns",
+      "sha256": "3c9d5473ee87077165c500804682acee11a4a47a74b0847b9e73b554d27e0052"
+    },
     "800": {
       "name": "workspace_feature_suites",
       "sha256": "5335a13889555d030c44b08ac7dec0099ff105a4ec0a3cc895aa347c7ee6d138"
@@ -1292,7 +1296,7 @@
       "sha256": "a943bebbbf36525b27a69acf23def245957a5bc245572acf4f74f1ed78d26b2a"
     }
   },
-  "migrationsHash": "3840578842e87edb086a3ea0b3299626ded1cdbcd5db1e8b7c2073dbca01f23d",
+  "migrationsHash": "f598ec0c75737fb4d564daf515b7fb8c397ea949a03877700939cab132a98cec",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -30389,6 +30393,20 @@
           "primaryKey": 0,
           "type": "text"
         },
+        "departed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "departed_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
         "directory_hidden": {
           "default": "0",
           "generated": false,
@@ -30409,6 +30427,13 @@
           "notNull": false,
           "primaryKey": 0,
           "type": "text"
+        },
+        "erased_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
         },
         "invitation_destination": {
           "default": null,
@@ -30456,6 +30481,41 @@
           "default": null,
           "generated": false,
           "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "snapshot_department_path": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "snapshot_email": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "snapshot_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "snapshot_picture": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "snapshot_title": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
           "primaryKey": 0,
           "type": "text"
         },
@@ -30530,6 +30590,10 @@
         },
         "memberships_workspace_manager": {
           "definition": "CREATE INDEX memberships_workspace_manager ON public.memberships USING btree (workspace_id, manager_id) WHERE (manager_id IS NOT NULL)",
+          "unique": false
+        },
+        "memberships_workspace_state": {
+          "definition": "CREATE INDEX memberships_workspace_state ON public.memberships USING btree (workspace_id, state)",
           "unique": false
         }
       },

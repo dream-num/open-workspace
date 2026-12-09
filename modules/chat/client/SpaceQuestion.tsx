@@ -36,7 +36,7 @@ export function SpaceQuestion({ conversation, agent, includeMessages, files, clo
   }
   const name = (source: KnowledgePassage) => source.anchor.kind === "message" ? t("chat.spaceQuestion.message")
     : files.find(file => file.id === source.resource.id)?.name ?? t("chat.spaceQuestion.source");
-  return <Dialog title={<><span aria-hidden><Avatar person={agent} size={32} state={busy ? "thinking" : error ? "blocked" : answer ? "done" : "idle"}/></span> {t(includeMessages ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</>} onClose={close}>
+  return <Dialog title={<><span aria-hidden><Avatar person={{ ...agent, kind: "app", organizationAgent: true, owner: { kind: "organization" } }} size={32} state={busy ? "thinking" : error ? "blocked" : answer ? "done" : "idle"}/></span> {t(includeMessages ? "chat.spaceQuestion.withMessages" : "chat.spaceQuestion", { name: agent.name })}</>} onClose={close}>
     <form onSubmit={ask}>
       <label className="ch-label">{t("chat.spaceQuestion.prompt")}<input value={question} required maxLength={4096} disabled={busy} autoFocus
         onChange={event => { setQuestion(event.target.value); setSources(undefined); setAnswer(undefined); setError(""); }}/></label>

@@ -9,6 +9,8 @@ import type { CatalogEntry } from "@open-workspace/core/capability";
 import type { CallLiveMessage, Caption, SpokenInterpretation } from "@open-workspace/core/call-agent";
 import { LIVE_TRANSLATION_LANGUAGES, type CallTranslationState } from "@open-workspace/core/call-translation";
 import { createCaptionStore } from "./call/captions";
+import type { ParticipantView } from "@open-workspace/core/call";
+import { AgentFaceOf } from "./AgentTile";
 import { Avatar } from "./common";
 
 /*
@@ -388,9 +390,10 @@ export function CaptionTranslationControl({ captions, open: controlledOpen, onOp
  * 400 24px white (docs/ui/meet.md, Captions). When translated for this listener, shows the translated words with a
  * one-click "Show original" disclosure keeping the original spoken words one step away (AGH-195, HAT-68).
  */
-export function CaptionBand({ captions, names, targetLanguage, interpretation, interpretationCount, interpretationPlaying, onOpenTranslation }: {
+export function CaptionBand({ captions, names, participants, targetLanguage, interpretation, interpretationCount, interpretationPlaying, onOpenTranslation }: {
   captions: readonly Caption[];
   names: ReadonlyMap<string, string>;
+  participants?: ReadonlyMap<string, ParticipantView>;
   targetLanguage?: string;
   interpretation?: boolean;
   interpretationCount?: number;
@@ -429,8 +432,11 @@ export function CaptionBand({ captions, names, targetLanguage, interpretation, i
       const name = names.get(caption.participant) ?? t("meet.captions.unknown");
       const translated = caption.translation;
       const expanded = Boolean(shownOriginals[caption.id]);
+      const participant = participants?.get(caption.participant);
       return <div key={caption.id} className="mc-caption" data-final={caption.final ? "true" : undefined} data-translated={translated ? "true" : undefined}>
-        <Avatar name={name} size={40}/>
+        {participant?.kind === "agent"
+          ? <AgentFaceOf person={participant} size={40} still/>
+          : <Avatar name={name} picture={participant?.user.picture} size={40}/>}
         <div className="mc-caption-body">
           <span className="mc-caption-name">
             {name}

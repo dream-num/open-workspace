@@ -35,6 +35,7 @@
   background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/1 var(--ow-font-family-display); }
 .pp-avatar.group { background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant); }
 .pp-avatar.agent { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.pp-avatar-departed { filter: grayscale(1); opacity: 0.72; background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
 
 .pc-holder { position: relative; display: inline; }
 .pc-trigger { cursor: pointer; border-radius: var(--ow-radius-4); }
@@ -51,6 +52,11 @@
 p.pc-line { margin: 12px 0 0; }
 .pc-bio { margin: 10px 0 0; color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); overflow-wrap: anywhere; }
 .pc-mark { justify-self: start; padding: 0 8px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-20); }
+.pc-departed { background: var(--ow-color-surface-container-high); color: var(--ow-color-on-surface-variant); }
+.pc-owner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pc-owner-link { padding: 0; border: 0; background: none; color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); text-decoration: underline; cursor: pointer; }
+.pc-owner-link:hover { opacity: 0.85; }
+.pc-owner-link:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; border-radius: var(--ow-radius-4); }
 .pc-facts { margin: 12px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); }
 .pc-sections { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; padding-block-start: 10px; border-block-start: 1px solid var(--ow-color-divider-soft); }
 .pc-unavailable { display: flex; gap: 6px; align-items: center; color: var(--ow-color-on-surface-disabled); }

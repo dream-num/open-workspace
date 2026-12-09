@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
   "lastMigrationId": 821,
-  "migrationCount": 322,
+  "migrationCount": 323,
   "migrations": {
     "1": {
       "name": "files",
@@ -1259,6 +1259,10 @@
       "name": "knowledge_evidence_extraction_runs_and_batches",
       "sha256": "875a93155d18328b12ba0b3bb5d63ac653ac178ff4b437dc99f67e38995bd617"
     },
+    "797": {
+      "name": "departed member archive snapshots and erasure columns",
+      "sha256": "6d5941a0845d427ef58e1108baef2209b4bc4f63ce99da769f9f2955e4dc2175"
+    },
     "800": {
       "name": "workspace_feature_suites",
       "sha256": "d81b9b0cb46f44c981a04856441ab575810f98cefa527eed8e9ec670b4497ded"
@@ -1292,7 +1296,7 @@
       "sha256": "8506ae453cf78ab534adc2e49ba85974ea0d4be3e360fe20a024094ca912a5dc"
     }
   },
-  "migrationsHash": "f46572d380568314ffddae89724950f7970ae2398f60ee642d27468cb9fd1d2e",
+  "migrationsHash": "155b438fd44f3cbe2f35ac2b3597693ac97f444f903cf1b864d16ac39b03cf42",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -30313,6 +30317,20 @@
           "primaryKey": 0,
           "type": "TEXT"
         },
+        "departed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
+        },
+        "departed_by": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
         "directory_hidden": {
           "default": "0",
           "generated": false,
@@ -30333,6 +30351,13 @@
           "notNull": false,
           "primaryKey": 0,
           "type": "TEXT"
+        },
+        "erased_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "INTEGER"
         },
         "invitation_destination": {
           "default": null,
@@ -30380,6 +30405,41 @@
           "default": null,
           "generated": false,
           "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "snapshot_department_path": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "snapshot_email": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "snapshot_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "snapshot_picture": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "snapshot_title": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
           "primaryKey": 0,
           "type": "TEXT"
         },
@@ -30454,6 +30514,10 @@
         },
         "memberships_workspace_manager": {
           "definition": "CREATE INDEX memberships_workspace_manager ON memberships (workspace_id, manager_id) WHERE manager_id IS NOT NULL",
+          "unique": false
+        },
+        "memberships_workspace_state": {
+          "definition": "CREATE INDEX memberships_workspace_state ON memberships (workspace_id, state)",
           "unique": false
         }
       },

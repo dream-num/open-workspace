@@ -12,6 +12,7 @@ import { peopleCapabilities } from "@open-workspace/core/people";
 import type { DirectoryAttributeDefinition, DirectoryAttributeValue, SeatOverview } from "@open-workspace/core/directory-admin";
 import { workspaceRoles, type Invitation, type Member, type WorkspaceRole } from "@open-workspace/core/organization";
 import { capability, Failure, FormDialog, Heading, useAnswer, useDate, useReader, useRefusal, useRoleName } from "./shared";
+import { FormerMembersPanel, OffboardDialog } from "./FormerMembers";
 
 /**
  * Directory › Users: the organization's members, with their role and whether they are active, and the addresses
@@ -30,12 +31,23 @@ export default function Users() {
   const customAttrs = useAnswer<DirectoryAttributeDefinition[]>("organization.directory.attribute.list");
   const invitations = useAnswer<Invitation[]>(reader.administers ? "organization.invitation.list" : undefined);
   const [inviting, setInviting] = useState(false);
+  const [tab, setTab] = useState<"active" | "former">("active");
+  const [formerCount, setFormerCount] = useState<number>();
+  const [offboarding, setOffboarding] = useState<Member>();
   const [removing, setRemoving] = useState<Member>();
   const [reading, setReading] = useState<Member>();
   const [profiling, setProfiling] = useState<Member>();
   const [assigningManager, setAssigningManager] = useState<Member>();
   const [managerFilter, setManagerFilter] = useState<"all" | "no_manager">("all");
   const [failure, setFailure] = useState("");
+  useEffect(() => {
+    if (!reader.administers) return;
+    let active = true;
+    capability<{ total: number }>("organization.member.former.list", { limit: 1 })
+      .then((res) => { if (active) setFormerCount(res.total); })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, [reader.administers]);
   const activeDepartments = useMemo(
     () => (departments.answer?.departments ?? []).filter((d) => d.state === "active"),
     [departments.answer],
@@ -94,6 +106,33 @@ export default function Users() {
       </>}
     </Heading>
     <Failure text={members.failure || failure}/>
+    {reader.administers && <div className="og-tabs" role="tablist" aria-label={t("organization.users.viewTabs")}>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "active"}
+        className={`ad-button${tab === "active" ? " primary" : ""}`}
+        onClick={() => setTab("active")}>
+        {t("organization.users.tabActive", { count: members.answer?.length ?? 0 })}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "former"}
+        className={`ad-button${tab === "former" ? " primary" : ""}`}
+        onClick={() => setTab("former")}>
+        {formerCount !== undefined
+          ? t("organization.users.tabFormerCount", { count: formerCount })
+          : t("organization.former.title")}
+      </button>
+    </div>}
+    {tab === "former" && reader.administers ? <FormerMembersPanel
+      onCountChange={setFormerCount}
+      onRestored={() => {
+        members.reload();
+        seats.reload();
+      }}
+    /> : <>
     {seats.answer && <div className="og-seat-banner" role="region" aria-label={t("organization.seats.title")}>
       <div className="og-seat-bar-head">
         <span>{t("organization.seats.usage", { active: seats.answer.activeSeats, limit: seats.answer.limit, percent: seats.answer.utilizationPercent })}</span>
@@ -156,6 +195,8 @@ export default function Users() {
             {!locked && !self && <>
             <button type="button" className="ad-button" onClick={() => change(member, { state: member.state === "active" ? "suspended" : "active" })}>
               {member.state === "active" ? t("organization.users.suspend") : t("organization.users.reactivate")}</button>
+            <button type="button" className="ad-button" onClick={() => setOffboarding(member)}>
+              {t("organization.users.markDeparted")}</button>
             {own && <button type="button" className="ad-button" onClick={() => recover(member)}>{t("organization.users.recoveryLink")}</button>}
             <button type="button" className="ad-button og-icon" aria-label={t("organization.users.removeName", { name: member.name })}
               title={t("organization.users.remove")} onClick={() => setRemoving(member)}><UserMinus size={18}/></button>
@@ -179,6 +220,7 @@ export default function Users() {
           </tr>)}</tbody>
         </table>}
     </section>}
+    </>}
 
     {inviting && <Invite roles={offered} departments={activeDepartments} own={own} onClose={() => setInviting(false)} onDone={(link) => {
       invitations.reload();
@@ -193,6 +235,12 @@ export default function Users() {
     {reading && <Reading member={reading} self={reading.userId === reader.id} onClose={() => setReading(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {assigningManager && <AssignManagerDialog member={assigningManager} members={members.answer ?? []} onClose={() => setAssigningManager(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
     {profiling && <DirectoryProfileDialog member={profiling} attributes={customAttrs.answer ?? []} onClose={() => setProfiling(undefined)} onDone={() => { forgetCards(); members.reload(); }}/>}
+    {offboarding && <OffboardDialog member={offboarding} onClose={() => setOffboarding(undefined)} onDone={() => {
+      setOffboarding(undefined);
+      members.reload();
+      seats.reload();
+      setFormerCount((prev) => (prev ?? 0) + 1);
+    }}/>}
     {removing && <Remove member={removing} members={members.answer ?? []} onClose={() => setRemoving(undefined)} onDone={() => { members.reload(); seats.reload(); }}/>}
   </>;
 }

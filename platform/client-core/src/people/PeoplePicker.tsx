@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode,
 import {
   fromDirectoryEntry, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
 } from "@open-workspace/core/address-book";
-import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind } from "@open-workspace/core/people";
+import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState } from "@open-workspace/core/people";
 import { useT } from "../i18n";
 import { Tag, Users } from "../ui/icons";
 import { recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
@@ -91,12 +91,19 @@ export function usePeopleSearch(query: string | undefined, { kinds, sources, inc
   return state;
 }
 
-/** A person's picture, or the first letter of their name on a tint. */
-export function Avatar({ entry, size = 32 }: { entry: { name: string; picture?: string; kind: AddressBookKind }; size?: number }) {
+/** A person's picture, or the first letter of their name on a tint. Departed/erased members render in grayscale (OFF2). */
+export function Avatar({ entry, size = 32 }: { entry: { name: string; picture?: string; kind: AddressBookKind; memberState?: DirectoryMemberState }; size?: number }) {
+  const departed = entry.memberState === "departed" || entry.memberState === "erased";
+  const erased = entry.memberState === "erased";
   const first = [...(entry.name.trim() || "?")][0].toLocaleUpperCase();
-  if (entry.picture) return <img className="pp-avatar" src={entry.picture} alt="" width={size} height={size} referrerPolicy="no-referrer"/>;
-  return <span className={`pp-avatar ${entry.kind}`} style={{ width: size, height: size }} aria-hidden="true">
-    {entry.kind === "group" ? <Users size={Math.round(size * 0.6)}/> : entry.kind === "label" ? <Tag size={Math.round(size * 0.55)}/> : first}
+  if (!erased && entry.picture) {
+    return <img className={`pp-avatar${departed ? " pp-avatar-departed" : ""}`} src={entry.picture} alt="" width={size} height={size} referrerPolicy="no-referrer" data-member-state={entry.memberState}/>;
+  }
+  return <span className={`pp-avatar ${entry.kind}${departed ? " pp-avatar-departed" : ""}`} style={{ width: size, height: size }} aria-hidden="true" data-member-state={entry.memberState}>
+    {entry.kind === "group" ? <Users size={Math.round(size * 0.6)}/>
+      : entry.kind === "label" ? <Tag size={Math.round(size * 0.55)}/>
+      : erased ? <Users size={Math.round(size * 0.52)}/>
+      : first}
   </span>;
 }
 

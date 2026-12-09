@@ -295,3 +295,30 @@ div.og-row-actions { display: flex; justify-content: flex-end; align-items: cent
 @media (max-width: 600px) {
   .og-sp-grid { grid-template-columns: 1fr; }
 }
+
+/* Directory › Users › Former members archive (OFF1). */
+.og-tabs { display: flex; flex-wrap: wrap; gap: 8px; max-width: 1040px; margin-block: 12px 16px; }
+.og-former-section { max-width: 1040px; min-width: 0; }
+.og-former-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  margin-block-end: 16px;
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface);
+}
+.og-former-toggle { margin-bottom: 0; flex: 1; min-width: 240px; }
+.og-former-toggle span { display: grid; gap: 2px; }
+.og-former-toggle strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }
+.og-former-toolbar { align-items: center; margin-block-end: 12px; }
+.og-former-count { margin-inline-start: auto; color: var(--ow-color-on-surface-muted); font-size: var(--ow-font-size-13); }
+.og-departed-row td { color: var(--ow-color-on-surface-variant); }
+.og-departed-avatar { display: inline-flex; filter: grayscale(100%); opacity: 0.72; }
+.og-former-identity { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ad-status.og-departed { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
+.ad-status.og-erased { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.og-destructive-btn { color: var(--ow-color-error); }

@@ -130,7 +130,7 @@ export function rtcModule(authority?: CallAuthority): ServerModule {
       // The agents' leaving asks the voice sessions whether anything still needs the call's session, and clears voice directly.
       let callVoice: CallVoice | undefined;
       const agents = createCallAgents({
-        repository, events: bus, media: running, meetingLimit, log,
+        repository, events: bus, media: running, directory: members, meetingLimit, log,
         settle: (workspace, call) => voice.settle(workspace, call),
         clearVoice: (workspace, call, delegation, hold) => callVoice ? callVoice.clear(workspace, call, delegation, hold) : Promise.resolve(),
         releaseFloor: (workspace, call, delegation) => callVoice ? callVoice.releaseFloor(workspace, call, delegation) : Promise.resolve(),

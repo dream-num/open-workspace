@@ -1,4 +1,4 @@
-import type { AgentFace } from "@open-workspace/core/agent-face";
+import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
@@ -46,7 +46,7 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
-interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace }
+interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean }
 
 function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   if (!transfer) return false;
@@ -241,9 +241,14 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     }
     // The space's own agent acts on a member's message that mentions it (AGH-202).
     const own = isEphemeral ? undefined : conversation.agent;
-    if (own && own.name.toLowerCase().includes(query)) options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), ...(own.face ? { face: own.face } : {}) });
+    if (own && own.name.toLowerCase().includes(query)) {
+      const ownOwner: AgentOwnerBadge = own.owner ?? (own.kind === "organization"
+        ? { kind: "organization" }
+        : own.of ? { kind: "person", id: own.of.id, name: own.of.name, ...(own.of.picture ? { picture: own.of.picture } : {}) } : { kind: "person" });
+      options.push({ id: own.id, name: own.name, kind: "agent", detail: t("chat.spaceAgent.mention"), owner: ownOwner, ...(own.kind === "personal" ? { personalAgent: true } : { organizationAgent: true }), ...(own.face ? { face: own.face } : {}) });
+    }
     for (const agent of isEphemeral ? [] : (conversation.mentionableOrganizationAgents ?? [])) {
-      if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent") });
+      if (agent.name.toLowerCase().includes(query)) options.push({ ...agent, kind: "organizationAgent", detail: t("chat.organizationAgent"), organizationAgent: true, owner: { kind: "organization" } });
     }
     for (const app of isEphemeral ? [] : conversation.mentionableConnectors) {
       if (!app.name.toLowerCase().includes(query)) continue;

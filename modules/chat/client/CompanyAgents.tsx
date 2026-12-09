@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { chatRoute } from "@open-workspace/chat-contracts";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { appById } from "@open-workspace/client-core/apps";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { AgentFace } from "@open-workspace/core/agent-face";
@@ -27,11 +27,10 @@ export default function CompanyAgents() {
     return () => { ++version; window.removeEventListener("focus", load); };
   }, [scope]);
   if (!list || list.scope !== scope || !list.spaces.length) return null;
-  const Face = appById("copilot")?.AgentFace;
   return <nav className="ch-company-agents" aria-label={t("chat.spaceQuestion.home")}>
     <strong>{t("chat.spaceQuestion.home")}</strong>
     {list.spaces.map(agent => <a key={agent.address} href={"#" + chatRoute({ conversation: agent.conversation, ask: agent.address })}>
-      {Face && <span aria-hidden><Face face={agent.face} seed={agent.address} label={agent.name} size={28}/></span>}
+      <span aria-hidden><AgentAvatar agentId={agent.address} agentName={agent.name} face={agent.face} size={28} owner={{ kind: "organization" }}/></span>
       <span>{agent.name} · {agent.space}</span>
     </a>)}
   </nav>;

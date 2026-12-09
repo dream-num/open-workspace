@@ -559,7 +559,11 @@ audio.mr-player { background: transparent; }
  * workspace's own, in the colours of a button that is on.
  */
 .mc-tile.mc-agent { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; }
-.mc-agent-face { display: grid; place-items: center; }
+.mc-agent-face { position: relative; display: grid; place-items: center; }
+.mc-agent-owner-badge { position: absolute; inset-block-end: -2px; inset-inline-end: -2px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--ow-radius-circle, 9999px); overflow: hidden; background: var(--ow-color-secondary-container, #c2e7ff); color: var(--ow-color-on-secondary-container, #001d35); border: 2px solid #202124; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35); font-weight: 600; line-height: 1; user-select: none; pointer-events: none; box-sizing: border-box; }
+.mc-agent-owner-badge img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mc-agent-owner-org { background: var(--ow-color-primary-container, #d3e3fd); color: var(--ow-color-on-primary-container, #041e49); }
+.mc-agent-owner-departed { filter: grayscale(1); opacity: 0.72; background: #5f6368; color: #e8eaed; }
 .mc-agent-state { color: #e8eaed; font: 500 14px/20px var(--ow-font-family-body); }
 .mc-agent-mark { position: absolute; top: 12px; left: 16px; }
 .mh-mark { display: inline-flex; flex: none; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; background: #a8c7fa; color: #062e6f;

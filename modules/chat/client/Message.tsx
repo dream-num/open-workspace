@@ -5,14 +5,16 @@ import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
-import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById } from "@open-workspace/client-core/apps";
+import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
+import type { DirectoryCard } from "@open-workspace/core/people";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -33,11 +35,29 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
 
-export function Avatar({ person, size = 32, state }: { person: ChatPerson & { kind?: string; face?: AgentFace }; size?: number; state?: FaceState }) {
-  const Face = person.face && appById("copilot")?.AgentFace;
-  if (Face && person.face) return <Face face={person.face} seed={person.id} label={person.name} size={size} state={state}/>;
-  return person.kind !== "app" && person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
-    : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{[...(person.name.trim() || "?")][0].toUpperCase()}</span>;
+export function Avatar({ person, size = 32, state }: {
+  person: ChatPerson & { kind?: string; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean; of?: string };
+  size?: number;
+  state?: FaceState;
+}) {
+  const isAgentKind = person.kind === "app" || person.kind === "agent" || person.kind === "organizationAgent";
+  if (isAgentKind && (person.face || person.personalAgent || person.organizationAgent || person.owner)) {
+    const resolvedOwner: AgentOwnerBadge | undefined = person.owner
+      ?? (person.organizationAgent || person.kind === "organizationAgent"
+        ? { kind: "organization" }
+        : person.personalAgent && person.of
+          ? { kind: "person", name: person.of }
+          : undefined);
+    return <AgentAvatar agentId={person.id} agentName={person.name} face={person.face} state={state} size={size} owner={resolvedOwner}/>;
+  }
+  const departed = person.state === "departed" || person.state === "erased";
+  const erased = person.state === "erased";
+  if (!erased && person.kind !== "app" && person.picture) {
+    return <img className={`ch-avatar${departed ? " departed" : ""}`} src={person.picture} alt="" width={size} height={size} data-member-state={person.state}/>;
+  }
+  return <span className={`ch-avatar${departed ? " departed" : ""}`} style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden data-member-state={person.state}>
+    {erased ? <Users size={Math.max(12, Math.round(size * 0.55))}/> : [...(person.name.trim() || "?")][0].toUpperCase()}
+  </span>;
 }
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
@@ -48,7 +68,39 @@ export function AuthorName({ author }: { author: ChatAuthor }) {
     return <>{author.name}<span className="ch-app-label ch-agent-mark" data-testid="chat-ai-badge" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
       {author.of && <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span>}</>;
   }
+  if (author.kind === "person" && author.state === "erased") {
+    return <>{t("chat.deletedUser")}</>;
+  }
   return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label" data-testid={author.organizationAgent ? "chat-ai-badge" : undefined}>{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
+}
+
+/** Builds a DirectoryCard fallback for a Chat message sender so PersonCard opens cleanly even without Copilot directory indexing (OFF2). */
+function senderCardOf(sender: ChatAuthor): DirectoryCard | undefined {
+  if (sender.kind === "person") {
+    return {
+      kind: "person",
+      id: sender.id,
+      name: sender.name,
+      ...(sender.email ? { email: sender.email } : {}),
+      ...(sender.picture ? { picture: sender.picture } : {}),
+      ...(sender.external ? { guest: true as const } : {}),
+      ...(sender.state ? { memberState: sender.state } : {}),
+    };
+  }
+  if (sender.personalAgent || sender.organizationAgent) {
+    return {
+      kind: "agent",
+      id: sender.id,
+      name: sender.name,
+      ...(sender.organizationAgent ? { organizationAgent: true as const } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.id ? { of: sender.owner.id } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.name ? { ofName: sender.owner.name } : sender.of ? { ofName: sender.of } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.picture ? { ofPicture: sender.owner.picture } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.state ? { ofState: sender.owner.state } : {}),
+      ...(sender.face ? { face: sender.face } : {}),
+    };
+  }
+  return undefined;
 }
 
 export function External() {
@@ -805,8 +857,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     const dy = event.clientY - longPressOrigin.current.y;
     if (dx * dx + dy * dy > 100) clearLongPress();
   }
+  const senderDisplayName = message.sender.kind === "person" && message.sender.state === "erased"
+    ? t("chat.deletedUser")
+    : message.sender.name;
+  const senderCard = senderCardOf(message.sender);
+  const clickableSender = Boolean(senderCard);
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
+    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: senderDisplayName, time })}
     onMouseEnter={refreshClock} onFocus={refreshClock}
     onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
     onContextMenu={(event) => {
@@ -816,10 +873,15 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       refreshClock();
       setSheetOpen(true);
     }}>
-    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
+    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : clickableSender
+      ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><Avatar person={message.sender}/></PersonName>
+      : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
-        <span className="ch-name"><AuthorName author={message.sender}/></span>
+        <span className="ch-name">{clickableSender
+          ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><AuthorName author={message.sender}/></PersonName>
+          : <AuthorName author={message.sender}/>}</span>
+        {message.sender.kind === "person" && message.sender.state === "departed" && <span className="ch-chip ch-former-badge">{t("chat.formerMember")}</span>}
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
         {conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (

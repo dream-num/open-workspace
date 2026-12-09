@@ -95,6 +95,7 @@ export const chatApi = {
   status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
   /** Distinct 1:1 ephemeral plain-text conversations (CHAT-158 to CHAT-160). */

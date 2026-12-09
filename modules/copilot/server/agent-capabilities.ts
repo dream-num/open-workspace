@@ -1,3 +1,4 @@
+import { agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ConfigValue } from "@open-workspace/core/configuration";
 import type { EventDefinition } from "@open-workspace/core/event";
@@ -35,6 +36,7 @@ const agent: JsonSchema = {
     id: { type: "string", description: "The agent's account." }, person: { type: "string", description: "The member it acts for." }, name: { type: "string" },
     label: { type: "string", description: "How it is shown everywhere: its name, then whose agent it is." },
     persona: { type: "string", enum: agentPersonaIds, description: "How it writes. A persona grants nothing." }, face,
+    owner: agentOwnerBadgeSchema,
     firstFace: { ...face, description: "Its first face, picked from its id, which a reset goes back to." },
     state: { type: "string", enum: ["active", "suspended"], description: "Suspended while its person is not an active member: it does nothing then." },
     version: { type: "integer" }, createdAt: { type: "number" }, updatedAt: { type: "number" },

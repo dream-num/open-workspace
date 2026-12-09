@@ -6,8 +6,10 @@ import {
   pendingChangeCapabilities as pcIds,
   type PendingChangeView,
 } from "@open-workspace/core/pending-changes";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { appById, type AppPageProps } from "@open-workspace/client-core/apps";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -143,6 +145,7 @@ interface ConnectedAppDetail {
 function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentView; detail?: ConnectedAppDetail; here: boolean; onChange(): void; attempt(work: () => Promise<unknown>): void }) {
   const t = useT();
   const locale = useLocale();
+  const session = useSession();
   const date = (value: number) => new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(value);
   const title = `ma-${agent.kind}-${agent.grant ?? agent.id}`;
   const now = Date.now();
@@ -151,18 +154,24 @@ function AgentCard({ agent, detail, here, onChange, attempt }: { agent: AgentVie
   const name = embedded(agent.name);
   const organization = agent.workspaceName ?? agent.workspace;
   const kind = agent.kind === "inside" ? "identity.agents.insideKind" : agent.signIn ? "identity.agents.signInKind" : "identity.agents.appKind";
-  const Face = agent.face && appById("copilot")?.AgentFace;
+  const user = session?.principal?.user;
+  const owner: AgentOwnerBadge | undefined = agent.owner ?? (
+    agent.kind === "service"
+      ? { kind: "organization", ...(agent.workspaceName ? { name: agent.workspaceName } : {}) }
+      : agent.kind === "inside" && user
+        ? { kind: "person", id: user.id, name: user.name, ...(user.picture ? { picture: user.picture } : {}) }
+        : undefined
+  );
   const elsewhere = !here && <p className="ma-note">{t("identity.agents.elsewhere", { organization })}</p>;
   // A token's coarse scopes, and for a sign-in app the details it was shared: who the person is, the name, the address, the groups.
   const signInScope: Record<string, string> = { openid: "workspace.appKnowsYou", profile: "workspace.appSeesProfile", email: "workspace.appSeesEmail", groups: "workspace.appSeesGroups" };
   const scope = (name: string) => t(signInScope[name] ?? (name === "read" ? "workspace.appCanRead" : name === "write" ? "workspace.appCanWrite" : "workspace.appCanAdminister"));
   return <section className="ca-card ma-agent" aria-labelledby={agent.kind === "inside" ? `${title} ${title}-organization` : title}>
     <header>
-      {agent.kind !== "inside" ? <KeyRound size={24}/> : Face && agent.face
-        ? <Face face={agent.face} seed={agent.id} label={agent.name} size={32}
+      {agent.kind === "app" ? <KeyRound size={24}/>
+        : <AgentAvatar agentId={agent.id} agentName={agent.name} face={agent.face} size={32}
           state={agent.state === "suspended" ? "blocked" : agent.state === "paused" ? "waiting" : agent.work?.state === "working" ? "working" : "idle"}
-          still={agent.state !== "active"}/>
-        : <span className="ma-monogram" aria-hidden>{Array.from(agent.name.trim())[0]}</span>}
+          still={agent.state !== "active"} owner={owner}/>}
       <div>
         <h2 id={title}><UserText>{agent.name}</UserText></h2>
         <p id={`${title}-organization`}>{t(kind)} · {t("identity.agents.inOrganization", { organization })}</p>

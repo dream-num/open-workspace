@@ -239,15 +239,19 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
     const unread = view.unread > 0 || view.threadUnread > 0;
+    const other = view.people.find((person) => person.id !== me) ?? view.people[0];
+    const peerDeparted = view.kind === "direct" && Boolean(view.peerDeparted || other?.state === "departed" || other?.state === "erased");
+    const peerErased = view.peerState === "erased" || other?.state === "erased";
     return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
       {view.kind === "space" ? <span className="ch-avatar space small" aria-hidden>{name[0]?.toUpperCase()}</span>
         : view.kind === "group" ? <span className="ch-avatar small" aria-hidden><Users size={14}/></span>
-        : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={24}/>}
+        : <Avatar person={other} size={24}/>}
       <span className="ch-nav-name">{name}</span>
       {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
       {view.kind === "ephemeral" && <span className={`ch-chip ch-ephemeral-badge ch-ephemeral-nav ${view.ephemeral?.endedAt !== undefined ? "ended" : ""}`}
         aria-label={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
         title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={12}/></span>}
+      {peerDeparted && <span className="ch-nav-former">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
       {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
       {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
         : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}

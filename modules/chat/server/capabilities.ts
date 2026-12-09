@@ -13,7 +13,8 @@ import { recipientCapabilities, type RuleRecipient, type RecipientSearchInput, t
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { agentFaceSchema } from "@open-workspace/core/agent-face";
+import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
+import { directoryMemberStates } from "@open-workspace/core/people";
 import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import { departmentSettingIdSchema } from "@open-workspace/core/configuration";
@@ -68,7 +69,7 @@ const conversation: JsonSchema = {
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
-      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
+      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, owner: agentOwnerBadgeSchema, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
         summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." },
         todos: { const: true, description: "Its duty of to-dos is on: the space's agent tracks commitments, reminders and weekly task lists." },
         meetings: { const: true, description: "Its duty of arranging meetings is on: members may ask it to find a time and schedule meetings for the space." },
@@ -140,6 +141,8 @@ const conversation: JsonSchema = {
         endedBy: { type: "string" },
       },
     },
+    peerState: { type: "string", enum: [...directoryMemberStates], description: "For a direct conversation: lifecycle standing of the other participant when not active." },
+    peerDeparted: { type: "boolean", description: "For a direct conversation: true when the other participant has departed or been erased." },
   },
 };
 const ephemeralPolicySchema: JsonSchema = {
@@ -421,6 +424,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.conversation(context, id(input))),
+    query({
+      id: "chat.direct.find",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Finds the existing 1-on-1 direct message conversation between the caller and another user without creating one. Works when the other user is active, departed, or erased. Answers with the conversation id if one exists and the caller is an active member, or an empty object otherwise.",
+      input: object({ user: string("The other user's id.") }, ["user"]),
+      output: object({ conversation: string("The existing direct message conversation id, when one exists.") }),
+    }, (input, context) => chat.findDirect(context, String(input.user))),
     query({
       id: "chat.conversation.browse",
       acts: [{ act: "read", resource: "chat.conversation" }],

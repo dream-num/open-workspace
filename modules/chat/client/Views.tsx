@@ -33,12 +33,15 @@ export function ConversationRow({ view, me, onUnread }: { view: ConversationView
         <span className="ch-row-name">{name}
           {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
           {view.kind === "ephemeral" && <span className="ch-chip ch-ephemeral-badge"><Clock3 size={12} aria-hidden/>{t(view.ephemeral?.endedAt ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}</span>}
+          {view.kind === "direct" && view.peerDeparted && <span className="ch-chip ch-former-badge">{t(view.peerState === "erased" ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
         </span>
         <span className="ch-row-last">{view.kind === "ephemeral"
           ? (view.ephemeral?.endedAt ? t("chat.ephemeral.endedPreview") : last ? t("chat.ephemeral.preview") : "")
           : last && <>{last.sender.kind === "app" ? <AuthorName author={last.sender}/>
-          : last.sender.id === me ? t("chat.you") : last.sender.name.split(" ")[0]}: {last.card
+          : last.sender.id === me ? t("chat.you")
+          : last.sender.state === "erased" ? t("chat.deletedUser")
+          : last.sender.name.split(" ")[0]}: {last.card
             ? (last.card.state === "ok"
               ? t("chat.preview.card", { kind: t(`chat.kind.${last.card.kind}`), title: last.card.name })
               : t("chat.preview.sharedFile"))

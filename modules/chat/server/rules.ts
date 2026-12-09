@@ -25,6 +25,8 @@ export interface PolicyRules {
   isAdmin?: boolean;
   hasExternal?: boolean;
   ephemeralEnabled?: boolean;
+  /** True for a 1v1 direct conversation whose other participant is departed or erased (OFF2). */
+  peerDeparted?: boolean;
 }
 
 const defaultPolicyRules: PolicyRules = {
@@ -62,6 +64,7 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       : allowed;
   const toggleHistory = ephemeral ? refused("ephemeral", "Ephemeral conversations always keep history off.")
     : own ? refused("self", "Your conversation with yourself keeps its own history.")
+    : direct && policy.peerDeparted ? refused("departed", "This conversation is read-only because the other member has left the organization.")
     : guest ? refused("guest", "Guests can't change conversation history.")
     : policy.historyDefaultLocked ? refused("historyLocked", "Your organization has locked conversation history.")
     : toggleRole === "admins"
@@ -70,6 +73,8 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       ? (isAdmin || (space && manager) ? allowed : refused("managers", "Only space managers or organization administrators can change conversation history."))
     : (isAdmin || !space || manager ? allowed : refused("managers", "Only the space's managers change conversation history."));
   const post = ephemeralEnded ? refused("ephemeralEnded", "This ephemeral conversation has ended.")
+    : (direct || ephemeral) && policy.peerDeparted
+      ? refused("departed", "Cannot send messages to a departed member.")
     : ephemeral && !policy.ephemeralEnabled ? refused("ephemeralOff", "Your organization has turned off ephemeral conversations.")
     : (direct || group || ephemeral) && policy.hasExternal && policy.externalMessaging === "off"
     ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
@@ -121,8 +126,11 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     call: ephemeral ? refused("ephemeral", "Calls aren't available in ephemeral conversations.")
       : !calls ? refused("noCalls", "Calls are not installed here.")
       : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
+      : direct && policy.peerDeparted ? refused("departed", "Cannot start a call with a departed member.")
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
     voiceMessage: ephemeral ? refused("ephemeral", "Voice messages aren't available in ephemeral conversations.")
+      : direct && policy.peerDeparted
+        ? refused("departed", "Cannot send messages to a departed member.")
       : voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
     appointAgent: appointPermission(conversation, member, role, agents),
     shareFiles,

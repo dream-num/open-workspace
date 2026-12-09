@@ -1,7 +1,8 @@
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import type { ResolvedCard, ResolvedCardKind } from "@open-workspace/core/resource-links";
 import type { JsonSchema } from "@open-workspace/core/capability";
-import { agentFaceSchema, type AgentFace } from "@open-workspace/core/agent-face";
+import { agentFaceSchema, agentOwnerBadgeSchema, type AgentFace, type AgentOwnerBadge } from "@open-workspace/core/agent-face";
+import { directoryMemberStates, type DirectoryMemberState } from "@open-workspace/core/people";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { DelegationEnd } from "@open-workspace/core/agent-delegation";
@@ -58,21 +59,22 @@ export const INBOX = "chat.inbox";
 export const CONVERSATION_SUBJECT = "chat.conversation";
 
 /** A person as Chat shows them. A guest of the organization is `external`, labeled so wherever their name appears (CHAT-063). */
-export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean }
+export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean; state?: DirectoryMemberState }
 
 const personProperties = {
   id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
   external: { type: "boolean", description: "A guest of the organization." },
+  state: { type: "string", enum: [...directoryMemberStates], description: "Lifecycle standing of the person in this organization." },
 };
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
 /** An app's sender id is its connector id. A person keeps their directory profile. */
-export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; /** Whose agent a personal agent is, by name (WSA-031). */ of?: string; face?: AgentFace; platform?: string };
+export type ChatAuthor = (ChatPerson & { kind: "person" }) | { kind: "app"; id: string; name: string; organizationAgent?: true; personalAgent?: true; /** Whose agent a personal agent is, by name (WSA-031). */ of?: string; /** Who an agent belongs to, carried for composite agent avatars (AGV1). */ owner?: AgentOwnerBadge; face?: AgentFace; platform?: string };
 export const chatAuthorSchema: JsonSchema = {
   oneOf: [
     { type: "object", required: ["kind", "id", "name"], properties: { ...personProperties, kind: { const: "person" } } },
     { type: "object", required: ["kind", "id", "name"], additionalProperties: false,
-      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, of: { type: "string", description: "Whose agent a personal agent is, by name." }, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
+      properties: { kind: { const: "app" }, organizationAgent: { const: true }, personalAgent: { const: true }, of: { type: "string", description: "Whose agent a personal agent is, by name." }, owner: agentOwnerBadgeSchema, face: agentFaceSchema, platform: { type: "string", minLength: 1 }, id: { type: "string", description: "The connector id." }, name: { type: "string" } } },
   ],
 };
 
@@ -594,6 +596,8 @@ export interface ConversationAgent {
   name: string;
   /** Whose agent it is; absent for the organization's. */
   of?: ChatPerson;
+  /** Who this agent belongs to, carried for composite agent avatars (AGV1). */
+  owner?: AgentOwnerBadge;
   face?: AgentFace;
   mode: SpaceAgentMode;
   /** Its duty of summaries is on (AGH-240): the unread line offers each reader a private catch-up. */
@@ -752,6 +756,10 @@ export interface ConversationView {
   historyOffExpiryHours?: number;
   /** Metadata for a distinct 1:1 ephemeral text conversation (CHAT-158 to CHAT-162). */
   ephemeral?: EphemeralConversationView;
+  /** For a 1v1 direct conversation: lifecycle standing of the other participant when not active (OFF2). */
+  peerState?: DirectoryMemberState;
+  /** For a 1v1 direct conversation: true when the other participant has departed or been erased (OFF2). */
+  peerDeparted?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

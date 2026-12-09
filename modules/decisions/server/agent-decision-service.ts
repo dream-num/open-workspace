@@ -30,7 +30,7 @@ import type {
   StoredDecisionOption,
   StoredDecisionOptionVersion,
 } from "./repository.ts";
-import { DECISION_RESOURCE } from "./service.ts";
+import { DECISION_RESOURCE, isRationaleRequiredOnDecision } from "./service.ts";
 
 /*
  * Delegated Agent Decisions Service (BP74; Part Z.3a, ADR 0086, Part N.5, AGP-052;
@@ -148,6 +148,29 @@ export interface AgentDecisionServiceOptions {
   audit?: AuditRepository;
   hydrateDecision: (context: ExecutionContext, stored: StoredDecision) => Promise<DecisionRecord>;
   requireReadableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
+  onRecordDecidedRationale?: () =>
+    | ((
+        context: ExecutionContext,
+        decision: StoredDecision,
+        input: {
+          rationaleText: string;
+          draftedByModel: boolean;
+          outputId?: string;
+          editedByUser: boolean;
+          validFromMs: number;
+        },
+      ) => Promise<unknown>)
+    | undefined;
+  onRecordDecidedConditions?: () =>
+    | ((
+        context: ExecutionContext,
+        decision: StoredDecision,
+        optionId: string | null,
+        optionVersion: number | null,
+        conditionTexts: readonly string[],
+        scope: DecisionScope,
+      ) => Promise<unknown>)
+    | undefined;
   now?: () => number;
 }
 
@@ -719,8 +742,13 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     }
 
     // 5b. agentDecision === "with_review" (or delegation restricts to review) -> create BP60 pending change!
+    const effectiveAgentRationale = (input.rationale !== undefined ? input.rationale : (stored.rationale ?? "")).trim();
+    const rationaleRequired = isRationaleRequiredOnDecision(stored);
     const mustReview = effectiveMode === "with_review" || !delegation.allowWithoutReview;
     if (mustReview) {
+      if (rationaleRequired && !effectiveAgentRationale) {
+        throw new WorkspaceError("invalid_input", "Rationale is required for this decision type.");
+      }
       let pendingChangeId = `pc-dec-${randomUUID()}`;
       const pcPort = pendingChanges();
       if (pcPort?.createDecisionPendingChange) {
@@ -927,6 +955,9 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     if (!boundsCheck.ok) {
       throw new WorkspaceError("forbidden", boundsCheck.reason ?? "Decision exceeds without_review field bounds.");
     }
+    if (rationaleRequired && !effectiveAgentRationale) {
+      throw new WorkspaceError("invalid_input", "Rationale is required for this decision type.");
+    }
 
     if (!rightsPort.consumeAgentWithoutReviewQuota) {
       throw new WorkspaceError("unavailable", "Atomic daily cap enforcement for agent without_review is unavailable.");
@@ -986,8 +1017,8 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
       decidedBy: agentId,
       decidedByKind: "agent",
       decidedAt: isoNow,
-      rationale: input.rationale !== undefined ? input.rationale.trim() : stored.rationale,
-      rationaleDraftedByAi: true,
+      rationale: input.rationale !== undefined ? (input.rationale.trim() || null) : stored.rationale,
+      rationaleDraftedByAi: Boolean(effectiveAgentRationale),
       conditions: input.conditions ? uniqueStrings(input.conditions) : stored.conditions,
       scope: input.scope ?? stored.scope,
       recommendations: updatedRecs,
@@ -1058,6 +1089,25 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
         })
         .catch(() => undefined);
       throw err;
+    }
+
+    if (finalized.rationale?.trim()) {
+      await options.onRecordDecidedRationale?.()?.(context, finalized, {
+        rationaleText: finalized.rationale.trim(),
+        draftedByModel: true,
+        editedByUser: false,
+        validFromMs: at,
+      });
+    }
+    if (finalized.conditions.length > 0) {
+      await options.onRecordDecidedConditions?.()?.(
+        context,
+        finalized,
+        finalized.chosenOptionId,
+        finalized.chosenOptionVersion,
+        finalized.conditions,
+        finalized.scope,
+      );
     }
 
     await recordAudit(context, "decisions.agent.decide", "done", finalized.id, {
@@ -1207,6 +1257,13 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
       throw new WorkspaceError("conflict", `Decision is already ${stored.state} and cannot be confirmed again.`);
     }
 
+    const reviewerRationale = input.rationale?.trim() || "";
+    const effectiveConfirmRationale = reviewerRationale || pending.rationale?.trim() || stored.rationale?.trim() || "";
+    if (isRationaleRequiredOnDecision(stored) && !effectiveConfirmRationale) {
+      throw new WorkspaceError("invalid_input", "Rationale is required for this decision type.");
+    }
+    const agentDraftedRationale = Boolean(pending.rationale?.trim());
+
     const updatedRecs = stored.recommendations.map((rec) => ({
       ...rec,
       adoptionLabel: classifyRecommendationAdoption(rec.optionId, rec.optionVersion, pending.optionId, pending.optionVersion),
@@ -1227,8 +1284,8 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
       decidedBy: pending.agentId,
       decidedByKind: "agent",
       decidedAt: isoNow,
-      rationale: input.rationale?.trim() || pending.rationale || stored.rationale,
-      rationaleDraftedByAi: !input.rationale?.trim(),
+      rationale: effectiveConfirmRationale || null,
+      rationaleDraftedByAi: agentDraftedRationale && !reviewerRationale,
       conditions: pending.conditions.length ? pending.conditions : stored.conditions,
       scope: pending.scope ?? stored.scope,
       recommendations: updatedRecs,
@@ -1302,6 +1359,25 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
         { subject: finalized.id },
       );
     });
+
+    if (effectiveConfirmRationale) {
+      await options.onRecordDecidedRationale?.()?.(context, finalized, {
+        rationaleText: effectiveConfirmRationale,
+        draftedByModel: agentDraftedRationale,
+        editedByUser: Boolean(reviewerRationale),
+        validFromMs: at,
+      });
+    }
+    if (finalized.conditions.length > 0) {
+      await options.onRecordDecidedConditions?.()?.(
+        context,
+        finalized,
+        finalized.chosenOptionId,
+        finalized.chosenOptionVersion,
+        finalized.conditions,
+        finalized.scope,
+      );
+    }
 
     if (!internalOptions.skipPendingChangeSync) {
       await pendingChanges()?.resolveDecisionPendingChange?.(context, pending.pendingChangeId, "confirmed", input.note);

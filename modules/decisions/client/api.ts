@@ -330,6 +330,8 @@ export const decisionsApi = {
     optionVersion?: number;
     rationale?: string;
     rationaleDraftedByAi?: boolean;
+    rationaleEditedByUser?: boolean;
+    rationaleOutputId?: string;
     conditions?: string[];
     scope?: DecisionScope;
   }) => callCapability<DecisionRecord>(DECISION_CAPABILITIES.decide, input),

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { errorText } from "@open-workspace/client-core/shell";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
 import { Check, ChevronDown, ChevronUp, Copy, Hand, Lock, Mic, MicOff, PhoneOff, Presentation as PresentationIcon, ScreenShare, SwitchCamera, UserPlus, Video, VideoOff, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import { actionOfSource, hosts, type CallAction, type CallSnapshot, type CallView, type JoinAnswer, type ListeningState } from "@open-workspace/core/call";
 import type { RaisedHand } from "@open-workspace/core/call-invitations";
@@ -690,69 +691,81 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
   const cameraNotice = video && (cameraState === "paused" || cameraState === "ended") ? t(`meet.camera.${cameraState}`) : undefined;
   const micNotice = audio && (micState === "paused" || micState === "ended") ? t(`meet.microphone.${micState}`) : undefined;
   const previewFilter = videoFilterOf(mediaPrefs.appearanceTouchUp, mediaPrefs.lightingAdjustment);
-  return <div className="mg">
-    <div className="mg-preview">
-      <div className="mg-video" data-lighting={mediaPrefs.lightingAdjustment ? "on" : "off"} data-appearance={mediaPrefs.appearanceTouchUp}>
-        {video && cameraState === "live" ? <video ref={view} autoPlay playsInline muted className="mg-self" style={previewFilter ? { filter: previewFilter } : undefined}/> : <div className="mg-off" role="status">{cameraNotice ?? (video ? problemText(cameraPreview.problem) : undefined) ?? t("meet.green.cameraOff")}</div>}
-        <span className="mg-name">{who?.name}</span>
-        <div className="mg-toggles">
-          <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
-            aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
-            {audio ? <Mic size={24}/> : <MicOff size={24}/>}
-          </button>
-          <button type="button" className={`mg-round ${video ? "" : "off"}`} onClick={() => setVideo(!video)}
-            aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(cameraPreview.problem) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
-            {video ? <Video size={24}/> : <VideoOff size={24}/>}
-          </button>
-          {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
+  return <div className="mg-page">
+    <header className="mg-bar">
+      <a className="mh-logo" href="#/meet"><ProductIcon kind="meet" size={40}/><span>{t("meet.home.product")}</span></a>
+      <div className="mh-bar-end"><AccountMenu/></div>
+    </header>
+    <div className="mg">
+      <div className="mg-preview">
+        <div className="mg-video" data-lighting={mediaPrefs.lightingAdjustment ? "on" : "off"} data-appearance={mediaPrefs.appearanceTouchUp}>
+          {video && cameraState === "live" ? <video ref={view} autoPlay playsInline muted className="mg-self" style={previewFilter ? { filter: previewFilter } : undefined}/> : <div className="mg-off" role="status">{cameraNotice ?? (video ? problemText(cameraPreview.problem) : undefined) ?? t("meet.green.cameraOff")}</div>}
+          <span className="mg-name">{who?.name}</span>
+          <div className="mg-toggles">
+            <button type="button" className={`mg-round ${audio ? "" : "off"}`} onClick={() => setAudio(!audio)}
+              aria-label={audio ? t("meet.control.micOff") : t("meet.control.micOn")} title={problemText(micPreview.problem) ?? (audio ? t("meet.control.micOff") : t("meet.control.micOn"))} aria-pressed={!audio}>
+              {audio ? <Mic size={24}/> : <MicOff size={24}/>}
+            </button>
+            <button type="button" className={`mg-round ${video ? "" : "off"}`} onClick={() => setVideo(!video)}
+              aria-label={video ? t("meet.control.cameraOff") : t("meet.control.cameraOn")} title={problemText(cameraPreview.problem) ?? (video ? t("meet.control.cameraOff") : t("meet.control.cameraOn"))} aria-pressed={!video}>
+              {video ? <Video size={24}/> : <VideoOff size={24}/>}
+            </button>
+            {phone && <button type="button" className="mg-round" onClick={() => setFacing(facing === "user" ? "environment" : "user")} aria-label={t("meet.control.switchCamera")} title={t("meet.control.switchCamera")}><SwitchCamera size={24}/></button>}
+          </div>
         </div>
+        {micNotice && <p role="status">{micNotice}</p>}
+        <div className="mg-enhancements">
+          <NoiseCancellation preference={noise} track={micPreview.stream?.getAudioTracks()[0]} replace={micPreview.replaceMicrophone} busy={audio && !micPreview.stream && !micPreview.problem} onPersist={(value) => onUpdatePrefs({ noiseSuppression: value })}/>
+          <AudioEnhancementControl prefs={mediaPrefs} onChange={onUpdatePrefs}/>
+          <VideoEnhancementControls prefs={mediaPrefs} onChange={onUpdatePrefs}/>
+        </div>
+        {!phone && <div className="mg-devices">
+          <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
+            {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}
+          </select></label>
+          {/* The speakers between the two, as Google Meet's lobby has them; a browser that plays only through the system's
+              output cannot be asked for another, and says so on the choice it disables (RTC-010). */}
+          <label title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}><Volume2 size={18}/><select aria-label={t("meet.green.speaker")} value={speaker ?? ""}
+            onChange={(event) => setSpeaker(event.target.value || undefined)} disabled={!canChooseSpeaker() || !devices.speakers.length}
+            title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}>
+            {!canChooseSpeaker() ? <option value="">{t("meet.green.systemSpeaker")}</option>
+              : devices.speakers.length ? devices.speakers.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.speaker")}</option>)
+              : <option value="">{t("meet.device.missing")}</option>}
+          </select></label>
+          <label><Video size={18}/><select aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={(event) => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
+            {devices.cameras.length ? devices.cameras.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.camera")}</option>) : <option value="">{t("meet.device.missing")}</option>}
+          </select></label>
+        </div>}
       </div>
-      {micNotice && <p role="status">{micNotice}</p>}
-      <div className="mg-enhancements">
-        <NoiseCancellation preference={noise} track={micPreview.stream?.getAudioTracks()[0]} replace={micPreview.replaceMicrophone} busy={audio && !micPreview.stream && !micPreview.problem} onPersist={(value) => onUpdatePrefs({ noiseSuppression: value })}/>
-        <AudioEnhancementControl prefs={mediaPrefs} onChange={onUpdatePrefs}/>
-        <VideoEnhancementControls prefs={mediaPrefs} onChange={onUpdatePrefs}/>
-      </div>
-      {!phone && <div className="mg-devices">
-        <label><Mic size={18}/><select aria-label={t("meet.green.microphone")} value={microphone ?? ""} onChange={(event) => setMicrophone(event.target.value || undefined)} disabled={!devices.microphones.length}>
-          {devices.microphones.length ? devices.microphones.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.microphone")}</option>) : <option value="">{t("meet.device.missing")}</option>}
-        </select></label>
-        {/* The speakers between the two, as Google Meet's lobby has them; a browser that plays only through the system's
-            output cannot be asked for another, and says so on the choice it disables (RTC-010). */}
-        <label title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}><Volume2 size={18}/><select aria-label={t("meet.green.speaker")} value={speaker ?? ""}
-          onChange={(event) => setSpeaker(event.target.value || undefined)} disabled={!canChooseSpeaker() || !devices.speakers.length}
-          title={canChooseSpeaker() ? undefined : t("meet.green.speakerWhy")}>
-          {!canChooseSpeaker() ? <option value="">{t("meet.green.systemSpeaker")}</option>
-            : devices.speakers.length ? devices.speakers.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.speaker")}</option>)
-            : <option value="">{t("meet.device.missing")}</option>}
-        </select></label>
-        <label><Video size={18}/><select aria-label={t("meet.green.camera")} value={camera ?? ""} onChange={(event) => setCamera(event.target.value || undefined)} disabled={!devices.cameras.length}>
-          {devices.cameras.length ? devices.cameras.map((device) => <option key={device.deviceId} value={device.deviceId}>{device.label || t("meet.green.camera")}</option>) : <option value="">{t("meet.device.missing")}</option>}
-        </select></label>
-      </div>}
+      <form className="mg-side" onSubmit={join}>
+        <h1>{t("meet.green.ready")}</h1>
+        {meeting?.title && <p className="mg-title">{meeting.title}</p>}
+        <p className="mg-here">{here}</p>
+        {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening} meetingView={meeting} refreshMeeting={onRefresh}/>}
+        {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
+        <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
+        <LobbyNetworkCheck relayOnly={relayOnly} onRelayOnlyChange={onRelayOnlyChange}/>
+        <p className="mg-other">{t("meet.green.otherWays")}</p>
+        <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
+      </form>
     </div>
-    <form className="mg-side" onSubmit={join}>
-      <h1>{t("meet.green.ready")}</h1>
-      {meeting?.title && <p className="mg-title">{meeting.title}</p>}
-      <p className="mg-here">{here}</p>
-      {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening} meetingView={meeting} refreshMeeting={onRefresh}/>}
-      {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
-      <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
-      <LobbyNetworkCheck relayOnly={relayOnly} onRelayOnlyChange={onRelayOnlyChange}/>
-      <p className="mg-other">{t("meet.green.otherWays")}</p>
-      <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>
-    </form>
   </div>;
 }
 
 function Ended({ title, text, again }: { title: string; text?: string; again?: () => void }) {
   const t = useT();
-  return <div className="me" role="status">
-    <h1>{title}</h1>
-    {text && <p>{text}</p>}
-    <div className="me-actions">
-      {again && <button type="button" className="me-again" onClick={again}>{t("meet.ended.rejoin")}</button>}
-      <button type="button" className="me-home" onClick={() => go("")}>{t("meet.ended.home")}</button>
+  return <div className="mg-page">
+    <header className="mg-bar">
+      <a className="mh-logo" href="#/meet"><ProductIcon kind="meet" size={40}/><span>{t("meet.home.product")}</span></a>
+      <div className="mh-bar-end"><AccountMenu/></div>
+    </header>
+    <div className="me" role="status">
+      <h1>{title}</h1>
+      {text && <p>{text}</p>}
+      <div className="me-actions">
+        {again && <button type="button" className="me-again" onClick={again}>{t("meet.ended.rejoin")}</button>}
+        <button type="button" className="me-home" onClick={() => go("")}>{t("meet.ended.home")}</button>
+      </div>
     </div>
   </div>;
 }

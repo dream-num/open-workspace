@@ -218,6 +218,68 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.locator(".ch-drawer")).toBeHidden();
       await chatMenu.click();
       await expect(page.locator(".ch-drawer")).toBeVisible();
+
+      // Meet home: centered agenda column (1052px), unified pill code capsule, 40×40 Calendar link, 3D Hairline illustration, and 56px empty-state New pill
+      await page.goto("/#/meet");
+      await expect(page.getByRole("button", { name: "New meeting", exact: true })).toBeVisible();
+      await expect(page.locator(".mh-illustration .atmo-hairline-svg")).toBeVisible();
+      await assertNoOverflowOrRawKeys(page, "Meet 1440x900");
+      for (const vp of [{ width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
+        await page.setViewportSize(vp);
+        const meetLayout = await page.evaluate(() => {
+          const main = document.querySelector(".mh-main")?.getBoundingClientRect();
+          const day = document.querySelector(".mh-day")?.getBoundingClientRect();
+          const code = document.querySelector(".mh-code");
+          const codeStyle = code ? getComputedStyle(code) : null;
+          const calLink = document.querySelector(".mh-calendar-link")?.getBoundingClientRect();
+          const emptyNew = document.querySelector(".mh-empty .mh-pill-large")?.getBoundingClientRect();
+          return {
+            mainLeft: main?.left ?? 0,
+            mainRight: main?.right ?? 0,
+            dayLeft: day?.left ?? 0,
+            dayRight: day?.right ?? 0,
+            codeRadius: parseFloat(codeStyle?.borderRadius ?? "0"),
+            calW: Math.round(calLink?.width ?? 0),
+            calH: Math.round(calLink?.height ?? 0),
+            emptyNewH: Math.round(emptyNew?.height ?? 0),
+          };
+        });
+        const leftMargin = meetLayout.dayLeft - meetLayout.mainLeft;
+        const rightMargin = meetLayout.mainRight - meetLayout.dayRight;
+        expect(Math.abs(leftMargin - rightMargin), `Meet agenda column centered at ${vp.width}px`).toBeLessThanOrEqual(4);
+        expect(meetLayout.codeRadius, "Meet code+Join bar is a full pill capsule").toBeGreaterThanOrEqual(24);
+        expect(meetLayout.calW, "Meet calendar shortcut button is 40px wide").toBe(40);
+        expect(meetLayout.calH, "Meet calendar shortcut button is 40px tall").toBe(40);
+        if (meetLayout.emptyNewH > 0) {
+          expect(meetLayout.emptyNewH, "Meet empty-state New button is 56px tall").toBe(56);
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+      // Meet New meeting dropdown & Create a meeting for later modal dialog
+      await page.getByRole("button", { name: "New meeting", exact: true }).click();
+      await expect(page.getByRole("menu")).toBeVisible();
+      await page.getByRole("menuitem", { name: "Create a meeting for later" }).click();
+      const joinDialog = page.getByRole("dialog");
+      await expect(joinDialog).toBeVisible();
+      await expect(page.locator(".mh-dialog-backdrop")).toBeVisible();
+      await expect(joinDialog.getByTestId("meeting-link")).toContainText("#/meet/");
+      await joinDialog.getByRole("button", { name: "Close" }).click();
+      await expect(joinDialog).toHaveCount(0);
+      // Meet Calls tab: centered 720px elevated search card & clean header
+      await page.goto("/#/meet/calls");
+      await expect(page.locator(".mh-calls-card")).toBeVisible();
+      await expect(page.locator(".mh-bar-center")).toHaveCount(0);
+      const callsCenter = await page.evaluate(() => {
+        const main = document.querySelector(".mh-main")?.getBoundingClientRect();
+        const card = document.querySelector(".mh-calls-card")?.getBoundingClientRect();
+        return {
+          left: (card?.left ?? 0) - (main?.left ?? 0),
+          right: (main?.right ?? 0) - (card?.right ?? 0),
+          width: Math.round(card?.width ?? 0),
+        };
+      });
+      expect(Math.abs(callsCenter.left - callsCenter.right), "Meet Calls card is centered").toBeLessThanOrEqual(4);
+      expect(callsCenter.width).toBe(720);
       await page.goto("/#/");
 
       // Drive at 1280x800

@@ -20,9 +20,9 @@ test("atmosphere.css uses 100% --ow-* design tokens with zero raw colors, radii,
   assert.deepEqual(styleProblems(css), []);
 });
 
-test("HairlineStage covers all 8 architectural variants with token-backed SVG strokes", () => {
+test("HairlineStage covers all architectural variants with token-backed SVG strokes and fills", () => {
   const source = readFileSync(join(here, "HairlineStage.tsx"), "utf8");
-  for (const variant of ["portal", "models", "speech", "features", "starter", "profile", "agent", "skills"]) {
+  for (const variant of ["portal", "models", "speech", "features", "starter", "profile", "agent", "skills", "meet-empty", "calls-empty"]) {
     assert.ok(source.includes(`case "${variant}":`), `HairlineStage missing variant "${variant}"`);
   }
   assert.equal(/#[\da-f]{3,8}\b/i.test(source), false, "HairlineStage must not hardcode raw hex colors");

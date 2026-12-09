@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AddressBookCard } from "@open-workspace/core/address-book";
 import type { DirectoryCard, DirectoryEntry } from "@open-workspace/core/people";
 import { useSession } from "../account";
+import { AgentAvatar } from "../AgentAvatar";
 import { callCapability } from "../capabilities";
 import { useLocale, useT } from "../i18n";
 import { CalendarDays, Copy, UserPlus } from "../ui/icons";
@@ -25,7 +27,7 @@ export {
 export type RichPersonCard = DirectoryCard | AddressBookCard;
 
 /** The card's content, for a directory or address-book card already read. */
-export function PersonCard({ card }: { card: RichPersonCard }) {
+export function PersonCard({ card, onOpenPerson }: { card: RichPersonCard; onOpenPerson?: (id: string) => void }) {
   const t = useT();
   const locale = useLocale();
   const servicesOff = useSession()?.servicesOff;
@@ -33,21 +35,69 @@ export function PersonCard({ card }: { card: RichPersonCard }) {
   const [copied, setCopied] = useState(false);
   const [adding, setAdding] = useState(false);
   const [added, setAdded] = useState(false);
+  const [available, setAvailable] = useState<Record<string, boolean>>({});
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
-  const time = card.timeZone ? (() => {
+  const isDeparted = card.kind === "person" && card.memberState === "departed";
+  const isErased = card.kind === "person" && card.memberState === "erased";
+  const isFormer = isDeparted || isErased;
+  const displayName = isErased && (!card.name.trim() || card.name === "Former user")
+    ? t("workspace.people.deletedUser")
+    : card.name;
+  const departedDate = isDeparted && card.departedAt !== undefined ? (() => {
+    try { return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(card.departedAt); } catch { return undefined; }
+  })() : undefined;
+  const time = !isFormer && card.timeZone ? (() => {
     try { return new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone: card.timeZone }).format(now); } catch { return undefined; }
   })() : undefined;
   const source = "source" in card ? card.source : undefined;
-  const bio = "bio" in card && typeof card.bio === "string" && card.bio.trim() ? card.bio.trim() : undefined;
+  const bio = !isErased && "bio" in card && typeof card.bio === "string" && card.bio.trim() ? card.bio.trim() : undefined;
   const organizationName = "organizationName" in card && typeof card.organizationName === "string" && card.organizationName.trim()
     ? card.organizationName.trim()
     : undefined;
-  const company = "company" in card ? card.company : undefined;
-  const phone = "phone" in card ? card.phone : ("phones" in card && card.phones?.[0]?.value ? card.phones[0].value : undefined);
+  const company = !isErased && "company" in card ? card.company : undefined;
+  const phone = !isFormer
+    ? ("phone" in card ? card.phone : ("phones" in card && card.phones?.[0]?.value ? card.phones[0].value : undefined))
+    : undefined;
+  const email = !isErased ? card.email : undefined;
   const contactId = "contactId" in card ? card.contactId : undefined;
   const inPersonalContacts = "inPersonalContacts" in card ? card.inPersonalContacts : undefined;
   const offered = card.kind === "label" ? [] : personActions(card as DirectoryCard, servicesOff);
+  const asyncKey = offered.filter((action) => action.available).map((action) => action.id).join(",");
+  useEffect(() => {
+    if (card.kind === "label" || !asyncKey) { setAvailable({}); return; }
+    let live = true;
+    setAvailable({});
+    const asyncActions = personActions(card as DirectoryCard, servicesOff).filter((action) => action.available);
+    for (const action of asyncActions) {
+      void action.available!(card as DirectoryCard)
+        .then((ok) => { if (live) setAvailable((prev) => ({ ...prev, [action.id]: ok })); })
+        .catch(() => { if (live) setAvailable((prev) => ({ ...prev, [action.id]: false })); });
+    }
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [card.id, card.kind, card.memberState, asyncKey]);
+  const visibleActions = offered.filter((action) => !action.available || available[action.id] === true);
   const sections = card.kind === "label" ? [] : personSections(card as DirectoryCard, servicesOff);
+
+  const agentOwner: AgentOwnerBadge | undefined = card.kind === "agent"
+    ? (card.organizationAgent
+      ? { kind: "organization", ...(organizationName ? { name: organizationName } : {}) }
+      : card.of
+        ? {
+            kind: "person",
+            id: card.of,
+            ...(card.ofName ? { name: card.ofName } : {}),
+            ...(card.ofPicture ? { picture: card.ofPicture } : {}),
+            ...(card.ofState ? { state: card.ofState } : {}),
+          }
+        : undefined)
+    : undefined;
+  const ownerDeparted = card.kind === "agent" && card.ofState === "departed";
+  const ownerErased = card.kind === "agent" && card.ofState === "erased";
+  const ownerFormer = ownerDeparted || ownerErased;
+  const ownerName = ownerErased
+    ? t("workspace.people.deletedUser")
+    : (card.ofName ?? "");
 
   async function promoteOther() {
     if (!contactId || adding || added) return;
@@ -63,48 +113,77 @@ export function PersonCard({ card }: { card: RichPersonCard }) {
     }
   }
 
-  return <div className="pc-card">
+  return <div className="pc-card" data-member-state={card.memberState}>
     <div className="pc-head">
-      <Avatar entry={card} size={64}/>
+      {card.kind === "agent"
+        ? <AgentAvatar agentId={card.id} agentName={card.name} face={card.face} size={64} owner={agentOwner}/>
+        : <Avatar entry={card} size={64}/>}
       <div className="pc-names">
-        <strong className="pc-name">{card.name}</strong>
-        {source && <span className={`pp-badge source-${source}`}>{t(`workspace.people.source.${source}`)}</span>}
-        {card.kind === "person" && card.title && <span className="pc-line pc-title">{card.title}</span>}
-        {card.reading && <span className="pc-line">{card.reading}</span>}
-        {card.kind === "agent" && <span className="pc-line">{t("workspace.people.agentOf", { name: card.ofName ?? "" })}</span>}
-        {card.guest && <span className="pc-mark">{t("workspace.people.guest")}</span>}
-        {card.email && <span className="pc-line">{card.email}</span>}
+        <strong className="pc-name">{displayName}</strong>
+        {isFormer && <span className="pc-mark pc-departed" data-testid="person-card-status">
+          {t(isErased ? "workspace.people.deletedUser" : "workspace.people.formerMember")}
+        </span>}
+        {!isFormer && source && <span className={`pp-badge source-${source}`}>{t(`workspace.people.source.${source}`)}</span>}
+        {card.kind === "agent" && <span className="pc-mark">{t("workspace.people.aiBadge")}</span>}
+        {card.kind === "person" && !isErased && card.title && <span className="pc-line pc-title">{card.title}</span>}
+        {!isErased && card.reading && <span className="pc-line">{card.reading}</span>}
+        {card.kind === "agent" && (card.organizationAgent
+          ? <span className="pc-line">{organizationName ? t("workspace.people.organizationAgentOf", { organization: organizationName }) : t("workspace.people.organizationAgent")}</span>
+          : card.of
+            ? <span className="pc-line pc-owner-row">
+                <AgentOwnerReference ownerId={card.of} ownerName={ownerName} former={ownerFormer} onOpenPerson={onOpenPerson}/>
+                {ownerFormer && <span className="pc-mark pc-departed">{t(ownerErased ? "workspace.people.deletedUser" : "workspace.people.formerMember")}</span>}
+              </span>
+            : <span className="pc-line">{t("workspace.people.agentOf", { name: card.ofName ?? "" })}</span>)}
+        {card.guest && !isErased && <span className="pc-mark">{t("workspace.people.guest")}</span>}
+        {email && <span className="pc-line">{email}</span>}
       </div>
     </div>
     {bio && <p className="pc-bio">{bio}</p>}
     {card.kind === "group" && <p className="pc-line">{[card.description, t("workspace.people.members", { count: card.memberCount ?? 0 })].filter(Boolean).join(" · ")}</p>}
     {card.kind === "label" && <p className="pc-line">{t("workspace.people.labelContacts", { count: card.memberCount ?? 0 })}</p>}
     {card.kind === "person" && <ul className="pc-facts">
-      {organizationName
+      {departedDate && <li data-testid="person-card-departed-date">{t("workspace.people.departedOn", { date: departedDate })}</li>}
+      {!isErased && (organizationName
         ? <li>{t("workspace.people.organization", { organization: organizationName })}</li>
-        : company && <li>{t("workspace.people.company", { company })}</li>}
+        : company && <li>{t("workspace.people.company", { company })}</li>)}
       {phone && <li>{t("workspace.people.phone", { phone })}</li>}
-      {card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
-      {card.manager && <li><ReportsTo manager={card.manager}/></li>}
-      {card.directReportCount !== undefined && card.directReportCount > 0 && <li>{t("workspace.people.directReports", { count: card.directReportCount })}</li>}
+      {!isErased && card.departmentPath && <li>{t("workspace.people.department", { department: card.departmentPath })}</li>}
+      {!isFormer && card.manager && <li><ReportsTo manager={card.manager}/></li>}
+      {!isFormer && card.directReportCount !== undefined && card.directReportCount > 0 && <li>{t("workspace.people.directReports", { count: card.directReportCount })}</li>}
       {time && <li>{t("workspace.people.localTime", { time })}</li>}
-      {(!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
-      {card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
+      {!isFormer && (!source || source === "directory") && <li className="pc-unavailable" title={t("workspace.people.availabilityReason")}><CalendarDays size={16}/>{t("workspace.people.availabilityUnavailable")}</li>}
+      {!isFormer && card.groups && card.groups.length > 0 && <li><InGroups groups={card.groups}/></li>}
     </ul>}
     {sections.length > 0 && <div className="pc-sections">
       {sections.map((section) => <section.Component key={section.id} card={card as DirectoryCard}/>)}
     </div>}
-    {(offered.length > 0 || card.email || (source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
-      {offered.map((action) => {
+    {(visibleActions.length > 0 || (!isFormer && email) || (!isFormer && source === "other" && contactId && !inPersonalContacts)) && <div className="pc-actions">
+      {visibleActions.map((action) => {
         const Icon = action.icon;
-        return <button key={action.id} type="button" className="pc-action" onClick={() => action.run(card as DirectoryCard)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
+        return <button key={action.id} type="button" className="pc-action" data-action-id={action.id} onClick={() => action.run(card as DirectoryCard)}>{Icon && <Icon size={18}/>}{t(action.label)}</button>;
       })}
-      {source === "other" && contactId && !inPersonalContacts && <button type="button" className="pc-action" disabled={adding || added} onClick={() => void promoteOther()}>
+      {!isFormer && source === "other" && contactId && !inPersonalContacts && <button type="button" className="pc-action" disabled={adding || added} onClick={() => void promoteOther()}>
         <UserPlus size={18}/>{added ? t("workspace.people.addedToContacts") : t("workspace.people.addToContacts")}</button>}
-      {card.email && <button type="button" className="pc-action" onClick={() => { void navigator.clipboard?.writeText(card.email!).then(() => setCopied(true), () => undefined); }}>
+      {!isFormer && email && <button type="button" className="pc-action" onClick={() => { void navigator.clipboard?.writeText(email).then(() => setCopied(true), () => undefined); }}>
         <Copy size={18}/>{copied ? t("workspace.people.copied") : t("workspace.people.copyEmail")}</button>}
     </div>}
   </div>;
+}
+
+/** Interactive owner link inside a personal agent card (OFF-008): switches to or opens the owner's PersonCard. */
+function AgentOwnerReference({ ownerId, ownerName, former, onOpenPerson }: {
+  ownerId: string; ownerName: string; former: boolean; onOpenPerson?: (id: string) => void;
+}) {
+  const t = useT();
+  const [before, after = ""] = t(former ? "workspace.people.formerAgentOf" : "workspace.people.agentOf", { name: "\u0000" }).split("\u0000");
+  return <>
+    {before}
+    {onOpenPerson
+      ? <button type="button" className="pc-owner-link" data-testid="agent-owner-link" onClick={() => onOpenPerson(ownerId)}>{ownerName}</button>
+      : <PersonName id={ownerId} entry={{ name: ownerName }}/>}
+    {after}
+  </>;
 }
 
 /** "Reports to Ada Lovelace", with the manager's name showing their own person card (BP51; DEP-024). */
@@ -123,7 +202,17 @@ function InGroups({ groups }: { groups: { id: string; name: string }[] }) {
 
 /** A card read for a name: the group card for a group, the person card for everyone else; names in it show their own. */
 function CardOf({ card }: { card: RichPersonCard }) {
-  return card.kind === "group" ? <GroupCard card={card as DirectoryCard} name={(member) => <PersonName id={member.id} entry={member}/>}/> : <PersonCard card={card}/>;
+  const [override, setOverride] = useState<RichPersonCard | null>(null);
+  useEffect(() => { setOverride(null); }, [card.id]);
+  const active = override ?? card;
+  const openPerson = (personId: string) => {
+    void readCard(personId).then((found) => {
+      if (found) setOverride(found);
+    });
+  };
+  return active.kind === "group"
+    ? <GroupCard card={active as DirectoryCard} name={(member) => <PersonName id={member.id} entry={member}/>}/>
+    : <PersonCard card={active} onOpenPerson={openPerson}/>;
 }
 
 const OPEN_AFTER = 400;
@@ -152,8 +241,8 @@ const CLOSE_AFTER = 200;
  * A name that shows its card on click, hover, and focus. `entry` is what the place already knows, drawn as it is until the
  * card is read; without it, the name is drawn from the id when read.
  */
-export function PersonName({ id, entry, className = "", style, children }: {
-  id: string; entry?: Pick<DirectoryEntry, "name">; className?: string; style?: CSSProperties; children?: ReactNode;
+export function PersonName({ id, entry, fallbackCard, className = "", style, children }: {
+  id: string; entry?: Pick<DirectoryEntry, "name">; fallbackCard?: RichPersonCard; className?: string; style?: CSSProperties; children?: ReactNode;
 }) {
   const t = useT();
   const popup = useId();
@@ -165,7 +254,8 @@ export function PersonName({ id, entry, className = "", style, children }: {
   const pinned = useRef(false);
   const pointerDown = useRef(false);
   const [place, setPlace] = useState<CSSProperties>();
-  const shown = open && Boolean(card);
+  const resolvedCard = card ?? fallbackCard;
+  const shown = open && Boolean(resolvedCard);
   useLayoutEffect(() => {
     if (!shown || !trigger.current) return;
     const measure = () => { if (trigger.current) setPlace(placeUnder(trigger.current)); };
@@ -209,7 +299,7 @@ export function PersonName({ id, entry, className = "", style, children }: {
   return <span ref={holder} className={`pc-holder${className ? ` ${className}` : ""}`} style={style}
     onMouseEnter={() => { if (!pinned.current) later(true, OPEN_AFTER); }}
     onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}>
-    <span ref={trigger} role="button" className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(card)} aria-controls={open && card ? popup : undefined}
+    <span ref={trigger} role="button" className="pc-trigger" tabIndex={0} aria-haspopup="dialog" aria-expanded={open && Boolean(resolvedCard)} aria-controls={open && resolvedCard ? popup : undefined}
       onPointerDown={() => { pointerDown.current = true; }}
       onClick={(event) => {
         event.stopPropagation();
@@ -241,14 +331,14 @@ export function PersonName({ id, entry, className = "", style, children }: {
       }}>
       {children ?? name}
     </span>
-    {open && card && <span id={popup} role="dialog" aria-label={card.name} className={`pc-popup${place ? " placed" : ""}`} style={place}
+    {open && resolvedCard && <span id={popup} role="dialog" aria-label={resolvedCard.name || t("workspace.people.deletedUser")} className={`pc-popup${place ? " placed" : ""}`} style={place}
       onClick={(event) => event.stopPropagation()}
       onMouseEnter={() => clearTimeout(timer.current)}
       onMouseLeave={() => { if (!pinned.current) later(false, CLOSE_AFTER); }}
       onFocus={() => clearTimeout(timer.current)}
       onBlur={(event) => leaveBlur(event.relatedTarget)}
       onKeyDown={(event) => close(event)}>
-      <CardOf card={card}/>
+      <CardOf card={resolvedCard}/>
     </span>}
   </span>;
 }

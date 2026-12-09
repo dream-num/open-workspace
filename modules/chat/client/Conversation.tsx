@@ -53,11 +53,14 @@ const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
  * and for each thread apart (CHAT-030). Messages written offline wait on this device and go once (CAT-04).
  */
 
+const personDisplayName = (person: ChatPerson, t: (id: string, params?: Record<string, string>) => string) =>
+  person.state === "erased" ? t("chat.deletedUser") : (person.name || t("chat.formerMember"));
+
 export const nameOf = (view: Pick<ConversationView, "kind" | "name" | "people">, me: string, t: (id: string, params?: Record<string, string>) => string) =>
   view.kind === "space" ? view.name
   // One's own conversation is named as Google Chat names it, after its person (BRG-012).
   : view.kind === "self" ? t("chat.self.name", { name: view.people.find((person) => person.id === me)?.name ?? view.people[0]?.name ?? "" })
-  : view.people.filter((person) => person.id !== me).map((person) => person.name).join(", ") || t("chat.justYou");
+  : view.people.filter((person) => person.id !== me).map((person) => personDisplayName(person, t)).join(", ") || t("chat.justYou");
 
 const retryable = (error: unknown) => !(error instanceof CapabilityRefusal) || ["unavailable", "internal", "rate_limited"].includes(error.code);
 
@@ -685,6 +688,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
+  const directPeer = view?.kind === "direct" ? (view.people.find((person) => person.id !== me) ?? view.people[0]) : undefined;
+  const peerDeparted = Boolean(view?.kind === "direct" && (view.peerDeparted || view.peerState === "departed" || view.peerState === "erased" || directPeer?.state === "departed" || directPeer?.state === "erased"));
+  const peerErased = Boolean(view?.kind === "direct" && (view.peerState === "erased" || directPeer?.state === "erased"));
   const threadLink = (root: ChatMessage) => `#${chatRoute({ conversation: id, thread: root.id })}`;
   const actions = (inThread: boolean): MessageActions => ({
     // An end-to-end encrypted conversation is never sent to a translator.
@@ -702,7 +708,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         applyMessage(fresh);
       }, (failure) => setError(errorText(failure)));
     },
-    ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
+    ...(inThread || peerDeparted ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     ...(view?.may.post.allowed && { quote: (entry: ChatMessage) => {
       if (inThread) setThreadEditing(undefined); else setEditing(undefined);
       const targetThread = inThread ? openThread : undefined;
@@ -710,7 +716,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       storage.drafts.set(id, targetThread, { ...(existing ?? { text: "", picked: [] }), quote: entry.id });
       setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
     } }),
-    edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
+    ...(view?.may.post.allowed ? { edit: (entry: ChatMessage) => inThread ? setThreadEditing(entry) : setEditing(entry) } : {}),
     remove: (entry) => void chatApi.removeMessage(id, entry.id).then((result) => {
       if (editing?.id === entry.id) setEditing(undefined);
       if (threadEditing?.id === entry.id) setThreadEditing(undefined);
@@ -846,6 +852,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <h1>{name}</h1>
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
           : view.kind === "self" ? t("chat.self.subtitle") : ""}
+          {peerDeparted && <span className="ch-chip ch-former-badge" data-testid="chat-peer-departed-badge">{t(peerErased ? "chat.deletedUser" : "chat.formerMember")}</span>}
           {view.external && <External/>}
           {view.kind !== "self" && <span className={`ch-chip ch-history-state ${view.historyEnabled ? "on" : "off"}`}>
             {t(view.historyEnabled ? "chat.history.isOn" : "chat.history.isOff")}
@@ -922,11 +929,15 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
             unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
-        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
-          reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
-          onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
-          onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
-          label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>
+        {peerDeparted
+          ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
+              {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
+            </div>
+          : <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
+              reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
+              onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
+              onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
+              label={t("chat.messageField")} placeholder={t("chat.messagePlaceholder", { name })}/>}
       </div>
       {openThread && <aside className="ch-thread" data-kind={view.kind} aria-label={t("chat.thread")}>
         <header>
@@ -953,11 +964,15 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
               <span className={`ch-state ${entry.failed ? "failed" : ""}`}>{entry.failed ? <>{t("chat.notSent")} <button type="button" onClick={() => void send(entry, openThread, entry).catch(() => {})}>{t("chat.retry")}</button></> : t("chat.sending")}</span></div>
           </article>)}
         </div>
-        <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
-          reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
-          onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
-          onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
-          label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>
+        {peerDeparted
+          ? <div className="ch-readonly-banner" role="status" data-testid="chat-departed-readonly-banner">
+              {peerErased ? t("chat.readonly.erased") : t("chat.readonly.departed", { name })}
+            </div>
+          : <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
+              reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
+              onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
+              onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
+              label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>}
       </aside>}
       {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}
       {side === "summary" && !openThread && <ConversationSummaryPanel conversationId={view.id} onClose={() => setSide(undefined)}/>}

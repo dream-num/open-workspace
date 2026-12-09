@@ -411,7 +411,7 @@ export function spaceAgents(deps: SpaceAgentDeps) {
           id: agent.person,
           ...(ofPerson.name ? { name: ofPerson.name } : {}),
           ...(ofPerson.picture ? { picture: ofPerson.picture } : {}),
-          ...(display ? { state: display.state } : {}),
+          ...(display && display.state !== "active" ? { state: display.state } : {}),
         };
       } else {
         owner = { kind: "person" };

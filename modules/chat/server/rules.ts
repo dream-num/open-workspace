@@ -22,6 +22,8 @@ export interface PolicyRules {
   thirdPartyApps: ThirdPartyAppsPolicy;
   historyDefaultLocked: boolean;
   hasExternal?: boolean;
+  /** True for a 1v1 direct conversation whose other participant is departed or erased (OFF2). */
+  peerDeparted?: boolean;
 }
 
 const defaultPolicyRules: PolicyRules = {
@@ -51,12 +53,15 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
       ? refused("fileSharingExternalOff", "Your organization does not allow file sharing in conversations with external people.")
       : allowed;
   const toggleHistory = own ? refused("self", "Your conversation with yourself keeps its own history.")
+    : direct && policy.peerDeparted ? refused("departed", "This conversation is read-only because the other member has left the organization.")
     : guest ? refused("guest", "Guests can't change conversation history.")
     : policy.historyDefaultLocked ? refused("historyLocked", "Your organization has locked conversation history.")
     : space ? onlyManagers("managers", "Only the space's managers change conversation history.") : allowed;
-  const post = (direct || group) && policy.hasExternal && policy.externalMessaging === "off"
-    ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
-    : allowed;
+  const post = direct && policy.peerDeparted
+    ? refused("departed", "Cannot send messages to a departed member.")
+    : (direct || group) && policy.hasExternal && policy.externalMessaging === "off"
+      ? refused("externalMessagingOff", "Your organization does not allow direct or group messages with external people.")
+      : allowed;
   return {
     post,
     addMembers: own ? refused("self", "Nobody else can be added to your conversation with yourself.")
@@ -97,8 +102,11 @@ export function permissionsOf(conversation: StoredConversation, member: StoredMe
     // Not installed, calls are not offered at all; turned off by the organization, they are offered and refused with the reason (R8).
     call: !calls ? refused("noCalls", "Calls are not installed here.")
       : own ? refused("self", "There is nobody else to call in your conversation with yourself.")
+      : direct && policy.peerDeparted ? refused("departed", "Cannot start a call with a departed member.")
       : calls === true || calls.state === "ready" ? allowed : refused("callsOff", calls.reason ?? "Your organization has turned calls off."),
-    voiceMessage: voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
+    voiceMessage: direct && policy.peerDeparted
+      ? refused("departed", "Cannot send messages to a departed member.")
+      : voiceMessages ? allowed : refused("voiceMessagesOff", "Your organization has turned voice messages off. An administrator turns them on in Admin › Apps › Chat."),
     appointAgent: appointPermission(conversation, member, role, agents),
     shareFiles,
     toggleHistory,

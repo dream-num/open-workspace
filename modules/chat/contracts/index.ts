@@ -2,6 +2,7 @@ import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure
 import type { ResolvedCard, ResolvedCardKind } from "@open-workspace/core/resource-links";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { agentFaceSchema, agentOwnerBadgeSchema, type AgentFace, type AgentOwnerBadge } from "@open-workspace/core/agent-face";
+import { directoryMemberStates, type DirectoryMemberState } from "@open-workspace/core/people";
 import { conversationRoute } from "@open-workspace/core/navigation";
 import { organizationGoalAddressed } from "@open-workspace/core/mention";
 import type { DelegationEnd } from "@open-workspace/core/agent-delegation";
@@ -57,11 +58,12 @@ export const INBOX = "chat.inbox";
 export const CONVERSATION_SUBJECT = "chat.conversation";
 
 /** A person as Chat shows them. A guest of the organization is `external`, labeled so wherever their name appears (CHAT-063). */
-export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean }
+export interface ChatPerson { id: string; name: string; email?: string; picture?: string; external?: boolean; state?: DirectoryMemberState }
 
 const personProperties = {
   id: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
   external: { type: "boolean", description: "A guest of the organization." },
+  state: { type: "string", enum: [...directoryMemberStates], description: "Lifecycle standing of the person in this organization." },
 };
 export const chatPersonSchema: JsonSchema = { type: "object", required: ["id", "name"], properties: personProperties };
 
@@ -723,6 +725,10 @@ export interface ConversationView {
   historyLocked: boolean;
   /** Effective organization policy for taking back messages (CHAT-112 to CHAT-114). */
   takeBack?: TakeBackPolicy;
+  /** For a 1v1 direct conversation: lifecycle standing of the other participant when not active (OFF2). */
+  peerState?: DirectoryMemberState;
+  /** For a 1v1 direct conversation: true when the other participant has departed or been erased (OFF2). */
+  peerDeparted?: boolean;
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -14,6 +14,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
+import { directoryMemberStates } from "@open-workspace/core/people";
 import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import { departmentSettingIdSchema } from "@open-workspace/core/configuration";
@@ -112,6 +113,8 @@ const conversation: JsonSchema = {
         reeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
       },
     },
+    peerState: { type: "string", enum: [...directoryMemberStates], description: "For a direct conversation: lifecycle standing of the other participant when not active." },
+    peerDeparted: { type: "boolean", description: "For a direct conversation: true when the other participant has departed or been erased." },
   },
 };
 const chatPolicySchema: JsonSchema = {
@@ -357,6 +360,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.conversation(context, id(input))),
+    query({
+      id: "chat.direct.find",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Finds the existing 1-on-1 direct message conversation between the caller and another user without creating one. Works when the other user is active, departed, or erased. Answers with the conversation id if one exists and the caller is an active member, or an empty object otherwise.",
+      input: object({ user: string("The other user's id.") }, ["user"]),
+      output: object({ conversation: string("The existing direct message conversation id, when one exists.") }),
+    }, (input, context) => chat.findDirect(context, String(input.user))),
     query({
       id: "chat.conversation.browse",
       acts: [{ act: "read", resource: "chat.conversation" }],

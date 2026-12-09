@@ -42,7 +42,9 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { TIME } from "@open-workspace/server-core/time";
 import { TRUSTED_DOMAINS } from "@open-workspace/server-core/trusted-domains";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { createMeetAssistant } from "./assistant.ts";
+import { meetResourceLinkResolver, meetResourceLinks } from "./resource-links.ts";
 import { meetCapabilities } from "./capabilities.ts";
 import { captionCapabilities } from "./captions.ts";
 import { createMeetMediaApi } from "./media-api.ts";
@@ -111,7 +113,7 @@ export const meet: ServerModule = {
     id: "meet", version: "0.1.0", platform: PLATFORM_API,
     requires: [MEET_REPOSITORY, CALLS, CONFIGURATION], provides: [APPOINTMENT_MEETINGS, CALL_PRESENTATIONS, CALL_AGENDA_NOTES, CALL_OPEN_QUESTIONS, MEETING_SERIES_MEMORY_POLICY, CALL_MEETING_INFO, CALL_ATTENDEE_NOTES, MEET_ATTENDEE_SYNC],
     optional: [
-      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY,
+      EVENTS, MEMBERSHIPS, AUTHORIZATION, TIME, NOTIFICATIONS, TASKS, CALL_SCHEDULES, CALL_ATTENDANCE, MODELS, DOCUMENTS, AGENT_ACCOUNTS, REQUESTS, REGION_POLICY, RESOURCE_LINKS,
       { ...CAPABILITIES, lookup: "on-use" }, { ...CALL_EVENTS, lookup: "on-use" }, { ...CALL_VOICE_SESSIONS, lookup: "on-use" },
       { ...CALL_AGENTS, lookup: "on-use" }, { ...CALL_AGENT_ANSWERS, lookup: "on-use" }, { ...ATTENDEE_NOTES_DELIVERY, lookup: "on-use" }, { ...TEXT_TRANSLATOR, lookup: "on-use" }, { ...PRESENTATION_COLLAB, lookup: "on-use" }, { ...AUDIENCES, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...INSIDE_AGENT_FEED, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" },
@@ -120,6 +122,7 @@ export const meet: ServerModule = {
       { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events,
+    resourceLinks: [meetResourceLinks],
     resourceRoles: [
       {
         resourceKind: "meet.meeting",
@@ -249,6 +252,18 @@ export const meet: ServerModule = {
         };
       },
     });
+    services.find(RESOURCE_LINKS)?.register(meetResourceLinkResolver({
+      repository,
+      calls,
+      memberships: services.find(MEMBERSHIPS),
+      trustedDomains: () => services.find(TRUSTED_DOMAINS),
+      async defaults(workspace) {
+        return {
+          access: await configuration.value<MeetingAccess>("meet.defaultAccess", placesOf(workspace)) ?? "trusted",
+          guests: await configuration.value<boolean>("meet.guests", placesOf(workspace)) ?? true,
+        };
+      },
+    }));
     services.provide(APPOINTMENT_MEETINGS, { async reserve(caller, input) {
       if (!await context.isOn(caller.workspace, { fresh: true })) throw new WorkspaceError("not_enabled", "Meet is turned off for this organization.");
       return service.appointments.reserve(caller, input);

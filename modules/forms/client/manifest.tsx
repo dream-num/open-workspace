@@ -2,7 +2,7 @@ import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
-import { FORM_KIND } from "@open-workspace/forms-contracts";
+import { FORM_KIND, FORM_RESOURCE_TYPE } from "@open-workspace/forms-contracts";
 
 registerMessages("forms", {
   "en-US": () => import("./messages"),
@@ -60,6 +60,20 @@ export const forms: AppManifest = {
         { id: "knowledge-quiz", name: "Knowledge assessment quiz", subtitle: "Quiz" },
         { id: "employee-pulse", name: "Anonymous employee pulse", subtitle: "HR" },
       ],
+    },
+  ],
+  resourceLinks: [
+    {
+      module: "forms",
+      patterns: [
+        "#/forms/:form/edit",
+        "#/forms/:form/respond",
+        "#/forms/:form/responses",
+        "#/forms/:form/settings",
+        "#/forms/:form",
+      ],
+      types: [FORM_RESOURCE_TYPE],
+      idParam: "form",
     },
   ],
 };

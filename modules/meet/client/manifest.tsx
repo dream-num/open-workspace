@@ -30,4 +30,16 @@ export const meet: AppManifest = {
     if (part === "call") return t("meet.call.title");
     return part;
   },
+  resourceLinks: [
+    {
+      module: "meet",
+      patterns: [
+        "#/meet/call/:meeting",
+        "#/meet/join/:meeting",
+        "#/meet/:meeting",
+      ],
+      types: [["meet", "meeting"].join(".")],
+      idParam: "meeting",
+    },
+  ],
 };

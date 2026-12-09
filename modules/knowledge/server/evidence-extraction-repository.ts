@@ -40,9 +40,20 @@ export function memoryEvidenceExtractionRepository(): EvidenceExtractionReposito
     proposedEvidenceIds: [...b.proposedEvidenceIds],
   });
 
+  let queue: Promise<void> = Promise.resolve();
   const repo: EvidenceExtractionRepository = {
     async atomically<T>(work: (store: EvidenceExtractionRepository) => Promise<T>): Promise<T> {
-      return work(repo);
+      const prev = queue;
+      let release!: () => void;
+      queue = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await prev;
+      try {
+        return await work(repo);
+      } finally {
+        release();
+      }
     },
 
     async getPlace(workspaceId, placeKey, sourceKind) {

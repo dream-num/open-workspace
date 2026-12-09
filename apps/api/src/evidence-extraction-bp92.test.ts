@@ -1596,5 +1596,43 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(protRun.scannedCount, 0, "Finding #7c: protected recording Drive file must fail closed (0 scanned)");
     assert.equal(protRun.proposedEvidenceCount, 0);
     assert.equal((await stubChatRequests()).length, 0, "Finding #7c: protected recording MUST NEVER reach the model");
+
+    // Protected recording Drive file MUST ALSO fail closed when scanning `sourceKind: "minutes"`!
+    const protMinutesId = "bp92-protected-rec-min";
+    await app.database.minutes.add({
+      id: protMinutesId,
+      workspace: "default",
+      owner: "ada",
+      call: protCallId,
+      task: "task-prot-min",
+      transcriptRef: { workspace: "default", type: "transcription.transcript", id: protTrId },
+      sourceRevision: 1,
+      state: "ready",
+      revision: 1,
+      structuredResult: [
+        {
+          kind: "decision",
+          text: "PROTECTED_RECORDING_MINUTES_SECRET_MUST_NEVER_BE_EXTRACTED",
+          evidence: [{ segmentId: "seg-prot-1", transcriptRevision: 1, startMs: 1000, endMs: 3000 }],
+          edited: { at: tPost, by: "ada" },
+        },
+      ],
+    });
+    h.setClock(tReenable);
+    await okHttp(
+      EVIDENCE_EXTRACTION_CAPABILITIES.configure,
+      { placeKey: `call:${protCallId}`, sourceKind: "minutes", enabled: true },
+      ada,
+    );
+    h.setClock(tPost);
+    await resetStub();
+    const protMinutesRun = await okHttp<{ scannedCount: number; proposedEvidenceCount: number }>(
+      EVIDENCE_EXTRACTION_CAPABILITIES.run,
+      { placeKey: `call:${protCallId}`, sourceKind: "minutes", decisionId: decision.id },
+      ada,
+    );
+    assert.equal(protMinutesRun.scannedCount, 0, "Protected recording Drive file must fail closed on minutes extraction (0 scanned)");
+    assert.equal(protMinutesRun.proposedEvidenceCount, 0);
+    assert.equal((await stubChatRequests()).length, 0, "Protected recording minutes MUST NEVER reach the model");
   });
 }

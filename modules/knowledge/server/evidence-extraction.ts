@@ -827,6 +827,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
   }
 
   interface LoadedMinutesTiming {
+    blocked?: boolean;
     revision: number;
     hasAnyEdited: boolean;
     itemEditedAt: Map<number, number>;
@@ -873,6 +874,13 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
           itemEvidenceStartMs.set(i, Math.round(firstStart));
         }
       }
+      const blockedTiming = (): LoadedMinutesTiming => ({
+        blocked: true,
+        revision: summary.revision ?? 1,
+        hasAnyEdited,
+        itemEditedAt,
+        itemEvidenceStartMs,
+      });
       let transcriptBaseStart: number | undefined;
       if (summary.transcriptRef?.id) {
         const tr = (await registry.execute(
@@ -883,19 +891,25 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
           recordingRef?: { id?: string };
           liveSource?: { startedAt?: number };
         } | undefined;
-        if (tr?.liveSource?.startedAt && tr.liveSource.startedAt > 0) {
+        if (!tr) {
+          const blocked = blockedTiming();
+          cache.set(summaryId, blocked);
+          return blocked;
+        }
+        if (tr.liveSource?.startedAt && tr.liveSource.startedAt > 0) {
           transcriptBaseStart = tr.liveSource.startedAt;
-        } else if (tr?.recordingRef?.id) {
+        } else if (tr.recordingRef?.id) {
           const rec = (await registry.execute(
             "recording.recording.get",
             { recording: tr.recordingRef.id },
             context,
           ).catch(() => undefined)) as { timeline?: { startedAt?: number }; drive?: { file?: string } } | undefined;
-          if (rec?.drive?.file && (await isProtectedDriveFile(context.workspace, rec.drive.file))) {
-            cache.set(summaryId, null);
-            return null;
+          if (!rec || (rec.drive?.file && (await isProtectedDriveFile(context.workspace, rec.drive.file)))) {
+            const blocked = blockedTiming();
+            cache.set(summaryId, blocked);
+            return blocked;
           }
-          if (rec?.timeline?.startedAt && rec.timeline.startedAt > 0) {
+          if (rec.timeline?.startedAt && rec.timeline.startedAt > 0) {
             transcriptBaseStart = rec.timeline.startedAt;
           }
         }
@@ -920,6 +934,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
     itemIndex: number,
     snapshotUpdatedAt: number,
   ): number | undefined {
+    if (timing?.blocked) return undefined;
     if (timing) {
       const editedAt = timing.itemEditedAt.get(itemIndex);
       if (editedAt !== undefined && editedAt > 0) return editedAt;
@@ -1093,7 +1108,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       const boundary = Math.max(effectiveEnabledAt, eff.enabledAt);
       if (
         !(await knowledgeStore.enabled(context.workspace, "mail", [
-          { workspace: context.workspace, type: "mail.mailbox", id: mbx },
+          { workspace: context.workspace, type: "mail.mailbox", id: mbx.toLowerCase() },
         ]))
       ) {
         return { outcome: "skip" };
@@ -1276,6 +1291,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
       if (!passage || !passage.text.trim()) return { outcome: "skip" };
 
       const timing = await loadMinutesTiming(context, res.id, minutesTimingCache);
+      if (timing?.blocked) return { outcome: "skip" };
       const itemTs = resolveMinutesItemTimestamp(timing, anchor.item, snapshot.updatedAt);
       if (itemTs === undefined || itemTs <= 0) return { outcome: "skip" };
       if (itemTs < boundary) return { outcome: "historical" };
@@ -1821,6 +1837,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
               if (!readable[0]) continue;
             }
             const timing = await loadMinutesTiming(context, ref.id, minutesTimingCache);
+            if (timing?.blocked) continue;
             for (const passage of snapshot.passages) {
               if (passage.anchor.kind !== "minutes") continue;
               const itemTs = resolveMinutesItemTimestamp(timing, passage.anchor.item, snapshot.updatedAt);
@@ -1870,7 +1887,7 @@ export function createEvidenceExtractionService(options: EvidenceExtractionServi
           if (!exactCheck.enabled || exactCheck.enabledAt === null) continue;
           if (
             !(await knowledgeStore.enabled(context.workspace, "mail", [
-              { workspace: context.workspace, type: "mail.mailbox", id: box.address },
+              { workspace: context.workspace, type: "mail.mailbox", id: box.address.trim().toLowerCase() },
             ]))
           ) {
             continue;

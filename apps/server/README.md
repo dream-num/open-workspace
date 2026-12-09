@@ -117,7 +117,7 @@ sudo openworkspace upgrade
 
 Give that account access to the data directory and any environment file. The file can supply ordinary deployment settings such as the PostgreSQL connection. An upgrade installs the selected registry’s latest distribution into a new release directory, switches the service and restarts it. The previous release stays available if the restart fails.
 
-Run `openworkspace license set --data DIRECTORY --file FILE` as the service account, or pipe the JSON through standard input. The two fields are `license` and `licenseKey`. The command saves the pair in a private file, then the server loads it when it restarts. Explicit deployment license environment variables take precedence.
+Run `openworkspace license set --data DIRECTORY --file FILE` as the service account (accepting Univer's `.zip` archive with `license.txt` and `licenseKey.txt`, or a `.json` file with `license` and `licenseKey`), or pipe the JSON through standard input. The command saves the pair in a private file, then the server loads it when it restarts. Explicit deployment license environment variables take precedence.
 
 Service activation checks the service manager’s live process ID, the staged release recorded by that process, and the workspace readiness endpoint on the configured port. A candidate that exits before readiness triggers restoration and rechecking of the previous release. An interrupted installer releases its operating-system lock when the process exits.
 

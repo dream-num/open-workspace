@@ -34,7 +34,7 @@ import { license } from "./license";
 // The Pro preset also registers the Office exchange client; `universerEndpoint` points it at the workspace server.
 
 // A collaborated spreadsheet keeps its pictures on the server: the collaboration client takes their storage over.
-export const sheetPresets = (container: HTMLElement, collaborates = false) => [
+export const sheetPresets = (container: HTMLElement, collaborates = false, editorLicense = license) => [
   UniverSheetsCorePreset({ container, header: true, toolbar: false, formulaBar: true }),
   UniverSheetsDrawingPreset({ collaboration: collaborates }),
   UniverSheetsConditionalFormattingPreset(),
@@ -46,7 +46,7 @@ export const sheetPresets = (container: HTMLElement, collaborates = false) => [
   UniverSheetsSortPreset(),
   UniverSheetsTablePreset(),
   UniverSheetsAdvancedPreset({
-    license, universerEndpoint: window.location.origin,
+    license: editorLicense, universerEndpoint: window.location.origin,
     // An imported file gets at least the grid of a new Google spreadsheet, however small its data is.
     exchangeClientOptions: { minSheetRowCount: 1000, minSheetColumnCount: 26 },
   }),

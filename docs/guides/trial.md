@@ -61,13 +61,13 @@ If you prefer Docker or Podman, initialize the local CA in your host volume firs
 
 ### Store a deployment Univer license (optional)
 
-By default the repository's development license works on a single machine ([decision 0007](../decisions/0007-development-license.md)). To store a deployment license pair without placing secrets on the command line or in logs:
+By default the repository's development license works on `localhost` and `127.0.0.1` for one machine ([decision 0007](../decisions/0007-development-license.md)). To store a deployment license pair (Univer's `.zip` archive containing `license.txt` and `licenseKey.txt`, or a `.json` file) without placing secrets on the command line or in logs:
 
 ```sh
-openworkspace license set --data ./workspace-data --file ./univer-license.json
+openworkspace license set --data ./workspace-data --file ./license-univer.zip
 ```
 
-The command writes `<data>/license.json` with mode `0600` and never echoes its contents.
+The command writes `<data>/license.json` with mode `0600` and never echoes its contents. You can also upload the same `.zip` archive in **Admin › Apps › Office import and export** for zero-downtime hot reload, or run `pnpm license:set ./license-univer.zip` (`pnpm license:status` / `pnpm license:clear`) in a source checkout. Signed-in browsers receive the active browser license token from the server at runtime (never `licenseKey`), so editors on your `192.168.x.x` LAN address run licensed without rebuilding the web bundle.
 
 ## 2. Open the host firewall for HTTPS and Meet media
 

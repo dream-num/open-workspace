@@ -104,6 +104,8 @@ export const routes = {
   cover: (unit: CoverUnit | ":unit") => `${API}/cover/${unit}`,
   /** POST a whiteboard's content as JSON; answers with a PowerPoint file. */
   boardExport: `${API}/export/board`,
+  /** GET: the active browser Univer license token for signed-in editors (never includes the server licenseKey). */
+  officeLicense: `${API}/office/license`,
 } as const;
 
 /** The document types the server can draw a cover of. An app names one of them for each kind of file it makes. */

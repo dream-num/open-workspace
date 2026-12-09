@@ -43,7 +43,7 @@ import "@univerjs-pro/slides-print/facade";
 import { UniverSlidesExchangeClientPlugin } from "@univerjs-pro/slides-exchange-client";
 import "@univerjs-pro/slides-exchange-client/facade";
 import { localTemplate, templateStyles } from "./templates";
-import { license } from "./license";
+import { resolveLicense } from "./license";
 import { registerExchangeClient } from "./pro";
 import { commandBridge, packLanguage, univerLocale, watermarkControl } from "./commands";
 import { editorLocale, markContentLanguage } from "./locale";
@@ -204,6 +204,7 @@ export const phone = true;
 export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
+  const resolvedLicense = resolveLicense();
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -212,7 +213,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   const packs = await localePacks[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.slide"));
   const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id, options.view, options.presentation);
-  const resolvedLocale = await placed;
+  const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,
@@ -226,7 +227,7 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
   let stopTheme: (() => void) | undefined;
   try {
     // The license goes first: Pro plugins that depend on it would otherwise register it without a key.
-    univer.registerPlugin(UniverLicensePlugin, { license });
+    univer.registerPlugin(UniverLicensePlugin, { license: editorLicense });
     univer.registerPlugin(UniverRenderEnginePlugin);
     univer.registerPlugin(UniverUIPlugin, { container, header: false, headerMenu: false, toolbar: false, footer: false });
     univer.registerPlugin(UniverDocsPlugin);

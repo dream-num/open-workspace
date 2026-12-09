@@ -9,6 +9,7 @@ import type { EditorSession, MountEditor } from "./session";
 import { capability, providerId } from "@open-workspace/client-core/surface";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
+import { resolveLicense } from "./license";
 
 export { menus, toolbar } from "./sheet.menus";
 
@@ -24,6 +25,7 @@ export const phone = true;
 export const mount: MountEditor<SheetSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
+  const resolvedLicense = resolveLicense();
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -32,13 +34,13 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
-  const resolvedLocale = await placed;
+  const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
     ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together))) : sheetPresets(container, Boolean(together)),
+    presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together), editorLicense)) : sheetPresets(container, Boolean(together), editorLicense),
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
     plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),

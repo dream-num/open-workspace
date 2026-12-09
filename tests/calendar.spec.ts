@@ -55,7 +55,7 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
   // The arrows go a week at a time, and the Material 3 view menu changes the view.
   await move(page, "Next week");
   await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-27$/);
-  await page.getByLabel("View", { exact: true }).click();
+  await page.getByRole("button", { name: /^View:/ }).click();
   await page.getByRole("menuitem", { name: /^Month/ }).click();
   await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-27$/);
   await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
@@ -135,7 +135,7 @@ test("drag-to-select multi-time and multi-day spans, move/resize timed events, a
   await page.keyboard.press("w");
   await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-20$/);
   await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
-  await page.getByLabel("View", { exact: true }).click();
+  await page.getByRole("button", { name: /^View:/ }).click();
   await page.getByRole("menuitemcheckbox", { name: "Show weekends" }).click();
   await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(5);
   await page.getByRole("menuitemcheckbox", { name: "Show weekends" }).click();

@@ -222,7 +222,7 @@ test("Calendar, Chat and native select/dialog controls behave consistently acros
   // Calendar: Material 3 View menu button (Day / Week / Month / Year / Schedule / 4 days).
   await page.goto("/#/calendar/week/2026-11-20");
   await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
-  const viewMenu = page.getByLabel("View", { exact: true });
+  const viewMenu = page.getByRole("button", { name: /^View:/ });
   await expect(viewMenu).toBeVisible();
   const selectBox = await viewMenu.boundingBox();
   expect(Math.round(selectBox?.height ?? 0)).toBeGreaterThanOrEqual(36);

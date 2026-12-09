@@ -142,7 +142,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [insightsOpen, setInsightsOpen] = useState(true);
-  const [bookingOpen, setBookingOpen] = useState(true);
   const [myCalsOpen, setMyCalsOpen] = useState(true);
   const [otherCalsOpen, setOtherCalsOpen] = useState(true);
 
@@ -386,7 +385,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     <button type="button" className="cal-round small" aria-label={t(`calendar.next.${place.view}`)} title={t(`calendar.next.${place.view}`)} onClick={() => go({ date: step(place, 1) })}><ChevronRight size={20}/></button>
     <h1 className="cal-period">{title}</h1>
     <div className="cal-view-wrap" ref={viewMenuRef}>
-      <button type="button" className="cal-view-btn" aria-label={t("calendar.view")} aria-haspopup="menu" aria-expanded={viewMenuOpen}
+      <button type="button" className="cal-view-btn" aria-label={`${t("calendar.view")}: ${viewNames[place.view]}`} aria-haspopup="menu" aria-expanded={viewMenuOpen}
         onClick={() => setViewMenuOpen(!viewMenuOpen)}>
         <span>{viewNames[place.view]}</span>
         <ChevronDown size={18} aria-hidden/>
@@ -489,15 +488,11 @@ function CalendarGrid({ app, route }: AppPageProps) {
         </div>
         {canSchedule && <section className="cal-list" aria-label={t("calendar.schedule.pages")}>
           <h2>
-            <button type="button" className="cal-list-collapse" aria-expanded={bookingOpen} onClick={() => setBookingOpen(!bookingOpen)}>
+            <button type="button" className="cal-list-collapse" onClick={() => setDialog({ kind: "appointments" })}>
               <span>{t("calendar.schedule.pages")}</span>
-              {bookingOpen ? <ChevronDown size={16} aria-hidden/> : <ChevronRight size={16} aria-hidden/>}
             </button>
             <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button>
           </h2>
-          {bookingOpen && <div className="cal-side-subrow">
-            <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
-          </div>}
         </section>}
         <section className="cal-list cal-insights-side" aria-label={t("calendar.insights.title")}>
           <h2>

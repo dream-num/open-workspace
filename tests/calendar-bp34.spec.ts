@@ -156,7 +156,7 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     await assertNoOverflow(hedy);
 
     // Switch to Month view -> working location badge is visible there too.
-    await hedy.getByLabel("View", { exact: true }).click();
+    await hedy.getByRole("button", { name: /^View:/ }).click();
     await hedy.getByRole("menuitem", { name: /^Month/ }).click();
     await expect(hedy.getByTestId("workloc-2036-05-20")).toContainText("Home");
 

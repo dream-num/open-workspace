@@ -37,6 +37,7 @@ import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/st
 import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/decisions-server/brief-repository";
 import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
 import { DECISION_TIME_REPOSITORY } from "@open-workspace/decisions-server/time-service";
+import { DECISIONS_POLICIES_REPOSITORY } from "@open-workspace/decisions-server/policy-repository";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { createFeatureSuitesService, FEATURE_SUITES, FEATURE_SUITES_REPOSITORY } from "@open-workspace/server-core/feature-suites";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
@@ -590,6 +591,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISION_BRIEFS_REPOSITORY, database.decisionBriefs)
     .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
     .bind(DECISION_TIME_REPOSITORY, database.decisionTime)
+    .bind(DECISIONS_POLICIES_REPOSITORY, database.decisionsPolicies)
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
     .bind(FEATURE_SUITES_REPOSITORY, database.featureSuites)
     .bind(FEATURE_SUITES, featureSuites)

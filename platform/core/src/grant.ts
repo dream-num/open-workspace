@@ -117,6 +117,7 @@ const resourceKindFlags = {
   "decisions.review": true, // A scheduled or completed post-decision expected-vs-actual review record (Z.7).
   "decisions.hold": true, // A decision or project legal hold preserving decisions, rationale, evidence, and pinned material versions past retention (Z.9).
   "decisions.measures": true, // Aggregate S.1-protected decision value measures by type, department, and process (Z.11).
+  "decisions.policy": true, // Approved locked organization or department policy in force with effective dates (BP84-Lite).
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.

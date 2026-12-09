@@ -48,6 +48,7 @@ import { MAIL_REPOSITORY } from "./repository.ts";
 import { mailRegions } from "./residency.ts";
 import { activeOrganizationSender, createMail } from "./service.ts";
 import { mailSettings, mailSettingsOf } from "./settings.ts";
+export { mailMessageRevision, resolveMailPartAnchor, type MailAnchorReader } from "./anchors.ts";
 
 /*
  * Company mail (E1, E2; modules/mail/README.md): the contract and its first provider, Stalwart over JMAP, one instance

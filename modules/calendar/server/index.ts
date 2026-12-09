@@ -12,6 +12,8 @@ import {
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { addDays, createTimeService, dateOf, epochMilliseconds, explainResolution, instant, localDateTime, parseLocalDateTime, parsePlainDate, plainDate, type ITimeService } from "@open-workspace/intl/time";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { SECRETS } from "@open-workspace/server-core/config/secrets";
 import { EVENTS, type Events } from "@open-workspace/server-core/events";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { BUSY_TIME, type BusySource, type BusyTime } from "@open-workspace/server-core/busy";
@@ -44,6 +46,9 @@ import { visitorBookingCapabilities } from "./visitor-booking.ts";
 import { publicBookings, publicBookingRoutes } from "./public-booking.ts";
 import { originEvents } from "./attachments.ts";
 import { calendarEvents } from "./definitions.ts";
+import { CALENDAR_PROVIDERS_PRIVILEGE, coexistenceEvents, createCalendarCoexistence } from "./coexistence.ts";
+import { memoryCalendarCoexistence } from "./coexistence-memory.ts";
+import { CALENDAR_COEXISTENCE_REPOSITORY } from "./coexistence-repository.ts";
 import { insightsCapability } from "./insights.ts";
 import { createInvitations, invitationTexts } from "./invitations.ts";
 import { mailEventCapabilities, mailEventEvents } from "./mail-events.ts";
@@ -405,13 +410,13 @@ export const calendarSettings: ServerConfigDefinition[] = [
 
 export const calendar: ServerModule = {
   manifest: {
-    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
+    id: "calendar", version: "0.2.0", platform: PLATFORM_API, requires: [CALENDAR_REPOSITORY, EVENTS], optional: [CALENDAR_COEXISTENCE_REPOSITORY, SECRETS, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, ADDRESS_BOOK, ADDRESS_BOOK_DIRECTORY, CONFIGURATION, PASSAGE_SOURCES, ACCOUNT_ADDRESSES, IDENTITY, CAPABILITIES, MODELS, APPOINTMENT_MEETINGS, { ...MEET_ATTENDEE_SYNC, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, { ...AGENT_DELEGATIONS, lookup: "on-use" }, OUTBOUND_MAIL, TIME, TASKS, AUTHORIZATION, MEMBERSHIPS, NOTIFICATIONS, LOCALIZATION, SERVER_SKILLS, DATA_EXPORTERS, REGION_POLICY], provides: [BUSY_TIME, CALL_EVENTS, CALENDAR_IMPORT_PORT, CALENDAR_OOO_PORT],
     configuration: translateSettings(calendarSettings, { "zh-CN": settingsZhCN }),
     models: [{ id: schedulingUse, kind: "chat", needs: ["structured-output"], sends: ["typed", "documents"], label: "Calendar scheduling suggestions",
       description: "Recommends optimal meeting slots, rooms and drafts across attendees' joint openings, working hours and working locations." }],
     aiFeatures: translateFeatures([{ id: schedulingUse, uses: [schedulingUse], name: "Calendar scheduling suggestions", runs: "asked",
       description: "Recommends meeting times, rooms and drafts for one-on-one or group scheduling and rescheduling. Only joint openings, room capacities, anonymous location counts and the caller's request reach the model." }], { "zh-CN": featuresZhCN }),
-    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents), ...Object.values(resourceEvents), ...Object.values(workLocationEvents), ...Object.values(mailEventEvents)],
+    events: [businessCalendarUpdated, scheduleChanged, ...Object.values(calendarEvents), ...Object.values(resourceEvents), ...Object.values(workLocationEvents), ...Object.values(mailEventEvents), ...Object.values(coexistenceEvents)],
     privileges: [
       {
         id: "calendar.resources.manage",
@@ -420,6 +425,20 @@ export const calendar: ServerModule = {
         acts: ["create", "edit", "delete"],
         resourceKinds: ["calendar.calendar", "calendar.businesscalendar"],
         settingPrefixes: ["calendar."],
+        departmentScopable: false,
+      },
+      {
+        id: CALENDAR_PROVIDERS_PRIVILEGE,
+        name: "Calendar providers & coexistence",
+        description: "Configures external calendar providers (Google Calendar, Microsoft 365, CalDAV) and controls whether members may write workspace events back to external calendars.",
+        acts: ["read", "create", "edit", "delete"],
+        resourceKinds: ["calendar.calendar"],
+        capabilities: [
+          "calendar.provider.list",
+          "calendar.provider.create",
+          "calendar.provider.update",
+          "calendar.provider.delete",
+        ],
         departmentScopable: false,
       },
     ],
@@ -485,26 +504,47 @@ export const calendar: ServerModule = {
       return (await memberships.of(person)).some(membership => membership.id === workspace);
     };
     const access = calendarAccess(repository, services.find(AUTHORIZATION), nameOf, activePerson);
+    const coexistence = createCalendarCoexistence({
+      repository: services.find(CALENDAR_COEXISTENCE_REPOSITORY) ?? memoryCalendarCoexistence(),
+      calendarRepository: repository,
+      access,
+      events: services.get(EVENTS),
+      time,
+      secrets: () => services.find(SECRETS),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      addressRules: async () => ({
+        privateNetworks: Boolean(await services.find(CONFIGURATION)?.value<boolean>("workspace.webhooks.privateAddresses").catch(() => false)),
+        loopback: Boolean(context.config.testing),
+      }),
+    });
     services.provide(CALENDAR_OOO_PORT, {
       async isOutOfOffice(workspace, userId, at) {
         const cals = await repository.calendars(workspace, userId);
-        if (!cals.length) return { outOfOffice: false };
-        const calIds = cals.map((c) => c.id);
-        const windowEvents = await repository.events(workspace, calIds, at - 86_400_000, at + 86_400_000);
-        for (const ev of windowEvents) {
-          if (ev.eventKind !== "outOfOffice") continue;
-          if (ev.series.time.kind === "allDay") {
-            const s = Date.parse(`${ev.series.time.start}T00:00:00Z`);
-            const e = Date.parse(`${ev.series.time.end}T23:59:59Z`);
-            if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
-              return { outOfOffice: true, until: e, summary: ev.title };
+        if (cals.length) {
+          const calIds = cals.map((c) => c.id);
+          const windowEvents = await repository.events(workspace, calIds, at - 86_400_000, at + 86_400_000);
+          for (const ev of windowEvents) {
+            if (ev.eventKind !== "outOfOffice") continue;
+            if (ev.series.time.kind === "allDay") {
+              const s = Date.parse(`${ev.series.time.start}T00:00:00Z`);
+              const e = Date.parse(`${ev.series.time.end}T23:59:59Z`);
+              if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
+                return { outOfOffice: true, until: e, summary: ev.title };
+              }
+            } else {
+              const s = Date.parse(ev.series.time.start);
+              const e = Date.parse(ev.series.time.end);
+              if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
+                return { outOfOffice: true, until: e, summary: ev.title };
+              }
             }
-          } else {
-            const s = Date.parse(ev.series.time.start);
-            const e = Date.parse(ev.series.time.end);
-            if (Number.isFinite(s) && Number.isFinite(e) && at >= s && at <= e) {
-              return { outOfOffice: true, until: e, summary: ev.title };
-            }
+          }
+        }
+        // Check connected outside calendar OOO spans (CL.1: spans only, never leaking outside titles).
+        const extSpans = await coexistence.externalBusySpansForUser(workspace, userId, at - 60_000, at + 60_000).catch(() => []);
+        for (const span of extSpans) {
+          if (span.busyKind === "out_of_office" && at >= span.startAt && at < span.endAt) {
+            return { outOfOffice: true, until: span.endAt };
           }
         }
         return { outOfOffice: false };
@@ -587,6 +627,22 @@ export const calendar: ServerModule = {
           }
         }
 
+        // Combine connected outside calendar busy windows for Part K attention pacing (BP81; CL.1, AC 17).
+        // Spans carry ONLY startAt, endAt, busyKind — never outside titles or descriptions.
+        const extSpans = await coexistence.externalBusySpansForUser(workspace, userId, at - 60_000, at + 60_000).catch(() => []);
+        for (const span of extSpans) {
+          if (at >= span.startAt && at < span.endAt) {
+            if (span.busyKind === "out_of_office") {
+              outOfOffice = true;
+              oooUntil = oooUntil !== undefined ? Math.max(oooUntil, span.endAt) : span.endAt;
+            } else if (span.busyKind === "focus_time") {
+              inFocusTime = true;
+            } else {
+              inMeeting = true;
+            }
+          }
+        }
+
         const busyReason = outOfOffice ? "out_of_office"
           : inMeeting ? "meeting"
           : inFocusTime ? "focus_time"
@@ -612,6 +668,22 @@ export const calendar: ServerModule = {
       meetings: () => services.find(APPOINTMENT_MEETINGS), mail: () => services.find(OUTBOUND_MAIL), events: services.get(EVENTS) });
     publicBookingRoutes(context, publishedBookings);
     const personalTime: BusyTime = { register: source => { busySources.push(source); } };
+    // Merge connected outside calendars' minimal busy spans into two-way workspace free/busy & scheduling (BP81; CL.1, AC 17).
+    personalTime.register({
+      module: "calendar.coexistence",
+      async busy(ctx, people, range) {
+        const from = epochMilliseconds(range.from);
+        const to = epochMilliseconds(range.to);
+        const found = new Map<string, { start: Instant; end: Instant }[]>();
+        for (const person of people) {
+          const spans = await coexistence.externalBusySpansForUser(ctx.workspace, person, from, to).catch(() => []);
+          if (spans.length > 0) {
+            found.set(person, spans.map((s) => ({ start: instant(s.startAt), end: instant(s.endAt) })));
+          }
+        }
+        return found;
+      },
+    });
     services.provide(BUSY_TIME, personalTime);
     // A meeting's recording is attached to the events the meeting is held at, as Google Meet attaches it (R5).
     services.provide(CALL_EVENTS, originEvents({ repository, events: services.get(EVENTS), time, now: () => epochMilliseconds(time.now()) }));
@@ -696,15 +768,16 @@ export const calendar: ServerModule = {
       await configuration?.value<boolean>("calendar.timeInsightsEnabled", placesOf(workspace)) !== false;
     return {
       capabilities: [
+        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), writeExternalEvent: coexistence.tryWriteCreatedEvent, ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...visitorBookingCapabilities(publishedBookings),
         ...appointmentCapabilities(repository, access, time, services.get(EVENTS)),
-        ...calendarCapabilities(repository, services.get(EVENTS), time),
         ...resourceCapabilities(repository, access, services.get(EVENTS), time),
         ...workLocationCapabilities({ repository, access, events: services.get(EVENTS), time, workingLocationEnabled }),
         insightsCapability({ repository, time, ...(memberships ? { memberships } : {}), timeInsightsEnabled }),
         ...mailEventCapabilities({ repository, access, events: services.get(EVENTS), time, ...(configuration ? { configuration } : {}), registry: () => services.find(CAPABILITIES) }),
         calendarIcsImportCapability(icsImportDeps),
-        ...eventCapabilities({ repository, access, reminders, events: services.get(EVENTS), time, busySources, personalTime, enabled: workspace => context.isOn(workspace, { fresh: true }), defaultConferencing, workingLocationEnabled, models: () => services.find(MODELS), registry: () => services.find(CAPABILITIES), agentAccounts: () => services.find(AGENT_ACCOUNTS), delegations: () => services.find(AGENT_DELEGATIONS), meetAttendeeSync: () => services.find(MEET_ATTENDEE_SYNC), addressBook: () => services.find(ADDRESS_BOOK), addressBookDirectory: () => services.find(ADDRESS_BOOK_DIRECTORY), ...(memberships ? { memberships } : {}), ...(invitations ? { invitations } : {}) }),
+        ...coexistence.capabilities,
       ],
     };
   },

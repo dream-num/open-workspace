@@ -15,6 +15,7 @@ import type { AttendeeNotesView } from "@open-workspace/core/call-agent";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { addDays } from "@open-workspace/intl/time";
 import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } from "./common";
+import { parseTranscriptSegmentRoute } from "./knowledge-navigation";
 import { dateText, dayIn, dayNumber, meetingDay, meetingTime, todayIn, weekOf } from "./when";
 import { AttendanceReports } from "./Attendance";
 import "./meet.css";
@@ -40,11 +41,11 @@ export default function Meet(props: AppPageProps) {
   // `?answer=1` follows the call's id when the person accepted it from the ringing card.
   const [first, second, third, revision, evidence] = partsOf(props.route.split("?")[0]);
   const code = first ? meetingCodeOf(first) : undefined;
+  const transcriptTarget = useMemo(() => parseTranscriptSegmentRoute(props.route), [props.route]);
   let page;
   if (first === "minutes" && second && third && /^\d+$/.test(third)) page = <MinutesSource key={[second, third, revision, evidence].join("/")} summary={second} item={Number(third)} revision={revision === undefined ? undefined : Number(revision)} evidence={evidence === undefined ? undefined : Number(evidence)}/>;
-  else if (first === "transcript" && second && third && /^\d+$/.test(third)) {
-    const segment = new URLSearchParams(props.route.split("?")[1]).get("segment");
-    page = <TranscriptSource key={props.route} transcript={second} revision={Number(third)} segment={segment}/>;
+  else if (transcriptTarget) {
+    page = <TranscriptSource key={props.route} target={transcriptTarget}/>;
   }
   else if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
   else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;

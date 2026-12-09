@@ -243,6 +243,8 @@ export default {
   "meet.minutes.evidenceRemoved": "已移除直接授予{name}的查看权限。",
   "meet.minutes.tasksProposed": "已处理 {count} 条行动项。",
   "meet.transcript.citationUnavailable": "无法打开这段发言，或其内容已更新。",
+  "meet.transcript.passageMoved": "此段落已移动。",
+  "meet.transcript.passageChanged": "此段落自引用后已更改。",
   "meet.minutes.unavailable": "无法打开引用的会议纪要条目。",
   "meet.minutes.download": "下载 Markdown",
   "meet.minutes.title": "会议纪要",

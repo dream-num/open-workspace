@@ -111,6 +111,8 @@ const resourceKindFlags = {
   "approvals.template": true, // An approval template with its versioned form, chain rules, and reporting binding.
   "approvals.request": true, // An approval request record with its form values, chain steps, and discussion.
   "approvals.delegate": true, // An approver's away delegation rule for routing approvals while away.
+  "decisions.decision": true, // A first-class working decision with versioned options, pinned materials, recommendations, rationale and linked actions (Part Z).
+  "decisions.proposal": true, // A proposed decision from minutes, chat, comments or assistant suggestions awaiting human confirmation (Z.2).
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.

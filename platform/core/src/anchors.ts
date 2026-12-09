@@ -1,11 +1,14 @@
 import type { JsonSchema } from "./capability.ts";
+import { FILE_RESOURCE_TYPE } from "./files.ts";
 import {
   isPassageAnchor,
   normalizeAnchorQuote,
   passageAnchorSchema,
+  QUOTE_CONTEXT_MAX_CHARS,
   type PassageAnchor,
   type PassageAnchorQuote,
 } from "./knowledge.ts";
+import { conversationRoute, documentRoute, isInternalRoute } from "./navigation.ts";
 import { resourceRefSchema, type ResourceRef } from "./resource.ts";
 
 /*
@@ -603,7 +606,16 @@ export function toWebAnnotationTarget(
   return buildSpecificResource(targetSource, selectors, revision);
 }
 
-function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
+/** A match returned by `findQuoteInText` with UTF-16 offsets and disambiguation score (E.8). */
+export interface QuoteMatch {
+  start: number;
+  end: number;
+  exact: string;
+  score: number;
+}
+
+/** Extracts and normalizes the optional `quote` on any text-bearing `PassageAnchor` kind. */
+export function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   switch (anchor.kind) {
     case "paragraph":
     case "cell":
@@ -618,39 +630,125 @@ function anchorQuoteOf(anchor: PassageAnchor): PassageAnchorQuote | undefined {
   }
 }
 
-function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
-  const candidates: number[] = [];
-  let cursor = 0;
-  while (cursor <= text.length) {
-    const idx = text.indexOf(quote.exact, cursor);
-    if (idx === -1) break;
-    candidates.push(idx);
-    cursor = idx + 1;
-  }
-  if (candidates.length === 0) return undefined;
-  if (candidates.length === 1) return candidates[0];
+/** Maximum candidate occurrences scored during partial-context quote disambiguation (E.8). */
+export const MAX_QUOTE_CANDIDATES = 256;
 
-  let bestIndex = candidates[0];
+const normalizeLineEndings = (value: string) => value.replace(/\r\n|\r/gu, "\n");
+
+function scoreQuoteContext(
+  text: string,
+  idx: number,
+  exactLength: number,
+  prefixPoints: readonly string[],
+  prefixUnitBound: number,
+  suffixPoints: readonly string[],
+  suffixUnitBound: number,
+): number {
+  let score = 0;
+  if (prefixPoints.length > 0) {
+    const before = Array.from(normalizeLineEndings(text.slice(Math.max(0, idx - prefixUnitBound), idx)));
+    const limit = Math.min(before.length, prefixPoints.length);
+    let matched = 0;
+    while (matched < limit && before[before.length - 1 - matched] === prefixPoints[prefixPoints.length - 1 - matched]) {
+      matched++;
+    }
+    score += matched;
+    if (matched === prefixPoints.length) score += prefixPoints.length;
+  }
+  if (suffixPoints.length > 0) {
+    const afterStart = idx + exactLength;
+    const after = Array.from(normalizeLineEndings(text.slice(afterStart, afterStart + suffixUnitBound)));
+    const limit = Math.min(after.length, suffixPoints.length);
+    let matched = 0;
+    while (matched < limit && after[matched] === suffixPoints[matched]) {
+      matched++;
+    }
+    score += matched;
+    if (matched === suffixPoints.length) score += suffixPoints.length;
+  }
+  return score;
+}
+
+/**
+ * Pure quote-search helper for E.8 re-anchoring. Locates `quote.exact` in `text`, disambiguating
+ * repeated occurrences by scoring adjacent `prefix` and `suffix` context (up to 32 code points each)
+ * in O(1) space with CRLF/CR normalization, Unicode code-point comparison, fast full-context scan,
+ * early exit on maximum context score, and a strict `MAX_QUOTE_CANDIDATES` cap on partial-context scoring.
+ */
+export function findQuoteInText(text: string, quote: PassageAnchorQuote | undefined): QuoteMatch | undefined {
+  const normalized = normalizeAnchorQuote(quote);
+  if (!normalized || !text) return undefined;
+
+  const normPrefix = normalized.prefix ? normalizeLineEndings(normalized.prefix) : "";
+  const normSuffix = normalized.suffix ? normalizeLineEndings(normalized.suffix) : "";
+  if (!normPrefix && !normSuffix) {
+    const first = text.indexOf(normalized.exact);
+    if (first === -1) return undefined;
+    return {
+      start: first,
+      end: first + normalized.exact.length,
+      exact: normalized.exact,
+      score: 0,
+    };
+  }
+
+  const prefixPoints = normPrefix ? Array.from(normPrefix) : [];
+  const suffixPoints = normSuffix ? Array.from(normSuffix) : [];
+  const maxPossibleScore = prefixPoints.length * 2 + suffixPoints.length * 2;
+
+  // Fast path: locate a verbatim `prefix + exact + suffix` match in a single native scan.
+  const fullNeedle = `${normPrefix}${normalized.exact}${normSuffix}`;
+  const fullIdx = text.indexOf(fullNeedle);
+  if (fullIdx !== -1) {
+    const start = fullIdx + normPrefix.length;
+    return {
+      start,
+      end: start + normalized.exact.length,
+      exact: normalized.exact,
+      score: maxPossibleScore,
+    };
+  }
+
+  // Bound local context slices to 2x length (covering worst-case `\n` -> `\r\n` expansion).
+  const prefixUnitBound = normPrefix.length * 2;
+  const suffixUnitBound = normSuffix.length * 2;
+
+  let bestIndex = -1;
   let bestScore = -1;
-  for (const idx of candidates) {
-    let score = 0;
-    if (quote.prefix) {
-      const before = text.slice(Math.max(0, idx - quote.prefix.length), idx);
-      if (before === quote.prefix) score += 2;
-      else if (before.endsWith(quote.prefix.slice(-Math.min(8, quote.prefix.length)))) score += 1;
-    }
-    if (quote.suffix) {
-      const afterStart = idx + quote.exact.length;
-      const after = text.slice(afterStart, afterStart + quote.suffix.length);
-      if (after === quote.suffix) score += 2;
-      else if (after.startsWith(quote.suffix.slice(0, Math.min(8, quote.suffix.length)))) score += 1;
-    }
+  let inspected = 0;
+  let cursor = 0;
+  while (cursor <= text.length && inspected < MAX_QUOTE_CANDIDATES) {
+    const idx = text.indexOf(normalized.exact, cursor);
+    if (idx === -1) break;
+    inspected++;
+    const score = scoreQuoteContext(
+      text,
+      idx,
+      normalized.exact.length,
+      prefixPoints,
+      prefixUnitBound,
+      suffixPoints,
+      suffixUnitBound,
+    );
     if (score > bestScore) {
       bestScore = score;
       bestIndex = idx;
+      if (bestScore === maxPossibleScore) break;
     }
+    cursor = idx + 1;
   }
-  return bestIndex;
+
+  if (bestIndex === -1) return undefined;
+  return {
+    start: bestIndex,
+    end: bestIndex + normalized.exact.length,
+    exact: normalized.exact,
+    score: bestScore,
+  };
+}
+
+function locateQuoteOffset(text: string, quote: PassageAnchorQuote): number | undefined {
+  return findQuoteInText(text, quote)?.start;
 }
 
 function unavailableResult(
@@ -826,4 +924,114 @@ export async function resolvePinnedAnchor(
     "The pinned location could not be found in the current source.",
     inspection.currentRevision,
   );
+}
+
+const URL_QUOTE_EXACT_MAX_CHARS = 240;
+
+function capAnchorUrlQuote(quote: PassageAnchorQuote | undefined): PassageAnchorQuote | undefined {
+  const normalized = normalizeAnchorQuote(quote);
+  if (!normalized) return undefined;
+  const chars = [...normalized.exact];
+  if (chars.length <= URL_QUOTE_EXACT_MAX_CHARS) return normalized;
+  const exact = chars.slice(0, URL_QUOTE_EXACT_MAX_CHARS).join("");
+  const trailing = chars.slice(URL_QUOTE_EXACT_MAX_CHARS, URL_QUOTE_EXACT_MAX_CHARS + QUOTE_CONTEXT_MAX_CHARS).join("");
+  return normalizeAnchorQuote({
+    exact,
+    ...(normalized.prefix ? { prefix: normalized.prefix } : {}),
+    ...(trailing ? { suffix: trailing } : normalized.suffix ? { suffix: normalized.suffix } : {}),
+  });
+}
+
+function appendQuoteParams(params: URLSearchParams, quote: PassageAnchorQuote | undefined): boolean {
+  const capped = capAnchorUrlQuote(quote);
+  if (!capped) return false;
+  params.set("quote", capped.exact);
+  if (capped.prefix) params.set("prefix", capped.prefix);
+  if (capped.suffix) params.set("suffix", capped.suffix);
+  return true;
+}
+
+/**
+ * Canonical internal hash URL for any workspace `PassageAnchor` + `ResourceRef` pair (Z.17 E.8, E.9).
+ * Matches module-level navigation routes for Mail (`mailPart`), Meet (`transcriptSegment`),
+ * Calendar (`calendarEvent`), Tasks (`task`), Chat (`message`), Minutes (`minutes`), Decisions (`decision`),
+ * and Office/Drive files (`drive.file`, preserving bounded `?quote=` context for re-anchoring).
+ */
+export function passageAnchorHref(
+  resource: ResourceRef,
+  anchor: PassageAnchor,
+  options?: { passageId?: string; revision?: string },
+): string | undefined {
+  const passageId = options?.passageId?.trim() || undefined;
+  const revision = options?.revision?.trim() || undefined;
+
+  if (anchor.kind === "minutes" || anchor.kind === "source") {
+    return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
+  }
+  if (anchor.kind === "message") {
+    return "#" + conversationRoute(anchor.conversation, anchor.thread, resource.id);
+  }
+  if (anchor.kind === "mailPart") {
+    const params = new URLSearchParams();
+    if (anchor.mailboxId) params.set("mailbox", anchor.mailboxId);
+    params.set("part", anchor.mimePart);
+    params.set("offset", String(Math.max(0, Math.floor(anchor.startOffset))));
+    appendQuoteParams(params, anchor.quote);
+    if (revision) params.set("revision", revision);
+    return `#/mail/message/${encodeURIComponent(anchor.messageId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "transcriptSegment") {
+    const transcriptId = resource.type === "transcription.transcript" && resource.id.trim() ? resource.id.trim() : undefined;
+    const params = new URLSearchParams();
+    if (transcriptId) {
+      params.set("segment", anchor.segmentId);
+      params.set("callId", anchor.callId);
+    }
+    params.set("startMs", String(Math.max(0, Math.round(anchor.startMs))));
+    params.set("endMs", String(Math.max(Math.round(anchor.startMs), Math.round(anchor.endMs))));
+    appendQuoteParams(params, anchor.quote);
+    if (passageId) params.set("passage", passageId);
+    if (transcriptId) {
+      return `#/meet/transcript/${encodeURIComponent(transcriptId)}/${encodeURIComponent(anchor.transcriptRevision)}?${params.toString()}`;
+    }
+    return `#/meet/transcript-anchor/${encodeURIComponent(anchor.callId)}/${encodeURIComponent(anchor.transcriptRevision)}/${encodeURIComponent(anchor.segmentId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "calendarEvent") {
+    const occ = anchor.occurrence?.trim();
+    const date = occ && /^\d{4}-\d{2}-\d{2}/.test(occ) ? occ.slice(0, 10) : undefined;
+    const params = new URLSearchParams();
+    params.set("event", anchor.eventId);
+    params.set("calendar", anchor.calendarId);
+    if (anchor.occurrence) {
+      params.set("occurrence", anchor.occurrence);
+      params.set("start", anchor.occurrence);
+    }
+    if (passageId) params.set("passage", passageId);
+    params.set("anchor", "1");
+    const base = date ? `#/calendar/day/${date}` : "#/calendar";
+    return `${base}?${params.toString()}`;
+  }
+  if (anchor.kind === "task") {
+    const params = new URLSearchParams();
+    params.set("list", anchor.listId);
+    params.set("anchor", "1");
+    if (passageId) params.set("passage", passageId);
+    return `#/calendar/tasks/item/${encodeURIComponent(anchor.taskId)}?${params.toString()}`;
+  }
+  if (anchor.kind === "decision") {
+    return `#/decisions/${encodeURIComponent(anchor.decisionId)}`;
+  }
+  if (resource.type === FILE_RESOURCE_TYPE) {
+    const params = new URLSearchParams();
+    if (passageId && revision) {
+      params.set("passage", passageId);
+      params.set("revision", revision);
+    }
+    if (appendQuoteParams(params, anchorQuoteOf(anchor))) {
+      params.set("anchorKind", anchor.kind);
+    }
+    const query = params.toString();
+    return "#" + documentRoute(resource.id) + (query ? `?${query}` : "");
+  }
+  return undefined;
 }

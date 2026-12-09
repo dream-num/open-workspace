@@ -1,5 +1,22 @@
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import type {
+  CalendarExternalAccountView,
+  CalendarProviderAbilities,
+  CalendarProviderCatalogEntry,
+  CalendarProviderConnectionView,
+  ExternalCalendarProviderKind,
+  ExternalWriteOutcome,
+} from "@open-workspace/calendar-contracts/coexistence";
 import { routes } from "@open-workspace/core/api";
+
+export type {
+  CalendarExternalAccountView,
+  CalendarProviderAbilities,
+  CalendarProviderCatalogEntry,
+  CalendarProviderConnectionView,
+  ExternalCalendarProviderKind,
+  ExternalWriteOutcome,
+};
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import type { DstPolicy, Instant, TimeZoneId } from "@open-workspace/core/localization";
 import type { EventTime } from "@open-workspace/intl/recurrence";
@@ -83,12 +100,14 @@ export interface EventView {
   occurrences?: { recurrenceId: string; attendees: { id: string; name?: string }[] }[];
   responses?: { person: string; recurrenceId?: string; response: Response; agentName?: string; label?: string; update?: string }[];
   allowAttendingAgents?: boolean;
+  externalSync?: ExternalWriteOutcome;
 }
 export interface TimeInput { kind: EventTime["kind"]; start: string; end: string; timeZone?: TimeZoneId; dst?: DstPolicy }
 export interface EventChanges {
   calendar?: string; title?: string; time?: TimeInput; recurrence?: string | null; description?: string; location?: string;
   eventKind?: EventKind; autoDecline?: boolean; declineMessage?: string; resources?: string[];
   attendees?: string[]; attachments?: { type: string; id: string }[]; busy?: boolean; visibility?: Visibility; reminderMinutes?: number | null;
+  writeToExternal?: boolean; externalAccountId?: string;
 }
 export interface BusyAnswer {
   calendar: string; person?: string; busy?: { start: Instant; end: Instant }[]; error?: "unavailable";
@@ -173,6 +192,35 @@ export const calendarApi = {
     prompt?: string; attendees?: string[]; date?: string; days?: number; timeZone: TimeZoneId; durationMinutes?: number;
     preferredStart?: string; maxSuggestions?: number; needRoom?: boolean; minCapacity?: number; requiredFeatures?: string[]; excludeEventId?: string;
   }) => callCapability<AiScheduleResult>("calendar.ai.schedule", input),
+  providers: (input: { kind?: ExternalCalendarProviderKind; includeDisabled?: boolean } = {}) =>
+    callCapability<{ providers: CalendarProviderCatalogEntry[]; connections: CalendarProviderConnectionView[] }>("calendar.provider.list", input),
+  createProvider: (input: {
+    kind: ExternalCalendarProviderKind; displayName: string; endpointUrl?: string; clientId?: string; clientSecret?: string;
+    abilities?: Partial<CalendarProviderAbilities>; orgWriteAllowed?: boolean; enabled?: boolean;
+  }) => callCapability<CalendarProviderConnectionView>("calendar.provider.create", input),
+  updateProvider: (input: {
+    id: string; displayName?: string; endpointUrl?: string | null; clientId?: string | null; clientSecret?: string | null;
+    abilities?: Partial<CalendarProviderAbilities>; orgWriteAllowed?: boolean; enabled?: boolean;
+  }) => callCapability<CalendarProviderConnectionView>("calendar.provider.update", input),
+  deleteProvider: (id: string) => callCapability<{ id: string; deleted: boolean }>("calendar.provider.delete", { id }),
+  externalAccounts: () =>
+    callCapability<{ accounts: CalendarExternalAccountView[] }>("calendar.externalAccount.list").then((a) => a.accounts),
+  connectExternalAccount: (input: {
+    connectionId: string; externalAccountLabel: string; accessToken?: string; username?: string; password?: string;
+    userWriteEnabled?: boolean; verify?: boolean; syncNow?: boolean;
+  }) => callCapability<CalendarExternalAccountView>("calendar.externalAccount.connect", input),
+  updateExternalAccount: (input: {
+    id: string; externalAccountLabel?: string; accessToken?: string; username?: string; password?: string;
+    userWriteEnabled?: boolean; status?: "connected" | "disabled";
+  }) => callCapability<CalendarExternalAccountView>("calendar.externalAccount.update", input),
+  disconnectExternalAccount: (id: string) =>
+    callCapability<{ id: string; disconnected: boolean }>("calendar.externalAccount.disconnect", { id }),
+  syncExternalAccount: (input: { accountId?: string; from?: Instant; to?: Instant } = {}) =>
+    callCapability<{ synced: { accountId: string; connectionId: string; provider: ExternalCalendarProviderKind; spanCount: number; syncedAt: Instant; expiresAt: Instant }[] }>("calendar.externalAccount.sync", input),
+  writeExternalEvent: (input: {
+    accountId?: string; eventId?: string; title?: string; start?: Instant; end?: Instant;
+    timeZone?: TimeZoneId; description?: string; location?: string; attendees?: string[];
+  }) => callCapability<{ written: boolean; accountId: string; connectionId: string; provider: ExternalCalendarProviderKind; externalEventId: string; uid?: string }>("calendar.external.write", input),
 };
 
 export async function capabilityAvailability(id: string): Promise<{ state: string; reason?: string }> {

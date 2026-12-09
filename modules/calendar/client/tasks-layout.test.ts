@@ -14,6 +14,7 @@ const week = ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-2
 test("the Tasks view has its own address, and a to-do opened in it", () => {
   assert.deepEqual(tasksPlace("/calendar/tasks"), {});
   assert.deepEqual(tasksPlace("/calendar/tasks/item/abc"), { item: "abc" });
+  assert.deepEqual(tasksPlace("/calendar/tasks/item/%ZZ"), {});
   assert.equal(tasksPlace("/calendar/week/2026-11-20"), undefined);
 });
 

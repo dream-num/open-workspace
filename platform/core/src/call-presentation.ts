@@ -116,11 +116,25 @@ export interface PresentationNarrationState {
   updatedAt: number;
 }
 
+/** Effective follower rights for a presented file (MP1; AGH-136, AGH-137). */
+export interface PresentationEffectiveRights {
+  access: "own" | "temporary";
+  role: "manager" | "editor" | "commenter" | "viewer";
+  canEdit: boolean;
+  canComment: boolean;
+  canCopy: boolean;
+  canPrint: boolean;
+  canDownload: boolean;
+  canViewHistory: boolean;
+  viewOnlyReason?: "presenter" | "organization" | "temporary";
+}
+
 /** The active file presentation of a call, carried on `CallView.presenting` and `meet.present.get`. */
 export interface CallPresentation {
   file: { id: string; name: string; kind: PresentableKind };
   presenter: { participant: string; user: string; name: string; kind?: "person" | "agent" };
   since: number;
+  viewOnly?: boolean;
   view?: PresentationViewState;
   narration?: PresentationNarrationState;
 }
@@ -471,6 +485,24 @@ export const presentationNarrationStateSchema = {
   },
 } as const satisfies JsonSchema;
 
+export const presentationEffectiveRightsSchema = {
+  type: "object",
+  required: ["access", "role", "canEdit", "canComment", "canCopy", "canPrint", "canDownload", "canViewHistory"],
+  additionalProperties: false,
+  description: "Caller's effective rights on the currently presented file (own Drive access or presentation-scoped temporary view; MP1).",
+  properties: {
+    access: { type: "string", enum: ["own", "temporary"] },
+    role: { type: "string", enum: ["manager", "editor", "commenter", "viewer"] },
+    canEdit: { type: "boolean" },
+    canComment: { type: "boolean" },
+    canCopy: { type: "boolean" },
+    canPrint: { type: "boolean" },
+    canDownload: { type: "boolean" },
+    canViewHistory: { type: "boolean" },
+    viewOnlyReason: { type: "string", enum: ["presenter", "organization", "temporary"] },
+  },
+} as const satisfies JsonSchema;
+
 export const callPresentationSchema = {
   type: "object",
   required: ["file", "presenter", "since"],
@@ -499,6 +531,7 @@ export const callPresentationSchema = {
       },
     },
     since: time,
+    viewOnly: { type: "boolean", description: "True when the presenter or organization restricts followers to view-only for this presentation." },
     view: presentationViewStateSchema,
     narration: presentationNarrationStateSchema,
   },
@@ -531,6 +564,7 @@ export const presentationCapabilities = {
         call: callField,
         file: fileField,
         takeover: { type: "boolean", description: "True when a host takes over presentation controls from the current presenter." },
+        viewOnly: { type: "boolean", description: "True when the presenter chooses view-only mode for all followers during this presentation (AGH-137)." },
         view: presentationViewOperationSchema,
       },
     },
@@ -615,6 +649,8 @@ export const presentationCapabilities = {
       properties: {
         presentation: callPresentationSchema,
         throttleMs: { type: "integer", minimum: 50, maximum: 5000 },
+        effectiveRights: presentationEffectiveRightsSchema,
+        followerRightsPolicy: { type: "string", enum: ["own", "view_only"], description: "Organization policy meet.present.followerRights." },
       },
     },
   },

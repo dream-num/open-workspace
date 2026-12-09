@@ -755,4 +755,11 @@ export default {
   "meet.network.candidates": "Gathered {host} local, {srflx} NAT, {relay} relay candidates in {durationMs} ms.",
   "meet.network.relayOnlyLabel": "Use relay only (strict firewall / port 443)",
   "meet.network.relayOnlyDisabled": "Unavailable until an administrator configures a TURN relay in Admin › Apps › Calls.",
+  "meet.minutes.proposeForDecision": "Propose for decision…",
+  "meet.minutes.proposeDecision": "Decision",
+  "meet.minutes.proposeOption": "Option",
+  "meet.minutes.proposeOptionVersion": "{title} (v{version})",
+  "meet.minutes.proposeSubmit": "Propose for decision",
+  "meet.minutes.proposeLoading": "Loading decisions…",
+  "meet.minutes.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
 } satisfies Record<string, string>;

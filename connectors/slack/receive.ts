@@ -1,4 +1,5 @@
 import type { PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
+import { parseSlackStanceAction } from "./stances.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -94,6 +95,10 @@ export function readSlack(delivery: PlatformDelivery, botUserId?: string): Platf
     const deliveryId = blockActionFeedbackDeliveryId(value);
     if (!deliveryId || !channel || !id(channel.id) || !msg || !id(msg.ts)) return { kind: "ignored", reason: "incomplete" };
     const actions = Array.isArray(value.actions) ? value.actions.filter(record) : [];
+    const parsedStance = parseSlackStanceAction(value, botUserId);
+    if (parsedStance) {
+      return { kind: "stance", stance: parsedStance };
+    }
     const feedbackAction = actions.find((a) => a.block_id === "ow_feedback" || a.action_id === "ow_feedback_good" || a.action_id === "ow_feedback_bad");
     if (!feedbackAction) return { kind: "ignored", reason: "not_a_mention" };
     const verdict = feedbackAction.action_id === "ow_feedback_good" || feedbackAction.value === "good"

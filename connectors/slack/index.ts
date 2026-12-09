@@ -4,6 +4,8 @@ import { readSlack, readSlackPrivateMessage, slackDeliveryId } from "./receive.t
 import { slackAnswer, slackIdentify, slackIdentified, slackOrigin, slackPrivate, slackSent, slackState } from "./requests.ts";
 import { validSlackSignature } from "./signature.ts";
 
+export { buildSlackStanceBlocks, parseSlackStanceAction, slackStanceProposalRequest } from "./stances.ts";
+
 export const slackSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: false, files: false, links: true } as const;
 
 /** Slack issues both when the app is installed. The bot token is itself the bearer of every request. */

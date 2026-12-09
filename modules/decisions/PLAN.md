@@ -22,4 +22,9 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 4. **BP76 — Decision types Admin, reviews, retention/holds, learning & value measures (`planned`, migrations `740`–`742`).**
 5. **BP83 — Time in decisions & smart-table execution plans (`planned`, migrations `765`–`767`).**
 6. **BP84 — Policies in force & compliance acknowledgement (`planned`, migrations `770`–`772`).**
-7. **BP89–BP92 — Decision evidence, one-click non-voting stances & forward-only extraction (`planned`).**
+7. **BP89 — Evidence in decisions, PROV-O lineage, option-version learning labels, live source-rights redaction & `decision` anchor kind (`done`, migrations `715`–`717`):**
+   - Paired SQLite and PostgreSQL migrations `715`–`717` (`decision_evidence`, bitemporal & option-version indexes, `decision_recommendation_labels`), `platform/database/src/decisions-evidence.ts`, `open.ts`, `move.test.ts`, and updated schema snapshots.
+   - Isolated evidence server files (`evidence-repository.ts`, `evidence-service.ts`, `evidence-capabilities.ts`, `evidence-routes.ts`, `knowledge-decision-anchor.ts`), `DECISION_EVIDENCE_PORT`, `decisions.evidence.*` capabilities & events across HTTP/MCP/CLI/Flows, and canonical `decision` `PassageAnchor` producer/resolver.
+   - GM3 `DecisionEvidencePanel.tsx`, `knowledge-navigation.ts`, `"My inferred positions"` view, `"Modified, then adopted"` version badges, and paired EN + `zh-CN` catalogs.
+   - Verified with dual-DB integration tests (`apps/api/src/decisions-evidence-bp89.test.ts`), `upgrade-drill.test.ts`, `move.test.ts`, `scripts/anchors.test.mjs`, and Chrome E2E (`tests/decisions-evidence-bp89.spec.ts`).
+8. **BP90–BP92 — One-click non-voting stances, evidence-grounded briefs & forward-only extraction (`planned`).**

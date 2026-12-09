@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PlatformCredentials, PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
+import { parseDiscordStanceAction } from "./stances.ts";
 
 /*
  * What Discord delivers comes over the Gateway, a WebSocket the workspace opened with the bot token, and not to an
@@ -76,6 +77,7 @@ export function discordDeliveryId(delivery: PlatformDelivery) {
   if (read.t === "MESSAGE_CREATE") return read.d.id;
   if (read.t === "MESSAGE_DELETE") return "delete:" + read.d.id;
   if (read.t === "MESSAGE_UPDATE" && typeof read.d.edited_timestamp === "string") return "edit:" + read.d.id + ":" + read.d.edited_timestamp;
+  if (read.t === "INTERACTION_CREATE") return "discord_component:" + read.d.id;
 }
 
 const plainText = (text: string) => text.replace(/<@(?:!|&)?\d+>|@(?:everyone|here)\b/g, "@…");
@@ -129,6 +131,13 @@ const nameOf = (user: DiscordUser) => typeof user.global_name === "string" && us
 export function readDiscord(delivery: PlatformDelivery, botUserId?: string): PlatformEvent {
   const read = frame(delivery);
   if (!read) return { kind: "ignored", reason: "unreadable" };
+  if (read.op === 0 && read.t === "INTERACTION_CREATE") {
+    const scope = header(delivery, sealHeaders.scope);
+    if (scope === "outside") return { kind: "ignored", reason: "outside_installation" };
+    const installation = discordInstallation(delivery);
+    const parsed = parseDiscordStanceAction(read.d, botUserId, installation);
+    return parsed ? { kind: "stance", stance: parsed } : { kind: "ignored", reason: "not_a_mention" };
+  }
   if (read.op !== 0 || read.t !== "MESSAGE_CREATE") return { kind: "ignored", reason: "not_a_mention" };
   const message = read.d;
   const installation = discordInstallation(delivery);

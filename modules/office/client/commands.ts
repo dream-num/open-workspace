@@ -25,6 +25,41 @@ export function commandBridge(univer: Univer): CommandBridge {
       injector.get(ThreadCommentPanelService).setActiveComment({ unitId, subUnitId, commentId: root.id });
       return true;
     },
+    watchActiveComment(listener) {
+      let active = true;
+      let unsubscribe: (() => void) | undefined;
+      void Promise.all([
+        import("@univerjs/thread-comment-ui"),
+        import("@univerjs/thread-comment"),
+      ]).then(([{ ThreadCommentPanelService }, { ThreadCommentModel }]) => {
+        if (!active) return;
+        const panel = injector.get(ThreadCommentPanelService);
+        const model = injector.get(ThreadCommentModel);
+        const emit = (info: { unitId: string; subUnitId: string; commentId: string } | null | undefined | void) => {
+          if (!info) {
+            listener(null);
+            return;
+          }
+          const comment = model.getComment(info.unitId, info.subUnitId, info.commentId);
+          const threadId = comment?.threadId || info.commentId;
+          const text = comment?.text?.dataStream?.trim();
+          listener({
+            unitId: info.unitId,
+            subUnitId: info.subUnitId,
+            threadId,
+            commentId: info.commentId,
+            ...(text ? { text } : {}),
+          });
+        };
+        emit(panel.activeCommentId);
+        const sub = panel.activeCommentId$.subscribe((info) => emit(info));
+        unsubscribe = () => sub.unsubscribe();
+      }).catch(() => {});
+      return () => {
+        active = false;
+        unsubscribe?.();
+      };
+    },
     setContext: (key, value) => injector.get(IContextService).setContextValue(key, value),
   };
 }

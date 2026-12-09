@@ -273,6 +273,42 @@ export interface PendingChangesPort {
       provider?: string;
     },
   ): Promise<{ blocked: true; flag: PromptInjectionFlagView } | { blocked: false; pendingChange: PendingChangeView }>;
+  /**
+   * Creates a unified BP60 pending change for a delegated `with_review` agent decision (BP74 / ADR 0086).
+   * Enforces server-computed facts and provenance while keeping human confirmation strictly required (AGP-052).
+   */
+  createDecisionPendingChange?(
+    context: ExecutionContext,
+    input: {
+      ownerUserId: string;
+      decisionId: string;
+      decisionQuestion: string;
+      optionId: string;
+      optionTitle: string;
+      optionVersion: number;
+      agentId: string;
+      delegationId: string;
+      matchedRuleIds: string[];
+      rightsSummary?: string;
+      briefId?: string;
+      briefSummary?: string;
+      rationale?: string;
+      amount?: number;
+      currency?: string;
+      reversibility?: "reversible" | "costly_to_reverse" | "irreversible";
+      sensitivityLabelId?: string;
+      priority?: PendingChangePriority;
+    },
+  ): Promise<PendingChangeView>;
+  /**
+   * Marks a decision-linked BP60 pending change confirmed or discarded after human review (BP74 / AGP-052).
+   */
+  resolveDecisionPendingChange?(
+    context: ExecutionContext,
+    pendingChangeId: string,
+    resolution: "confirmed" | "discarded",
+    note?: string,
+  ): Promise<PendingChangeView | undefined>;
 }
 
 export const PENDING_CHANGES_PORT = token<PendingChangesPort>(

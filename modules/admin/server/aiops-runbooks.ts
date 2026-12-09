@@ -114,15 +114,20 @@ export function classifySignal(
     };
   }
 
-  // 6. Data sync & imports (`ops-data-sync`)
-  if (kind.startsWith("data_sync.") || kind.startsWith("datasync.") || kind.startsWith("sync.") || kind.startsWith("import.") || kind.startsWith("flow.") || comp === "data.sync") {
+  // 6. Data sync, outside connections & imports (`ops-data-sync`)
+  if (
+    kind.startsWith("data_sync.") || kind.startsWith("datasync.") || kind.startsWith("sync.")
+    || kind.startsWith("import.") || kind.startsWith("flow.") || kind === "outside_error"
+    || kind.startsWith("outside.") || kind.startsWith("connection.")
+    || comp === "data.sync" || comp === "outside.connection"
+  ) {
     return {
-      component: "data.sync",
+      component: comp === "outside.connection" ? "outside.connection" : "data.sync",
       runbookSkill: "ops-data-sync",
       requiredPrivilege: signal.requiredPrivilege ?? "automation.connections.manage",
       fallbackPrivileges: ["automation.flows.manage", "admin.tasks.manage"],
       defaultSeverity: "p1",
-      correlationKey: signal.correlationKey ?? "data.sync",
+      correlationKey: signal.correlationKey ?? (comp === "outside.connection" ? "outside.connection" : "data.sync"),
     };
   }
 

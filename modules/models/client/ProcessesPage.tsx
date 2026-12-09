@@ -6,6 +6,12 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
 import { administers } from "@open-workspace/core/organization";
+import {
+  STAGE_TIME_CLASSES,
+  type GradedOutcomeSummary,
+  type ProcessStageSummary,
+  type StageTimeClass,
+} from "@open-workspace/core/outcomes-stages";
 import type { ModelCallTraceRecord, ProcessCatalogEntry, ProcessOutcomeMetrics } from "@open-workspace/core/process-ops";
 import "./models.css";
 
@@ -34,6 +40,8 @@ interface ProcessMapResponse {
   slowestStep?: ProcessMapNode;
   aiTasks?: { stepId: string; stepName: string; taskId: string; taskName: string; calls: number; totalCostUsd: number; qualityScore: number }[];
   metrics?: ProcessOutcomeMetrics;
+  stageBreakdown?: ProcessStageSummary;
+  gradedOutcomes?: GradedOutcomeSummary;
 }
 
 export default function ProcessesPage(_props: AdminPageProps) {
@@ -261,6 +269,77 @@ export default function ProcessesPage(_props: AdminPageProps) {
                   <div className="md-kpi"><span className="md-kpi-label">{t("models.processes.satisfaction")}</span><span className="md-kpi-value">{mapData.metrics.satisfactionScore ?? "—"}</span></div>
                 </div>
               </>
+            )}
+
+            {/* BP77 Separated Stage Times & Isolated Unknown Graded Outcomes */}
+            {((mapData.stageBreakdown && mapData.stageBreakdown.totalStages > 0) || (mapData.gradedOutcomes && mapData.gradedOutcomes.totalOutcomes > 0)) && (
+              <div className="md-stages-box" data-testid="process-stage-breakdown">
+                <h3>{t("models.processes.stagesHeading")}</h3>
+                {mapData.stageBreakdown && mapData.stageBreakdown.totalStages > 0 && (
+                  <>
+                    <div
+                      className="md-stage-bar"
+                      role="img"
+                      aria-label={t("models.processes.stagesBarLabel")}
+                      data-testid="process-stage-stacked-bar"
+                    >
+                      {STAGE_TIME_CLASSES.map((cls: StageTimeClass) => {
+                        const bucket = mapData.stageBreakdown!.stageTimeBreakdown.find((b) => b.stageTimeClass === cls);
+                        const durationMs = bucket?.totalDurationMs ?? 0;
+                        const totalMs = mapData.stageBreakdown!.totalDurationMs;
+                        const pct = totalMs > 0 ? (durationMs / totalMs) * 100 : 0;
+                        if (pct <= 0) return null;
+                        return (
+                          <span
+                            key={cls}
+                            className={`md-stage-seg md-stage-${cls}`}
+                            style={{ width: `${Math.max(pct, 2)}%` }}
+                            title={`${t(`models.processes.stage.${cls}`)}: ${formatDuration(durationMs)}`}
+                          />
+                        );
+                      })}
+                    </div>
+                    <div className="md-stage-legend">
+                      {STAGE_TIME_CLASSES.map((cls: StageTimeClass) => {
+                        const bucket = mapData.stageBreakdown!.stageTimeBreakdown.find((b) => b.stageTimeClass === cls);
+                        const durationMs = bucket?.totalDurationMs ?? 0;
+                        return (
+                          <span key={cls} className="md-stage-legend-item" data-stage-class={cls}>
+                            <i className={`md-stage-dot md-stage-${cls}`} aria-hidden />
+                            <span>{t(`models.processes.stage.${cls}`)}</span>
+                            <strong>{formatDuration(durationMs)}</strong>
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <div className="md-stage-pills">
+                      <span className="ad-status" data-testid="process-llmops-error-rate">
+                        {t("models.processes.llmopsErrorRate", {
+                          percent: Math.round(mapData.stageBreakdown.llmOpsQuality.aiErrorRate * 100),
+                          count: mapData.stageBreakdown.llmOpsQuality.aiAttributableFailures,
+                        })}
+                      </span>
+                      <span className="ad-status">
+                        {t("models.processes.aiopsOutsideErrors", {
+                          count: mapData.stageBreakdown.aiOpsRouting.outsideErrorCount,
+                        })}
+                      </span>
+                    </div>
+                  </>
+                )}
+                {mapData.gradedOutcomes && mapData.gradedOutcomes.totalOutcomes > 0 && (
+                  <div className="md-stage-pills" data-testid="process-graded-outcomes">
+                    <span className="ad-status">{t("models.processes.outcomesSucceeded", { count: mapData.gradedOutcomes.succeededCount })}</span>
+                    <span className="ad-status">{t("models.processes.outcomesFailed", { count: mapData.gradedOutcomes.failedCount })}</span>
+                    <span className="ad-status md-pill-unknown" data-testid="process-outcomes-unknown-pill">
+                      {t("models.processes.outcomesUnknown", {
+                        count: mapData.gradedOutcomes.unknownCount,
+                        percent: Math.round(mapData.gradedOutcomes.unknownRate * 100),
+                      })}
+                    </span>
+                  </div>
+                )}
+              </div>
             )}
 
             {/* Visual SVG Process Map */}

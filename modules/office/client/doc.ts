@@ -13,6 +13,7 @@ import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { documentSurface } from "./doc-surface";
 import type { EditorSession, MountEditor } from "./session";
+import { findHeadingOffset } from "./link-target";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
 export { menus, toolbar } from "./doc.menus";
@@ -116,6 +117,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         try {
           if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
           else document.setSelection(start, end);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      focusLinkTarget(target) {
+        if (!target.heading) return false;
+        const range = findHeadingOffset(
+          document.save().body,
+          target.heading,
+          (style) => style === NamedStyleType.TITLE || style === NamedStyleType.SUBTITLE
+            || (style !== undefined && style >= NamedStyleType.HEADING_1 && style <= NamedStyleType.HEADING_5),
+        );
+        if (!range) return false;
+        try {
+          document.setSelection(range.start, range.end);
           return true;
         } catch {
           return false;

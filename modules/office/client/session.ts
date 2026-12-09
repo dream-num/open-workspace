@@ -3,6 +3,7 @@ import type { FUniver } from "@univerjs/core/facade";
 import type { IUniverCollaborationClientConfig } from "@univerjs-pro/collaboration-client";
 import type { DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type * as shell from "@open-workspace/client-core/editor/session";
+import type { OfficeLinkTarget } from "./link-target";
 
 /*
  * What the Univer editors add to the platform's editor contract (platform/client-core/src/editor/session.ts): the Facade
@@ -30,6 +31,8 @@ export interface EditorSession extends Omit<shell.EditorSession, "watch"> {
   focusPassage?(passage: KnowledgePassage): boolean | Promise<boolean>;
   /** Restores a Part T task selection anchor (`doc:<start>-<end>`, `slide:<id>[:<element>]`, or `[<sheet>!]<A1>`). */
   focusSelectionAnchor?(anchor: string): boolean | Promise<boolean>;
+  /** Navigates to an Office resource link target (`?range=`, `?slide=`, or `?heading=`; LK1; CHAT-129). */
+  focusLinkTarget?(target: OfficeLinkTarget): boolean | Promise<boolean>;
   /**
    * The document's "Agent changes need review" as the editor read it from the server once it opened (AP5), which File ›
    * Agent changes follows: disabled with the reason where it cannot be turned on and is off. Absent until it is read,

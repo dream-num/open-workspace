@@ -361,6 +361,21 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
         drawings.selectDrawings({ unitId: file.id, subUnitId: slideId }, elementId ? [elementId] : []);
         return true;
       },
+      focusLinkTarget(target) {
+        const raw = target.slide?.trim();
+        if (!raw) return false;
+        let slide = deck.getSlideById(raw);
+        if (!slide && /^\d+$/.test(raw)) {
+          const index = Number(raw) - 1;
+          if (index >= 0) {
+            const visibleSlides = deck.getSlides().filter((entry) => entry.getData().visible !== false);
+            slide = visibleSlides[index] ?? deck.getSlideByIndex(index);
+          }
+        }
+        if (!slide || slide.getData().visible === false) return false;
+        deck.setActiveSlide(slide);
+        return true;
+      },
       surface: saved => {
         const active = deck.getActiveSlide();
         const page = active?.getData();

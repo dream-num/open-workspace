@@ -74,4 +74,8 @@ export default {
     label: "撤回后重新编辑时限（分钟）",
     description: "撤回文字消息后客户端提供重新编辑的分钟数（1 至 60，默认 5 分钟）。",
   },
+  "chat.linkCards.workspace": {
+    label: "工作区链接卡片",
+    description: "开启后，聊天消息中粘贴或输入的工作区文件与资源链接会按读者权限展开为卡片。",
+  },
 } satisfies Record<string, SettingTranslation>;

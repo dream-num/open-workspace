@@ -619,6 +619,10 @@ const chatBuiltinProvider = (big: string) => `
   );
 `;
 
+const chatMessageLinks = `
+  ALTER TABLE chat_messages ADD COLUMN links TEXT;
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -642,6 +646,7 @@ export const chatMigrations: Migration[] = [
   { id: 525, name: "chat: per-conversation history setting and pending invitations queue (BP33)", sqlite: chatPoliciesBp33("INTEGER"), postgres: chatPoliciesBp33("BIGINT") },
   { id: 703, name: "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)", sqlite: chatMessageRecall, postgres: chatMessageRecall },
   { id: 704, name: "chat: built-in stateless provider events and voice media metadata", sqlite: chatBuiltinProvider("INTEGER"), postgres: chatBuiltinProvider("BIGINT") },
+  { id: 775, name: "chat: store workspace resource links on messages (CHAT-130)", sqlite: chatMessageLinks, postgres: chatMessageLinks },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -686,7 +691,9 @@ const messageRow = (row: Row): StoredMessage => ({
   ...(row.removed_mode !== null && row.removed_mode !== undefined ? { removedMode: row.removed_mode as StoredMessage["removedMode"] } : {}),
   ...(row.app !== null ? { app: JSON.parse(String(row.app)) as StoredMessage["app"] } : {}),
   ...(row.state_sequence != null ? { stateSequence: Number(row.state_sequence) } : {}),
-  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[], ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
+  mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[],
+  ...(row.links !== null && row.links !== undefined ? { links: JSON.parse(String(row.links)) as StoredMessage["links"] } : {}),
+  ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
   ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
   ...(row.voice !== null && row.voice !== undefined ? { voice: JSON.parse(String(row.voice)) as StoredVoice } : {}),
 });
@@ -1480,14 +1487,14 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        removed_kind, removed_mode, mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        removed_kind, removed_mode, mentions, everyone, files, links, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
-        mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, shared = excluded.shared,
+        mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, links = excluded.links, shared = excluded.shared,
         meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
+    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);

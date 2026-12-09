@@ -147,6 +147,9 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether an author may restore recalled text into the composer for a brief window after recalling a text message (CHAT-112, CHAT-114)." }),
   setting({ key: "chat.recallReeditMinutes", scopes: [...organization], type: "integer", default: 5, minimum: 1, maximum: 60, label: "Re-edit window after recall (minutes)",
     description: "How many minutes after recalling a message the author's client offers to re-edit its text (1 to 60, default 5; CHAT-112)." }),
+  // CHAT-130, CHAT-132: workspace link cards in Chat.
+  setting({ key: "chat.linkCards.workspace", scopes: [...organization], type: "boolean", default: true, label: "Workspace link cards",
+    description: "Whether pasted or typed links to workspace files and resources expand into per-reader cards in Chat (CHAT-130, CHAT-132)." }),
 ];
 
 /** How a module reads a setting for an organization or department. */
@@ -285,6 +288,7 @@ export function chatSettingsOf(reader: SettingsReader) {
       };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
+    linkCardsWorkspace: (workspace: string) => value<boolean>(workspace, "chat.linkCards.workspace"),
     /**
      * What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6).
      * How long an appointment may last is the organization's rule for grants, Identity's settings, read by their names

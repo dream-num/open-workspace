@@ -778,3 +778,138 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   color: var(--ow-color-on-secondary-container);
   font-weight: 500;
 }
+
+/* LK3 workspace resource cards, access chip menu, and composer link previews (CHAT-130, CHAT-134 to CHAT-137). */
+.ch-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  max-width: 100%;
+}
+.ch-message.own .ch-cards {
+  align-items: flex-end;
+}
+.ch-rc-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 440px;
+}
+.ch-access-holder {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.ch-access-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  border-radius: 13px;
+  background: var(--ow-color-surface-container-low, #f8fafd);
+  color: var(--ow-color-on-surface, #1f1f1f);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ch-access-chip:hover:not(:disabled) {
+  background: var(--ow-color-surface-container, #e9eef6);
+}
+.ch-access-chip:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.ch-access-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 210px;
+  padding: 6px 0;
+  border-radius: 12px;
+  background: var(--ow-color-surface, #ffffff);
+  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
+  display: flex;
+  flex-direction: column;
+}
+.ch-access-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: var(--ow-color-on-surface, #1f1f1f);
+  font-size: 13px;
+  line-height: 18px;
+  text-align: start;
+  cursor: pointer;
+}
+.ch-access-menu button:hover:not(:disabled) {
+  background: var(--ow-color-state-hover, rgba(31, 31, 31, 0.08));
+}
+.ch-access-menu button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.ch-access-menu button.danger {
+  color: var(--ow-color-error, #b3261e);
+}
+.ch-access-check {
+  width: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.ch-access-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--ow-color-outline-variant, #e1e3e1);
+}
+.ch-access-error {
+  margin: 4px 12px;
+  font-size: 12px;
+}
+.ch-composer-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px 12px 4px;
+}
+.ch-composer-link-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.ch-composer-link-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--ow-color-outline-variant, #dadce0);
+  border-radius: 50%;
+  background: var(--ow-color-surface, #ffffff);
+  color: var(--ow-color-on-surface-variant, #444746);
+  cursor: pointer;
+}
+.ch-composer-link-dismiss:hover {
+  background: var(--ow-color-state-hover, rgba(31, 31, 31, 0.08));
+}
+.ch-forward-access {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}

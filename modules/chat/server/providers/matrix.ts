@@ -220,6 +220,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
   function contentOf(message: ProviderMessage, mentionIds: string[], proof?: string, audience?: string, shared?: string) {
     const record = {
       id: message.id, mentions: message.mentions, everyone: message.everyone, files: message.files,
+      ...(message.links?.length ? { links: message.links } : {}),
       ...(proof ? { pickProof: proof } : {}), ...(message.app ? { app: message.app } : {}), ...(message.meeting ? { meeting: message.meeting } : {}),
       ...(message.audience && audience ? { audience: message.audience, audienceProof: audience } : {}),
       ...(message.shared && shared ? { shared: message.shared, sharedProof: shared } : {}),
@@ -269,6 +270,7 @@ export function matrixProvider(settingsOf: (workspace: string) => Promise<Matrix
       // What another client put in a voice message's body is a file's name, not what was said.
       id: typeof record.id === "string" ? record.id : idOfEvent(eventId), text: voice ? "" : content.body, mentions: Array.isArray(record.mentions) ? record.mentions.filter((mention) => isMentionRef(mention?.ref)) : [],
       everyone: Boolean(record.everyone), files: Array.isArray(record.files) ? record.files.filter((file) => typeof file === "string") : [],
+      ...(Array.isArray(record.links) && record.links.length ? { links: record.links } : {}),
       ...(record.meeting ? { meeting: record.meeting } : {}), ...(root ? { root } : {}), ...(voice ? { voice } : {}),
     };
   }

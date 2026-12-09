@@ -241,6 +241,8 @@ export default {
   "meet.minutes.evidenceRemoved": "Direct viewer access removed for {name}.",
   "meet.minutes.tasksProposed": "{count, plural, one {# action processed.} other {# actions processed.}}",
   "meet.transcript.citationUnavailable": "This cited transcript passage is unavailable or has changed.",
+  "meet.transcript.passageMoved": "This passage moved.",
+  "meet.transcript.passageChanged": "This passage has changed since.",
   "meet.minutes.unavailable": "This cited meeting item is unavailable.",
   "meet.minutes.download": "Download Markdown",
   "meet.minutes.title": "Meeting minutes",

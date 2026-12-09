@@ -45,6 +45,15 @@ Manage organization buildings and bookable conference rooms or equipment in Admi
 - Buildings: list with `capability:calendar.building.list`, create with `capability:calendar.building.create`, update with `capability:calendar.building.update` (using `expectedVersion`), and delete with `capability:calendar.building.delete`.
 - Conference rooms and equipment: list with `capability:calendar.resource.list`, create with `capability:calendar.resource.create`, update with `capability:calendar.resource.update` (using `expectedVersion`), and delete with `capability:calendar.resource.delete`. Check live slot conflicts with `capability:calendar.resource.availability`.
 
+## External calendar providers (coexistence)
+
+Connect external calendar providers (Google Calendar, Microsoft 365, and CalDAV) in Admin › Apps › Calendar so members' outside meetings hold Part K attention cards, show as busy in workspace scheduling without storing event details, and optionally accept write-back of workspace review meetings when both organization and member opt in:
+
+- Inspect providers and configured connections with `capability:calendar.provider.list`.
+- Create a provider connection with `capability:calendar.provider.create` (never ask the administrator to type a `clientSecret` into chat — direct them to Admin › Apps › Calendar for secrets).
+- Update endpoint URL, enabled state, declared abilities, or organization write-back permission (`orgWriteAllowed`) with `capability:calendar.provider.update`.
+- Remove a provider connection (and revoke its linked member credentials and busy-span cache) with `capability:calendar.provider.delete` after confirming with the administrator.
+
 ## Verify
 
 - `capability:calendar.businesscalendar.get` with the `id`: the new version with the rules as saved.

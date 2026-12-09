@@ -7,9 +7,12 @@ import { Ajv } from "ajv";
 import {
   ANCHOR_RESOLUTION_STATUSES,
   ANCHOR_UNAVAILABLE_REASONS,
+  anchorQuoteOf,
   anchorResolutionResultSchema,
+  findQuoteInText,
   isPinnedAnchor,
   LEGACY_CITATION_SHAPES,
+  passageAnchorHref,
   pinnedAnchorSchema,
   resolvePinnedAnchor,
   RFC7111_CSV_CONFORMS_TO,
@@ -535,4 +538,145 @@ test("LEGACY_CITATION_SHAPES lists 10 unique unmigrated shapes and every path re
     const content = readFileSync(abs, "utf8");
     assert.match(content, new RegExp(`export\\s+(?:interface|type)\\s+${entry.name}\\b`), `${entry.name} not exported by ${entry.path}`);
   }
+});
+
+test("findQuoteInText disambiguates repeated quotes via prefix/suffix context and handles partial edits (E.8)", () => {
+  // Unique occurrence returns exact start/end offsets.
+  const single = findQuoteInText(
+    "Manager note: 85% is fine, this order only, with a full year paid in advance.",
+    { exact: "85% is fine, this order only, with a full year paid in advance" },
+  );
+  assert.ok(single);
+  assert.equal(single.start, "Manager note: ".length);
+  assert.equal(single.end, single.start + "85% is fine, this order only, with a full year paid in advance".length);
+  assert.equal(single.exact, "85% is fine, this order only, with a full year paid in advance");
+
+  // Three occurrences of "85%": prefix + suffix cleanly pick the middle or third occurrence.
+  const multi = "Q1 floor: 85% minimum. Q2 quote: 85% with full prepayment. Q3 target: 85% standard.";
+  const second = findQuoteInText(multi, { exact: "85%", prefix: "Q2 quote: ", suffix: " with full prepayment." });
+  assert.ok(second);
+  assert.equal(second.start, multi.indexOf("Q2 quote: 85%") + "Q2 quote: ".length);
+
+  const third = findQuoteInText(multi, { exact: "85%", prefix: "Q3 target: ", suffix: " standard." });
+  assert.ok(third);
+  assert.equal(third.start, multi.indexOf("Q3 target: 85%") + "Q3 target: ".length);
+
+  // Nearby prefix edit: remaining adjacent characters still outscore unrelated earlier occurrence.
+  const edited = "Draft 85% baseline. Revised quote: 85% with full prepayment.";
+  const partialPrefix = findQuoteInText(edited, {
+    exact: "85%",
+    prefix: "Original quote: ",
+    suffix: " with full prepayment.",
+  });
+  assert.ok(partialPrefix);
+  assert.equal(partialPrefix.start, edited.indexOf("Revised quote: 85%") + "Revised quote: ".length);
+
+  // CJK + surrogate-pair context normalized to <= 32 code points.
+  const cjk = "方案A：85%折扣（标准）。方案B：85%折扣（仅限本单，预付全年）。";
+  const cjkMatch = findQuoteInText(cjk, { exact: "85%折扣", prefix: "方案B：", suffix: "（仅限本单" });
+  assert.ok(cjkMatch);
+  assert.equal(cjkMatch.start, cjk.indexOf("方案B：85%折扣") + "方案B：".length);
+
+  // Missing / empty inputs return undefined cleanly.
+  assert.equal(findQuoteInText(multi, { exact: "99%" }), undefined);
+  assert.equal(findQuoteInText("", { exact: "85%" }), undefined);
+  assert.equal(findQuoteInText(multi, { exact: "   " }), undefined);
+  assert.equal(findQuoteInText(multi, undefined), undefined);
+
+  // anchorQuoteOf extracts normalized quote for text-bearing anchors only.
+  assert.deepEqual(anchorQuoteOf({ kind: "cell", sheetId: "s", row: 0, column: 0, quote: { exact: "85%", prefix: "x".repeat(40) } }), {
+    exact: "85%",
+    prefix: "x".repeat(32),
+  });
+  assert.equal(anchorQuoteOf({ kind: "file" }), undefined);
+  assert.equal(anchorQuoteOf({ kind: "chart", sheetId: "s", chartId: "c1" }), undefined);
+});
+
+test("findQuoteInText handles CRLF/CR context, Unicode code-point comparison, and 500,000 repeated characters (E.8)", () => {
+  // CRLF line endings normalize to LF so Section B disambiguates cleanly at exact offset 45.
+  const crlfDoc = "Section A\r\n85% approved\r\nNotes A\r\nSection B\r\n85% approved\r\nNotes B";
+  const crlfMatch = findQuoteInText(crlfDoc, {
+    exact: "85% approved",
+    prefix: "Section B\n",
+    suffix: "\nNotes B",
+  });
+  assert.ok(crlfMatch);
+  assert.equal(crlfMatch.start, 45);
+  assert.equal(crlfDoc.slice(crlfMatch.start, crlfMatch.end), "85% approved");
+
+  // Distinct astral emojis sharing the same UTF-16 high surrogate (\uD83D) must NOT falsely score +1.
+  const emojiDoc = "\u{1F680}85% first | \u{1F600}85% second";
+  const emojiMatch = findQuoteInText(emojiDoc, { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(emojiMatch);
+  assert.equal(emojiMatch.start, emojiDoc.indexOf("\u{1F600}85%") + "\u{1F600}".length);
+  const unrelatedEmoji = findQuoteInText("\u{1F680}85%", { exact: "85%", prefix: "\u{1F600}" });
+  assert.ok(unrelatedEmoji);
+  assert.equal(unrelatedEmoji.score, 0, "distinct emojis sharing a high surrogate must score 0");
+
+  // 500,000 repeated characters stay strictly bounded in time and memory.
+  const repeated = "a".repeat(500_000);
+  const startPartial = performance.now();
+  const partial = findQuoteInText(repeated, { exact: "a", prefix: "zzz", suffix: "yyy" });
+  const partialElapsed = performance.now() - startPartial;
+  assert.ok(partial);
+  assert.equal(partial.start, 0);
+  assert.equal(partial.score, 0);
+  assert.ok(partialElapsed < 250, `Expected bounded partial scan (<250ms), took ${partialElapsed.toFixed(1)}ms`);
+
+  // Exact `prefix + exact + suffix` near the end of a 500,000-character repeated string still resolves instantly.
+  const needlePos = 450_000;
+  const withExact = `${"a".repeat(needlePos)}[CTX]a[/CTX]${"a".repeat(50_000)}`;
+  const startExact = performance.now();
+  const exact = findQuoteInText(withExact, { exact: "a", prefix: "[CTX]", suffix: "[/CTX]" });
+  const exactElapsed = performance.now() - startExact;
+  assert.ok(exact);
+  assert.equal(exact.start, needlePos + "[CTX]".length);
+  assert.equal(exact.end, exact.start + 1);
+  assert.ok(exactElapsed < 250, `Expected fast exact scan (<250ms), took ${exactElapsed.toFixed(1)}ms`);
+});
+
+test("passageAnchorHref produces canonical deep links for mailPart, transcriptSegment, calendarEvent, task, and quoted Office files", () => {
+  const mailHref = passageAnchorHref(
+    { workspace: "default", type: "mail.message", id: '["alice@test","msg-1"]' },
+    { kind: "mailPart", mailboxId: "alice@test", messageId: "msg-1", mimePart: "text/plain", startOffset: 12, quote: { exact: "85% approved", prefix: "Note: ", suffix: " today" } },
+    { revision: "rev-mail" },
+  );
+  assert.equal(
+    mailHref,
+    "#/mail/message/msg-1?mailbox=alice%40test&part=text%2Fplain&offset=12&quote=85%25+approved&prefix=Note%3A+&suffix=+today&revision=rev-mail",
+  );
+
+  const txHref = passageAnchorHref(
+    { workspace: "default", type: "transcription.transcript", id: "tx-1" },
+    { kind: "transcriptSegment", callId: "call-1", transcriptRevision: "2", segmentId: "mic-1:0", startMs: 1010, endMs: 1080, quote: { exact: "Revised résumé." } },
+    { passageId: "p-tx" },
+  );
+  assert.equal(
+    txHref,
+    "#/meet/transcript/tx-1/2?segment=mic-1%3A0&callId=call-1&startMs=1010&endMs=1080&quote=Revised+r%C3%A9sum%C3%A9.&passage=p-tx",
+  );
+
+  const calHref = passageAnchorHref(
+    { workspace: "default", type: "calendar.event", id: "evt-1" },
+    { kind: "calendarEvent", calendarId: "cal-1", eventId: "evt-1", occurrence: "2026-12-10T09:00:00Z" },
+    { passageId: "p-cal" },
+  );
+  assert.equal(
+    calHref,
+    "#/calendar/day/2026-12-10?event=evt-1&calendar=cal-1&occurrence=2026-12-10T09%3A00%3A00Z&start=2026-12-10T09%3A00%3A00Z&passage=p-cal&anchor=1",
+  );
+
+  const taskHref = passageAnchorHref(
+    { workspace: "default", type: "todos.todo", id: "todo-1" },
+    { kind: "task", listId: "list-1", taskId: "todo-1" },
+    { passageId: "p-todo" },
+  );
+  assert.equal(taskHref, "#/calendar/tasks/item/todo-1?list=list-1&anchor=1&passage=p-todo");
+
+  const officeHref = passageAnchorHref(
+    { workspace: "default", type: "drive.file", id: "doc-1" },
+    { kind: "paragraph", start: 42, quote: { exact: "85% discount" } },
+    { passageId: "p-doc", revision: "5" },
+  );
+  assert.equal(officeHref, "#/file/doc-1?passage=p-doc&revision=5&quote=85%25+discount&anchorKind=paragraph");
 });

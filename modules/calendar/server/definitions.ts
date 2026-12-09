@@ -1,5 +1,7 @@
+import type { ExternalWriteOutcome } from "@open-workspace/calendar-contracts/coexistence";
 import { calendarEventAgendaSchema, type CalendarEventAgenda } from "@open-workspace/core/call-agenda";
 import { CALL_ATTEND_DEFAULTS } from "@open-workspace/core/call-agent";
+import { externalSyncSchema } from "./coexistence.ts";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { calendarOccurrenceDue } from "@open-workspace/core/calendar-occurrence";
@@ -80,6 +82,8 @@ export interface EventView {
   responses?: { person: string; recurrenceId?: string; response: "accepted" | "declined" | "tentative" | "agent"; agentName?: string; label?: string; update?: string }[];
   /** MA10: whether a linked Meet meeting allows attending agents (present when linked). */
   allowAttendingAgents?: boolean;
+  /** BP81: optional write-back outcome when `writeToExternal: true` was requested on create. */
+  externalSync?: ExternalWriteOutcome;
 }
 
 export interface OccurrenceView {
@@ -192,6 +196,7 @@ export const eventSchema: JsonSchema = {
     },
     responses: { type: "array", items: responseSchema, description: "What invitees answered, for the whole event or for one occurrence." },
     allowAttendingAgents: { type: "boolean", description: "Whether a linked meeting allows invitees to send their personal agent to attend (AGH-190)." },
+    externalSync: externalSyncSchema,
   },
 };
 const occurrenceSchema: JsonSchema = {
@@ -358,6 +363,8 @@ export const eventOperations = {
         declineMessage: { type: "string", maxLength: 500, description: "Optional decline note for out-of-office or focus-time auto-declines." },
         attachments: { type: "array", maxItems: 50, items: resource }, agenda: calendarEventAgendaSchema, busy: { type: "boolean", description: "Left out: busy, and free for an all-day event, as Google Calendar has it." },
         visibility: { type: "string", enum: ["default", "public", "private"] },
+        writeToExternal: { type: "boolean", description: "Optional write-back to the caller's connected outside calendar (Google, Microsoft 365, or CalDAV) when both organization and personal write-back are enabled." },
+        externalAccountId: { type: "string", minLength: 1, maxLength: 200, description: "Optional specific connected external calendar account id when writeToExternal is true." },
       },
     },
     output: eventSchema,

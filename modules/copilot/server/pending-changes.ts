@@ -51,6 +51,7 @@ import {
 import { scanPromptInjection } from "@open-workspace/server-core/prompt-injection";
 import { contentDigest, type Requests } from "@open-workspace/server-core/requests";
 import type { TrustedDomains } from "@open-workspace/server-core/trusted-domains";
+import type { DecisionSourcePort } from "@open-workspace/server-core/decisions";
 
 /*
  * Unified Pending Changes & Prompt-Injection Defense (BP60; Part N, N.1–N.8; revising AP5).
@@ -143,6 +144,7 @@ export interface PendingChangesServiceOptions {
   learningGovernance?: () => LearningGovernancePort | undefined;
   worktrees?: () => PendingChangeWorktreePort | undefined;
   trustedDomains?: () => TrustedDomains | undefined;
+  decisionSources?: () => DecisionSourcePort | undefined;
   resolveModelSource?: (workspace: string, correlationId?: string) => { modelId?: string; provider?: string } | undefined;
   now?: () => number;
 }
@@ -152,6 +154,7 @@ const humanOnlyLeftOut = {
 } as const;
 
 const PENDING_RESOURCE = "copilot.pending_change";
+const PENDING_DECISION_REF_TYPE = "copilot.pendingChange";
 const INJECTION_RESOURCE = "copilot.injection_flag";
 
 function memberOnlyAvailability(context: ExecutionContext): Availability {
@@ -664,6 +667,26 @@ export function createPendingChangesService(options: PendingChangesServiceOption
           requiresDetailReview: record.requiresDetailReview,
           outsideOrg: provenance.outsideOrg,
         }, { subject: record.id }).catch(() => undefined);
+      // Z.2 / BP73: Register pending change as a structured decision of type `accept_agent_change`.
+      await options.decisionSources?.()?.propose(context, {
+        sourceKind: "pending_change",
+        sourceModule: "copilot",
+        sourceRef: { workspace: record.workspaceId, type: PENDING_DECISION_REF_TYPE, id: record.id },
+        sourcePath: "structured",
+        question: record.summary || `Accept agent change on ${record.targetLabel ?? record.targetId}`,
+        typeId: "accept_agent_change",
+        typeSlug: "accept_agent_change",
+        ownerId: record.ownerUserId,
+        deciderIds: [record.ownerUserId],
+        fields: {
+          pendingChangeId: record.id,
+          worktreeId: record.worktreeId,
+          targetKind: record.targetKind,
+          targetId: record.targetId,
+          targetLabel: record.targetLabel,
+          priority: record.priority,
+        },
+      }).catch(() => undefined);
       return enrichView(record);
     },
 
@@ -742,6 +765,16 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         decisionLabelKind: decisionLabel.kind,
         decisionLabelWeight: decisionLabel.weight,
       }, { subject: confirmed.id }).catch(() => undefined);
+      await options.decisionSources?.()?.syncResolution(context, {
+        sourceKind: "pending_change",
+        sourceRef: { workspace: confirmed.workspaceId, type: PENDING_DECISION_REF_TYPE, id: confirmed.id },
+        state: "decided",
+        chosenOptionId: "Approve",
+        decidedBy: context.actor.id,
+        decidedByKind: "person",
+        rationale: `Agent change accepted (N.6 label: ${decisionLabel.kind}, weight: ${decisionLabel.weight}).`,
+        gradedOutcome: "completed_in_business_terms",
+      }).catch(() => undefined);
     },
 
     async recordDirectWorktreeDiscard(context, worktreeId) {
@@ -774,6 +807,16 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         targetKind: discarded.targetKind,
         targetId: discarded.targetId,
       }, { subject: discarded.id }).catch(() => undefined);
+      await options.decisionSources?.()?.syncResolution(context, {
+        sourceKind: "pending_change",
+        sourceRef: { workspace: discarded.workspaceId, type: PENDING_DECISION_REF_TYPE, id: discarded.id },
+        state: "decided",
+        chosenOptionId: "Decline",
+        decidedBy: context.actor.id,
+        decidedByKind: "person",
+        rationale: `Agent change discarded (N.6 label: ${decisionLabel.kind}, weight: ${decisionLabel.weight}).`,
+        gradedOutcome: "completed_in_business_terms",
+      }).catch(() => undefined);
     },
 
     async recordWorktreeExpired(context, worktreeId, at) {
@@ -1025,6 +1068,26 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         requiresDetailReview: record.requiresDetailReview,
         outsideOrg: provenance.outsideOrg,
       }, { subject: record.id }).catch(() => undefined);
+      // Z.2 / BP73: Register non-document pending change as a structured decision of type `accept_agent_change`.
+      await options.decisionSources?.()?.propose(context, {
+        sourceKind: "pending_change",
+        sourceModule: "copilot",
+        sourceRef: { workspace: record.workspaceId, type: PENDING_DECISION_REF_TYPE, id: record.id },
+        sourcePath: "structured",
+        question: record.summary || `Accept agent action on ${record.targetLabel ?? record.targetId}`,
+        typeId: "accept_agent_change",
+        typeSlug: "accept_agent_change",
+        ownerId: record.ownerUserId,
+        deciderIds: [record.ownerUserId],
+        fields: {
+          pendingChangeId: record.id,
+          requestId: record.requestId,
+          targetKind: record.targetKind,
+          targetId: record.targetId,
+          targetLabel: record.targetLabel,
+          priority: record.priority,
+        },
+      }).catch(() => undefined);
       return { blocked: false, pendingChange: await enrichView(record) };
     },
   };
@@ -1558,6 +1621,16 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         decisionLabelKind: decisionLabel.kind,
         decisionLabelWeight: decisionLabel.weight,
       }, { subject: confirmed.id }).catch(() => undefined);
+      await options.decisionSources?.()?.syncResolution(context, {
+        sourceKind: "pending_change",
+        sourceRef: { workspace: confirmed.workspaceId, type: PENDING_DECISION_REF_TYPE, id: confirmed.id },
+        state: "decided",
+        chosenOptionId: "Approve",
+        decidedBy: context.actor.id,
+        decidedByKind: "person",
+        rationale: `Agent change accepted (N.6 label: ${decisionLabel.kind}, weight: ${decisionLabel.weight}).`,
+        gradedOutcome: "completed_in_business_terms",
+      }).catch(() => undefined);
 
       return {
         status: "confirmed" as const,
@@ -1692,6 +1765,16 @@ export function createPendingChangesService(options: PendingChangesServiceOption
         targetKind: discarded.targetKind,
         targetId: discarded.targetId,
       }, { subject: discarded.id }).catch(() => undefined);
+      await options.decisionSources?.()?.syncResolution(context, {
+        sourceKind: "pending_change",
+        sourceRef: { workspace: discarded.workspaceId, type: PENDING_DECISION_REF_TYPE, id: discarded.id },
+        state: "decided",
+        chosenOptionId: "Decline",
+        decidedBy: context.actor.id,
+        decidedByKind: "person",
+        rationale: `Agent change discarded (N.6 label: ${decisionLabel.kind}, weight: ${decisionLabel.weight}).`,
+        gradedOutcome: "completed_in_business_terms",
+      }).catch(() => undefined);
       return enrichView(discarded);
     }, memberOnlyAvailability),
 

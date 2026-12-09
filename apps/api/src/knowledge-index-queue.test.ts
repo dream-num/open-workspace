@@ -113,7 +113,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": an upgrad
   assert.deepEqual(await search("Cedarhidden"), []);
   for (let tick = 0; tick < 6 && !(await search("Cedarpublic")).length; tick++) { await tasks.tick(); await tasks.idle(); }
   const [hit] = await search("Cedarpublic");
-  assert.deepEqual(hit?.anchor, { kind: "cell", sheetId: "open", row: 0, column: 0 });
+  assert.deepEqual(hit?.anchor, { kind: "cell", sheetId: "open", row: 0, column: 0, quote: { exact: "Cedarpublic" } });
   assert.notEqual(hit.revision, revision);
   assert.deepEqual(await search("Cedarhidden"), []);
   await t.test("a second server sees the completed upgrade", async next => {

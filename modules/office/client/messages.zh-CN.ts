@@ -1,7 +1,12 @@
 // The editors' messages in Simplified Chinese: app, file and template names, template content, and what the editors say.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
-  "office.sourceLocationUnavailable": "无法打开这个引用位置。请重新搜索，查找它的当前位置。",
+  "office.passageMoved": "此段落位置已移动。",
+  "office.passageChangedSince": "此段落此后已发生变更。",
+  "office.sourceLocationUnavailable": "无法打开来源位置。",
+  "office.sourceLocationUnavailable.deleted": "无法打开来源位置：内容已删除。",
+  "office.sourceLocationUnavailable.unreadable": "无法打开来源位置：当前无权读取。",
+  "office.sourceLocationUnavailable.versionNotRetained": "无法打开来源位置：所固定的历史版本未保留。",
   "office.phoneFeatures.title": "手机上的功能支持情况",
   "office.phoneFeatures.reason": "当前的手机编辑器没有提供这些功能的操作控件。",
   "office.phoneFeatures.notes": "单元格备注",

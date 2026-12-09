@@ -150,6 +150,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "calendar_event_list", "calendar_event_get", "calendar_event_create", "calendar_event_update", "calendar_event_delete", "calendar_event_import", "calendar_event_export",
     // RFC 5545 .ics import with UID deduplication (BP53).
     "calendar_ics_import",
+    // BP81 Part CL: external calendar coexistence providers, member account links, busy sync, and optional write-back.
+    "calendar_provider_list", "calendar_externalAccount_list", "calendar_externalAccount_connect", "calendar_externalAccount_update",
+    "calendar_externalAccount_disconnect", "calendar_externalAccount_sync", "calendar_external_write",
     // Answering an invitation, for the whole event or one occurrence, or by a mail program's iTIP reply (G7).
     "calendar_event_respond", "calendar_reminder_set",
     "calendar_freebusy_query", "calendar_access_list", "calendar_access_share", "calendar_access_remove",
@@ -210,8 +213,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "mail_import_personal_create", "mail_import_personal_list", "mail_import_personal_run", "mail_import_personal_retry", "mail_import_personal_stop", "mail_import_personal_end",
     // BP23 member self-service personal mail import jobs (IMAP, MBOX, EML).
     "mail_import_personal_job_list", "mail_import_personal_job_get", "mail_import_personal_job_start", "mail_import_personal_job_cancel",
-    // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), and Mail CRM context lookup (BP24; model-gated Mail AI tools appear once enabled).
-    "mail_alias_list", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
+    // Mail core policies, aliases, sender blocking, personalized bulk email (BP22), Mail CRM context lookup (BP24), and mailPart anchor resolution (BP87).
+    "mail_alias_list", "mail_anchor_resolve", "mail_access_policy_get", "mail_security_policy_get", "mail_sender_list", "mail_sender_block", "mail_sender_unblock", "mail_bulk_send",
     "mail_ai_crm_context", "mail_external_policy_get", "mail_external_sync",
     // The graph beside the index (KG2) and bitemporal facts & conflict review (BP68 Requirement U). Answers are offered only where the organization chose a model for them.
     "knowledge_search", "knowledge_source_list", "knowledge_passage_get", "knowledge_ontology_describe", "knowledge_ontology_apply", "knowledge_entity_get", "knowledge_entity_search", "knowledge_entity_related",
@@ -328,6 +331,12 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "approvals_approver_add", "approvals_request_comment", "approvals_request_summarize", "approvals_request_remind",
     "approvals_template_starters", "approvals_template_list", "approvals_template_get",
     "approvals_delegate_get", "approvals_agent_delegation_list",
+    // BP73: Working decisions, versioned options, pinned materials, recommendations, rationale, linked actions, and human-confirmed proposals (model-free ready).
+    "decisions_decision_create", "decisions_decision_get", "decisions_decision_list", "decisions_decision_update", "decisions_decision_withdraw", "decisions_decision_reopen",
+    "decisions_option_add", "decisions_option_update", "decisions_option_remove",
+    "decisions_material_attach", "decisions_material_detach",
+    "decisions_recommend", "decisions_decide", "decisions_action_link",
+    "decisions_proposal_list", "decisions_proposal_confirm", "decisions_proposal_decline",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
@@ -341,7 +350,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "copilot running", "agui running", "a2a running",
+      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "decisions running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
   // The modules whose place is made and which are not built yet are listed as such.

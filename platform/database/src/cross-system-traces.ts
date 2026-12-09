@@ -124,13 +124,13 @@ const migration746 = (big: string) => `
 
 export const crossSystemTraceMigrations: readonly Migration[] = [
   {
-    id: 745,
+    id: 790,
     name: "cross_system_trace_spans_bp78",
     sqlite: migration745("INTEGER"),
     postgres: migration745("BIGINT"),
   },
   {
-    id: 746,
+    id: 791,
     name: "external_record_references_and_drivers_bp78",
     sqlite: migration746("INTEGER"),
     postgres: migration746("BIGINT"),

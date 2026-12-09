@@ -103,13 +103,13 @@ const migration736 = (big: string) => `
 
 export const decisionBriefsMigrations: Migration[] = [
   {
-    id: 735,
+    id: 780,
     name: "decisions_briefs_and_rationale_versions",
     sqlite: migration735("INTEGER"),
     postgres: migration735("BIGINT"),
   },
   {
-    id: 736,
+    id: 781,
     name: "decisions_conditions",
     sqlite: migration736("INTEGER"),
     postgres: migration736("BIGINT"),

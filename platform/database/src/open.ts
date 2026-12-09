@@ -239,15 +239,15 @@ export interface WorkspaceDatabase {
   decisionEvidence: DecisionEvidenceRepository;
   /** Decision stance proposals, bitemporal stated stances, and consulted-only reminders (BP90). */
   decisionStances: DecisionStancesRepository;
-  /** Decision briefs, bitemporal rationale history, and structured conditions (BP75, migrations 735–736). */
+  /** Decision briefs, bitemporal rationale history, and structured conditions (BP75, migrations 780–781). */
   decisionBriefs: DecisionBriefsRepository;
-  /** Decision types, post-decision reviews, and retention/legal holds with pinned materials (BP76, migrations 740-742). */
+  /** Decision types, post-decision reviews, and retention/legal holds with pinned materials (BP76, migrations 785–787). */
   decisionsGovernance: DecisionsGovernanceRepository;
-  /** Forward-only evidence extraction places, runs, and batched Part K owner attention records (BP92, migrations 750-751). */
+  /** Forward-only evidence extraction places, runs, and batched Part K owner attention records (BP92, migrations 795–796). */
   evidenceExtraction: EvidenceExtractionRepository;
   /** Separated process stage timings, graded outside outcomes, and bitemporal decision outcome steps (BP77, migrations 725-727). */
   crossSystemOutcomes: CrossSystemOutcomesRepository;
-  /** Cross-system W3C trace spans, payload-free external record references, and declared process drivers (BP78, migrations 745-746). */
+  /** Cross-system W3C trace spans, payload-free external record references, and declared process drivers (BP78, migrations 790–791). */
   crossSystemTraces: CrossSystemTracesRepository;
   automation: AutomationRepository;
   /** Business calendars and their versions (G4). */

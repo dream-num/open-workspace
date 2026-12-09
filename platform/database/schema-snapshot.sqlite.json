@@ -1,6 +1,6 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 777,
+  "lastMigrationId": 796,
   "migrationCount": 314,
   "migrations": {
     "1": {
@@ -1211,42 +1211,6 @@
       "name": "decisions_stance_consulted_reminders",
       "sha256": "e2d266f9df1e0e9b56aa2fe10d6429aeacfa078284b636e894726e77c40b9b2a"
     },
-    "735": {
-      "name": "decisions_briefs_and_rationale_versions",
-      "sha256": "1d5dbe747c95f6a04718b1c7e349bb7b410875a983773cae867e4e338e4a7417"
-    },
-    "736": {
-      "name": "decisions_conditions",
-      "sha256": "13f4066099648f54d57c29f67a85e82312d2541b186b185d178de6c4e62036e9"
-    },
-    "740": {
-      "name": "decisions_types_catalog",
-      "sha256": "ef3c93a6b52032169e7c3d48543e8cad1180f35a6f2631652bf00dfd23804410"
-    },
-    "741": {
-      "name": "decisions_post_reviews",
-      "sha256": "e40cda7ed9472fe0b1b5c9cd5ada34393f33108461bf66d8729a8681db4859e3"
-    },
-    "742": {
-      "name": "decisions_retention_holds",
-      "sha256": "fb651043c2c3974b36a9e9faf464ce8d94a379e53971135db84cd55936235f28"
-    },
-    "745": {
-      "name": "cross_system_trace_spans_bp78",
-      "sha256": "dfa71f4b58411fcc2ad97eec674c2ca5b444bae9a48c4ff014e8f3505bb9465f"
-    },
-    "746": {
-      "name": "external_record_references_and_drivers_bp78",
-      "sha256": "3fbc36f1976fa338d1b4a870e29638636ba0af31c4e531a883108e1c957d3736"
-    },
-    "750": {
-      "name": "knowledge_evidence_extraction_places",
-      "sha256": "8795cf503375b4bea24dade681a650adc1434f6ae38eb76b023e1f355b099523"
-    },
-    "751": {
-      "name": "knowledge_evidence_extraction_runs_and_batches",
-      "sha256": "875a93155d18328b12ba0b3bb5d63ac653ac178ff4b437dc99f67e38995bd617"
-    },
     "775": {
       "name": "chat: store workspace resource links on messages (CHAT-130)",
       "sha256": "b1ba2720acb52b1c9fdcd913126aa83831a92676290dbd58edd5b905c36c52b7"
@@ -1258,9 +1222,45 @@
     "777": {
       "name": "chat: private starred messages and explicit unread marks (CHAT-141, CHAT-142)",
       "sha256": "f2e59d2c30106294709c88ed97826251d071de6fa177e6f29f66aadad2da6ea5"
+    },
+    "780": {
+      "name": "decisions_briefs_and_rationale_versions",
+      "sha256": "1d5dbe747c95f6a04718b1c7e349bb7b410875a983773cae867e4e338e4a7417"
+    },
+    "781": {
+      "name": "decisions_conditions",
+      "sha256": "13f4066099648f54d57c29f67a85e82312d2541b186b185d178de6c4e62036e9"
+    },
+    "785": {
+      "name": "decisions_types_catalog",
+      "sha256": "ef3c93a6b52032169e7c3d48543e8cad1180f35a6f2631652bf00dfd23804410"
+    },
+    "786": {
+      "name": "decisions_post_reviews",
+      "sha256": "e40cda7ed9472fe0b1b5c9cd5ada34393f33108461bf66d8729a8681db4859e3"
+    },
+    "787": {
+      "name": "decisions_retention_holds",
+      "sha256": "fb651043c2c3974b36a9e9faf464ce8d94a379e53971135db84cd55936235f28"
+    },
+    "790": {
+      "name": "cross_system_trace_spans_bp78",
+      "sha256": "dfa71f4b58411fcc2ad97eec674c2ca5b444bae9a48c4ff014e8f3505bb9465f"
+    },
+    "791": {
+      "name": "external_record_references_and_drivers_bp78",
+      "sha256": "3fbc36f1976fa338d1b4a870e29638636ba0af31c4e531a883108e1c957d3736"
+    },
+    "795": {
+      "name": "knowledge_evidence_extraction_places",
+      "sha256": "8795cf503375b4bea24dade681a650adc1434f6ae38eb76b023e1f355b099523"
+    },
+    "796": {
+      "name": "knowledge_evidence_extraction_runs_and_batches",
+      "sha256": "875a93155d18328b12ba0b3bb5d63ac653ac178ff4b437dc99f67e38995bd617"
     }
   },
-  "migrationsHash": "d369169a312d352352e064238945a6c452f5699d8096a93c3d98aa3b60994218",
+  "migrationsHash": "37f6a9fd1e6a15a7c2de2d68c37430fa0be167942eb910ba2724db3cf3ccad63",
   "schemaVersion": 1,
   "tables": {
     "account_links": {

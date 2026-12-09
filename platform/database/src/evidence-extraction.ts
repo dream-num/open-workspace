@@ -85,13 +85,13 @@ const migration751 = (big: string) => `
 
 export const evidenceExtractionMigrations: Migration[] = [
   {
-    id: 750,
+    id: 795,
     name: "knowledge_evidence_extraction_places",
     sqlite: migration750("INTEGER"),
     postgres: migration750("BIGINT"),
   },
   {
-    id: 751,
+    id: 796,
     name: "knowledge_evidence_extraction_runs_and_batches",
     sqlite: migration751("INTEGER"),
     postgres: migration751("BIGINT"),

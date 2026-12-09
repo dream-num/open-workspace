@@ -108,19 +108,19 @@ const migration742 = (big: string) => `
 
 export const decisionsGovernanceMigrations: Migration[] = [
   {
-    id: 740,
+    id: 785,
     name: "decisions_types_catalog",
     sqlite: migration740("INTEGER"),
     postgres: migration740("BIGINT"),
   },
   {
-    id: 741,
+    id: 786,
     name: "decisions_post_reviews",
     sqlite: migration741("INTEGER"),
     postgres: migration741("BIGINT"),
   },
   {
-    id: 742,
+    id: 787,
     name: "decisions_retention_holds",
     sqlite: migration742("INTEGER"),
     postgres: migration742("BIGINT"),

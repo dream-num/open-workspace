@@ -46,6 +46,7 @@ import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
+import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -801,6 +802,27 @@ async function seeded() {
     materials: [{ kind: "minutes", title: "Meeting minutes", knownAt: decNowIso }],
     confirmAsDecided: true, createdBy: "u-ada", createdAt: now + 5, updatedAt: now + 5,
   });
+  // BP77 cross-system stage timings, graded outcomes, and bitemporal outcome ladder steps (migrations 725-727).
+  const crossOutcomes = sqliteCrossSystemOutcomes(database);
+  await crossOutcomes.putStageTiming({
+    id: "stg-move-1", workspaceId: "default", correlationId: "corr-move-1", decisionId: "dec-move-1",
+    flowRunId: "run-move-1", stepKey: "draft-proposal", stageTimeClass: "model_processing",
+    durationMs: 1250, startedAt: now, endedAt: now + 1250, modelUse: "copilot.chat",
+    metadata: { departmentId: "dept-eng" },
+  });
+  await crossOutcomes.putGradedOutcome({
+    id: "out-move-1", workspaceId: "default", correlationId: "corr-move-1", decisionId: "dec-move-1",
+    connectionId: "crm-conn-1", operationId: "quotes.create", confirmationMethod: "erp_business_event",
+    gradedOutcome: "completed_in_business_terms", receipt: { invoiceId: "inv-42" },
+    externalRecord: { label: "Quote 42", recordId: "q-42", href: "https://crm.example/q-42", systemName: "CRM", connectionId: "crm-conn-1", lastSeenStatus: "paid", lastSeenAt: decNowIso },
+    validFrom: now + 2000, recordedAt: now + 2500, aiOutputId: "ai-out-move-1", taskId: "task-move-1",
+  });
+  await crossOutcomes.putOutcomeStep({
+    id: "ostep-move-1", workspaceId: "default", decisionId: "dec-move-1", stepKey: "accepted_by_customer",
+    stepOrder: 3, label: "Accepted by customer", gradedOutcome: "accepted", status: "reached",
+    validFrom: now + 3000, recordedAt: now + 3000, actorId: "u-ada", actorKind: "person",
+    metadata: { source: "crm" },
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1365,6 +1387,9 @@ function expectedTables() {
     { table: "decision_actions", rows: 1 },
     { table: "decision_source_links", rows: 1 },
     { table: "decision_proposals", rows: 1 },
+    { table: "process_stage_timings", rows: 1 },
+    { table: "outside_graded_outcomes", rows: 1 },
+    { table: "decision_outcome_steps", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1588,6 +1613,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await decisionsMoved.listActions("default", "dec-move-1"), await decisionsBefore.listActions("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listSourceLinksForDecision("default", "dec-move-1"), await decisionsBefore.listSourceLinksForDecision("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listProposals("default"), await decisionsBefore.listProposals("default"));
+  const [outcomesBefore, outcomesMoved] = [sqliteCrossSystemOutcomes(source), postgresCrossSystemOutcomes(target)];
+  assert.deepEqual(await outcomesMoved.listStageTimings("default"), await outcomesBefore.listStageTimings("default"));
+  assert.deepEqual(await outcomesMoved.listGradedOutcomes("default", { includeSuperseded: true }), await outcomesBefore.listGradedOutcomes("default", { includeSuperseded: true }));
+  assert.deepEqual(await outcomesMoved.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }), await outcomesBefore.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

@@ -21,6 +21,11 @@ import { LEARNING_CAPTURE, LEARNING_GOVERNANCE, LEARNING_S3_UPLOADER, ONTOLOGY_I
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { MODEL_ROLES_PORT, MODELS, translateFeatures } from "@open-workspace/server-core/models";
+import {
+  CROSS_SYSTEM_OUTCOMES_REPOSITORY,
+  OUTCOME_LABELS_PORT,
+  STAGE_METRICS_PORT,
+} from "@open-workspace/server-core/outcomes-stages";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
@@ -42,6 +47,7 @@ import { createProcessOpsService, processOpsSettings } from "./process-ops.ts";
 import { PROCESS_OPS_REPOSITORY, memoryProcessOps } from "./process-ops-repository.ts";
 import { createAiDisclosureService, DISCLOSURE_PRIVILEGE_ID } from "./disclosure.ts";
 import { AI_DISCLOSURE_REPOSITORY, memoryAiDisclosure } from "./disclosure-repository.ts";
+import { createOutcomeLabelsService } from "./outcome-labels.ts";
 import { MODELS_REPOSITORY } from "./repository.ts";
 import { createRoles } from "./roles.ts";
 import { reading } from "./speech.ts";
@@ -65,8 +71,8 @@ export const models: ServerModule = {
   manifest: {
     id: "models", version: "0.1.0", platform: PLATFORM_API,
     requires: [MODELS_REPOSITORY, SECRETS, TASKS, CONFIGURATION, AUDIT_LOG],
-    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
-    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT, AI_DISCLOSURE_PORT],
+    optional: [EVENTS, REGION_POLICY, SERVER_SKILLS, SETUP, SETUP_PROBES, NOTIFICATIONS, LOCALIZATION, { ...ATTENTION_METRICS_PORT, lookup: "on-use" }, { ...EMERGENCY_STOP_PORT, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" }, { ...KNOWLEDGE_ERASURE_PORT, lookup: "on-use" }, { ...AI_FEEDBACK_PORT, lookup: "on-use" }, ADMIN_PRIVILEGES, MINIMUM_GROUP_SIZE, LEARNING_REPOSITORY, PROCESS_OPS_REPOSITORY, AI_DISCLOSURE_REPOSITORY, CROSS_SYSTEM_OUTCOMES_REPOSITORY, { ...STAGE_METRICS_PORT, lookup: "on-use" }, CAPABILITIES, MEMBERSHIPS, RETENTION_PORT, ONTOLOGY_INFO, LEARNING_GOVERNANCE, BLOB_STORAGE, LEARNING_S3_UPLOADER, { ...DOCUMENTS, lookup: "on-use" }],
+    provides: [MODELS, LEARNING_CAPTURE, MODEL_ROLES_PORT, AIOPS_MODELS_HEALTH_PORT, AI_DISCLOSURE_PORT, OUTCOME_LABELS_PORT],
     events: [...modelEvents, ...policyEvents, ...featureEvents, ...learningEvents, ...processOpsEvents, ...aiDisclosureEvents],
     configuration: translateSettings([...voiceSettings, ...policySettings, ...featureSettings, ...processOpsSettings], { "zh-CN": settingsZhCN }),
     // The module's own use: the fast text model that tidies what was said, where an organization turned that on (V5).
@@ -305,6 +311,16 @@ export const models: ServerModule = {
       ...(now ? { now } : {}),
     });
     services.provide(LEARNING_CAPTURE, learning.capturePort);
+    const outcomeLabels = createOutcomeLabelsService({
+      modelsRepository: repository,
+      crossSystemOutcomes: services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY),
+      processOpsRepository: processOpsRepo,
+      learningRepository: learningRepo,
+      capturePort: learning.capturePort,
+      aiFeedback: () => services.find(AI_FEEDBACK_PORT),
+      ...(now ? { now } : {}),
+    });
+    services.provide(OUTCOME_LABELS_PORT, outcomeLabels.port);
     learning.serve(context);
     const processOps = createProcessOpsService({
       repository: processOpsRepo,
@@ -325,6 +341,7 @@ export const models: ServerModule = {
       aiFeedback: () => services.find(AI_FEEDBACK_PORT),
       capturePort: learning.capturePort,
       attentionMetrics: () => services.find(ATTENTION_METRICS_PORT),
+      stageMetrics: () => services.find(STAGE_METRICS_PORT),
       emergencyStop: () => services.find(EMERGENCY_STOP_PORT),
       skills: () => services.find(SKILLS),
       capabilitiesRegistry: () => services.find(CAPABILITIES),
@@ -453,6 +470,7 @@ export const models: ServerModule = {
         ...policyCapabilitiesOf({ configuration, repository, calls, uses, policy, ...(now ? { now } : {}) }),
         ...allowanceCapabilitiesOf({ configuration, repository, ...(now ? { now } : {}) }),
         ...learning.capabilities,
+        ...outcomeLabels.capabilities,
         ...processOps.capabilities,
         ...learningLoop.capabilities,
         ...disclosure.capabilities,

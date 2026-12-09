@@ -149,6 +149,81 @@
 .dc-details-summary { cursor: pointer; font-size: var(--ow-font-size-13); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .dc-pinned-preview { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-13); }
 
+/* BP77 Z.17 E.6 Bitemporal Outcome Ladder & Separated Stage Times (GM3 tokens) */
+.dc-bitemporal-bar { display: grid; gap: 10px; padding: 12px 14px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); }
+.dc-bitemporal-form { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.dc-snapshot-chip {
+  height: auto !important; padding: 4px 10px !important; font-size: var(--ow-font-size-12) !important;
+  border: 1px solid var(--ow-color-outline-variant) !important; background: var(--ow-color-surface) !important;
+  color: var(--ow-color-on-surface) !important;
+}
+.dc-snapshot-chip.active {
+  border-color: var(--ow-color-primary) !important; background: var(--ow-color-primary-container) !important;
+  color: var(--ow-color-on-primary-container) !important;
+}
+.dc-historical-banner {
+  display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: var(--ow-radius-12);
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-13);
+}
+.dc-stepper { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.dc-step { position: relative; display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 12px; padding-bottom: 14px; }
+.dc-step:last-child { padding-bottom: 0; }
+.dc-step:not(:last-child)::before {
+  content: ""; position: absolute; inset-block: 28px 0; inset-inline-start: 15px; width: 2px;
+  background: var(--ow-color-outline-variant);
+}
+.dc-step-marker {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: var(--ow-radius-circle);
+  font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); z-index: 1;
+  background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); border: 2px solid var(--ow-color-outline-variant);
+}
+.dc-step-reached .dc-step-marker {
+  background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); border-color: var(--ow-color-primary);
+}
+.dc-step-withdrawn .dc-step-marker {
+  background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); border-color: var(--ow-color-error);
+}
+.dc-step-unknown .dc-step-marker {
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); border-color: var(--ow-color-outline);
+}
+.dc-step-body {
+  display: grid; gap: 6px; padding: 10px 14px; border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface);
+}
+.dc-step-withdrawn .dc-step-body { border-color: var(--ow-color-error); background: color-mix(in srgb, var(--ow-color-error-container) 35%, var(--ow-color-surface)); }
+.dc-outcome-status-reached { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.dc-outcome-status-withdrawn { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dc-outcome-status-pending { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
+.dc-outcome-status-unknown, .dc-pill-unknown {
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container);
+  border: 1px dashed var(--ow-color-outline);
+}
+.dc-pill-graded { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dc-source-badge { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
+.dc-withdrawals-box {
+  padding: 12px 14px; border-radius: var(--ow-radius-12);
+  border: 1px solid var(--ow-color-error); background: color-mix(in srgb, var(--ow-color-error-container) 45%, var(--ow-color-surface));
+  display: grid; gap: 6px;
+}
+.dc-withdrawals-box h3 { margin: 0; color: var(--ow-color-on-error-container); }
+.dc-withdrawals-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; font-size: var(--ow-font-size-13); }
+.dc-stages-subsection { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--ow-color-outline-variant); }
+.dc-stage-bar {
+  display: flex; height: 14px; width: 100%; border-radius: var(--ow-radius-pill);
+  overflow: hidden; background: var(--ow-color-surface-tonal); gap: 2px;
+}
+.dc-stage-seg { display: block; height: 100%; min-width: 4px; }
+.dc-stage-legend { display: flex; flex-wrap: wrap; gap: 8px 14px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.dc-stage-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.dc-stage-legend-item strong { color: var(--ow-color-on-surface); }
+.dc-stage-dot { display: inline-block; width: 10px; height: 10px; border-radius: var(--ow-radius-circle); }
+.dc-stage-model_processing { background: var(--ow-color-primary); }
+.dc-stage-outside_call { background: var(--ow-color-tertiary); }
+.dc-stage-waiting_for_person { background: var(--ow-color-warning); }
+.dc-stage-waiting_for_approval { background: var(--ow-color-error); }
+.dc-stage-waiting_for_outside_system { background: var(--ow-color-secondary); }
+.dc-stage-queued { background: var(--ow-color-outline); }
+
 @media (max-width: 860px) {
   .dc-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
   .dc-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }

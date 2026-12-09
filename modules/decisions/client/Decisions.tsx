@@ -39,6 +39,7 @@ import {
   type DecisionState,
 } from "@open-workspace/core/decisions";
 import { decisionsApi, type DecisionProposalView } from "./api";
+import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import "./decisions.css";
 
 type NavSection = "all" | "waiting" | "decided" | "proposals";
@@ -951,6 +952,13 @@ function DecisionDetailView({
               )}
             </section>
           )}
+
+          {/* Z.17 E.6 Bitemporal Outcome Ladder & Decision-scoped Stage Breakdown */}
+          <OutcomeLadderPanel
+            decisionId={decision.id}
+            locale={locale}
+            onUpdated={reload}
+          />
 
           {/* Options & immutable versions */}
           <section className="dc-section-box">

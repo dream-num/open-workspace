@@ -747,42 +747,83 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
 
       // BP83-Lite: Resolve validity window & supersession chain at `queryValidityMs` (`inForceAsOf ?? knownAt ?? now()`).
       const timeMeta = timeMetaByDecision.get(d.id);
-      const effFromMsResolved =
-        timeMeta?.effectiveFrom ??
-        (d.time.effectiveFrom && Number.isFinite(Date.parse(d.time.effectiveFrom)) ? Date.parse(d.time.effectiveFrom) : null);
-      const effUntilMsResolved =
-        timeMeta?.effectiveUntil ??
-        (d.time.effectiveUntil && Number.isFinite(Date.parse(d.time.effectiveUntil)) ? Date.parse(d.time.effectiveUntil) : null);
-      const supersedesDecisionId = timeMeta?.supersedesDecisionId ?? d.time.supersedesDecisionId ?? undefined;
-      const supersededByDecisionId = timeMeta?.supersededByDecisionId ?? d.time.supersededByDecisionId ?? undefined;
+      const effFromMsResolved = timeMeta
+        ? timeMeta.effectiveFrom
+        : (d.time.effectiveFrom && Number.isFinite(Date.parse(d.time.effectiveFrom)) ? Date.parse(d.time.effectiveFrom) : null);
+      const effUntilMsResolved = timeMeta
+        ? timeMeta.effectiveUntil
+        : (d.time.effectiveUntil && Number.isFinite(Date.parse(d.time.effectiveUntil)) ? Date.parse(d.time.effectiveUntil) : null);
+      const supersedesDecisionId = (timeMeta ? timeMeta.supersedesDecisionId : d.time.supersedesDecisionId) ?? undefined;
+      const rawSupersededByDecisionId =
+        (timeMeta ? timeMeta.supersededByDecisionId : d.time.supersededByDecisionId) ?? undefined;
 
-      let supersededEffectiveFromMs: number | null = null;
-      if (supersededByDecisionId) {
-        const nextMeta = timeMetaByDecision.get(supersededByDecisionId);
-        const nextDec = decisionById.get(supersededByDecisionId);
-        const nextEffFrom =
-          nextMeta?.effectiveFrom ??
-          (nextDec?.time.effectiveFrom && Number.isFinite(Date.parse(nextDec.time.effectiveFrom))
-            ? Date.parse(nextDec.time.effectiveFrom)
-            : null) ??
-          (nextDec?.decidedAt && Number.isFinite(Date.parse(nextDec.decidedAt)) ? Date.parse(nextDec.decidedAt) : null);
-        supersededEffectiveFromMs = nextEffFrom;
+      // Always resolve superseder even if it was excluded by typeId/projectId/excludeDecisionId filters!
+      let nextDec: StoredDecision | undefined;
+      let nextMeta: Awaited<ReturnType<DecisionTimeRepository["listAll"]>>[number] | undefined;
+      if (rawSupersededByDecisionId) {
+        nextMeta = timeMetaByDecision.get(rawSupersededByDecisionId);
+        nextDec =
+          decisionById.get(rawSupersededByDecisionId) ??
+          (await decisionsRepository.getDecision(d.workspaceId, rawSupersededByDecisionId));
       }
 
+      // Bitemporal `knownAt` guard: never leak or apply a superseding decision recorded/decided AFTER `knownAtMs`!
+      let supersededByDecisionId = rawSupersededByDecisionId;
+      if (rawSupersededByDecisionId && knownAtMs !== undefined) {
+        const nextDecidedMs = nextDec?.decidedAt ? Date.parse(nextDec.decidedAt) : NaN;
+        const supersederKnownAt = Boolean(
+          nextDec &&
+            nextDec.createdAt <= knownAtMs &&
+            (!Number.isFinite(nextDecidedMs) || nextDecidedMs <= knownAtMs),
+        );
+        if (!supersederKnownAt) {
+          supersededByDecisionId = undefined;
+        }
+      }
+
+      const resolveSupersededEffFromMs = (activeSupersederId: string | undefined): number | null => {
+        if (!activeSupersederId) return null;
+        const effFrom = nextMeta
+          ? nextMeta.effectiveFrom
+          : (nextDec?.time.effectiveFrom && Number.isFinite(Date.parse(nextDec.time.effectiveFrom))
+              ? Date.parse(nextDec.time.effectiveFrom)
+              : null);
+        if (effFrom !== null) return effFrom;
+        return nextDec?.decidedAt && Number.isFinite(Date.parse(nextDec.decidedAt))
+          ? Date.parse(nextDec.decidedAt)
+          : null;
+      };
+
+      const renewalLeadDays = timeMeta?.renewalLeadDays ?? d.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
+
+      if (knownAtMs !== undefined) {
+        const knownValidity = evaluateValidityAt({
+          state: stateAtKnownAt,
+          decidedAt: decidedAtAtKnownAt,
+          effectiveFromMs: effFromMsResolved,
+          effectiveUntilMs: effUntilMsResolved,
+          supersededByDecisionId: supersededByDecisionId ?? null,
+          supersededEffectiveFromMs: resolveSupersededEffFromMs(supersededByDecisionId),
+          renewalLeadDays,
+          atMs: knownAtMs,
+        });
+        inForceAtKnownAt = knownValidity.inForce;
+      }
+
+      // When `inForceAsOf` is explicitly provided without `knownAt`, evaluate against live supersession;
+      // when `knownAt` is provided, strictly respect bitemporal visibility (`supersededByDecisionId`).
+      const activeSupersederForQuery = supersededByDecisionId;
       const validityEval = evaluateValidityAt({
         state: stateAtKnownAt,
         decidedAt: decidedAtAtKnownAt,
         effectiveFromMs: effFromMsResolved,
         effectiveUntilMs: effUntilMsResolved,
-        supersededByDecisionId: supersededByDecisionId ?? null,
-        supersededEffectiveFromMs,
-        renewalLeadDays: timeMeta?.renewalLeadDays ?? d.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+        supersededByDecisionId: activeSupersederForQuery ?? null,
+        supersededEffectiveFromMs: resolveSupersededEffFromMs(activeSupersederForQuery),
+        renewalLeadDays,
         atMs: queryValidityMs,
       });
       const inForceAtQueryTime = validityEval.inForce;
-      if (knownAtMs !== undefined && inForceAsOfMs === undefined) {
-        inForceAtKnownAt = inForceAtQueryTime;
-      }
       const effectiveFromIso = effFromMsResolved !== null ? new Date(effFromMsResolved).toISOString() : undefined;
       const effectiveUntilIso = effUntilMsResolved !== null ? new Date(effUntilMsResolved).toISOString() : undefined;
 

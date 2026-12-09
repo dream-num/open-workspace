@@ -561,6 +561,7 @@ export default {
   "decisions.time.supersedes": "替代决策：{target}",
   "decisions.time.linkedTasksPill": "关联任务：{done}/{total}",
   "decisions.time.linkedTasksHeading": "关联任务",
+  "decisions.time.restrictedTask": "受限任务",
   "decisions.time.taskState.pending": "待确认",
   "decisions.time.taskState.open": "进行中",
   "decisions.time.taskState.done": "已完成",

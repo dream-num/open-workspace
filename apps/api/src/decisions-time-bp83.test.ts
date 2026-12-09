@@ -114,6 +114,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     const owner = await signIn("bp83_owner", "owner");
     const decider = await signIn("bp83_decider", "member");
+    const consulted = await signIn("bp83_consulted", "member");
     const viewer = await signIn("bp83_viewer", "member");
     const outsider = await signIn("bp83_outsider", "member");
     const ownerMcp = await harness.app("bp83-owner-mcp", owner.headers, "read write");
@@ -135,6 +136,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         question: "Select cloud vendor quote before Q1 freeze?",
         ownerId: owner.id,
         deciderIds: [decider.id],
+        consultedIds: [consulted.id],
         informedIds: [viewer.id],
         deadlineAt: wednesdayDeadline,
         options: [
@@ -239,6 +241,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         question: "Q1 discount for reseller X",
         ownerId: owner.id,
         deciderIds: [decider.id],
+        consultedIds: [consulted.id],
         informedIds: [viewer.id],
         scope: "until_date",
         options: [{ title: "12% Q1 reseller X tier", summary: "Applies Jan 1 through Mar 31." }],
@@ -544,7 +547,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(cycleSupersede.status, 400);
 
-    // Superseding an unreadable private decision is rejected (404).
+    // Unreadable private decision supersession is rejected (404).
     const outsiderPrivateDec = await okHttp<DecisionRecord>(
       "decisions.decision.create",
       { question: "Outsider confidential strategy", ownerId: outsider.id, deciderIds: [outsider.id] },
@@ -556,5 +559,276 @@ for (const engine of ["sqlite", "postgres"] as const) {
       owner.headers,
     );
     assert.equal(unreadableSupersede.status, 404);
+
+    // -------------------------------------------------------------------------
+    // 5. Adversarial Review Regression Suite (Fixes 1–6)
+    // -------------------------------------------------------------------------
+
+    // Fix 1: Private linked task title & status MUST be redacted in BOTH `decisions.time.get`
+    // AND `decisions.decision.get` for another participant (`viewer`) who cannot read `owner`'s todo!
+    const viewerTimeOnQ2 = await okHttp<DecisionTimeView>(
+      "decisions.time.get",
+      { decisionId: q2.id },
+      viewer.headers,
+    );
+    const viewerLinkedTask = viewerTimeOnQ2.linkedTasks.find((t) => t.taskId === ownerTodo.id);
+    assert.ok(viewerLinkedTask, "viewer should see redacted linked task entry");
+    assert.equal(viewerLinkedTask.readable, false);
+    assert.equal(viewerLinkedTask.title, "Restricted task");
+    assert.equal(viewerLinkedTask.state, "unknown");
+    assert.equal(viewerLinkedTask.completed, false);
+    assert.equal(viewerLinkedTask.actionStatus, "unknown");
+    assert.equal(viewerLinkedTask.dueDate, undefined);
+    assert.equal(viewerLinkedTask.dueAt, undefined);
+    assert.equal(viewerLinkedTask.title.includes("ERP"), false);
+
+    const viewerDecisionQ2 = await okHttp<DecisionRecord>(
+      "decisions.decision.get",
+      { id: q2.id },
+      viewer.headers,
+    );
+    const viewerTaskAction = viewerDecisionQ2.actions.find((a) => a.kind === "task");
+    assert.ok(viewerTaskAction);
+    assert.equal(viewerTaskAction.title, "Restricted task");
+    assert.equal(viewerTaskAction.status, "unknown");
+    assert.equal(viewerTaskAction.gradedOutcome, "unknown");
+    assert.equal(viewerTaskAction.resource, undefined);
+
+    // Fix 2: `decisions.time.checkDue` blocks read-only `viewer` (403) AND blocks future `asOf`
+    // for non-owner/decider (`consulted` -> 403), and stores real server `now()` (not future `asOf`)!
+    const viewerCheckDue = await harness.capability(
+      "decisions.time.checkDue",
+      { decisionId: quoteDecision.id },
+      viewer.headers,
+    );
+    assert.equal(viewerCheckDue.status, 403, "read-only viewer must not execute checkDue");
+
+    const futureIso = new Date(Date.now() + 365 * 86_400_000).toISOString();
+    const consultedFutureCheck = await harness.capability(
+      "decisions.time.checkDue",
+      { decisionId: quoteDecision.id, asOf: futureIso },
+      consulted.headers,
+    );
+    assert.equal(consultedFutureCheck.status, 403, "consulted participant must not spoof future asOf");
+
+    // Workspace-wide checkDue by viewer/consulted with future asOf must not elevate any decision!
+    const viewerScan = await okHttp<CheckDueResult>(
+      "decisions.time.checkDue",
+      { asOf: futureIso },
+      viewer.headers,
+    );
+    assert.equal(viewerScan.evaluatedCount, 0);
+    assert.equal(viewerScan.deadlineElevated.length, 0);
+    assert.equal(viewerScan.validityLapsing.length, 0);
+
+    // Real server clock was recorded for `deadlineAlertSentAt` (not caller's historical/future `asOf`).
+    const quoteTimeAfterAlert = await okHttp<DecisionTimeView>(
+      "decisions.time.get",
+      { decisionId: quoteDecision.id },
+      owner.headers,
+    );
+    assert.ok(quoteTimeAfterAlert.deadlineAlertSentAt);
+    assert.notEqual(quoteTimeAfterAlert.deadlineAlertSentAt, fridayMorning);
+
+    // Fix 3: Cross-user supersession ACL bypasses blocked on `time.set`, `decision.create`, `decision.update`!
+    // `consulted` can read Q1 (is in consultedIds) and owns their own draft, but is NOT owner/decider on Q1 -> 403!
+    const consultedCreateBypass = await harness.capability(
+      "decisions.decision.create",
+      {
+        question: "Consulted tries to hijack Q1 supersession on create",
+        ownerId: consulted.id,
+        deciderIds: [consulted.id],
+        time: { supersedesDecisionId: q1.id },
+      },
+      consulted.headers,
+    );
+    assert.equal(consultedCreateBypass.status, 403);
+
+    const consultedDraft = await okHttp<DecisionRecord>(
+      "decisions.decision.create",
+      {
+        question: "Consulted own draft decision",
+        ownerId: consulted.id,
+        deciderIds: [consulted.id],
+        options: [{ title: "Draft opt", summary: "Summary" }],
+      },
+      consulted.headers,
+    );
+    const consultedSetBypass = await harness.capability(
+      "decisions.time.set",
+      { decisionId: consultedDraft.id, supersedesDecisionId: q1.id },
+      consulted.headers,
+    );
+    assert.equal(consultedSetBypass.status, 403);
+
+    const consultedUpdateBypass = await harness.capability(
+      "decisions.decision.update",
+      { id: consultedDraft.id, time: { supersedesDecisionId: q1.id } },
+      consulted.headers,
+    );
+    assert.equal(consultedUpdateBypass.status, 403);
+
+    // Nonexistent supersedesDecisionId on create returns 404 (never 500 FK crash on decide!).
+    const nonexistentSupersede = await harness.capability(
+      "decisions.decision.create",
+      {
+        question: "Nonexistent supersession target",
+        ownerId: owner.id,
+        deciderIds: [owner.id],
+        time: { supersedesDecisionId: "nonexistent-dec-id" },
+      },
+      owner.headers,
+    );
+    assert.equal(nonexistentSupersede.status, 404);
+
+    // Fix 4: Deleting the earlier-closing option immediately clears `earliestOptionClosesAt`
+    // and resets `deadlineAlertSentAt` so Wednesday deadline resolves cleanly and can alert again!
+    const fridayOptId = quoteDecision.options[0]!.id;
+    await okHttp(
+      "decisions.option.remove",
+      { decisionId: quoteDecision.id, optionId: fridayOptId },
+      owner.headers,
+    );
+    const quoteAfterOptRemove = await okHttp<DecisionTimeView>(
+      "decisions.time.get",
+      { decisionId: quoteDecision.id, asOf: fridayMorning },
+      owner.headers,
+    );
+    assert.equal(quoteAfterOptRemove.earliestOptionClosesAt, undefined);
+    assert.equal(quoteAfterOptRemove.effectiveDeadlineAt, wednesdayDeadline);
+    assert.equal(quoteAfterOptRemove.effectiveDeadlineSource, "decision");
+    assert.equal(quoteAfterOptRemove.deadlineAlertSentAt, undefined, "removing closing option must reset deadlineAlertSentAt");
+
+    // Re-running checkDue on Wednesday morning (within 12h of Wednesday 17:00) elevates again!
+    const wednesdayCheck = await okHttp<CheckDueResult>(
+      "decisions.time.checkDue",
+      { decisionId: quoteDecision.id, asOf: "2026-03-18T09:00:00.000Z" },
+      owner.headers,
+    );
+    assert.equal(wednesdayCheck.deadlineElevated.length, 1);
+    assert.equal(wednesdayCheck.deadlineElevated[0]!.effectiveDeadlineSource, "decision");
+
+    // Fix 5: Post-decision consulted restriction (403), competing supersession (409),
+    // withdrawn decision rejection (409), legal hold rejection, and reopen/withdraw clearing `supersededByDecisionId`!
+    const consultedPostDecisionSet = await harness.capability(
+      "decisions.time.set",
+      { decisionId: q1.id, effectiveUntil: "2026-05-01T00:00:00.000Z" },
+      consulted.headers,
+    );
+    assert.equal(consultedPostDecisionSet.status, 403, "consulted must not edit post-decision validity/supersession");
+
+    // Competing supersession: Q3 trying to supersede Q1 while Q2 is already decided superseder -> 409!
+    const q3 = await okHttp<DecisionRecord>(
+      "decisions.decision.create",
+      {
+        question: "Q3 competing reseller X discount",
+        ownerId: owner.id,
+        deciderIds: [decider.id],
+        options: [{ title: "9% Q3 tier", summary: "Competing tier" }],
+      },
+      owner.headers,
+    );
+    const competingRes = await harness.capability(
+      "decisions.time.set",
+      { decisionId: q3.id, supersedesDecisionId: q1.id },
+      owner.headers,
+    );
+    assert.equal(competingRes.status, 409, "competing supersession must return 409 conflict");
+
+    // Withdrawing Q3 blocks `decisions.time.set` with 409 conflict.
+    await okHttp("decisions.decision.withdraw", { id: q3.id, reason: "Not needed" }, decider.headers);
+    const withdrawnSet = await harness.capability(
+      "decisions.time.set",
+      { decisionId: q3.id, deadlineAt: "2026-06-01T00:00:00.000Z" },
+      owner.headers,
+    );
+    assert.equal(withdrawnSet.status, 409, "withdrawn decision must reject decisions.time.set");
+
+    // Legal hold blocks `decisions.time.set`!
+    const heldDec = await okHttp<DecisionRecord>(
+      "decisions.decision.create",
+      {
+        question: "Decision placed under legal hold",
+        ownerId: owner.id,
+        deciderIds: [owner.id],
+      },
+      owner.headers,
+    );
+    const placedHold = await okHttp<{ id: string }>(
+      "decisions.governance.hold.place",
+      { decisionId: heldDec.id, reason: "Litigation preservation" },
+      owner.headers,
+    );
+    const heldTimeEdit = await harness.capability(
+      "decisions.time.set",
+      { decisionId: heldDec.id, deadlineAt: "2026-07-01T00:00:00.000Z" },
+      owner.headers,
+    );
+    assert.ok(
+      heldTimeEdit.status === 403 || heldTimeEdit.status === 409 || heldTimeEdit.status === 412,
+      `expected legal hold refusal on decisions.time.set, got ${heldTimeEdit.status}`,
+    );
+    await okHttp(
+      "decisions.governance.hold.release",
+      { holdRecordId: placedHold.id, releaseReason: "Test cleanup" },
+      owner.headers,
+    );
+
+    // Fix 6: Half-open boundary (`atMs >= effectiveUntilMs`), filtered-out superseder lookup,
+    // and bitemporal `knownAt` non-leakage of post-knownAt supersession!
+    const exactExpiryPrecedents = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "discount reseller X", inForceAsOf: "2026-03-31T23:59:59.000Z", excludeDecisionId: q2.id },
+      viewer.headers,
+    );
+    const q1AtExactExpiry = exactExpiryPrecedents.precedents.find((p) => p.decisionId === q1.id);
+    assert.ok(q1AtExactExpiry);
+    assert.equal(q1AtExactExpiry.inForceAtQueryTime, false, "half-open [effectiveFrom, effectiveUntil) expires at exact effectiveUntil");
+
+    // Filtered-out superseder (`excludeDecisionId: q2.id`): Q1 still resolves Q2's Apr 1 effectiveFrom!
+    const mar15ExcludedQ2 = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "discount reseller X", inForceAsOf: "2026-03-15T12:00:00.000Z", excludeDecisionId: q2.id },
+      viewer.headers,
+    );
+    assert.equal(
+      mar15ExcludedQ2.precedents.find((p) => p.decisionId === q1.id)?.inForceAtQueryTime,
+      true,
+    );
+
+    // Bitemporal `knownAt`: set `knownAt` strictly between Q1 decided and Q2 created (use Q1's decidedAt!).
+    const q1Rec = await okHttp<DecisionRecord>("decisions.decision.get", { id: q1.id }, owner.headers);
+    const q2Rec = await okHttp<DecisionRecord>("decisions.decision.get", { id: q2.id }, owner.headers);
+    const q1DecidedMs = Date.parse(q1Rec.choice!.decidedAt);
+    const q2CreatedMs = Date.parse(q2Rec.createdAt);
+    assert.ok(q2CreatedMs > q1DecidedMs, "Q2 must be created after Q1 was decided");
+    const beforeQ2Iso = new Date(q1DecidedMs).toISOString();
+    const bitemporalSearch = await okHttp<{ precedents: DecisionPrecedentMatch[] }>(
+      "decisions.precedent.search",
+      { query: "discount reseller X", knownAt: beforeQ2Iso },
+      viewer.headers,
+    );
+    const q1AtKnown = bitemporalSearch.precedents.find((p) => p.decisionId === q1.id);
+    assert.ok(q1AtKnown);
+    assert.equal(
+      q1AtKnown.supersededByDecisionId,
+      undefined,
+      "knownAt before Q2 creation must NEVER leak post-knownAt supersededByDecisionId",
+    );
+
+    // Reopening Q2 clears `supersededByDecisionId` on Q1 in BOTH `decisions.time.get` and `decisions.decision.get`!
+    await okHttp("decisions.decision.reopen", { id: q2.id, reason: "Re-evaluating Q2" }, decider.headers);
+    const q1TimeAfterQ2Reopen = await okHttp<DecisionTimeView>(
+      "decisions.time.get",
+      { decisionId: q1.id },
+      owner.headers,
+    );
+    assert.equal(q1TimeAfterQ2Reopen.supersededByDecisionId, undefined);
+    const q1RecAfterQ2Reopen = await okHttp<DecisionRecord>(
+      "decisions.decision.get",
+      { id: q1.id },
+      owner.headers,
+    );
+    assert.equal(q1RecAfterQ2Reopen.time.supersededByDecisionId, undefined);
   });
 }

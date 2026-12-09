@@ -1,5 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { DecisionAction, DecisionState } from "@open-workspace/core/decisions";
+import type { DecisionAction, DecisionState, DecisionTimeFields } from "@open-workspace/core/decisions";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   fingerprintOf,
@@ -24,7 +24,8 @@ import { DECISION_RESOURCE } from "./service.ts";
  *   2. Validity windows (`effectiveFrom`, `effectiveUntil`), advance P2 renewal notice
  *      (`decisions.validity.lapsing`), and cycle-safe `supersedesDecisionId` / `supersededByDecisionId`
  *      chains for bitemporal precedent search.
- *   3. Clean `modules/todos` task linking via `decisions.time.linkTask` with live ACL verification.
+ *   3. Clean `modules/todos` task linking via `decisions.time.linkTask` with live ACL verification
+ *      and fail-closed redaction for unreadable private tasks.
  *
  * Works 100% with ZERO model configured (P.3).
  */
@@ -403,7 +404,8 @@ export function evaluateValidityAt(params: {
     return { inForce: false, status: "upcoming" };
   }
 
-  if (effectiveUntilMs !== null && atMs > effectiveUntilMs) {
+  // Half-open upper bound `[effectiveFrom, effectiveUntil)`: at exact `effectiveUntilMs`, the decision has expired.
+  if (effectiveUntilMs !== null && atMs >= effectiveUntilMs) {
     return { inForce: false, status: "expired" };
   }
 
@@ -443,8 +445,11 @@ export interface DecisionTimeServiceOptions {
   notifications?: Notifications;
   capabilities: () => CapabilityRegistry | undefined;
   canReadDecision: (context: ExecutionContext, decision: StoredDecision) => Promise<boolean>;
+  canEditDecision: (context: ExecutionContext, decision: StoredDecision) => Promise<boolean>;
   requireReadableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
   requireEditableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
+  requireGovernanceDecision: (context: ExecutionContext, decisionId: string, action: string) => Promise<StoredDecision>;
+  assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
   now?: () => number;
 }
 
@@ -453,8 +458,23 @@ export interface DecisionTimeService {
   getTime(context: ExecutionContext, input: GetDecisionTimeInput): Promise<DecisionTimeView>;
   checkDue(context: ExecutionContext, input: CheckDueInput): Promise<CheckDueResult>;
   linkTask(context: ExecutionContext, input: LinkTaskInput): Promise<LinkTaskResult>;
+  validateTimeFields(
+    context: ExecutionContext,
+    decisionId: string,
+    time: DecisionTimeFields,
+    existing?: StoredDecision,
+  ): Promise<void>;
+  validateBeforeDecide(context: ExecutionContext, decision: StoredDecision): Promise<void>;
+  syncFromOptions(context: ExecutionContext, decision: StoredDecision): Promise<void>;
+  syncFromDecisionUpdate(
+    context: ExecutionContext,
+    decision: StoredDecision,
+    previous?: StoredDecision,
+  ): Promise<void>;
   onDecisionDecided(workspaceId: string, decision: StoredDecision, decidedAtMs: number): Promise<void>;
   onDecisionReopened(workspaceId: string, decisionId: string, reopenedAtMs: number): Promise<void>;
+  onDecisionWithdrawn(workspaceId: string, decisionId: string, withdrawnAtMs: number): Promise<void>;
+  syncPriorDecisionRecordAfterTransition(workspaceId: string, decision: StoredDecision): Promise<void>;
 }
 
 export function createDecisionTimeService(options: DecisionTimeServiceOptions): DecisionTimeService {
@@ -466,8 +486,11 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     notifications,
     capabilities,
     canReadDecision,
+    canEditDecision,
     requireReadableDecision,
     requireEditableDecision,
+    requireGovernanceDecision,
+    assertNotUnderLegalHold,
   } = options;
   const now = options.now ?? (() => Date.now());
 
@@ -481,6 +504,12 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     }
   }
 
+  function isOwnerOrDecider(context: ExecutionContext, decision: StoredDecision): boolean {
+    if (context.actor.kind === "system") return true;
+    const uid = context.actor.id;
+    return decision.ownerId === uid || decision.deciderIds.includes(uid);
+  }
+
   async function resolveSupersededEffectiveFrom(
     workspaceId: string,
     supersededByDecisionId: string | null,
@@ -490,11 +519,8 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
       timeRepository.get(workspaceId, supersededByDecisionId),
       decisionsRepository.getDecision(workspaceId, supersededByDecisionId),
     ]);
-    return (
-      nextMeta?.effectiveFrom ??
-      parseIsoOrNull(nextDec?.time.effectiveFrom) ??
-      parseIsoOrNull(nextDec?.decidedAt)
-    );
+    const effFrom = nextMeta ? nextMeta.effectiveFrom : parseIsoOrNull(nextDec?.time.effectiveFrom);
+    return effFrom ?? parseIsoOrNull(nextDec?.decidedAt);
   }
 
   async function loadLinkedTasks(
@@ -508,28 +534,61 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
 
     const out: LinkedDecisionTaskView[] = [];
     for (const action of taskActions) {
-      const taskId = action.resource?.type === "todos.todo" ? action.resource.id : action.id;
+      const isTodoResource =
+        action.resource?.type === "todos.todo" || action.resource?.type === "todos.item";
+      const taskId = isTodoResource && action.resource ? action.resource.id : action.id;
       let liveTodo: TodoCapabilityItem | undefined;
       let readable = false;
-      if (registry && action.resource?.type === "todos.todo") {
-        try {
-          liveTodo = (await registry.execute(
-            "todos.item.get",
-            { item: action.resource.id },
-            context,
-          )) as TodoCapabilityItem;
-          readable = true;
-        } catch {
-          // Live task may be deleted or restricted for this viewer; never leak private task fields.
-          liveTodo = undefined;
-          readable = false;
+      if (isTodoResource && action.resource) {
+        if (registry) {
+          try {
+            liveTodo = (await registry.execute(
+              "todos.item.get",
+              { item: action.resource.id },
+              context,
+            )) as TodoCapabilityItem;
+            readable = true;
+          } catch {
+            // Fail closed: private/deleted task must NEVER leak title, status, or due date.
+            liveTodo = undefined;
+            readable = false;
+          }
         }
+        if (!readable || !liveTodo) {
+          out.push({
+            actionId: action.id,
+            taskId,
+            title: "Restricted task",
+            state: "unknown",
+            completed: false,
+            overdue: false,
+            actionStatus: "unknown",
+            linkedAt: new Date(action.linkedAt).toISOString(),
+            linkedBy: action.linkedBy,
+            readable: false,
+          });
+          continue;
+        }
+        out.push({
+          actionId: action.id,
+          taskId,
+          title: liveTodo.title,
+          state: liveTodo.state,
+          completed: liveTodo.state === "done",
+          overdue: Boolean(liveTodo.overdue),
+          ...(liveTodo.due?.date ? { dueDate: liveTodo.due.date } : {}),
+          ...(liveTodo.due?.at ? { dueAt: liveTodo.due.at } : {}),
+          actionStatus: mapTodoStateToAction(liveTodo).status,
+          linkedAt: new Date(action.linkedAt).toISOString(),
+          linkedBy: action.linkedBy,
+          readable: true,
+        });
+        continue;
       }
-      const dueDate = liveTodo?.due?.date;
-      const dueAt = liveTodo?.due?.at;
-      const state: LinkedDecisionTaskView["state"] = liveTodo
-        ? liveTodo.state
-        : action.status === "done"
+
+      // Non-todo generic task action (no private todo resource backing it).
+      const state: LinkedDecisionTaskView["state"] =
+        action.status === "done"
           ? "done"
           : action.status === "cancelled"
             ? "dismissed"
@@ -541,16 +600,14 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
       out.push({
         actionId: action.id,
         taskId,
-        title: liveTodo?.title ?? action.title,
+        title: action.title,
         state,
         completed: state === "done",
-        overdue: Boolean(liveTodo?.overdue),
-        ...(dueDate ? { dueDate } : {}),
-        ...(dueAt ? { dueAt } : {}),
+        overdue: false,
         actionStatus: action.status,
         linkedAt: new Date(action.linkedAt).toISOString(),
         linkedBy: action.linkedBy,
-        readable,
+        readable: true,
       });
     }
     return out;
@@ -568,21 +625,20 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
       loadLinkedTasks(context, decision),
     ]);
 
+    // Live option closing times are ALWAYS authoritative (deleting an option clears earliestOptionClosesAt).
     const optionClose = computeEarliestOptionClose(opts, versions);
-    const deadlineMs = meta?.deadlineAt ?? parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt);
-    const earliestOptMs = optionClose.ms ?? meta?.earliestOptionClosesAt ?? null;
-    const effective = resolveEffectiveDeadline(deadlineMs, {
-      ms: earliestOptMs,
-      optionId: optionClose.optionId,
-      optionTitle: optionClose.optionTitle,
-    });
+    const deadlineMs = meta
+      ? meta.deadlineAt
+      : (parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt));
+    const earliestOptMs = optionClose.ms;
+    const effective = resolveEffectiveDeadline(deadlineMs, optionClose);
 
     const elevateToP0Hours = meta?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS;
     const renewalLeadDays = meta?.renewalLeadDays ?? decision.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
-    const effectiveFromMs = meta?.effectiveFrom ?? parseIsoOrNull(decision.time.effectiveFrom);
-    const effectiveUntilMs = meta?.effectiveUntil ?? parseIsoOrNull(decision.time.effectiveUntil);
-    const supersedesDecisionId = meta?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? null;
-    const supersededByDecisionId = meta?.supersededByDecisionId ?? decision.time.supersededByDecisionId ?? null;
+    const effectiveFromMs = meta ? meta.effectiveFrom : parseIsoOrNull(decision.time.effectiveFrom);
+    const effectiveUntilMs = meta ? meta.effectiveUntil : parseIsoOrNull(decision.time.effectiveUntil);
+    const supersedesDecisionId = meta ? meta.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
+    const supersededByDecisionId = meta ? meta.supersededByDecisionId : (decision.time.supersededByDecisionId ?? null);
 
     const deadlineImminent =
       ACTIVE_UNDECIDED_STATES.has(decision.state) &&
@@ -665,12 +721,100 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
       visited.add(cursor);
       const meta: StoredDecisionTimeMetadata | undefined = await timeRepository.get(workspaceId, cursor);
       const dec: StoredDecision | undefined = await decisionsRepository.getDecision(workspaceId, cursor);
-      const next: string | null = meta?.supersedesDecisionId ?? dec?.time.supersedesDecisionId ?? null;
+      const next: string | null = meta ? meta.supersedesDecisionId : (dec?.time.supersedesDecisionId ?? null);
       if (next === decisionId) {
         throw new WorkspaceError("invalid_input", "Supersession cycle detected across decisions.");
       }
       cursor = next;
     }
+  }
+
+  async function validateSupersedesTarget(
+    context: ExecutionContext,
+    decisionId: string,
+    targetSupersedesId: string,
+  ): Promise<StoredDecision> {
+    const trimmed = targetSupersedesId.trim();
+    if (!trimmed) {
+      throw new WorkspaceError("invalid_input", "supersedesDecisionId must not be empty.");
+    }
+    if (trimmed === decisionId) {
+      throw new WorkspaceError("invalid_input", "A decision cannot supersede itself.");
+    }
+    // Require governance (owner/decider) rights on the prior decision in the same workspace —
+    // never allow a viewer or consulted participant to mark another owner's decision superseded.
+    const prior = await requireGovernanceDecision(context, trimmed, "supersede this decision");
+    await detectSupersedesCycle(context.workspace, decisionId, prior.id);
+
+    // Reject competing supersession: if the prior decision is already superseded by a different active decision.
+    const priorMeta = await timeRepository.get(context.workspace, prior.id);
+    const currentSupersederId = priorMeta
+      ? priorMeta.supersededByDecisionId
+      : (prior.time.supersededByDecisionId ?? null);
+    if (currentSupersederId && currentSupersederId !== decisionId) {
+      const competing = await decisionsRepository.getDecision(context.workspace, currentSupersederId);
+      if (competing && DECIDED_OR_LATER_STATES.has(competing.state)) {
+        throw new WorkspaceError(
+          "conflict",
+          "Prior decision is already superseded by another active decision.",
+        );
+      }
+    }
+    return prior;
+  }
+
+  async function validateTimeFields(
+    context: ExecutionContext,
+    decisionId: string,
+    time: DecisionTimeFields,
+    existing?: StoredDecision,
+  ): Promise<void> {
+    const effFrom = parseOptionalIsoMs(time.effectiveFrom, "effectiveFrom") ?? null;
+    const effUntil = parseOptionalIsoMs(time.effectiveUntil, "effectiveUntil") ?? null;
+    if (effFrom !== null && effUntil !== null && effUntil <= effFrom) {
+      throw new WorkspaceError("invalid_input", "effectiveUntil must be strictly after effectiveFrom.");
+    }
+    const nextSupersedes = time.supersedesDecisionId?.trim() || null;
+    const existingMeta = existing ? await timeRepository.get(context.workspace, existing.id) : undefined;
+    const prevSupersedes = existingMeta
+      ? existingMeta.supersedesDecisionId
+      : (existing?.time.supersedesDecisionId ?? null);
+    if (nextSupersedes && (!existing || nextSupersedes !== prevSupersedes)) {
+      await validateSupersedesTarget(context, decisionId, nextSupersedes);
+    }
+  }
+
+  async function validateBeforeDecide(context: ExecutionContext, decision: StoredDecision): Promise<void> {
+    const meta = await timeRepository.get(context.workspace, decision.id);
+    const supersedesId = meta ? meta.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
+    if (!supersedesId) return;
+    await validateSupersedesTarget(context, decision.id, supersedesId);
+  }
+
+  async function syncPriorDecisionRecord(
+    workspaceId: string,
+    priorDecisionId: string,
+    supersededByDecisionId: string | null,
+    at: number,
+  ): Promise<void> {
+    await decisionsRepository.atomically(async (store) => {
+      const fresh = await store.getDecision(workspaceId, priorDecisionId);
+      if (!fresh) return;
+      const current = fresh.time.supersededByDecisionId ?? null;
+      if (current === supersededByDecisionId) return;
+      const nextTime = { ...fresh.time };
+      if (supersededByDecisionId) {
+        nextTime.supersededByDecisionId = supersededByDecisionId;
+      } else {
+        delete nextTime.supersededByDecisionId;
+      }
+      await store.putDecision({
+        ...fresh,
+        time: nextTime,
+        version: fresh.version + 1,
+        updatedAt: at,
+      });
+    });
   }
 
   async function syncPriorSupersededBy(
@@ -683,25 +827,23 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     const prior = await decisionsRepository.getDecision(workspaceId, priorDecisionId);
     if (!prior) return;
     await timeRepository.setSupersededBy(workspaceId, priorDecisionId, supersededByDecisionId, at, actorId);
-    const nextTime = { ...prior.time };
-    if (supersededByDecisionId) {
-      nextTime.supersededByDecisionId = supersededByDecisionId;
-    } else if (nextTime.supersededByDecisionId) {
-      delete nextTime.supersededByDecisionId;
-    }
-    await decisionsRepository.putDecision({
-      ...prior,
-      time: nextTime,
-      version: prior.version + 1,
-      updatedAt: at,
-    });
+    await syncPriorDecisionRecord(workspaceId, priorDecisionId, supersededByDecisionId, at);
   }
 
   async function setTime(context: ExecutionContext, input: SetDecisionTimeInput): Promise<DecisionTimeView> {
     assertMemberAccess(context);
     const decision = await requireEditableDecision(context, input.decisionId);
-    const at = now();
+    if (decision.state === "withdrawn") {
+      throw new WorkspaceError("conflict", "Reopen a withdrawn decision before editing its time metadata.");
+    }
+    if (DECIDED_OR_LATER_STATES.has(decision.state)) {
+      await requireGovernanceDecision(context, decision.id, "edit post-decision validity or supersession");
+    }
+    if (assertNotUnderLegalHold) {
+      await assertNotUnderLegalHold(context, decision, "edit decision time metadata");
+    }
 
+    const at = now();
     const parsedDeadline = parseOptionalIsoMs(input.deadlineAt, "deadlineAt");
     const parsedEffectiveFrom = parseOptionalIsoMs(input.effectiveFrom, "effectiveFrom");
     const parsedEffectiveUntil = parseOptionalIsoMs(input.effectiveUntil, "effectiveUntil");
@@ -726,53 +868,54 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     ]);
     const optionClose = computeEarliestOptionClose(opts, versions);
 
-    const nextDeadline =
-      parsedDeadline !== undefined
-        ? parsedDeadline
-        : existing?.deadlineAt ?? parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt);
-    const nextEffectiveFrom =
-      parsedEffectiveFrom !== undefined
-        ? parsedEffectiveFrom
-        : existing?.effectiveFrom ?? parseIsoOrNull(decision.time.effectiveFrom);
-    const nextEffectiveUntil =
-      parsedEffectiveUntil !== undefined
-        ? parsedEffectiveUntil
-        : existing?.effectiveUntil ?? parseIsoOrNull(decision.time.effectiveUntil);
+    const prevDeadline = existing
+      ? existing.deadlineAt
+      : (parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt));
+    const prevEffectiveFrom = existing ? existing.effectiveFrom : parseIsoOrNull(decision.time.effectiveFrom);
+    const prevEffectiveUntil = existing ? existing.effectiveUntil : parseIsoOrNull(decision.time.effectiveUntil);
+    const prevElevateHours = existing?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS;
+    const prevRenewalLeadDays =
+      existing?.renewalLeadDays ?? decision.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
+
+    const nextDeadline = parsedDeadline !== undefined ? parsedDeadline : prevDeadline;
+    const nextEffectiveFrom = parsedEffectiveFrom !== undefined ? parsedEffectiveFrom : prevEffectiveFrom;
+    const nextEffectiveUntil = parsedEffectiveUntil !== undefined ? parsedEffectiveUntil : prevEffectiveUntil;
+    const nextElevateHours = input.elevateToP0Hours ?? prevElevateHours;
+    const nextRenewalLeadDays = input.renewalLeadDays ?? prevRenewalLeadDays;
 
     if (nextEffectiveFrom !== null && nextEffectiveUntil !== null && nextEffectiveUntil <= nextEffectiveFrom) {
       throw new WorkspaceError("invalid_input", "effectiveUntil must be strictly after effectiveFrom.");
     }
 
-    const prevSupersedes = existing?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? null;
+    const prevSupersedes = existing ? existing.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
     let nextSupersedes = prevSupersedes;
     if (input.supersedesDecisionId !== undefined) {
       const trimmed = input.supersedesDecisionId === null ? null : input.supersedesDecisionId.trim() || null;
       if (trimmed !== null) {
-        // Validate target exists in same workspace and caller has live read access.
-        await requireReadableDecision(context, trimmed);
-        await detectSupersedesCycle(context.workspace, decision.id, trimmed);
+        await validateSupersedesTarget(context, decision.id, trimmed);
       }
       nextSupersedes = trimmed;
     }
 
-    const deadlineChanged = parsedDeadline !== undefined && parsedDeadline !== (existing?.deadlineAt ?? null);
+    const deadlineWindowChanged =
+      nextDeadline !== prevDeadline ||
+      optionClose.ms !== (existing?.earliestOptionClosesAt ?? null) ||
+      nextElevateHours !== prevElevateHours;
     const renewalWindowChanged =
-      (parsedEffectiveUntil !== undefined && parsedEffectiveUntil !== (existing?.effectiveUntil ?? null)) ||
-      (input.renewalLeadDays !== undefined && input.renewalLeadDays !== (existing?.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS));
+      nextEffectiveUntil !== prevEffectiveUntil || nextRenewalLeadDays !== prevRenewalLeadDays;
 
     const saved: StoredDecisionTimeMetadata = {
       workspaceId: context.workspace,
       decisionId: decision.id,
       deadlineAt: nextDeadline,
       earliestOptionClosesAt: optionClose.ms,
-      elevateToP0Hours: input.elevateToP0Hours ?? existing?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS,
+      elevateToP0Hours: nextElevateHours,
       effectiveFrom: nextEffectiveFrom,
       effectiveUntil: nextEffectiveUntil,
-      renewalLeadDays:
-        input.renewalLeadDays ?? existing?.renewalLeadDays ?? decision.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+      renewalLeadDays: nextRenewalLeadDays,
       supersedesDecisionId: nextSupersedes,
-      supersededByDecisionId: existing?.supersededByDecisionId ?? decision.time.supersededByDecisionId ?? null,
-      deadlineAlertSentAt: deadlineChanged ? null : existing?.deadlineAlertSentAt ?? null,
+      supersededByDecisionId: existing ? existing.supersededByDecisionId : (decision.time.supersededByDecisionId ?? null),
+      deadlineAlertSentAt: deadlineWindowChanged ? null : existing?.deadlineAlertSentAt ?? null,
       renewalAlertSentAt: renewalWindowChanged ? null : existing?.renewalAlertSentAt ?? null,
       updatedAt: at,
       updatedBy: context.actor.id,
@@ -852,12 +995,23 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
 
   async function checkDue(context: ExecutionContext, input: CheckDueInput): Promise<CheckDueResult> {
     assertMemberAccess(context);
-    const asOfMs = parseOptionalIsoMs(input.asOf, "asOf") ?? now();
+    const at = now();
+    const asOfMs = parseOptionalIsoMs(input.asOf, "asOf") ?? at;
+    const isFutureAsOf = asOfMs > at;
 
     const candidates: StoredDecision[] = [];
     if (input.decisionId) {
-      const dec = await requireReadableDecision(context, input.decisionId);
-      candidates.push(dec);
+      // Require live edit access (never allow read-only `informed` viewers to trigger checkDue mutations!).
+      const dec = await requireEditableDecision(context, input.decisionId);
+      if (isFutureAsOf && !isOwnerOrDecider(context, dec)) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Only the decision owner or named deciders can evaluate future asOf timestamps.",
+        );
+      }
+      if (dec.state !== "withdrawn") {
+        candidates.push(dec);
+      }
     } else {
       let cursorUpdatedAt: number | undefined;
       let cursorId: string | undefined;
@@ -871,9 +1025,11 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
         if (batch.length === 0) break;
         for (const d of batch) {
           if (d.state === "withdrawn") continue;
-          if (context.actor.kind === "system" || (await canReadDecision(context, d))) {
-            candidates.push(d);
+          if (context.actor.kind !== "system") {
+            if (!(await canEditDecision(context, d))) continue;
+            if (isFutureAsOf && !isOwnerOrDecider(context, d)) continue;
           }
+          candidates.push(d);
         }
         if (batch.length < 200) break;
         const last = batch[batch.length - 1]!;
@@ -893,23 +1049,22 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
         decisionsRepository.listOptionVersions(context.workspace, decision.id),
       ]);
 
+      // Live option closing times are strictly authoritative (never fall back to stale stored earliestOptionClosesAt).
       const optionClose = computeEarliestOptionClose(opts, versions);
-      const deadlineMs = meta?.deadlineAt ?? parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt);
-      const earliestOptMs = optionClose.ms ?? meta?.earliestOptionClosesAt ?? null;
+      const deadlineMs = meta
+        ? meta.deadlineAt
+        : (parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt));
+      const earliestOptMs = optionClose.ms;
       const elevateToP0Hours = meta?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS;
-      const effectiveFromMs = meta?.effectiveFrom ?? parseIsoOrNull(decision.time.effectiveFrom);
-      const effectiveUntilMs = meta?.effectiveUntil ?? parseIsoOrNull(decision.time.effectiveUntil);
+      const effectiveFromMs = meta ? meta.effectiveFrom : parseIsoOrNull(decision.time.effectiveFrom);
+      const effectiveUntilMs = meta ? meta.effectiveUntil : parseIsoOrNull(decision.time.effectiveUntil);
       const renewalLeadDays = meta?.renewalLeadDays ?? decision.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
-      const supersedesDecisionId = meta?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? null;
-      const supersededByDecisionId = meta?.supersededByDecisionId ?? decision.time.supersededByDecisionId ?? null;
+      const supersedesDecisionId = meta ? meta.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
+      const supersededByDecisionId = meta ? meta.supersededByDecisionId : (decision.time.supersededByDecisionId ?? null);
 
       // Branch A: Open/preparing/ready decision approaching effective deadline -> elevate to P0!
       if (ACTIVE_UNDECIDED_STATES.has(decision.state)) {
-        const effective = resolveEffectiveDeadline(deadlineMs, {
-          ms: earliestOptMs,
-          optionId: optionClose.optionId,
-          optionTitle: optionClose.optionTitle,
-        });
+        const effective = resolveEffectiveDeadline(deadlineMs, optionClose);
         if (effective.effectiveMs !== null && effective.effectiveMs - asOfMs <= elevateToP0Hours * 3_600_000) {
           await timeRepository.ensureRow({
             workspaceId: context.workspace,
@@ -924,10 +1079,11 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
             supersededByDecisionId,
             deadlineAlertSentAt: null,
             renewalAlertSentAt: null,
-            updatedAt: asOfMs,
+            updatedAt: at,
             updatedBy: context.actor.id,
           });
-          const claimed = await timeRepository.claimDeadlineAlert(context.workspace, decision.id, asOfMs);
+          // Record real server time `at` (never caller-supplied future `asOfMs`) for auditability.
+          const claimed = await timeRepository.claimDeadlineAlert(context.workspace, decision.id, at);
           if (!claimed) {
             skippedCount += 1;
             continue;
@@ -1055,10 +1211,10 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
           supersededByDecisionId: null,
           deadlineAlertSentAt: null,
           renewalAlertSentAt: null,
-          updatedAt: asOfMs,
+          updatedAt: at,
           updatedBy: context.actor.id,
         });
-        const claimed = await timeRepository.claimRenewalAlert(context.workspace, decision.id, asOfMs);
+        const claimed = await timeRepository.claimRenewalAlert(context.workspace, decision.id, at);
         if (!claimed) {
           skippedCount += 1;
           continue;
@@ -1236,13 +1392,104 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     };
   }
 
+  async function syncFromOptions(context: ExecutionContext, decision: StoredDecision): Promise<void> {
+    const [existing, opts, versions] = await Promise.all([
+      timeRepository.get(decision.workspaceId, decision.id),
+      decisionsRepository.listOptions(decision.workspaceId, decision.id),
+      decisionsRepository.listOptionVersions(decision.workspaceId, decision.id),
+    ]);
+    const optionClose = computeEarliestOptionClose(opts, versions);
+    if (!existing && optionClose.ms === null) return;
+    const at = now();
+    const prevOptMs = existing?.earliestOptionClosesAt ?? null;
+    if (existing && prevOptMs === optionClose.ms) return;
+    await timeRepository.upsert({
+      workspaceId: decision.workspaceId,
+      decisionId: decision.id,
+      deadlineAt: existing
+        ? existing.deadlineAt
+        : (parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt)),
+      earliestOptionClosesAt: optionClose.ms,
+      elevateToP0Hours: existing?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS,
+      effectiveFrom: existing ? existing.effectiveFrom : parseIsoOrNull(decision.time.effectiveFrom),
+      effectiveUntil: existing ? existing.effectiveUntil : parseIsoOrNull(decision.time.effectiveUntil),
+      renewalLeadDays: existing?.renewalLeadDays ?? decision.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+      supersedesDecisionId: existing ? existing.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null),
+      supersededByDecisionId: existing ? existing.supersededByDecisionId : (decision.time.supersededByDecisionId ?? null),
+      // Reset deadline alert deduplication whenever option closing time changes!
+      deadlineAlertSentAt: null,
+      renewalAlertSentAt: existing?.renewalAlertSentAt ?? null,
+      updatedAt: at,
+      updatedBy: context.actor.id,
+    });
+  }
+
+  async function syncFromDecisionUpdate(
+    context: ExecutionContext,
+    decision: StoredDecision,
+    previous?: StoredDecision,
+  ): Promise<void> {
+    const [existing, opts, versions] = await Promise.all([
+      timeRepository.get(decision.workspaceId, decision.id),
+      decisionsRepository.listOptions(decision.workspaceId, decision.id),
+      decisionsRepository.listOptionVersions(decision.workspaceId, decision.id),
+    ]);
+    const optionClose = computeEarliestOptionClose(opts, versions);
+    const nextDeadline = parseIsoOrNull(decision.deadlineAt) ?? parseIsoOrNull(decision.time.deadlineAt);
+    const nextEffFrom = parseIsoOrNull(decision.time.effectiveFrom);
+    const nextEffUntil = parseIsoOrNull(decision.time.effectiveUntil);
+    const nextRenewalDays =
+      decision.time.reDecisionLeadDays ?? existing?.renewalLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
+    const nextSupersedes = decision.time.supersedesDecisionId?.trim() || null;
+
+    const prevDeadline = existing
+      ? existing.deadlineAt
+      : (parseIsoOrNull(previous?.deadlineAt) ?? parseIsoOrNull(previous?.time.deadlineAt));
+    const prevEffUntil = existing ? existing.effectiveUntil : parseIsoOrNull(previous?.time.effectiveUntil);
+    const prevRenewalDays = existing?.renewalLeadDays ?? previous?.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS;
+    const prevSupersedes = existing ? existing.supersedesDecisionId : (previous?.time.supersedesDecisionId ?? null);
+
+    const deadlineChanged = nextDeadline !== prevDeadline || optionClose.ms !== (existing?.earliestOptionClosesAt ?? null);
+    const renewalChanged = nextEffUntil !== prevEffUntil || nextRenewalDays !== prevRenewalDays;
+    const at = now();
+
+    await timeRepository.upsert({
+      workspaceId: decision.workspaceId,
+      decisionId: decision.id,
+      deadlineAt: nextDeadline,
+      earliestOptionClosesAt: optionClose.ms,
+      elevateToP0Hours: existing?.elevateToP0Hours ?? DEFAULT_ELEVATE_TO_P0_HOURS,
+      effectiveFrom: nextEffFrom,
+      effectiveUntil: nextEffUntil,
+      renewalLeadDays: nextRenewalDays,
+      supersedesDecisionId: nextSupersedes,
+      supersededByDecisionId: existing ? existing.supersededByDecisionId : (decision.time.supersededByDecisionId ?? null),
+      deadlineAlertSentAt: deadlineChanged ? null : existing?.deadlineAlertSentAt ?? null,
+      renewalAlertSentAt: renewalChanged ? null : existing?.renewalAlertSentAt ?? null,
+      updatedAt: at,
+      updatedBy: context.actor.id,
+    });
+
+    if (DECIDED_OR_LATER_STATES.has(decision.state)) {
+      if (prevSupersedes && prevSupersedes !== nextSupersedes) {
+        const oldPriorMeta = await timeRepository.get(decision.workspaceId, prevSupersedes);
+        if (oldPriorMeta?.supersededByDecisionId === decision.id) {
+          await syncPriorSupersededBy(decision.workspaceId, prevSupersedes, null, at, context.actor.id);
+        }
+      }
+      if (nextSupersedes && nextSupersedes !== prevSupersedes) {
+        await syncPriorSupersededBy(decision.workspaceId, nextSupersedes, decision.id, at, context.actor.id);
+      }
+    }
+  }
+
   async function onDecisionDecided(
     workspaceId: string,
     decision: StoredDecision,
     decidedAtMs: number,
   ): Promise<void> {
     const meta = await timeRepository.get(workspaceId, decision.id);
-    const supersedesId = meta?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? null;
+    const supersedesId = meta ? meta.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
     if (!supersedesId) return;
     // Runs inside DecisionsService's `atomically(...)` transaction via `joinMethods` on `decision_time_metadata`.
     await timeRepository.setSupersededBy(
@@ -1254,18 +1501,46 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     );
   }
 
-  async function onDecisionReopened(
+  async function clearSupersededOnPrior(
     workspaceId: string,
     decisionId: string,
-    reopenedAtMs: number,
+    atMs: number,
   ): Promise<void> {
     const meta = await timeRepository.get(workspaceId, decisionId);
     const supersedesId = meta?.supersedesDecisionId ?? null;
     if (!supersedesId) return;
     const priorMeta = await timeRepository.get(workspaceId, supersedesId);
     if (priorMeta?.supersededByDecisionId === decisionId) {
-      await timeRepository.setSupersededBy(workspaceId, supersedesId, null, reopenedAtMs, "system");
+      await timeRepository.setSupersededBy(workspaceId, supersedesId, null, atMs, "system");
     }
+  }
+
+  async function onDecisionReopened(
+    workspaceId: string,
+    decisionId: string,
+    reopenedAtMs: number,
+  ): Promise<void> {
+    await clearSupersededOnPrior(workspaceId, decisionId, reopenedAtMs);
+  }
+
+  async function onDecisionWithdrawn(
+    workspaceId: string,
+    decisionId: string,
+    withdrawnAtMs: number,
+  ): Promise<void> {
+    await clearSupersededOnPrior(workspaceId, decisionId, withdrawnAtMs);
+  }
+
+  async function syncPriorDecisionRecordAfterTransition(
+    workspaceId: string,
+    decision: StoredDecision,
+  ): Promise<void> {
+    const meta = await timeRepository.get(workspaceId, decision.id);
+    const supersedesId = meta ? meta.supersedesDecisionId : (decision.time.supersedesDecisionId ?? null);
+    if (!supersedesId) return;
+    const priorMeta = await timeRepository.get(workspaceId, supersedesId);
+    const expected = priorMeta ? priorMeta.supersededByDecisionId : null;
+    await syncPriorDecisionRecord(workspaceId, supersedesId, expected, now());
   }
 
   return {
@@ -1273,7 +1548,13 @@ export function createDecisionTimeService(options: DecisionTimeServiceOptions): 
     getTime,
     checkDue,
     linkTask,
+    validateTimeFields,
+    validateBeforeDecide,
+    syncFromOptions,
+    syncFromDecisionUpdate,
     onDecisionDecided,
     onDecisionReopened,
+    onDecisionWithdrawn,
+    syncPriorDecisionRecordAfterTransition,
   };
 }

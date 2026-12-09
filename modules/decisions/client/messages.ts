@@ -560,6 +560,7 @@ export default {
   "decisions.time.supersedes": "Supersedes: {target}",
   "decisions.time.linkedTasksPill": "Tasks: {done}/{total}",
   "decisions.time.linkedTasksHeading": "Linked tasks",
+  "decisions.time.restrictedTask": "Restricted task",
   "decisions.time.taskState.pending": "Pending",
   "decisions.time.taskState.open": "Open",
   "decisions.time.taskState.done": "Done",

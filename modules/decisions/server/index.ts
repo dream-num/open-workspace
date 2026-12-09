@@ -737,6 +737,10 @@ export const decisions: ServerModule = {
       await timeServiceRef?.onDecisionReopened(workspaceId, decisionId, (server.now ?? Date.now)());
     };
 
+    const sharedOnWithdrawn = async (workspaceId: string, decisionId: string) => {
+      await timeServiceRef?.onDecisionWithdrawn(workspaceId, decisionId, (server.now ?? Date.now)());
+    };
+
     const service = createDecisionsService({
       repository: decisionsRepository,
       events,
@@ -761,6 +765,17 @@ export const decisions: ServerModule = {
       onProjectDecisionOrMaterialAdded: (ctx, dec, pins) => reviewService.syncResourceIntoActiveHolds(ctx, dec, pins),
       onDecided: sharedOnDecided,
       onReopened: sharedOnReopened,
+      onWithdrawn: sharedOnWithdrawn,
+      validateTimeFields: (ctx, decisionId, time, existing) =>
+        timeServiceRef ? timeServiceRef.validateTimeFields(ctx, decisionId, time, existing) : Promise.resolve(),
+      validateSupersessionBeforeDecide: (ctx, dec) =>
+        timeServiceRef ? timeServiceRef.validateBeforeDecide(ctx, dec) : Promise.resolve(),
+      onTimeFieldsChanged: (ctx, dec, prev) =>
+        timeServiceRef ? timeServiceRef.syncFromDecisionUpdate(ctx, dec, prev) : Promise.resolve(),
+      onOptionsChanged: (ctx, dec) =>
+        timeServiceRef ? timeServiceRef.syncFromOptions(ctx, dec) : Promise.resolve(),
+      afterSupersessionChanged: (workspaceId, dec) =>
+        timeServiceRef ? timeServiceRef.syncPriorDecisionRecordAfterTransition(workspaceId, dec) : Promise.resolve(),
       onRecordDecidedRationale: () =>
         briefServiceRef
           ? (ctx, dec, input) => briefServiceRef!.recordDecidedRationaleInternal(ctx, dec, input)
@@ -821,8 +836,11 @@ export const decisions: ServerModule = {
       notifications,
       capabilities: getCapabilities,
       canReadDecision: service.canReadDecisionAsync,
+      canEditDecision: service.canEditDecisionAsync,
       requireReadableDecision: service.requireReadableDecision,
       requireEditableDecision: service.requireEditableDecision,
+      requireGovernanceDecision: service.requireGovernanceDecision,
+      assertNotUnderLegalHold: (ctx, dec, action) => reviewService.assertDecisionNotUnderLegalHold(ctx, dec, action),
       now: server.now,
     });
     timeServiceRef = timeService;

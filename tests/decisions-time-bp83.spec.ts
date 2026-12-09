@@ -122,6 +122,18 @@ test("BP83-Lite: DecisionTimeBar deadline/option-close badge, validity window po
     // Click the "Superseded by" link and verify navigation lands on Q2!
     await supersededLink.click();
     await expect(ada.locator("h1")).toContainText(`Q2 reseller X discount ${stamp}`);
+
+    // 4. Grace (read-only informed viewer) opens Q2 -> Ada's private todo renders as non-link "Restricted task"!
+    await visit(grace, `#/decisions/${encodeURIComponent(q2.id)}`);
+    await expect(grace.getByTestId("decision-detail")).toBeVisible();
+    await expect(grace.getByTestId("decision-time-edit-btn")).toBeHidden();
+    const graceTasksPill = grace.getByTestId("decision-time-tasks-pill");
+    await expect(graceTasksPill).toBeVisible();
+    await graceTasksPill.click();
+    const restrictedTask = grace.getByTestId(`decision-time-task-restricted-${todo.id}`);
+    await expect(restrictedTask).toBeVisible();
+    await expect(restrictedTask).toContainText("Restricted task");
+    await expect(grace.getByTestId("decision-time-tasks-popover")).not.toContainText(`Configure Q2 tier in ERP ${stamp}`);
   } finally {
     await closeAccounts(accounts);
   }

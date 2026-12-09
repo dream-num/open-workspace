@@ -1157,7 +1157,12 @@ function DecisionDetailView({
         <DecisionTimeBar
           decision={decision}
           locale={locale}
-          canEdit={canEditDecision}
+          canEdit={
+            decision.state !== "withdrawn" &&
+            (isClosed
+              ? Boolean(effectiveUserId && (decision.ownerId === effectiveUserId || decision.deciderIds.includes(effectiveUserId)))
+              : canEditDecision)
+          }
           onUpdated={reload}
         />
       </header>

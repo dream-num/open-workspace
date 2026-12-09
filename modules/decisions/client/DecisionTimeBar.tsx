@@ -101,6 +101,12 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
   const [effectiveFromInput, setEffectiveFromInput] = useState("");
   const [effectiveUntilInput, setEffectiveUntilInput] = useState("");
   const [supersedesInput, setSupersedesInput] = useState("");
+  const [initialInputs, setInitialInputs] = useState({
+    deadline: "",
+    effectiveFrom: "",
+    effectiveUntil: "",
+    supersedes: "",
+  });
 
   const load = useCallback(async () => {
     try {
@@ -132,10 +138,17 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
   );
 
   function openEditor() {
-    setDeadlineInput(isoToDateInput(time?.deadlineAt ?? decision.time.deadlineAt));
-    setEffectiveFromInput(isoToDateInput(time?.effectiveFrom ?? decision.time.effectiveFrom));
-    setEffectiveUntilInput(isoToDateInput(time?.effectiveUntil ?? decision.time.effectiveUntil));
-    setSupersedesInput(time?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? "");
+    const init = {
+      deadline: isoToDateInput(time?.deadlineAt ?? decision.time.deadlineAt),
+      effectiveFrom: isoToDateInput(time?.effectiveFrom ?? decision.time.effectiveFrom),
+      effectiveUntil: isoToDateInput(time?.effectiveUntil ?? decision.time.effectiveUntil),
+      supersedes: time?.supersedesDecisionId ?? decision.time.supersedesDecisionId ?? "",
+    };
+    setInitialInputs(init);
+    setDeadlineInput(init.deadline);
+    setEffectiveFromInput(init.effectiveFrom);
+    setEffectiveUntilInput(init.effectiveUntil);
+    setSupersedesInput(init.supersedes);
     setError("");
     setTasksOpen(false);
     setEditOpen((prev) => !prev);
@@ -147,13 +160,23 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
     setSaving(true);
     setError("");
     try {
+      // Only send fields the editor actually changed so existing non-17:00 ISO timestamps are preserved verbatim.
       const payload: Record<string, unknown> = {
         decisionId: decision.id,
-        deadlineAt: deadlineInput ? `${deadlineInput}T17:00:00.000Z` : null,
-        effectiveFrom: effectiveFromInput ? `${effectiveFromInput}T00:00:00.000Z` : null,
-        effectiveUntil: effectiveUntilInput ? `${effectiveUntilInput}T23:59:59.000Z` : null,
-        supersedesDecisionId: supersedesInput.trim() ? supersedesInput.trim() : null,
       };
+      if (deadlineInput !== initialInputs.deadline) {
+        payload.deadlineAt = deadlineInput ? `${deadlineInput}T17:00:00.000Z` : null;
+      }
+      if (effectiveFromInput !== initialInputs.effectiveFrom) {
+        payload.effectiveFrom = effectiveFromInput ? `${effectiveFromInput}T00:00:00.000Z` : null;
+      }
+      if (effectiveUntilInput !== initialInputs.effectiveUntil) {
+        payload.effectiveUntil = effectiveUntilInput ? `${effectiveUntilInput}T23:59:59.000Z` : null;
+      }
+      const trimmedSupersedes = supersedesInput.trim();
+      if (trimmedSupersedes !== initialInputs.supersedes.trim()) {
+        payload.supersedesDecisionId = trimmedSupersedes ? trimmedSupersedes : null;
+      }
       const updated = await callCapability<DecisionTimeView>("decisions.time.set", payload);
       setTime(updated);
       setEditOpen(false);
@@ -323,10 +346,16 @@ export function DecisionTimeBar({ decision, locale, canEdit, onUpdated }: Decisi
                 <span className={`dc-time-task-status${task.completed ? " dc-time-task-done" : ""}`}>
                   {task.completed ? <Check size={12} aria-hidden /> : <Clock3 size={12} aria-hidden />}
                 </span>
-                <a href={`#/calendar/tasks/item/${encodeURIComponent(task.taskId)}`} className="dc-time-task-title">
-                  {task.title}
-                </a>
-                {task.dueDate && <span className="dc-muted">{task.dueDate}</span>}
+                {task.readable ? (
+                  <a href={`#/calendar/tasks/item/${encodeURIComponent(task.taskId)}`} className="dc-time-task-title">
+                    {task.title}
+                  </a>
+                ) : (
+                  <span className="dc-muted dc-time-task-title" data-testid={`decision-time-task-restricted-${task.taskId}`}>
+                    {t("decisions.time.restrictedTask")}
+                  </span>
+                )}
+                {task.readable && task.dueDate && <span className="dc-muted">{task.dueDate}</span>}
                 <span className="dc-pill">{t(`decisions.time.taskState.${task.state}`)}</span>
               </li>
             ))}

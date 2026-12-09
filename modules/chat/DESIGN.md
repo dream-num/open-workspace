@@ -360,3 +360,58 @@ Built for `CHAT-112` to `CHAT-117` and `CHAT-AT-112` to `CHAT-AT-117` ([requirem
 - **Bridged platform recall (`CHAT-115`, BR9).**
   - **Outbound:** recalling a native message synced to paired external channels dispatches platform recall on Feishu/Lark, DingTalk and WeCom, and platform delete on Slack, Microsoft Teams, Google Chat and Discord. When an external platform refuses (for instance, Feishu's own 24-hour recall limit or missing permission), the local recall stands and the refusal is returned in `bridgeWarnings` and audited.
   - **Inbound:** when an external author recalls or deletes a bridged message on a paired platform while `chat.messageTakeBack` is `"recall"`, Chat records it with `kind: "recall"` and renders `"<name> (<platform>) recalled a message"` in the timeline, withdrawing notifications and removing the Knowledge passage.
+
+## Lifecycle, inline media, conversation controls and ephemeral conversations (CL0–CL5)
+
+Designed for `CHAT-012`, `CHAT-040` to `CHAT-045`, `CHAT-070`, `CHAT-071` and `CHAT-150` to `CHAT-162` ([requirements-chat.md](../../docs/requirements-chat.md#313-lifecycle-inline-media-conversation-controls-and-ephemeral-conversations-cl0cl5); decision stages `discuss` and `decide`).
+
+### Unified message visibility and expiry decision (`CL1`, migration `780`)
+
+One shared lifecycle evaluator (`server/lifecycle.ts`) decides both:
+1. **Can reader R view message M at time T?** Requires active membership (`within()`), `M.position >= max(member.firstPosition, member.clearedBeforePosition ?? 0)`, `!M.removedAt`, and `(M.expiresAt === undefined || T < M.expiresAt)`.
+2. **Is message M due for removal at time T?** True when `M.expiresAt !== undefined && T >= M.expiresAt`, or when organization retention/policy sweep marks it eligible.
+
+Schema migration `780` (paired SQLite + PostgreSQL, updated snapshots and stability upgrade drill) extends existing Chat tables additively with nullable/default values so no existing message receives a deletion deadline and ordinary `direct_key` rows remain untouched:
+- `chat_members`: `pinned_at BIGINT`, `cleared_before_position BIGINT NOT NULL DEFAULT 0`.
+- `chat_messages`: `history_enabled INTEGER`, `expires_at BIGINT`, `unread_expires_at BIGINT`, `read_triggered_at BIGINT`, `has_image INTEGER NOT NULL DEFAULT 0`, `has_video INTEGER NOT NULL DEFAULT 0`, `has_link INTEGER NOT NULL DEFAULT 0`, `has_file INTEGER NOT NULL DEFAULT 0`, plus partial due-time index `chat_messages_expires (workspace_id, expires_at) WHERE expires_at IS NOT NULL AND removed_at IS NULL` and classification indexes for type-only search.
+- `chat_conversations`: `ephemeral_config TEXT` (JSON `{ initiator, readSeconds, unreadSeconds }`), `ephemeral_ended_at BIGINT`, `ephemeral_ended_by TEXT`.
+
+Ordinary sends incur zero extra database round trips and schedule no per-message worker job for ephemeral support: ordinary messages with history on write `expires_at = NULL`, so the due-time partial index stays empty for ordinary traffic.
+
+### Timer settings, published references and product decisions
+
+| Setting key | Default | Bounds | Reference / Decision |
+| --- | --- | --- | --- |
+| `chat.messageEditEnabled` | `true` | boolean | Preserves today's enabled default (Google Chat allows editing own messages) |
+| `chat.messageEditWindowMinutes` | `0` (unlimited) | `0..10080` | Preserves today's unlimited default (Google Chat imposes no edit window) |
+| `chat.messageDeleteEnabled` | `true` | boolean | Preserves today's enabled default (Google Chat allows deleting own messages) |
+| `chat.messageDeleteWindowMinutes` | `0` (unlimited) | `0..10080` | Preserves today's unlimited default (Google Chat imposes no delete window) |
+| `chat.historyToggleAllowedBy` | `"participants"` | `participants` \| `managers` \| `admins` | Product decision extending BP33 `chat.historyDefaultLocked` |
+| `chat.historyOffExpiryHours` | `24` | `1..168` | Published reference: [Google Chat history](https://support.google.com/chat/answer/7664687?hl=en) (24 hours) |
+| `chat.ephemeral.enabled` | `false` | boolean | Product decision: ships default-off |
+| `chat.ephemeral.minReadSeconds` | `5` | `5..604800` | Product decision floor (Telegram Secret Chats start at 1–5s) |
+| `chat.ephemeral.maxReadSeconds` | `604800` (7d) | `5..2592000` | Published reference: [Telegram Secret Chats](https://telegram.org/faq#q-how-do-self-destructing-messages-work) (up to 1 week) |
+| `chat.ephemeral.defaultReadSeconds` | `30` | within `[min, max]` | Product decision: 30-second self-destruct preset |
+| `chat.ephemeral.minUnreadSeconds` | `300` (5m) | `60..2592000` | Product decision floor |
+| `chat.ephemeral.maxUnreadSeconds` | `604800` (7d) | `60..2592000` | Product decision aligned with 1-week Telegram ceiling |
+| `chat.ephemeral.defaultUnreadSeconds` | `86400` (24h) | within `[min, max]` | Product decision aligned with Google Chat 24h history-off lifetime |
+
+### Authorization for destructive actions and legal-hold precedence
+
+| Action | Allowed callers | Refusal / Bounds | Preservation / Hold rule |
+| --- | --- | --- | --- |
+| Edit own ordinary message (`chat.message.edit`) | Author (person) | Refused if `chat.messageEditEnabled === false`, or if `chat.messageEditWindowMinutes > 0 && now - sentAt > window` (`edit_window_passed`). Ephemeral messages cannot be edited. | Prior revisions remain subject to org retention/holds |
+| Delete/remove own ordinary message (`chat.message.remove`) | Author (person/agent/undo) | Refused if `chat.messageDeleteEnabled === false`, or if `chat.messageDeleteWindowMinutes > 0 && now - sentAt > window` (`delete_window_passed`); in `"recall"` mode, `chat.recallWindowMinutes` also applies. | Underlying retention record preserved under active legal hold; timeline hides body |
+| Moderate another's message (`chat.message.remove`) | Space manager (non-guest) or org admin | Always window-free (`by: "manager" | "administrator"`, `kind: "remove"`) | Same `RETENTION_PORT` preservation rules |
+| Personal clear (`chat.conversation.clear`) | Active member for themselves only | Never modifies or deletes messages for other members; monotonic `cleared_before_position` | Non-destructive to stored records |
+| Early removal of own ephemeral message (`chat.message.remove`) | Sender only | Always allowed before expiry; removes body immediately for both | Checked against `RETENTION_PORT` before destructive provider redaction |
+| End ephemeral conversation (`chat.ephemeral.end`) | Either participant (after confirmation) | Refuses non-participants; works even if admin later disabled `chat.ephemeral.enabled` | Active legal hold preserves provider/retention records while participant access ends immediately |
+| Batched expiry cleanup (history-off & ephemeral) | Worker sweep / `chat.retention.sweep` | Queries due rows via `chat_messages_expires` index; provider calls run outside DB transactions; idempotent redaction of original + edit events | Calls `RETENTION_PORT.canDeleteByPolicy` before redacting/deleting. Active hold or keep rule skips destructive redaction while server read checks still hide expired bodies from participants. Creating/sending in an ephemeral session is refused when a mandatory preservation hold or keep rule directly conflicts with ephemeral deletion. |
+
+### Ephemeral channel exclusions and zero-leakage guarantees
+
+Ephemeral capabilities (`chat.ephemeral.create`, `chat.ephemeral.timer.set`, `chat.ephemeral.display`, `chat.ephemeral.end`) are served over HTTP, MCP and CLI, and explicitly exclude `flows` (`channels: { flows: { reason: "Ephemeral conversations never expose bodies or trigger automated flows." } }`). At the service boundary:
+- Only plain text between the two participants is accepted; attachments, Drive cards, embeds, voice clips, mentions of apps/connectors, threads, quotes, polls, surveys, meetings and forwarding are refused.
+- Ephemeral conversations never write bodies into `chat_notifications` or shared notifications, never persist drafts/outbox to `localStorage`/`IndexedDB`, are excluded from `chat.message.search`, Knowledge indexing (`server/knowledge.ts`), Copilot/summary/catch-up context, translation, manual/automatic forwarding, flows, routine data exports, and audit/application logs.
+- Because `direct_key` is `NULL` for `kind === "ephemeral"`, the pair's ordinary `direct` conversation retains its `direct_key`, id, messages, notifications and settings completely untouched.
+- Server-side read enforcement checks `expiresAt <= clock.now()` on every `list`, `get`, `locate` and `conversation` preview path so expired bodies are unreadable even when the cleanup worker is paused or stopped. Open clients schedule a single next-deadline timer for the visible timeline and drop expired messages immediately on expiry and on reconnect.

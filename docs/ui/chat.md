@@ -321,4 +321,19 @@ Rendered inside `ChatPolicyPanel` (`Admin › Apps › Chat`) with the existing 
 | Policy note (`.ch-policy-note`) | `12px/16px` `--ow-color-on-surface-variant` | States that space managers and administrators can still remove any message at any time, that recalled messages follow retention rules and legal holds, and that changing the mode applies only to later actions |
 | Help disclosure | Native `<details>` / `<summary>` (`13px/20px` weight `500` `--ow-color-primary` summary; `12px/18px` `--ow-color-on-surface-variant` body) | Explains the published default sources (Feishu 24-hour default, WeChat 2-minute minimum and 5-minute client-only re-edit) and bridged platform limits (such as Feishu's 24-hour ceiling) |
 
+## Lifecycle, inline media, controls and ephemeral chat (CL0–CL5)
+
+References and layout specifications for `CHAT-042`, `CHAT-043`, `CHAT-070`, `CHAT-071`, and `CHAT-150` to `CHAT-162` (to be measured in real Chrome at `1440 × 900` and `390 × 844` as CL2–CL5 land):
+
+| Surface | Product reference & tokens | Key geometry & behavior |
+| --- | --- | --- |
+| Composer drag-and-drop overlay & upload queue (CL2) | Google Chat composer dropzone + attachment strip; `--ow-color-primary-container` outline, radius `16px` | Dropping 1+ files highlights the composer without losing typed text; each item shows progress, **Retry** on failure, and **Remove** (`>= 28px` desktop, `44px` phone) and stays queued until **Send** |
+| In-chat image lightbox (CL2) | Google Chat image overlay (measured dark scrim `rgba(0,0,0,0.85)`, `40px` round toolbar controls) | Opens inline without route navigation; zoom in/out (`+`/`-`, wheel, pinch), drag/touch pan, reset (`0`), Escape/Close button returning focus to the triggering image and keeping timeline scroll unchanged |
+| Inline bubble video player (CL2) | Google Chat media tile (`max-width: 500px`, radius `16px`, `16:9` poster well) | Renders lazy WebP poster thumbnail with Play button (`0` video bytes before Play); clicking Play mounts native `<video controls preload="metadata">` backed by Drive's authorized byte-range URL (`206 Partial Content`), releases media on unmount, and shows fallback link on codec/range failure |
+| Classified search type filter chips (CL3) | Google Chat search chips (`32px` height, radius `8px`, `1px` `--ow-color-outline`, active `--ow-color-primary-container`) | Adds `All`, `Text`, `Images`, `Video`, `Links`, `Files` filter chips supporting type-only browsing and combined keyword/sender/conversation/date filtering |
+| Conversation pinning & personal clear (CL3) | Google Chat conversation menu (`Pin` / `Unpin`, `Clear history` extension; `272px` menu, `32px` rows) | Pin icon sits beside pinned rows and hoists pinned conversations above unpinned ones independently of starring; **Clear history** prompts for confirmation stating it clears only the caller's view |
+| History-off 24-hour banner (CL4) | Google Chat DM header & banner (`HISTORY IS OFF — Messages are deleted after 24 hours`) | Shows configured `historyOffExpiryHours` (default 24h) in `.ch-history-banner` when history is off; toggle disabled with reason when locked or restricted by `chat.historyToggleAllowedBy` |
+| 1:1 Ephemeral text conversation (CL5) | Telegram Secret Chat timer reference + OWS surface tokens (Google Chat has no read-triggered ephemeral mode) | Distinct entry in New chat / DM header (**Start ephemeral chat** when admin enabled); persistent top notice showing read timer, unread lifetime, who may end the session (`both`), and honest limits (screenshots, backups, copied text); per-message live countdown badge; explicit **End for both** confirmation dialog; non-text composer tools hidden/disabled with reason |
+
+
 

@@ -17,6 +17,19 @@ export const chatPolicySettingKeys = {
   recallWindowMinutes: "chat.recallWindowMinutes",
   recallReedit: "chat.recallReedit",
   recallReeditMinutes: "chat.recallReeditMinutes",
+  messageEditEnabled: "chat.messageEditEnabled",
+  messageEditWindowMinutes: "chat.messageEditWindowMinutes",
+  messageDeleteEnabled: "chat.messageDeleteEnabled",
+  messageDeleteWindowMinutes: "chat.messageDeleteWindowMinutes",
+  historyToggleAllowedBy: "chat.historyToggleAllowedBy",
+  historyOffExpiryHours: "chat.historyOffExpiryHours",
+  ephemeralEnabled: "chat.ephemeral.enabled",
+  ephemeralMinReadSeconds: "chat.ephemeral.minReadSeconds",
+  ephemeralMaxReadSeconds: "chat.ephemeral.maxReadSeconds",
+  ephemeralDefaultReadSeconds: "chat.ephemeral.defaultReadSeconds",
+  ephemeralMinUnreadSeconds: "chat.ephemeral.minUnreadSeconds",
+  ephemeralMaxUnreadSeconds: "chat.ephemeral.maxUnreadSeconds",
+  ephemeralDefaultUnreadSeconds: "chat.ephemeral.defaultUnreadSeconds",
 } as const;
 
 export const chatAdminManagedSettings: readonly string[] = [

@@ -21,7 +21,7 @@ import { snippet, type Mention } from "./text.ts";
  * files, threads, read positions and notifications, never the text (CHAT-127).
  */
 
-export type { Mention } from "./text.ts";
+export { hasLinks, type Mention } from "./text.ts";
 export * from "./forward.ts";
 export * from "./flow-message.ts";
 export * from "./forward-rules.ts";
@@ -29,9 +29,10 @@ export * from "./forward-rules.ts";
 /**
  * Direct messages are two people; a group conversation a few, without a name; a space is named, with managers and
  * settings. A person's conversation with themselves (`self`, BRG-012) has them alone: nobody else reads or joins it,
- * and it is made the first time it is used (chat.conversation.self).
+ * and it is made the first time it is used (chat.conversation.self). An `ephemeral` conversation (CHAT-158) is a
+ * distinct one-to-one plain-text session alongside the same pair's ordinary direct message.
  */
-export const conversationKinds = ["direct", "group", "space", "self"] as const;
+export const conversationKinds = ["direct", "group", "space", "self", "ephemeral"] as const;
 export type ConversationKind = (typeof conversationKinds)[number];
 export type ConversationRole = "member" | "manager";
 /**
@@ -194,6 +195,8 @@ export type Notice =
   | { kind: "space"; by: string; name: string }
   | { kind: "guests_off"; by: string }
   | { kind: "history"; by: string; enabled: boolean }
+  | { kind: "ephemeral_timer"; by: string; readSeconds: number; unreadSeconds: number }
+  | { kind: "ephemeral_ended"; by: string }
   | AgentNotice
   | CallNotice;
 
@@ -291,11 +294,23 @@ export interface ChatMessage {
   edited?: number;
   removed?: {
     at: number;
-    by: "author" | "manager" | "administrator" | "retention";
+    by: "author" | "manager" | "administrator" | "retention" | "expiry";
     /** Present as `"recall"` when the author recalled the message under recall mode (CHAT-113, CHAT-114). */
     kind?: RemovalKind;
     /** Policy mode in effect when the removal happened, so later mode changes never rewrite earlier notices (CHAT-112). */
     mode?: MessageTakeBackMode;
+  };
+  /** Effective expiry timestamp (epoch ms) when the message has a history-off or ephemeral deadline (CHAT-157, CHAT-159). */
+  expiresAt?: number;
+  /** For ephemeral messages, the server timestamp when first confirmed display by the recipient started the read countdown (CHAT-159). */
+  readTriggeredAt?: number;
+  /** Per-message ephemeral countdown metadata shown to participants in an ephemeral conversation (CHAT-158, CHAT-159). */
+  ephemeral?: {
+    readSeconds: number;
+    unreadSeconds: number;
+    unreadExpiresAt: number;
+    readTriggeredAt?: number;
+    expiresAt: number;
   };
   reactions: Reaction[];
   /** A voice message: its recording. Its `text` is the transcript once that is ready, and empty until then. */
@@ -354,8 +369,10 @@ export interface ConversationPermissions {
   appointAgent: Permission;
   /** Sharing or uploading files in this conversation, under `chat.fileSharing` and `chat.externalFileSharing` (CHT-BP-009). */
   shareFiles: Permission;
-  /** Toggling per-conversation history on or off, under `chat.historyDefaultLocked` and conversation role (CHT-BP-002). */
+  /** Toggling per-conversation history on or off, under `chat.historyDefaultLocked`, `chat.historyToggleAllowedBy` and conversation role (CHT-BP-002, CHAT-157). */
   toggleHistory: Permission;
+  /** Ending an ephemeral conversation for both participants (CHAT-160). */
+  endEphemeral?: Permission;
 }
 
 /**
@@ -579,6 +596,12 @@ export interface ConversationView {
   discoverable: boolean;
   settings: SpaceSettings;
   starred: boolean;
+  /** Personal conversation pin, independent of starring (CHAT-154). */
+  pinned?: boolean;
+  /** When the caller pinned this conversation, used to order pinned conversations (CHAT-154). */
+  pinnedAt?: number;
+  /** Server-side personal clear position floor; messages at or before this position are hidden for this reader (CHAT-155). */
+  clearedBeforePosition?: number;
   muted: boolean;
   notify: NotifyLevel;
   /** Unread messages of the main timeline. */
@@ -607,6 +630,12 @@ export interface ConversationView {
   historyLocked: boolean;
   /** Effective organization policy for taking back messages (CHAT-112 to CHAT-114). */
   takeBack?: TakeBackPolicy;
+  /** Independent edit and delete windows governing authors' own ordinary messages (CHAT-156). */
+  messageWindows?: MessageEditDeletePolicy;
+  /** History-off expiry window in hours applied to new messages accepted while history is off (CHAT-157). */
+  historyOffExpiryHours?: number;
+  /** Metadata for a distinct 1:1 ephemeral text conversation (CHAT-158 to CHAT-162). */
+  ephemeral?: EphemeralConversationView;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -663,10 +692,112 @@ export type FileSharingPolicy = (typeof fileSharingPolicies)[number];
 export const thirdPartyAppsPolicies = ["off", "trusted_only", "allowed"] as const;
 export type ThirdPartyAppsPolicy = (typeof thirdPartyAppsPolicies)[number];
 
+/** Independent admin switches and age windows for authors editing and deleting ordinary messages (CHAT-156). */
+export interface MessageEditDeletePolicy {
+  /** Whether authors may edit their own ordinary messages (default true). */
+  editEnabled: boolean;
+  /** Edit window in minutes after sending; 0 means unlimited (default 0). */
+  editWindowMinutes: number;
+  /** Whether authors may delete/remove their own ordinary messages (default true). */
+  deleteEnabled: boolean;
+  /** Delete window in minutes after sending; 0 means unlimited (default 0). */
+  deleteWindowMinutes: number;
+}
+
+/** Who may toggle per-conversation history when `chat.historyDefaultLocked` is false (CHAT-157). */
+export const historyToggleRoles = ["participants", "managers", "admins"] as const;
+export type HistoryToggleRole = (typeof historyToggleRoles)[number];
+
+/**
+ * Organization policy for 1:1 ephemeral text conversations (CHAT-158).
+ * Numeric defaults record either a published industry reference or an explicit product decision:
+ * - `enabled`: `false` (product decision: ships default-off).
+ * - `minReadSeconds`: `5` (product decision floor; Telegram Secret Chats start at 1-5s).
+ * - `maxReadSeconds`: `604800` / 7 days (published reference: Telegram Secret Chats support up to 1 week, https://telegram.org/faq#q-how-do-self-destructing-messages-work).
+ * - `defaultReadSeconds`: `30` (product decision: standard 30-second self-destruct preset).
+ * - `minUnreadSeconds`: `300` / 5 minutes (product decision floor).
+ * - `maxUnreadSeconds`: `604800` / 7 days (product decision aligned with 1-week Telegram ceiling).
+ * - `defaultUnreadSeconds`: `86400` / 24 hours (product decision aligned with Google Chat 24h history-off lifetime, https://support.google.com/chat/answer/7664687?hl=en).
+ */
+export interface EphemeralPolicy {
+  enabled: boolean;
+  minReadSeconds: number;
+  maxReadSeconds: number;
+  defaultReadSeconds: number;
+  minUnreadSeconds: number;
+  maxUnreadSeconds: number;
+  defaultUnreadSeconds: number;
+}
+
+export const defaultEphemeralPolicy: EphemeralPolicy = {
+  enabled: false,
+  minReadSeconds: 5,
+  maxReadSeconds: 604_800,
+  defaultReadSeconds: 30,
+  minUnreadSeconds: 300,
+  maxUnreadSeconds: 604_800,
+  defaultUnreadSeconds: 86_400,
+};
+
+/** Published reference: Google Chat deletes messages sent with history off after 24 hours (https://support.google.com/chat/answer/7664687?hl=en). */
+export const DEFAULT_HISTORY_OFF_EXPIRY_HOURS = 24;
+
+/** Ephemeral session state attached to `ConversationView` when `kind === "ephemeral"` (CHAT-158, CHAT-160). */
+export interface EphemeralConversationView {
+  initiator: string;
+  readSeconds: number;
+  unreadSeconds: number;
+  /** Who may end the session for both participants; always `"both"` in v1 (CHAT-160). */
+  canEnd: "both";
+  /** Present once either participant explicitly ended the session for both (CHAT-160). */
+  endedAt?: number;
+  endedBy?: string;
+}
+
+/** Classified search filter types (CHAT-070, CHAT-153). */
+export const searchMessageTypes = ["text", "image", "video", "link", "file"] as const;
+export type SearchMessageType = (typeof searchMessageTypes)[number];
+
+/** Effective expiry computation for a message (CHAT-150, CHAT-159). */
+export function effectiveMessageExpiry(input: {
+  unreadExpiresAt?: number;
+  readTriggeredAt?: number;
+  readSeconds?: number;
+  expiresAt?: number;
+}): number | undefined {
+  const candidates: number[] = [];
+  if (typeof input.expiresAt === "number" && Number.isFinite(input.expiresAt)) candidates.push(input.expiresAt);
+  if (typeof input.unreadExpiresAt === "number" && Number.isFinite(input.unreadExpiresAt)) candidates.push(input.unreadExpiresAt);
+  if (typeof input.readTriggeredAt === "number" && Number.isFinite(input.readTriggeredAt)
+    && typeof input.readSeconds === "number" && Number.isFinite(input.readSeconds) && input.readSeconds > 0) {
+    candidates.push(input.readTriggeredAt + input.readSeconds * 1000);
+  }
+  return candidates.length ? Math.min(...candidates) : undefined;
+}
+
+/** Validates an initiator's chosen read/unread ephemeral timers against the organization's policy (CHAT-158). */
+export function validateEphemeralTimers(
+  policy: EphemeralPolicy,
+  readSeconds: number,
+  unreadSeconds: number,
+): string | undefined {
+  if (!Number.isInteger(readSeconds) || readSeconds < policy.minReadSeconds || readSeconds > policy.maxReadSeconds) {
+    return `Read timer must be between ${policy.minReadSeconds} and ${policy.maxReadSeconds} seconds.`;
+  }
+  if (!Number.isInteger(unreadSeconds) || unreadSeconds < policy.minUnreadSeconds || unreadSeconds > policy.maxUnreadSeconds) {
+    return `Unread lifetime must be between ${policy.minUnreadSeconds} and ${policy.maxUnreadSeconds} seconds.`;
+  }
+  return undefined;
+}
+
 /** Organization Chat policy state returned by `chat.policy.get` and `chat.policy.update`. */
 export interface ChatPolicyView {
   historyDefault: HistoryDefault;
   historyDefaultLocked: boolean;
+  /** Who may change per-conversation history when not locked (CHAT-157). */
+  historyToggleAllowedBy?: HistoryToggleRole;
+  /** Hours before messages sent with history off expire; default 24 (Google Chat reference, CHAT-157). */
+  historyOffExpiryHours?: number;
   messageExpiryDays: number;
   autoAcceptInvitations: boolean;
   externalMessaging: ExternalPolicy;
@@ -687,6 +818,16 @@ export interface ChatPolicyView {
   recallReedit: boolean;
   /** How many minutes after recalling an author may re-edit recalled text (1 to 60, default 5; CHAT-112). */
   recallReeditMinutes: number;
+  /** Whether authors may edit their own ordinary messages (default true; CHAT-156). */
+  messageEditEnabled?: boolean;
+  /** Minutes after sending during which authors may edit their own ordinary messages; 0 = unlimited (CHAT-156). */
+  messageEditWindowMinutes?: number;
+  /** Whether authors may delete/remove their own ordinary messages (default true; CHAT-156). */
+  messageDeleteEnabled?: boolean;
+  /** Minutes after sending during which authors may delete/remove their own ordinary messages; 0 = unlimited (CHAT-156). */
+  messageDeleteWindowMinutes?: number;
+  /** Ephemeral 1:1 text conversation policy (CHAT-158). */
+  ephemeral?: EphemeralPolicy;
 }
 
 /** A pending or answered Chat invitation when `chat.autoAcceptInvitations` is off (CHT-BP-004). */
@@ -759,7 +900,7 @@ export function chatRoute(link: ChatLink) {
 
 export type ChatPlace =
   | { view: "home" } | { view: "mentions" } | { view: "starred" } | { view: "browse" } | { view: "threads" }
-  | { view: "search"; query: string; conversation?: string; sender?: string; after?: string; before?: string }
+  | { view: "search"; query: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: string; before?: string }
   | ({ view: "conversation" } & ChatLink);
 
 /** What an address of the Chat app shows. */
@@ -779,7 +920,9 @@ export function chatPlace(route: string): ChatPlace {
   if (parts[0] === "search") {
     const query = new URLSearchParams(search);
     const value = (name: string) => query.get(name) || undefined;
-    return { view: "search", query: query.get("q") ?? "", conversation: value("conversation"), sender: value("sender"), after: value("after"), before: value("before") };
+    const rawType = value("type");
+    const type = rawType && (searchMessageTypes as readonly string[]).includes(rawType) ? rawType as SearchMessageType : undefined;
+    return { view: "search", query: query.get("q") ?? "", ...(type ? { type } : {}), conversation: value("conversation"), sender: value("sender"), after: value("after"), before: value("before") };
   }
   if (parts[0] === "mentions" || parts[0] === "starred" || parts[0] === "browse" || parts[0] === "threads") return { view: parts[0] };
   return { view: "home" };
@@ -823,8 +966,8 @@ export const chatEvents: EventDefinition[] = [
   conversationEvent("chat.message.created", "A message was posted, in the main timeline or as a reply in a thread. Read its text with chat.message.get.",
     { conversation, message, thread, sender: id("Who wrote it.") }),
   conversationEvent("chat.message.edited", "A message's text was changed by its author.", { conversation, message, thread }),
-  conversationEvent("chat.message.removed", "A message was removed or recalled by its author, a manager, an administrator or the retention policy.",
-    { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention"] }, kind: { type: "string", enum: ["remove", "recall"] } }),
+  conversationEvent("chat.message.removed", "A message was removed, recalled or expired by its author, a manager, an administrator, the retention policy or its expiry timer.",
+    { conversation, message, thread, by: { type: "string", enum: ["author", "manager", "administrator", "retention", "expiry"] }, kind: { type: "string", enum: ["remove", "recall"] } }),
   conversationEvent("chat.message.transcribed", "A voice message's transcript was made, or could not be. With `ready` the message's text is the transcript: read it with chat.message.get.",
     { conversation, message, thread, state: { type: "string", enum: ["ready", "none", "failed"] } }),
   ...(["added", "removed"] as const).map(change => conversationEvent("chat.reaction." + change, "A specific emoji reaction was " + change + " on a readable Chat message.",
@@ -853,6 +996,14 @@ export const chatEvents: EventDefinition[] = [
     { invitation: id("The invitation id."), conversation, user: id("The invited user."), accepted: { type: "boolean", description: "True if accepted, false if declined." } }),
   conversationEvent("chat.policy.changed", "An organization administrator updated one or more Chat policy settings.",
     { keys: { type: "array", items: { type: "string" }, description: "The Chat policy setting keys that were changed." }, changedBy: id("The administrator who changed the policy.") }),
+  inboxEvent("chat.conversation.cleared", "The person cleared their own visible history in a conversation up to a server-side position across their devices.",
+    { conversation, clearedBeforePosition: { type: "integer", minimum: 0, description: "Messages at or before this position stay hidden for this reader." } }),
+  conversationEvent("chat.ephemeral.timer.changed", "The initiator of an ephemeral conversation updated the read or unread duration for future messages. Content-free.",
+    { conversation, readSeconds: { type: "integer", minimum: 1 }, unreadSeconds: { type: "integer", minimum: 1 }, changedBy: id("The initiator who updated the timers.") }),
+  conversationEvent("chat.ephemeral.displayed", "An ephemeral message's read countdown started on first confirmed recipient display. Content-free.",
+    { conversation, message, expiresAt: { type: "integer", minimum: 0, description: "Effective expiry timestamp in epoch milliseconds." } }),
+  conversationEvent("chat.ephemeral.ended", "Either participant explicitly ended an ephemeral conversation for both participants. Content-free.",
+    { conversation, endedBy: id("Who ended the ephemeral conversation.") }),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------

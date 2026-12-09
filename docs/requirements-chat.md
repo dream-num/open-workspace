@@ -1,7 +1,7 @@
 # Open Workspace supplementary requirements: Chat
 
-Version: 1.3
-Date: 2026-12-08
+Version: 1.4
+Date: 2026-12-09
 Main document: [Open Workspace architecture requirements](requirements.md) v1.2
 For: product, front end and back end, the Chat module, Drive and Office, identity and organizations, integrations and agents, testing
 
@@ -12,6 +12,8 @@ Version 1.1, of the same day, records the owner's further answers: a person adde
 Version 1.2, of 2026-11-23, adds CHAT-016 with CAT-44 to CAT-46 from the owner's statements of that day, made after Google Chat was read with a second account writing in another language ([ui/chat.md](ui/chat.md#with-a-second-person-measured-on-2026-11-23)): translation in Chat is automatic, as Google's is, off by default, and set by the deployment's administrators, an organization's administrators and each person; a reader can still translate one message by hand; an administrator chooses the translator, which may be a model, and without one nothing is offered ([decision 0053](decisions/0053-automatic-translation-and-dedicated-services.md)).
 
 Version 1.3, of 2026-12-08, adds CHAT-112 to CHAT-117 with CHAT-AT-112 to CHAT-AT-117 for organization-configured message recall: an organization chooses between Google Chat's unlimited removal (default) and time-limited recall with a notice, client-only re-edit, notification withdrawal, bridged-platform propagation, retention and legal-hold preservation, and content-free audit.
+
+Version 1.4, of 2026-12-09, extends CHAT-012, CHAT-040 to CHAT-045, CHAT-070 and CHAT-071, updates CHAT-043 for in-chat image zoom and inline bubble video playback, and adds CHAT-150 to CHAT-162 with CHAT-AT-150 to CHAT-AT-162 (work packages CL0–CL5; decision stages `discuss` and `decide`): unified message visibility and expiry, multi-file drag-and-drop composer uploads, classified search, personal conversation pinning and server-side personal history clear, independent administrator switches and age windows for editing and deleting own messages, history-off 24-hour send-based deadlines, and distinct one-to-one ephemeral plain-text conversations with read-triggered countdowns and legal-hold precedence.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -85,7 +87,7 @@ Text with simple formatting (bold, italic, strike, code, lists, links), emoji, m
 A mention names a person or an app by id, not by the text that shows it. Notifications, following and app triggers read the reference; text that only looks like a mention does nothing.
 
 **CHAT-012 P0 Reactions, editing and removing**
-People react with emoji. The author edits a message, which then says it was edited; the author or a manager removes it, which leaves "message removed" in its place so that a thread under it stays readable. An organization's retention and audit rules decide what is kept of an edited or removed message (CHAT-071).
+People react with emoji. The author edits a message, which then says it was edited; the author or a manager removes it, which leaves "message removed" in its place so that a thread under it stays readable. Organization administrators may independently enable or disable author editing and author deletion and configure separate age windows (preserving enabled, unlimited defaults; CHAT-156); space managers and administrators retain window-free moderation. An organization's retention and audit rules decide what is kept of an edited or removed message (CHAT-071).
 
 **CHAT-013 P0 Every message has a link**
 A link names the conversation, the thread's root where there is one, and the message. Opening it checks access now; without access it says so and shows nothing of the message.
@@ -139,16 +141,16 @@ A member picks a Drive file and sends it as a card. The card keeps a reference o
 Before a card is sent, the sender is told how many of the conversation's members cannot open the file. A sender who may share the file can grant access then: to the conversation, so that access follows its membership and ends for whoever leaves it, or to its present members one by one, with the role they choose. The grant is a Drive grant, under the file's settings and the organization's policy, shown in the file's Share dialog and recorded as sharing. Sending without granting is allowed, and the card says who cannot open it.
 
 **CHAT-042 P0 Files from a device go to Drive**
-A file uploaded in Chat, from a computer or a phone, by picking or dropping or pasting an image, is stored in the sender's Drive, in a folder kept for Chat with one folder per conversation, owned by the sender, and sent as a card. The step of CHAT-041 follows, offering the conversation as viewers by default. Drive's limits on size and type apply; a failed upload sends nothing. Images show a preview in the message to readers who can open them. Where the organization's policy does not let someone own files, guests included, they cannot upload and are told why.
+A file uploaded in Chat, from a computer or a phone, by picking, dropping one or more files onto the composer, or pasting an image, shares the Drive upload, quota, sharing and send path: it is stored in the sender's Drive, in a folder kept for Chat with one folder per conversation, owned by the sender, stays queued in the composer (with retry on failure or removal) until Send, and is sent as a card. The step of CHAT-041 follows, offering the conversation as viewers by default. Drive's limits on size and type apply; a failed upload sends nothing. Images and videos generate lazy thumbnails and show previews in the message only to readers who can open them. Where the organization's policy does not let someone own files, guests included, they cannot upload and are told why.
 
 **CHAT-043 P0 Opening a file and coming back**
-A card opens the file in the workspace's own editor or viewer: a workbook in Sheets, a document in Docs, a presentation in Slides, any other file in Drive's viewer. Navigation carries the return target, which stays inside the workspace and grants nothing. The editor shows **Back to thread**; the browser's Back works for a file opened straight from a card; after the editor is reloaded, Back to thread still finds the message. Chat restores the reading position and any unsent reply where this device still has them.
+An authorized reader opens an uploaded image directly in Chat's zoom/pan lightbox (with reset, keyboard and touch support, retaining timeline scroll and focus) and plays and seeks an uploaded video inline inside its message bubble using HTTP byte ranges, without navigating away (CHAT-152). Every other card opens the file in the workspace's own editor or viewer: a workbook in Sheets, a document in Docs, a presentation in Slides, and any other non-editor file in Drive's viewer. Navigation carries the return target, which stays inside the workspace and grants nothing. The editor shows **Back to thread**; the browser's Back works for a file opened straight from a card; after the editor is reloaded, Back to thread still finds the message. Chat restores the reading position and any unsent reply where this device still has them.
 
 **CHAT-044 P0 When something is gone**
-Returning to a removed message opens its thread; to a removed thread, the conversation, with the reason. Access to the file taken away shows the file's restricted state; access to the conversation taken away shows the conversation's. None shows content that the person can no longer read.
+Returning to a removed message opens its thread; to a removed thread, the conversation, with the reason. Access to the file taken away shows the file's restricted state (revealing no preview or filename); access to the conversation taken away shows the conversation's. None shows content that the person can no longer read.
 
 **CHAT-045 P1 The files of a conversation**
-A list of the files sent in a conversation, each resolved for the reader, each linked to the message that sent it.
+A list of the files sent in a conversation, each resolved for the reader under their current access and personal clear position (CHAT-155), each linked to the message that sent it.
 
 **CHAT-046 P1 A sheet or a range**
 A card can point at a sheet or a range of a workbook once the editor resolves such a reference reliably after the sheet is renamed or rows move; when it cannot, the workbook opens.
@@ -179,10 +181,10 @@ Ending a guest's membership ends their access as CHAT-005 says. Turning guests o
 ### 3.7 After the first release: search, retention, Admin, meetings
 
 **CHAT-070 P1 Search**
-Searching the conversations a person can read, by text, conversation, sender and date, with results that open the message in its thread. Results are checked as lists are (AUTH-09). A guest searches only their own conversations.
+Searching the conversations a person can read, by text, content type (`text`, `image`, `video`, `link`, `file`; type-only browsing or combined with keyword), conversation, sender and date, with results that open the message in its thread and appear at most once per matching message (CHAT-153). Results are checked as lists are (AUTH-09), respecting each reader's history grant, personal clear position (CHAT-155), expiry state and per-reader file access, and excluding ephemeral conversations (CHAT-161). A guest searches only their own conversations.
 
 **CHAT-071 P1 Retention**
-How long messages are kept, by the organization, separately for direct messages and spaces, and whether people may turn history off for a conversation. Holds for legal reasons and export for discovery are P2.
+How long messages are kept, by the organization, separately for direct messages and spaces, and whether people may turn history off for a conversation. Messages accepted while a conversation's history is off receive a send-based expiry deadline (24 hours by default, referencing [Google Chat history](https://support.google.com/chat/answer/7664687?hl=en); CHAT-157). Legal holds and keep rules through `RETENTION_PORT` always take precedence over automatic expiry and ephemeral purge while expired participant views still respect expiry (CHAT-162). Holds for legal reasons and export for discovery are P2.
 
 **CHAT-072 P1 The Admin page**
 Whether the message provider runs, its version and how much it stores; the conversations and their members, without their messages; the settings for guests, history, retention, encryption and federation; when the last backup was made. An administrator can remove a member from a space, give a space a manager and delete a space, each audited.
@@ -276,6 +278,49 @@ Recalled messages remain subject to the organization's retention rules and legal
 **CHAT-117 P1 Administration, localization and program parity**
 Organization administrators configure the take-back mode, recall window (with unit selector), re-edit toggle and re-edit duration in Admin › Apps › Chat › **Taking back messages**, with an inline note explaining manager moderation, retention/legal holds and non-retroactivity. Every label, notice, refusal reason and help text is localized through message ids in English and Chinese (CHAT-125). Policy reads and updates (`chat.policy.get`, `chat.policy.update`), message removal and recall (`chat.message.remove`), and the `chat.message.removed` event (carrying `by` and `kind`) are available equivalently over HTTP, MCP, the command line and Flows ([requirements-agent-friendly.md](requirements-agent-friendly.md)).
 
+### 3.13 Lifecycle, inline media, conversation controls and ephemeral conversations (CL0–CL5)
+
+Decision stages served: `discuss` and `decide` ([decision 0084](decisions/0084-phase-1-boundary.md)).
+
+**CHAT-150 P0 Unified message visibility and expiry decision**
+Chat evaluates whether a reader may see a message and when a message is due for removal through one shared lifecycle decision reusing membership, history grants, personal clear positions, retention/legal holds, provider redaction and removal events. Schema migrations assign no new deletion deadlines to existing messages and keep existing direct room keys valid. Ordinary send and read paths incur no extra database round trip and schedule no per-message worker job for ephemeral support.
+
+**CHAT-151 P0 Composer drag-and-drop multi-file uploads and paste**
+The ordinary composer accepts file picking, desktop drag-and-drop of one or more files, and clipboard image paste through one shared Drive upload, quota, sharing and send path (CHAT-042). Uploaded items remain queued in the composer until Send; failed uploads show an error with Retry and Remove controls and never send partial or failed attachments. Image and video uploads generate bounded lazy thumbnails via `@open-workspace/client-core/thumbnails`.
+
+**CHAT-152 P0 In-chat image lightbox and inline bubble video playback**
+For authorized readers, clicking an image attachment opens an in-chat lightbox supporting zoom, pan, reset, keyboard shortcuts and touch gestures without navigating away, preserving timeline scroll position and returning focus on close. Video attachments render a lazy thumbnail with zero original video bytes fetched before Play, play and seek inline inside the bubble via Drive's authorized HTTP byte-range content route (`206 Partial Content`, no full download before seeking), release active media resources on unmount/close, handle codec failures gracefully, and fall back cleanly when a source lacks byte-range support. Revoked or restricted cards reveal no preview or filename. Other attachment types retain their existing opening and return behavior (CHAT-043).
+
+**CHAT-153 P1 Classified search and resumable backfill**
+`chat.message.search` supports type filters (`text`, `image`, `video`, `link`, `file`) for type-only browsing and combined keyword, sender, conversation and date queries with cursor pagination. Each matching message appears at most once. Type-only queries read indexed structured metadata (`has_image`, `has_video`, `has_link`, `has_file`), links are classified using the canonical text parser (`hasLinks`), and per-reader file access is resolved before exposing attachment matches. Pre-existing message classifications backfill in bounded, resumable batches without blocking ordinary timeline paging.
+
+**CHAT-154 P1 Personal conversation pinning and reused controls**
+Each person may pin or unpin conversations independently of starring (`chat.preference.update` with `pinned`); pinned conversations stay at the top of their section (below `self` when non-empty) ordered by pin recency and sync across devices. Existing per-conversation mute, global notification pause, group leave and space-manager removal rights are reused and verified alongside pinning.
+
+**CHAT-155 P1 Personal history clear**
+A member may clear their own visible history in a conversation (`chat.conversation.clear`), recording a monotonic server-side position floor (`clearedBeforePosition`) on their membership row and emitting `chat.conversation.cleared` to their inbox. Clearing syncs across the caller's devices and hides messages at or before the floor across conversation list previews, direct message lookups, threads, quotes, file lists, unread badges/counts and search, while leaving other members' history untouched and displaying subsequent new messages normally.
+
+**CHAT-156 P1 Independent admin edit and delete switches and age windows**
+Organization administrators independently configure whether authors may edit their own ordinary messages (`chat.messageEditEnabled`, default `true`) and within what age window (`chat.messageEditWindowMinutes`, default `0` = unlimited, range `0..10080`), and whether authors may delete/remove their own ordinary messages (`chat.messageDeleteEnabled`, default `true`) and within what age window (`chat.messageDeleteWindowMinutes`, default `0` = unlimited, range `0..10080`). Space managers and organization administrators retain window-free moderation on other members' messages.
+
+**CHAT-157 P1 Conversation history switch with send-based 24-hour expiry**
+Admin policy (`chat.historyDefaultLocked` and `chat.historyToggleAllowedBy`: `participants` | `managers` | `admins`) controls who may toggle per-conversation history (`chat.conversation.history.set`). New ordinary messages accepted while `historyEnabled === false` receive a send-based expiry deadline (`sentAt + chat.historyOffExpiryHours * 3_600_000`, default `24` hours per [Google Chat history](https://support.google.com/chat/answer/7664687?hl=en)). Turning history on → off → on affects only messages accepted during each state; messages accepted before a toggle retain their prior policy and re-enabling history preserves already-assigned deadlines. Existing new-member history visibility (CHAT-004) and organization retention/holds (CHAT-071) continue to apply.
+
+**CHAT-158 P1 Distinct one-to-one ephemeral text conversations**
+Ephemeral messaging ships default-off (`chat.ephemeral.enabled = false`). When enabled by an administrator, the administrator also configures allowed read-timer bounds and default (`chat.ephemeral.{min,max,default}ReadSeconds`, defaults `5` / `604800` / `30`) and unread-lifetime bounds and default (`chat.ephemeral.{min,max,default}UnreadSeconds`, defaults `300` / `604800` / `86400`). A user explicitly starts a distinct 1:1 ephemeral text conversation (`chat.ephemeral.create`) alongside their ordinary DM with the same person without altering the ordinary DM's identity, messages or settings. The initiator chooses read and unread durations within admin limits at creation and may update them for future sends (`chat.ephemeral.timer.set`). Both participants see the active timers, who may end the session, and the honest limits of disappearing messages (screenshots, backups, already-copied text) before writing.
+
+**CHAT-159 P0 Ephemeral read-triggered countdown and multi-device semantics**
+At server acceptance, every ephemeral message receives `unreadExpiresAt = sentAt + unreadSeconds * 1000` and initial `expiresAt = unreadExpiresAt`. On the recipient's first confirmed display (`chat.ephemeral.display` sent in a batch by a focused, visible timeline for specific displayed message IDs), the server atomically sets `readTriggeredAt = now` and `expiresAt = min(unreadExpiresAt, now + readSeconds * 1000)` ([Telegram Secret Chats reference](https://telegram.org/faq#q-how-do-self-destructing-messages-work)). Prefetching, notifications, the sender opening the room, advancing the ordinary read cursor, edits and repeated reads on additional recipient devices must never start or extend the countdown.
+
+**CHAT-160 P1 Ephemeral manual removal, end-for-both and admin disable**
+The sender may remove their own ephemeral message early (`chat.message.remove`). Either participant may explicitly end the entire ephemeral conversation for both after confirmation (`chat.ephemeral.end`), preventing further sends and expiring/redacting session content. When an administrator turns `chat.ephemeral.enabled` off, creating new ephemeral conversations and sending new ephemeral messages are refused, while existing accepted deadlines and either participant's ability to end an existing session remain honored.
+
+**CHAT-161 P0 Ephemeral plain-text-only boundary and zero leakage**
+Ephemeral v1 permits only plain text between the two participants and enforces this at the service boundary for both UI and programmatic callers (refusing attachments, Drive cards, embeds, voice messages, apps/connectors, threads, quotes, polls, surveys, meetings and forwarding). Ephemeral message bodies are excluded from notifications, device-persistent drafts/outbox, search indexes, Knowledge/AI/summaries/copilot context, translation, forwarding, flows, routine exports and logs. Capability declarations document excluded channels (e.g., flows). Audit and deduplication records remain strictly content-free.
+
+**CHAT-162 P0 Server-enforced expiry without worker, batched cleanup and legal-hold precedence**
+The server enforces message expiry on every read, list, locate, quote and thread path using the current clock even when the cleanup worker is paused or down — expired message bodies are never returned. Open clients remove expired messages at their next-deadline timer and on reconnect. A batched worker sweep queries due messages via a due-time index and idempotently redacts original and edit events so replay or retried sends can never resurrect a removed body. Before any destructive redaction or deletion, the server checks `RETENTION_PORT` for active legal holds or keep rules: when a mandatory preservation conflict exists, creating/sending ephemeral messages is refused or, for a newly imposed hold on existing messages, the underlying retention record is preserved for authorized legal-hold export while participant access still expires on schedule.
+
 ## 4. Non-functional requirements
 
 Measured on the light tier, one machine, unless stated. The owner confirmed these figures. Those that are limits, such as members in a space, messages a second from one person, the size of an upload and the history N, are settings the organization's administrators set within what the deployment allows.
@@ -325,6 +370,7 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 | GitHub and app events | CAT-50 to CAT-56 |
 | Agent tasks | CAT-60 to CAT-66 |
 | Message recall | CHAT-AT-112 to CHAT-AT-117 |
+| Lifecycle, media, controls & ephemeral (CL0–CL5) | CHAT-AT-150 to CHAT-AT-162 |
 
 GitHub and agent tasks need apps' identities and installation grants; agent tasks also need people's delegation (K1, W9) and one configured agent adapter. They are verified one by one after the first release.
 
@@ -387,6 +433,19 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CHAT-AT-115b | An external author recalls a bridged message on a paired platform while `chat.messageTakeBack` is `"recall"` | The native timeline renders `<name> (<platform>) recalled a message`, withdraws notifications for it and removes its passage from Knowledge |
 | CHAT-AT-116 | A message under an active legal hold (or cited as decision evidence) is recalled | `RETENTION_PORT` preserves the underlying retention record while the message stays hidden from normal readers, search and Knowledge; decision evidence renders `"the source location is unavailable: recalled by its author"`; the audit log records actor, role, mode, kind, outcome and warnings with no message text |
 | CHAT-AT-117 | An administrator configures **Taking back messages** in Admin › Apps › Chat and a program reads/updates policy and recalls a message | Admin UI saves mode, window with unit selector, re-edit toggle and minutes in English and Chinese; HTTP, MCP, CLI and Flows expose `chat.policy.get`, `chat.policy.update`, `chat.message.remove` and `chat.message.removed` identically under the same authorization rules |
+| CHAT-AT-150 | Upgrade an existing SQLite and PostgreSQL workspace with ordinary DMs, groups and threads across migration 780 | Existing direct room keys and messages stay intact with no deletion deadlines assigned; send/read/edit/delete/search/paginate/reconnect work with zero extra DB round trips or per-message jobs |
+| CHAT-AT-151 | Drop multiple files onto the ordinary composer, simulate one upload failure, retry or remove it, and paste an image | Uploads remain queued until Send, failed uploads do not send, retry/remove work cleanly, and sent items use the normal Drive upload, quota and sharing path |
+| CHAT-AT-152 | An authorized reader opens an uploaded image and plays/seeks an uploaded video in Chat; a revoked reader views the same cards | Image opens in-chat with zoom, pan, reset, keyboard/touch close retaining scroll/focus; video fetches zero bytes before Play and seeks via `206 Partial Content` inline in the bubble; non-range/codec failures degrade cleanly; revoked reader sees no preview or filename |
+| CHAT-AT-153 | Run type-only (`image`, `video`, `link`, `file`, `text`) and combined keyword + type + sender/conversation/date searches with pagination | Each matching message appears once; links match the text parser; per-reader file access filters attachment matches; bounded resumable backfill classifies older rows without blocking paging |
+| CHAT-AT-154 | Pin and unpin conversations independently of starring; exercise mute, global notification pause, group leave and manager removal | Pinned conversations sort above unpinned ones independently of star state and sync across devices; mute, pause, leave and manager removal continue passing |
+| CHAT-AT-155 | Member A clears their own history in a DM/space; check Member A's second device and Member B's session; send a new message | Member A's devices hide earlier messages in previews, direct lookups, threads, quotes, files, unread badges and search; Member B retains all history; new messages appear normally for both |
+| CHAT-AT-156 | Admin configures edit/delete enabled switches and minute windows, testing boundary timestamps with an injected clock | Defaults remain enabled and unlimited; disabled actions or expired windows are refused for authors; space managers and admins retain window-free moderation |
+| CHAT-AT-157 | Toggle ordinary conversation history on → off → on under admin toggle policy and advance the injected clock across 24 hours | Messages sent with history on retain their policy; messages sent while off expire at `sentAt + 24h` even after history is turned back on; unauthorized toggles are refused |
+| CHAT-AT-158 | Admin enables ephemeral chat with min/max/default timers; User A starts an ephemeral 1:1 session with User B while both already share an ordinary DM | Both see timers, end-rights and limits banner before writing; initiator timer changes apply to future sends only; ordinary DM keeps its id, messages and settings unchanged |
+| CHAT-AT-159 | User A sends ephemeral messages; User B prefetches/gets notifications (no trigger), then opens on Device 1 (triggers), then opens on Device 2 | Unread deadline is set at send; only first confirmed visible display by recipient sets `min(unreadDeadline, now + readSeconds)`; repeat device reads, sender views and ordinary read cursor never start or extend the timer |
+| CHAT-AT-160 | Sender removes an ephemeral message early; either participant ends the session for both after confirmation; admin turns ephemeral off | Early removal hides body immediately; ending locks session and expires content for both; admin off blocks create/send while honoring accepted deadlines and end-for-both |
+| CHAT-AT-161 | Attempt attachments, threads, forwarding, search, Knowledge indexing, translation, notifications body and flows on an ephemeral conversation | Service boundary refuses non-plain-text payloads; ephemeral bodies never appear in notifications, persistent drafts/outbox, search, Knowledge, AI summaries, translation, forwarding, flows or logs |
+| CHAT-AT-162 | Pause the cleanup worker, advance clock past expiry, read via API/MCP/UI; then run worker cleanup and repeat under an active `RETENTION_PORT` legal hold | Even with the worker paused, expired bodies are unreadable on server and removed on open client; replay/retry never resurrects bodies; active legal holds preserve retention records for authorized discovery export while participant access expires; ordinary DM remains normal |
 
 ## 6. Relation to the main requirements
 
@@ -401,6 +460,7 @@ GitHub and agent tasks need apps' identities and installation grants; agent task
 | CHAT-100 to CHAT-105 | AG-02, AG-04; tasks ([decision 0021](decisions/0021-tasks-events-and-audit.md)); models' policies ([design/models.md](design/models.md)) |
 | CHAT-110, CHAT-111 | COM-01, COM-08, SUP-01; [decision 0006](decisions/0006-chat-and-meet-built-here.md) |
 | CHAT-112 to CHAT-117 | CHAT-012, CHAT-071, CHAT-125, CHAT-127; bridged platforms ([requirements-chat-bridges.md](requirements-chat-bridges.md), BRG-052); program channels ([requirements-agent-friendly.md](requirements-agent-friendly.md)); retention holds (`RETENTION_PORT`), shared notifications (`modules/notifications`), Knowledge index and `identity.activity.undo` |
+| CHAT-150 to CHAT-162 | CHAT-012, CHAT-040 to CHAT-045, CHAT-070, CHAT-071, CHAT-120 to CHAT-128; Drive byte-range content route (`modules/drive`); retention holds (`RETENTION_PORT`); program channels ([requirements-agent-friendly.md](requirements-agent-friendly.md)); decision stages `discuss` and `decide` ([decision 0084](decisions/0084-phase-1-boundary.md)) |
 
 ## 7. Settled and open
 

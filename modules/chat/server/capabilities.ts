@@ -314,7 +314,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }, { act: "add_member", resource: "chat.conversation", reaches: ["people"], when: "people" }],
       description: "Starts a conversation: a direct message with one person (the existing one if there is one), a group conversation with two or more, or a named space whose maker manages it. A space may allow the organization's guests, chosen now. People are user ids from organization.member.list.",
       input: object({
-        kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
+        kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self" && kind !== "ephemeral") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
         name: { type: "string", description: "A space's name." }, description: { type: "string", description: "What a space is for." },
         allowsGuests: { type: "boolean", description: "Whether a space or external group admits the organization's guests. Only chosen when it is made." },
         allowExternal: { type: "boolean", description: "Alias of allowsGuests: whether external members (guests) may join this space or group." },

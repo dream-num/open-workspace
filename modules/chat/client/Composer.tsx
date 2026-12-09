@@ -9,11 +9,11 @@ import { errorText, Popover } from "@open-workspace/client-core/shell";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, ProgressActivity, RefreshCw, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
-import { viewerFor } from "@open-workspace/client-core/uploads";
+import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
@@ -23,6 +23,7 @@ import { MessageText } from "./Text";
 import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
+import { canSendAttachments, createUploadRunner, MAX_CONCURRENT_UPLOADS, readyAttachmentIds, type QueuedAttachment, type UploadRunner } from "./upload-queue";
 
 /*
  * The composer, as Google Chat's: a rounded field with formatting, emoji, files from Drive or the device, a meeting, and
@@ -40,8 +41,13 @@ import { Avatar, External } from "./Message";
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
 
-interface Attached { id: string; name: string; uploading?: boolean }
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace }
+
+function hasDraggedFiles(transfer: DataTransfer | null): boolean {
+  if (!transfer) return false;
+  if (transfer.files && transfer.files.length > 0) return true;
+  return [...transfer.types].includes("Files");
+}
 
 export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
@@ -59,7 +65,18 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     if (editing) setEdited({ id: editing.id, draft: next });
     else setComposing(next);
   }
-  const [attached, setAttached] = useState<Attached[]>([]);
+  const [attached, setAttached] = useState<QueuedAttachment[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const dragDepth = useRef(0);
+  const runnerRef = useRef<UploadRunner | null>(null);
+  if (!runnerRef.current) runnerRef.current = createUploadRunner(MAX_CONCURRENT_UPLOADS);
+  const folderRef = useRef<Promise<string> | undefined>(undefined);
+  useEffect(() => {
+    folderRef.current = undefined;
+    const runner = createUploadRunner(MAX_CONCURRENT_UPLOADS);
+    runnerRef.current = runner;
+    return () => { runner.dispose(); };
+  }, [conversation.id]);
   const [meeting, setMeeting] = useState<MeetingCard>();
   const [formatting, setFormatting] = useState(false);
   const [emoji, setEmoji] = useState(false);
@@ -260,51 +277,148 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(start + value.length, start + value.length); });
   }
 
-  /** Uploads files from the device into the sender's Drive, in the conversation's folder (CHAT-042). */
+  /** Uploads files from the device into the sender's Drive, in the conversation's folder (CHAT-042, CHAT-151). */
+  const isEphemeral = conversation.kind === "ephemeral";
   const shareFiles = conversation.may.shareFiles ?? { allowed: true as const };
+  const canAttachFiles = !isEphemeral && !editing && shareFiles.allowed;
   const shareFilesReason = shareFiles.allowed ? undefined : t(`chat.why.${shareFiles.why}`);
   const postPermission = conversation.may.post ?? { allowed: true as const };
   const postReason = postPermission.allowed ? undefined : t(`chat.why.${postPermission.why}`);
-  async function uploadFiles(files: File[]) {
-    if (!files.length) return;
+
+  function resolveUploadFolder() {
+    return folderRef.current ??= chatApi.uploadFolder(conversation.id)
+      .then((result) => result.folder)
+      .catch((failure) => {
+        folderRef.current = undefined;
+        throw failure;
+      });
+  }
+
+  function scheduleUpload(key: string, file: File, name: string) {
+    const runner = runnerRef.current;
+    if (!runner) return;
+    runner.enqueue(key, async () => {
+      try {
+        const folder = await resolveUploadFolder();
+        if (runner.isCancelled(key)) return;
+        const viewer = viewerFor({ name, mediaType: file.type });
+        let preview: string | undefined;
+        if (viewer === "image" || viewer === "video") {
+          const thumbs = await import("@open-workspace/client-core/thumbnails");
+          preview = viewer === "image" ? await thumbs.imageThumbnail(file) : await thumbs.videoThumbnail(file);
+        }
+        if (runner.isCancelled(key)) return;
+        const made = await createFile("upload", folder, { name, blob: file, preview });
+        if (runner.isCancelled(key)) return;
+        setAttached((current) => current.map((entry) => entry.key === key
+          ? { ...entry, id: made.id, name: made.name, state: "ready", preview: preview ?? entry.preview, error: undefined }
+          : entry));
+      } catch (failure) {
+        if (runner.isCancelled(key)) return;
+        setAttached((current) => current.map((entry) => entry.key === key
+          ? { ...entry, state: "failed", error: errorText(failure) }
+          : entry));
+      }
+    });
+  }
+
+  function enqueueFiles(files: File[]) {
+    if (!files.length || isEphemeral || editing) return;
     if (!shareFiles.allowed) {
       setError(shareFilesReason ?? shareFiles.reason);
       return;
     }
     setError("");
-    const placeholders = files.map((file) => ({ id: `uploading-${crypto.randomUUID()}`, name: file.name || t("chat.pastedImage"), uploading: true }));
-    setAttached((current) => [...current, ...placeholders]);
-    try {
-      const { folder } = await chatApi.uploadFolder(conversation.id);
-      for (const [index, file] of files.entries()) {
-        const name = file.name || `${t("chat.pastedImage")} ${new Date().toISOString().slice(0, 19).replace("T", " ")}.png`;
-        const viewer = viewerFor({ name, mediaType: file.type });
-        const pictures = viewer === "image" ? await import("@open-workspace/client-core/thumbnails") : undefined;
-        const made = await createFile("upload", folder, { name, blob: file, preview: viewer === "image" ? await pictures?.imageThumbnail(file) : undefined });
-        setAttached((current) => current.map((entry) => entry.id === placeholders[index].id ? { id: made.id, name: made.name } : entry));
-      }
-    } catch (failure) {
-      setAttached((current) => current.filter((entry) => !entry.uploading));
-      setError(errorText(failure));
+    const stamp = new Date().toISOString().slice(0, 19).replace("T", " ");
+    const entries: QueuedAttachment[] = files.map((file, index) => {
+      const fallback = files.length > 1
+        ? `${t("chat.pastedImage")} ${stamp} (${index + 1}).png`
+        : `${t("chat.pastedImage")} ${stamp}.png`;
+      return {
+        key: `upload-${crypto.randomUUID()}`,
+        name: file.name || fallback,
+        state: "uploading",
+        file,
+      };
+    });
+    setAttached((current) => [...current, ...entries]);
+    for (const entry of entries) {
+      if (entry.file) scheduleUpload(entry.key, entry.file, entry.name);
     }
   }
+
+  function retryAttachment(key: string) {
+    const found = attached.find((entry) => entry.key === key);
+    if (!found || found.state !== "failed" || !found.file) return;
+    setError("");
+    setAttached((current) => current.map((entry) => entry.key === key
+      ? { ...entry, state: "uploading", error: undefined }
+      : entry));
+    scheduleUpload(found.key, found.file, found.name);
+  }
+
+  function removeAttachment(key: string) {
+    runnerRef.current?.cancel(key);
+    setAttached((current) => current.filter((entry) => entry.key !== key));
+  }
+
   function pasted(event: ClipboardEvent<HTMLTextAreaElement>) {
-    const images = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+    if (isEphemeral || editing) return;
+    const fromFiles = [...event.clipboardData.files].filter((file) => file.type.startsWith("image/"));
+    const fromItems = fromFiles.length ? [] : [...event.clipboardData.items]
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => Boolean(file));
+    const images = fromFiles.length ? fromFiles : fromItems;
     if (!images.length) return;
     event.preventDefault();
-    void uploadFiles(images);
+    enqueueFiles(images);
+  }
+
+  function onDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (isEphemeral || editing || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragging(true);
+  }
+
+  function onDragOver(event: DragEvent<HTMLDivElement>) {
+    if (isEphemeral || editing || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = shareFiles.allowed ? "copy" : "none";
+    if (!dragging) setDragging(true);
+  }
+
+  function onDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (isEphemeral || editing) return;
+    if (dragDepth.current > 0) dragDepth.current -= 1;
+    if (dragDepth.current === 0 || !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      dragDepth.current = 0;
+      setDragging(false);
+    }
+  }
+
+  function onDrop(event: DragEvent<HTMLDivElement>) {
+    dragDepth.current = 0;
+    setDragging(false);
+    if (isEphemeral || editing || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    const dropped = [...event.dataTransfer.files];
+    if (dropped.length) enqueueFiles(dropped);
   }
 
   function draftOf(from: ComposerDraft = writing): Draft {
     const { text, picked } = from;
     const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.ref === undefined);
     const mentions = picked.flatMap(({ ref, start, length }) => ref ? [{ ref, start, length }] : []).sort((a, b) => a.start - b.start);
+    const readyFiles = readyAttachmentIds(attached);
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
-      ...(attached.length ? { files: attached.filter((entry) => !entry.uploading).map((entry) => entry.id) } : {}),
+      ...(readyFiles.length ? { files: readyFiles } : {}),
       ...(meeting ? { meeting } : {}), ...(thread ? { thread } : {}), ...(!editing && quoteId && { quote: quoteId }),
     };
   }
+  const uploadsSettled = canSendAttachments(attached);
   const empty = !text.trim() && !attached.length && !meeting;
 
   // What the microphone sends, by the person's choice on this device; a voice message only where one may be sent.
@@ -329,7 +443,12 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   }
 
   async function submit(draft = draftOf(), checked = false, sentText = writing, spoken = false) {
-    if (busy || (!draft.text && !draft.files?.length && !draft.meeting) || attached.some((entry) => entry.uploading)) return;
+    if (busy) return;
+    if (!uploadsSettled) {
+      setError(t("chat.upload.waitBeforeSend"));
+      return;
+    }
+    if (!draft.text && !draft.files?.length && !draft.meeting) return;
     setError("");
     if (editing) {
       setBusy(true);
@@ -421,7 +540,14 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   </label>;
 
   const preview = formatting && text.trim() ? draftOf() : undefined;
-  return <div className={`ch-composer ${editing ? "editing" : ""}`}>
+  return <div
+    className={`ch-composer ${editing ? "editing" : ""} ${dragging ? "drag-over" : ""}`}
+    data-drag-over={dragging ? "true" : undefined}
+    onDragEnter={onDragEnter}
+    onDragOver={onDragOver}
+    onDragLeave={onDragLeave}
+    onDrop={onDrop}
+  >
     {!editing && quoteId && <div className="ch-draft-quote">
       {quotePreview && <Quote quote={quotePreview} conversation={conversation.id} me={me}/>}
       <button type="button" aria-label={t("chat.quote.cancel")} onClick={() => { setQuoteId(undefined); setQuotePreview(undefined); field.current?.focus(); }}><X size={16}/></button>
@@ -450,10 +576,35 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={18}/></button>
         <button type="button" aria-label={t("chat.numberedList")} title={t("chat.numberedList")} onClick={() => listify(true)}><ListOrdered size={18}/></button>
       </div>}
-      {(attached.length > 0 || meeting) && <div className="ch-attached">
-        {attached.map((entry) => <span key={entry.id} className="ch-chip file">{entry.uploading ? t("chat.uploading", { name: entry.name }) : entry.name}
-          {!entry.uploading && <button type="button" aria-label={t("chat.removeAttachment", { name: entry.name })} onClick={() => setAttached(attached.filter((other) => other.id !== entry.id))}><X size={14}/></button>}</span>)}
-        {meeting && <span className="ch-chip file"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
+      {dragging && <div className="ch-drop-banner" role="status"><Upload size={16} aria-hidden="true"/><span>{t("chat.dropFilesHint")}</span></div>}
+      {(attached.length > 0 || meeting) && <div className="ch-attached" role="list" aria-label={t("chat.attachmentsQueue")}>
+        {attached.map((entry) => {
+          const Icon = uploadIcon({ name: entry.name, mediaType: entry.file?.type });
+          return <div key={entry.key} role="listitem" className={`ch-queue-item ${entry.state}`} data-upload-state={entry.state} data-file-name={entry.name}>
+            <span className="ch-queue-thumb" aria-hidden="true">
+              {entry.preview
+                ? <img src={entry.preview} alt="" draggable={false}/>
+                : entry.state === "uploading"
+                  ? <ProgressActivity size={16} className="ch-spin"/>
+                  : <Icon size={16}/>}
+            </span>
+            <span className="ch-queue-meta">
+              <span className="ch-queue-name" title={entry.name}>{entry.name}</span>
+              {entry.state === "uploading" && <small className="ch-queue-status" role="status">{t("chat.uploading", { name: entry.name })}</small>}
+              {entry.state === "ready" && <small className="ch-queue-status ready">{t("chat.upload.ready")}</small>}
+              {entry.state === "failed" && <small className="ch-queue-status failed" role="alert">{entry.error || t("chat.upload.failed")}</small>}
+            </span>
+            {entry.state === "failed" && entry.file && (
+              <button type="button" className="ch-queue-retry" aria-label={t("chat.upload.retryAttachment", { name: entry.name })} title={t("chat.retry")} onClick={() => retryAttachment(entry.key)}>
+                <RefreshCw size={14} aria-hidden="true"/><span>{t("chat.retry")}</span>
+              </button>
+            )}
+            <button type="button" className="ch-queue-remove" aria-label={t("chat.removeAttachment", { name: entry.name })} title={t("chat.removeAttachment", { name: entry.name })} onClick={() => removeAttachment(entry.key)}>
+              <X size={14} aria-hidden="true"/>
+            </button>
+          </div>;
+        })}
+        {meeting && <span className="ch-chip file" role="listitem"><Video size={14}/>{t("chat.meeting")}<button type="button" aria-label={t("chat.removeMeeting")} onClick={() => setMeeting(undefined)}><X size={14}/></button></span>}
       </div>}
       <textarea ref={field} rows={1} aria-label={label} placeholder={postReason ?? placeholder} value={text} maxLength={MESSAGE_LIMIT} disabled={!postPermission.allowed}
         aria-autocomplete="list" aria-controls={active >= 0 ? pickerId : undefined} aria-activedescendant={active >= 0 ? `${pickerId}-${active}` : undefined}
@@ -471,9 +622,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       </section>}
       <div className="ch-tools" data-empty={empty}>
         <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
-          <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
-          <button type="button" disabled={!shareFiles.allowed} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
-          <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
+          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
+          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
+          <button type="button" disabled={!meetReady || isEphemeral} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
         </Popover>
         <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
@@ -481,8 +632,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
           {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
-        <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!shareFiles.allowed} onClick={() => upload.current?.click()}><Upload size={20}/></button>
-        <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!shareFiles.allowed} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
+        <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Upload size={20}/></button>
+        <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><HardDrive size={20}/></button>
         {!editing && postPermission.allowed && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
@@ -490,14 +641,25 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         </Suspense>}
         <span className="ch-grow"/>
         <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={postReason ?? (editing ? t("chat.saveEdit") : t("chat.send"))}
-          disabled={!postPermission.allowed || empty || busy || attached.some((entry) => entry.uploading)} onClick={() => void submit()}><Send size={20}/></button>
+          disabled={!postPermission.allowed || empty || busy || !uploadsSettled} onClick={() => void submit()}><Send size={20}/></button>
       </div>
-      <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { void uploadFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
+      <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { enqueueFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
     </div>
     {error && <p className="ch-error" role="alert">{error}</p>}
     {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
       setPicking(false);
-      setAttached((current) => [...current, ...files.filter((file) => !current.some((entry) => entry.id === file.id)).map((file) => ({ id: file.id, name: file.name }))]);
+      setAttached((current) => [
+        ...current,
+        ...files
+          .filter((file) => !current.some((entry) => entry.id === file.id))
+          .map((file): QueuedAttachment => ({
+            key: `drive-${file.id}`,
+            id: file.id,
+            name: file.name,
+            state: "ready",
+            preview: file.preview?.startsWith("data:image/") ? file.preview : undefined,
+          })),
+      ]);
     }}/>}
     {checking && <FileAccessDialog conversation={conversation} files={checking.files} onClose={() => setChecking(undefined)}
       onSend={async () => { const { draft, writing: sentText } = checking; setChecking(undefined); await submit(draft, true, sentText); }}/>}

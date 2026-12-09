@@ -335,5 +335,16 @@ References and layout specifications for `CHAT-042`, `CHAT-043`, `CHAT-070`, `CH
 | History-off 24-hour banner (CL4) | Google Chat DM header & banner (`HISTORY IS OFF — Messages are deleted after 24 hours`) | Shows configured `historyOffExpiryHours` (default 24h) in `.ch-history-banner` when history is off; toggle disabled with reason when locked or restricted by `chat.historyToggleAllowedBy` |
 | 1:1 Ephemeral text conversation (CL5) | Telegram Secret Chat timer reference + OWS surface tokens (Google Chat has no read-triggered ephemeral mode) | Distinct entry in New chat / DM header (**Start ephemeral chat** when admin enabled); persistent top notice showing read timer, unread lifetime, who may end the session (`both`), and honest limits (screenshots, backups, copied text); per-message live countdown badge; explicit **End for both** confirmation dialog; non-text composer tools hidden/disabled with reason |
 
+### Inline media and composer upload queue (CL2), measured on 2026-12-09
+
+Measured in real Chrome via `tests/chat-media.spec.ts` at `1440 × 900` (desktop) and `390 × 844` (phone) with zero horizontal overflow (`scrollWidth === innerWidth` across all views):
+
+| Part | Desktop (`1440 × 900`, measured) | Phone (`390 × 844`, measured) | Behavior verified |
+| --- | --- | --- | --- |
+| Composer upload queue (`.ch-attached`) | `1120 × 68 px` inside `.ch-field` (with 3 queued items: ready thumbnail + 2 failed items showing inline Retry & Remove); `scrollWidth = 1440` | Full-width stacked `.ch-queue-item` rows; Retry & Remove buttons `min-width/height: 44px` | Bounded concurrency (`max 2`), drag-over dashed primary highlight without disturbing typed text, clipboard image paste, Send blocked until failures are retried or removed |
+| In-chat image lightbox (`.ch-lightbox`) | Top bar `1440 × 56 px`, `36px` toolbar buttons (`Zoom out`, zoom percentage, `Zoom in`, `Reset`, `Open in Drive`, `Close`); `scrollWidth = 1440` | Wrapping bar with `44 × 44 px` `Zoom in` and `Close` buttons; `scrollWidth = 390` | Opens as `role="dialog"` `aria-modal="true"` portal without changing `location.hash`; `+`/`-`/`0`/wheel/pinch/drag pan; `Escape` restores focus to the triggering `.ch-preview-button` and preserves timeline `scrollTop` (`before = 1001`, `after = 1001`) |
+| Inline bubble video poster & player (`.ch-video-card`) | Poster `398 × 223.875 px` (`56 × 56 px` centered Play button); expanded player `398 × 263.875 px`; `scrollWidth = 1440` | Card fits full column width; Close button `44 × 44 px`; `scrollWidth = 390` | Zero `/content` requests before Play; clicking Play mounts native `<video controls preload="metadata" playsInline>` inline and seeks via HTTP `206 Partial Content` (`14,218`–`407,434` bytes vs `1,685,386`-byte file); releases media on close/unmount; localized codec error and non-range fallbacks; revoked cards expose zero preview, player or filename |
+
+
 
 

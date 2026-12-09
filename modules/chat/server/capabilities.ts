@@ -138,7 +138,8 @@ const chatInvitationSchema: JsonSchema = {
 const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
-    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." } },
+    shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." },
+    preview: { type: "string", description: "Optional thumbnail data URL generated at upload time, exposed only to authorized readers." } },
 };
 const waveform: JsonSchema = {
   type: "array", maxItems: 1024, items: { type: "number", minimum: 0, maximum: WAVEFORM_MAX },

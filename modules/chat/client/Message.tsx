@@ -15,6 +15,7 @@ import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
+import { ImageLightbox, InlineVideoCard } from "./MediaViewer";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
@@ -85,24 +86,42 @@ function SharedCover({ card }: { card: FileCard }) {
 
 export function Card({ card, message }: { card: FileCard; message: ChatMessage }) {
   const t = useT();
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const imageTriggerRef = useRef<HTMLButtonElement>(null);
   if (card.state !== "ok") {
-    // A reader without access learns nothing of the file, not even its name (CHAT-040, CAT-15).
-    const text = card.state === "restricted" ? t("chat.fileRestricted") : card.state === "trashed" ? t("chat.fileTrashed", { name: card.name ?? "" }) : t("chat.fileDeleted");
+    // A reader without access (or for trashed/deleted cards) learns nothing of the file: no preview, player or name (CHAT-040, CHAT-044, CHAT-152).
+    const text = card.state === "restricted" ? t("chat.fileRestricted") : card.state === "trashed" ? t("chat.fileTrashed") : t("chat.fileDeleted");
     return <div className={`ch-card ${card.state}`} role="group" aria-label={text}><Lock size={20}/><span>{text}</span></div>;
   }
   const upload = card.kind === "upload";
+  const viewer = upload ? viewerFor({ name: card.name ?? "", mediaType: card.mediaType }) : "none";
   const Icon = upload ? uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) : File;
-  const image = upload && viewerFor({ name: card.name ?? "", mediaType: card.mediaType }) === "image";
-  return <div className={`ch-card ${card.shared ? "shared" : ""}`} role="group" aria-label={t("chat.fileCard", { name: card.name ?? "" })}>
-    {card.shared && !upload && <a className="ch-preview" href={fileLink(message, card.id)} tabIndex={-1}><SharedCover card={card}/></a>}
-    {image && <a className="ch-preview" href={fileLink(message, card.id)}><img src={routes.fileContent(card.id)} alt={card.name} loading="lazy"/></a>}
-    <a className="ch-card-row" href={fileLink(message, card.id)}>
+  const image = upload && viewer === "image";
+  const video = upload && viewer === "video";
+  const driveHref = fileLink(message, card.id);
+  const name = card.name ?? "";
+  return <div className={`ch-card ${card.shared ? "shared" : ""} ${image ? "ch-card-image" : ""} ${video ? "ch-card-video" : ""}`} role="group" aria-label={t("chat.fileCard", { name })}>
+    {card.shared && !upload && <a className="ch-preview" href={driveHref} tabIndex={-1}><SharedCover card={card}/></a>}
+    {image && (
+      <button
+        ref={imageTriggerRef}
+        type="button"
+        className="ch-preview ch-preview-button"
+        aria-label={t("chat.media.viewImage", { name })}
+        onClick={() => setLightboxOpen(true)}
+      >
+        <img src={card.preview ?? routes.fileContent(card.id)} alt={name} loading="lazy" draggable={false}/>
+      </button>
+    )}
+    {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
+    <a className="ch-card-row" href={driveHref}>
       {upload ? <Icon size={20} className="ch-card-icon"/> : <ProductIcon kind={card.kind ?? ""} size={20}/>}
-      <span className="ch-card-name">{card.name}</span>
+      <span className="ch-card-name">{name}</span>
       {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
       {card.shared && <span className="ch-chip ch-card-shared" title={t("chat.shared.means")}>{t(`chat.shared.${card.shared}`)}</span>}
       <span className="ch-card-open">{t("chat.open")}</span>
     </a>
+    {lightboxOpen && image && <ImageLightbox card={card} driveHref={driveHref} triggerRef={imageTriggerRef} onClose={() => setLightboxOpen(false)}/>}
   </div>;
 }
 

@@ -773,3 +773,41 @@ test("the stand-in keeps rooms across a restart, and the provider logs in again"
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("CHAT-152: file card preview is exposed only to authorized active readers and withheld for restricted, trashed, and deleted files", async () => {
+  const setup = chatFor(homeserver.url);
+  const { call, drive } = setup;
+  const room = await space(setup, ["grace"]);
+  const thumb = "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=";
+  drive.add("clip", "ada", "demo-secret.mp4");
+  const clip = drive.files.get("clip")!;
+  clip.kind = "upload";
+  clip.mediaType = "video/mp4";
+  clip.size = 1024;
+  clip.preview = thumb;
+
+  const sent = await call<ChatMessage>("chat.message.send", { conversation: room.id, text: "watch this", files: ["clip"] }, as("ada"));
+  assert.equal(sent.files[0].state, "ok");
+  assert.equal(sent.files[0].name, "demo-secret.mp4");
+  assert.equal(sent.files[0].preview, thumb);
+
+  // Unauthorized reader sees restricted card with no preview and no filename.
+  const restricted = (await call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"))).files[0];
+  assert.deepEqual(restricted, { id: "clip", state: "restricted" });
+
+  // Granted to the conversation: Grace sees ok card with preview.
+  await call("chat.file.grant", { conversation: room.id, files: ["clip"], to: "conversation", role: "viewer" }, as("ada"));
+  const granted = (await call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"))).files[0];
+  assert.equal(granted.state, "ok");
+  assert.equal(granted.preview, thumb);
+
+  // Trashed file reveals no preview and no filename.
+  clip.trashed = true;
+  const trashed = (await call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"))).files[0];
+  assert.deepEqual(trashed, { id: "clip", state: "trashed" });
+
+  // Deleted file reveals no preview and no filename.
+  drive.files.delete("clip");
+  const deleted = (await call<ChatMessage>("chat.message.get", { conversation: room.id, message: sent.id }, as("grace"))).files[0];
+  assert.deepEqual(deleted, { id: "clip", state: "deleted" });
+});

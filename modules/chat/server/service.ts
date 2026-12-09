@@ -448,12 +448,15 @@ export function createChat(deps: ChatDeps) {
       const entry = await documents.entry(context.workspace, id);
       if (!entry) { cards.set(id, { id, state: "deleted" }); continue; }
       if (!can?.canRead) { cards.set(id, { id, state: "restricted" }); continue; }
-      const trashed = !(await documents.find(caller, id));
+      const visible = await documents.find(caller, id);
+      if (!visible) { cards.set(id, { id, state: "trashed" }); continue; }
       const aiDisclosure = disclosures.get(id);
+      const preview = visible.preview?.startsWith("data:image/") ? visible.preview : undefined;
       cards.set(id, {
-        id, state: trashed ? "trashed" : "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
+        id, state: "ok", name: entry.name, kind: entry.kind, ...(entry.mediaType ? { mediaType: entry.mediaType } : {}),
         ...(entry.size !== undefined ? { size: entry.size } : {}), canShare: Boolean(can.canShare),
         ...(aiDisclosure?.containsAiGenerated ? { aiDisclosure } : {}),
+        ...(preview ? { preview } : {}),
       });
     }
     return cards;

@@ -24,6 +24,10 @@ test("a deployment's own licenses replace it", () => {
   const config = readConfig({ VITE_UNIVER_LICENSE: " browser ", UNIVER_LICENSE: "license", UNIVER_LICENSE_KEY: " key " });
   assert.equal(config.browserLicense, "browser");
   assert.deepEqual(config.serverLicense, { license: "license", licenseKey: "key", development: false });
+
+  const serverOnly = readConfig({ UNIVER_LICENSE: "server-license", UNIVER_LICENSE_KEY: "server-key" });
+  assert.equal(serverOnly.browserLicense, "server-license");
+  assert.deepEqual(serverOnly.serverLicense, { license: "server-license", licenseKey: "server-key", development: false });
 });
 
 test("half a server pair stops the server instead of mixing two licenses", () => {

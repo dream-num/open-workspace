@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { X509Certificate } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { crc32, deflateRawSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -52,6 +53,36 @@ test("OPS-AT-03: license set stores license.json with 0600 permissions and never
   assert.equal(await main(["license", "set", "--data", data], bad.shell, {}), exitCodes.invalid_input);
   assert.ok(![...bad.out, ...bad.err].join("\n").includes("LEAKED-BAD-SECRET"));
   assert.match(bad.err.join("\n"), /nonempty license and licenseKey/);
+
+  // Univer distributed license ZIP archive (license.txt + licenseKey.txt).
+  const zipLicense = "ZIP-SECRET-LICENSE-DO-NOT-PRINT";
+  const zipKey = "ZIP-SECRET-KEY-DO-NOT-PRINT";
+  const zipFile = join(work, "license-univer.zip");
+  const buildZip = (items: Array<[string, string]>) => {
+    const locals: Buffer[] = [], centrals: Buffer[] = [];
+    let offset = 0;
+    for (const [name, content] of items) {
+      const n = Buffer.from(name, "utf8"), raw = Buffer.from(content, "utf8"), body = deflateRawSync(raw), c = crc32(raw) >>> 0;
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+      local.writeUInt32LE(c, 14); local.writeUInt32LE(body.byteLength, 18); local.writeUInt32LE(raw.byteLength, 22); local.writeUInt16LE(n.byteLength, 26);
+      locals.push(local, n, body);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6); central.writeUInt16LE(8, 10);
+      central.writeUInt32LE(c, 16); central.writeUInt32LE(body.byteLength, 20); central.writeUInt32LE(raw.byteLength, 24); central.writeUInt16LE(n.byteLength, 28); central.writeUInt32LE(offset, 42);
+      centrals.push(central, n);
+      offset += local.byteLength + n.byteLength + body.byteLength;
+    }
+    const cd = Buffer.concat(centrals), eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(items.length, 8); eocd.writeUInt16LE(items.length, 10); eocd.writeUInt32LE(cd.byteLength, 12); eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, cd, eocd]);
+  };
+  await writeFile(zipFile, buildZip([["license.txt", `${zipLicense}\n`], ["licenseKey.txt", `${zipKey}\n`]]));
+  const fromZip = terminal(work);
+  assert.equal(await main(["license", "set", "--data", data, "--file", zipFile], fromZip.shell, {}), exitCodes.ok, fromZip.err.join("\n"));
+  const zipOutput = [...fromZip.out, ...fromZip.err].join("\n");
+  assert.ok(!zipOutput.includes(zipLicense) && !zipOutput.includes(zipKey));
+  assert.deepEqual(JSON.parse(await readFile(saved, "utf8")), { license: zipLicense, licenseKey: zipKey });
 });
 
 test("OPS-AT-03: firewall rules outputs HTTPS TCP and Meet media UDP rules for ufw, firewalld, windows and pf", async t => {

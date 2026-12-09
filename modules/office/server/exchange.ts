@@ -25,6 +25,7 @@ import { configureExchange, ExchangeFormat, exportToBuffer, getExportQuota, impo
 import "@univerjs-pro/exchange-node/pdf";
 import type { FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
 import { routes, type ModuleStatus } from "@open-workspace/core/api";
+import { UNIVER_LICENSE as BUNDLED_BROWSER_LICENSE } from "@open-workspace/core/license";
 import { translateSettings, type ConfigDefinition } from "@open-workspace/core/configuration";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { fileLockRefusalMessage } from "@open-workspace/core/drive-approvals";
@@ -144,7 +145,7 @@ export const exchange: ServerModule = {
     const loaded = await officeLicense(configuration, config.serverLicense);
     let { license, licenseKey } = loaded.pair;
     let source = loaded.source;
-    const development = source === "development";
+    let revision = loaded.revision;
     let refused = await configureExchange({ license, licenseKey }).then(() => false, () => true);
     if (refused && source === "host") throw new SettingError("The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY was not accepted. Correct the pair, or remove both to use the development license.");
     if (refused && source === "admin") {
@@ -566,6 +567,61 @@ export const exchange: ServerModule = {
       }
     });
 
+    // The license token browsers initialize UniverLicensePlugin with (never includes licenseKey).
+    // Precedence: explicit host VITE_UNIVER_LICENSE -> host UNIVER_LICENSE -> active Admin license -> bundled dev license.
+    const explicitHostBrowser = config.serverLicense.development && config.browserLicense !== BUNDLED_BROWSER_LICENSE;
+    const currentEditorLicense = (): { license: string; source: "host" | "admin" | "development" } => !config.serverLicense.development || explicitHostBrowser
+      ? { license: config.browserLicense, source: "host" }
+      : (!refused && source === "admin" && service.license.status === "valid")
+        ? { license, source: "admin" }
+        : { license: config.browserLicense, source: "development" };
+    app.get(routes.officeLicense, { preHandler: allow("read"), schema: { hide: true } }, async (request, reply) => {
+      reply.header("Cache-Control", "private, no-store");
+      if (!await isOn(request.principal!.workspace!.id)) {
+        return reply.code(403).send({ code: "not_enabled", message: turnedOffReason("exchange") });
+      }
+      return currentEditorLicense();
+    });
+
+    // Zero-downtime license hot-reload (Univer Server SDK `service.license.update()` + `configureExchange()`).
+    // Explicit host credentials always take priority; on a cluster, nodes hear a secret-free revision signal on
+    // the bus and reload the sealed pair directly from the shared configuration store.
+    const LICENSE_CHANNEL = "exchange.license.updated";
+    let licenseReload: Promise<void> = Promise.resolve();
+    const applyLiveLicense = async (nextPair: { license: string; licenseKey: string }, nextRevision: number) => {
+      if (!config.serverLicense.development) return { applied: false, restartRequired: false };
+      const previous = { license, licenseKey, refused };
+      service.license.update(nextPair);
+      try {
+        await configureExchange(nextPair);
+      } catch (error) {
+        if (!previous.refused) {
+          try { service.license.update({ license: previous.license, licenseKey: previous.licenseKey }); } catch { /* Best-effort rollback. */ }
+        }
+        throw error;
+      }
+      license = nextPair.license;
+      licenseKey = nextPair.licenseKey;
+      source = "admin";
+      revision = nextRevision;
+      refused = false;
+      return { applied: true, restartRequired: nodes.state().mode === "refused" };
+    };
+    const stopLicenseWatch = bus && config.serverLicense.development
+      ? bus.subscribe(LICENSE_CHANNEL, () => {
+        licenseReload = licenseReload.then(async () => {
+          try {
+            const next = await officeLicense(configuration, config.serverLicense);
+            if (next.source === "admin" && next.revision > revision) {
+              await applyLiveLicense(next.pair, next.revision);
+            }
+          } catch {
+            app.log.warn("Could not hot-reload the updated Office license; keeping the current license active.");
+          }
+        });
+      })
+      : undefined;
+
     // The Exchange Service does not accept boards yet, so this one conversion calls exchange-node itself:
     // the board's active page becomes one editable slide. It counts against the same export quota.
     // The schema lets any object through; whether it is a whiteboard is for the converter to say.
@@ -600,7 +656,7 @@ export const exchange: ServerModule = {
 
     return {
       capabilities: [...collaborationCapabilities(nodes), ...managedOfficeLicense({
-        configuration, registry, node: config.node, roles: config.roles, running: () => ({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }),
+        configuration, registry, node: config.node, roles: config.roles, running: () => ({ ...nodes.state(), licenseStatus: service.license.status, revision, source }),
         async check(pair) {
           // Per-call credentials; the live Exchange runtime and its current quotas are untouched.
           await getExportQuota(pair);
@@ -610,8 +666,14 @@ export const exchange: ServerModule = {
             return probe.license.nodesLimit;
           } finally { await probe.dispose(); }
         },
+        async apply(pair, nextRevision) {
+          const outcome = await applyLiveLicense(pair, nextRevision);
+          // Notify peer Office processes to reload from the sealed configuration store; never send credentials on the bus.
+          await bus?.publish(LICENSE_CHANNEL, JSON.stringify({ revision: nextRevision })).catch(() => undefined);
+          return outcome;
+        },
       })],
-      measures: () => licenseMeasures({ ...nodes.state(), licenseStatus: service.license.status, revision: loaded.revision, source }, config.roles),
+      measures: () => licenseMeasures({ ...nodes.state(), licenseStatus: service.license.status, revision, source }, config.roles),
       // The editors ask this before they offer import and export. The license itself never leaves the server.
       async status(): Promise<ModuleStatus["exchange"]> {
         const quota = await getExportQuota().catch(() => undefined);
@@ -622,11 +684,13 @@ export const exchange: ServerModule = {
         const { status, expiresAt } = service.license;
         if (!refused && status === "valid") return [...storage.notes ?? [], ...nodes.notes()];
         const state = refused ? "not accepted" : status === "expired" ? `expired${expiresAt ? ` since ${expiresAt.slice(0, 10)}` : ""}` : "not accepted";
-        return [...storage.notes ?? [], ...nodes.notes(), development
+        return [...storage.notes ?? [], ...nodes.notes(), source === "development"
           ? `The Univer development license that comes with the repository is ${state}, so exports run on the free tier. Run \`pnpm license:sync\` for the current one and start the server again.`
           : `The Univer license in UNIVER_LICENSE and UNIVER_LICENSE_KEY is ${state}, so exports run on the free tier.`];
       },
       async close() {
+        stopLicenseWatch?.();
+        await licenseReload.catch(() => undefined);
         // Disposed in reverse order of assembly, as the Server SDK asks. The storage is the server entry's, and
         // is closed after the modules.
         await transport.dispose();

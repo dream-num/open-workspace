@@ -13,7 +13,7 @@
  *   kind of media, subscribing, and each act on a recording, a transcript or the minutes.
  */
 
-import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
+import { agentFaceSchema, type AgentFace, type AgentOwnerState } from "./agent-face.ts";
 import { callPresentationSchema, type CallPresentation } from "./call-presentation.ts";
 
 /** The resource type of a call, as authorization and the live channel know it. */
@@ -275,6 +275,12 @@ export interface AgentParticipant {
   /** Who appointed this agent to the call, by user id. */
   appointedBy?: string;
   face?: AgentFace;
+  /** Owner avatar picture URL for composite agent avatars in Meet (AGV0, AGV1). */
+  ownerPicture?: string;
+  /** Owner membership state for departed/erased fallback styling (AGV0, OFF1). */
+  ownerState?: AgentOwnerState;
+  /** True when this agent belongs to the organization rather than an individual member. */
+  organizationAgent?: boolean;
 }
 /**
  * That an agent hears the whole room, which everyone in the call is shown, before joining too (AGH-111): the agent's

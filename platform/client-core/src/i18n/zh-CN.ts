@@ -1030,4 +1030,7 @@ export default {
   "workspace.account.quickActions": "快捷操作",
   "workspace.account.backToWorkspace": "返回工作区",
   "workspace.account.signedIn": "已登录",
+  "workspace.agentAvatar.ownerOf": "{agent} · {person} 的智能体",
+  "workspace.agentAvatar.formerOwnerOf": "{agent} · 原 {person} 的智能体（已离职）",
+  "workspace.agentAvatar.organizationOf": "{agent} · {organization} 组织智能体",
 } satisfies Record<string, string>;

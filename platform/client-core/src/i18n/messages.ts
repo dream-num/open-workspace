@@ -1028,4 +1028,7 @@ export default {
   "workspace.account.quickActions": "Quick actions",
   "workspace.account.backToWorkspace": "Back to workspace",
   "workspace.account.signedIn": "Signed in",
+  "workspace.agentAvatar.ownerOf": "{agent} · {person}'s agent",
+  "workspace.agentAvatar.formerOwnerOf": "{agent} · Formerly {person}'s agent",
+  "workspace.agentAvatar.organizationOf": "{agent} · {organization} agent",
 } satisfies Record<string, string>;

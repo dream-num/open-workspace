@@ -1,4 +1,4 @@
-import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
+import { agentFaceSchema, type AgentFace, type AgentOwnerBadge } from "./agent-face.ts";
 import type { JsonSchema } from "./capability.ts";
 import { errorCodes, resolutions, type ErrorCode, type Resolution } from "./errors.ts";
 import { grantItemSchema, type GrantItem } from "./grant.ts";
@@ -65,6 +65,8 @@ export type AgentState = (typeof agentStates)[number];
 export interface AgentView extends AgentRef {
   /** The caller's own profile in this account's organization, when its module keeps one. */
   face?: AgentFace;
+  /** Who this agent belongs to, for composite agent avatars (AGV0, AGV1). */
+  owner?: AgentOwnerBadge;
   workspace: string;
   workspaceName?: string;
   /** The app's home page, when it gave one. */

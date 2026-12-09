@@ -7,6 +7,7 @@
   "description": "What every client is built from: the shell, the editor shell, storage, the interface components",
   "exports": {
     "./AccountMenu": "./src/AccountMenu.tsx",
+    "./AgentAvatar": "./src/AgentAvatar.tsx",
     "./AiFeedbackControls": "./src/AiFeedbackControls.tsx",
     "./AiFeedbackRequestBar": "./src/AiFeedbackRequestBar.tsx",
     "./AiReportProblemItem": "./src/AiReportProblemItem.tsx",

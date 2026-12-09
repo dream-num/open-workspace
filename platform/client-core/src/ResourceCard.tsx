@@ -80,7 +80,7 @@ function ResourceCardCover({ card }: { card: ResolvedCardOk }) {
 
   if (!coverSpec) return null;
   if ("image" in coverSpec) {
-    return <img className="ow-rc-cover-img" src={coverSpec.image} alt="" draggable={false}/>;
+    return <img className="ow-rc-cover-img" src={coverSpec.image} alt={card.name} draggable={false}/>;
   }
   if (rendered) {
     return (
@@ -263,15 +263,19 @@ export function ResourceCard({
   const defaultBody = (
     <>
       {card.cover && (
-        <a
+        <div
           className="ow-rc-well"
-          href={resolvedHref}
-          tabIndex={-1}
-          aria-label={t("workspace.resourceCard.openFile", { name: card.name })}
-          onClick={handleOpen}
+          title={t("workspace.resourceCard.openFile", { name: card.name })}
+          onClick={() => {
+            handleOpen();
+            if (typeof window !== "undefined") {
+              if (resolvedHref.startsWith("#")) window.location.hash = resolvedHref;
+              else window.location.assign(resolvedHref);
+            }
+          }}
         >
           <ResourceCardCover card={card}/>
-        </a>
+        </div>
       )}
       <div className="ow-rc-meta">
         <div className="ow-rc-row ow-rc-owner">

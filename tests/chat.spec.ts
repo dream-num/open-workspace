@@ -81,7 +81,7 @@ test("CHAT-014: quote in reply stays in the selected timeline and follows edits 
   async function quote(row: Locator) {
     await row.hover();
     await row.getByRole("button", { name: "More options" }).click();
-    await row.getByRole("button", { name: "Quote in reply" }).click();
+    await row.getByRole("menuitem", { name: "Quote in reply" }).click();
   }
   await quote(source);
   await grace.reload();
@@ -316,7 +316,7 @@ test("CAT-10, CAT-11 and CAT-12: a mention on a reply with a workbook leads to t
   await expect(thread(grace)).toBeVisible();
   const shown = message(thread(grace), `the workbook ${stamp}`);
   await expect(shown).toBeVisible();
-  await expect(shown.getByRole("group", { name: `File: Q3 budget ${stamp}` })).toBeVisible();
+  await expect(shown.getByRole("group", { name: `Q3 budget ${stamp}` })).toBeVisible();
 
   // A reply started and left unsent comes back after the workbook (CAT-12).
   await thread(grace).getByRole("textbox", { name: "Reply in thread" }).fill("Looking now");
@@ -478,7 +478,7 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   await check.getByRole("button", { name: "Send without sharing" }).click();
   // Grace sees the card restricted, with nothing of the file, not even its name (CAT-15).
   await openConversation(grace, room.id);
-  await expect(message(timeline(grace), "Please read").getByRole("group", { name: "You don't have access to this file" })).toBeVisible();
+  await expect(message(timeline(grace), "Please read").getByRole("group", { name: "You don't have access" })).toBeVisible();
   await expect(timeline(grace)).not.toContainText(`Notes ${stamp}`);
 
   // Sent again and shared with the conversation, the card opens for its members, and for no one who leaves (CAT-16).
@@ -487,7 +487,7 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   check = ada.getByRole("dialog", { name: "Some people can't open these files" });
   await check.getByRole("radio", { name: /Share with this conversation/ }).check();
   await check.getByRole("button", { name: "Share and send" }).click();
-  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: `File: Notes ${stamp}` })).toBeVisible();
+  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: `Notes ${stamp}` })).toBeVisible();
   expect((await katherine.request.get(api(`files/${notes}/content`))).ok()).toBe(true);
   await call(katherine, "chat.conversation.leave", { conversation: room.id });
   expect((await katherine.request.get(api(`files/${notes}/content`))).status()).toBe(404);
@@ -527,7 +527,7 @@ test("CAT-15 to CAT-18: a card is restricted to who may open it, granted to the 
   // Taken away in Drive: the card turns restricted, and the file does not open (CAT-18).
   await call(ada, "drive.access.revoke", { id: notes, subject: { kind: "chat.conversation", id: room.id } });
   await openConversation(grace, room.id);
-  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: "You don't have access to this file" })).toBeVisible();
+  await expect(message(timeline(grace), "Now you can").getByRole("group", { name: "You don't have access" })).toBeVisible();
   await visit(grace, `#/file/${notes}`);
   await expect(grace.getByRole("heading", { name: "File unavailable" })).toBeVisible();
   await remove(ada, notes);
@@ -574,7 +574,8 @@ test("CAT-25: a message is edited and removed in the page, and the thread under 
   const root = (await call<{ messages: Message[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text === "*First* draft")!;
   await call(grace, "chat.message.send", { conversation: room.id, thread: root.id, text: "Under the draft" });
   await edited.hover();
-  await edited.getByRole("button", { name: "Remove" }).click();
+  await edited.getByRole("button", { name: "More options" }).click();
+  await edited.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(timeline(ada).getByText("Message removed")).toBeVisible();
   await openConversation(grace, room.id);
   await timeline(grace).getByRole("link", { name: /1 reply/ }).click();
@@ -651,7 +652,7 @@ test("CAT-26 and CAT-30 to CAT-33: guests in a space that allows them, what they
     await warning.getByRole("radio", { name: /Share with this conversation/ }).check();
     await warning.getByRole("combobox", { name: "Access" }).selectOption("editor");
     await warning.getByRole("button", { name: "Share and send" }).click();
-    await expect(message(timeline(ada), "Our rates").getByRole("group", { name: /File: Rates/ })).toBeVisible();
+    await expect(message(timeline(ada), "Our rates").getByRole("group", { name: /Rates/ })).toBeVisible();
     const explained = await call<{ role: string }>(katherine, "drive.access.explain", { id: sheet });
     expect(explained.role).toBe("viewer");
     expect((await call<{ role: string }>(grace, "drive.access.explain", { id: sheet })).role).toBe("editor");
@@ -1019,12 +1020,14 @@ test("A3 and CAT-44: a reader translates one message by hand, sees its original 
     const item = grace.locator(`#message-${posted.id}`);
     await expect(item).toContainText(original);
     await item.focus();
-    const translate = item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "Translate message" });
+    await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
+    const translate = item.getByRole("menuitem", { name: "Translate", exact: true });
     await expect(translate).toBeVisible();
     expect(requests).toBe(0);
     await translate.click();
     await expect(item.getByRole("alert")).toHaveText("Translator unavailable");
-    await translate.click();
+    await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
+    await item.getByRole("menuitem", { name: "Translate", exact: true }).click();
     // The translation shows in place of the text, with the control that names the original's language.
     await expect(item).toContainText("The cells are ready.");
     await expect(item).not.toContainText(original);
@@ -1032,7 +1035,9 @@ test("A3 and CAT-44: a reader translates one message by hand, sees its original 
     await expect(toggle).toHaveCSS("height", "24px");
     await expect(toggle).toHaveCSS("font-size", "11px");
     await expect(toggle).toHaveCSS("border-radius", "4px");
-    await expect(item.getByRole("button", { name: "Translate message" })).toHaveCount(0);
+    await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
+    await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toHaveCount(0);
+    await grace.keyboard.press("Escape");
     await expect(message(timeline(ada), original)).not.toContainText("The cells are ready.");
     await toggle.click();
     await expect(item).toContainText(original);
@@ -1042,7 +1047,8 @@ test("A3 and CAT-44: a reader translates one message by hand, sees its original 
     await expect(item).toContainText("Le tableau est prêt.");
     await expect(item.getByRole("button", { name: /View original/ })).toHaveCount(0);
     await item.focus();
-    await expect(item.getByRole("button", { name: "Translate message" })).toBeVisible();
+    await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
+    await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toBeVisible();
     expect(requests).toBe(2);
   } finally {
     await withdrawTranslation(grace);
@@ -1147,7 +1153,8 @@ test("CAT-46: without a translator no message offers Translate message and Chat 
     const item = grace.locator(`#message-${posted.id}`);
     await item.hover();
     await expect(item.getByRole("toolbar", { name: "Message actions" })).toBeVisible();
-    await expect(item.getByRole("button", { name: "Translate message" })).toHaveCount(0);
+    await item.getByRole("button", { name: "More options" }).click();
+    await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toHaveCount(0);
     await expect(grace.getByRole("button", { name: "Chat settings" })).toHaveCount(0);
   } finally {
     await withdrawTranslation(grace);

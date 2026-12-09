@@ -101,6 +101,7 @@
   overflow: hidden;
   text-decoration: none;
   position: relative;
+  cursor: pointer;
 }
 
 .ow-rc-well-empty {

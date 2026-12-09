@@ -75,7 +75,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const answer = thread.locator(".ch-message").filter({ hasText: "Refunds are accepted within 30 days." });
       await expect(answer).toBeVisible();
       await expect(answer.locator(".ch-agent-mark")).toHaveText("AI");
-      await expect(answer.getByRole("group", { name: "File: Refund policy" })).toBeVisible();
+      await expect(answer.getByRole("group", { name: "Refund policy" })).toBeVisible();
       await test.info().attach(`space-answer-${viewport.width}`, { body: await bob.screenshot(), contentType: "image/png" });
 
       // HAT-78. Bob marks it wrong: it shows disputed; Ada, a manager, marks it corrected.

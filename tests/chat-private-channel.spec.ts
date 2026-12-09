@@ -216,13 +216,14 @@ test("BRG-014: an opted-in private Slack post shows its original author in Chat 
     await expect.poll(() => delivered("edit")).toBe(1);
     await info.attach("Paired private thread", { body: await thread.screenshot(), contentType: "image/png" });
     await updated.hover();
-    await updated.getByRole("button", { name: "Remove" }).click();
+    await updated.getByRole("button", { name: "More options" }).click();
+    await updated.getByRole("menuitem", { name: "Delete", exact: true }).click();
     await expect.poll(() => delivered("remove")).toBe(1);
     await thread.getByRole("link", { name: "Close thread" }).click();
     await expect(post.getByRole("link", { name: /1 reply/ })).toHaveCount(0);
     await post.hover();
     await post.getByRole("button", { name: "More options" }).click();
-    await post.getByRole("button", { name: "Forward", exact: true }).click();
+    await post.getByRole("menuitem", { name: "Forward message", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /Forward/ });
     await dialog.getByRole("combobox").click();
     await dialog.getByRole("option").filter({ hasText: "Your own conversation in Chat" }).click();

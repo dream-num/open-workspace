@@ -1,8 +1,8 @@
 import {
   Archive, ArrowDown, ArrowUp, Check, ChevronDown, ChevronRight, CircleCheck, CircleHelp, Clock3, Cloud, CloudUpload, Copy, Download,
-  EllipsisVertical, ExternalLink, Eye, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
+  EllipsisVertical, ExternalLink, Eye, FileArchive, FileAudio, FileImage, FileUp, FileVideo, Folder, FolderInput, FolderKanban,
   FolderPlus, FolderUp, HardDrive, History, House, Info, LayoutGrid, List, Menu as MenuIcon, Pencil, RotateCcw, Search,
-  Settings, ShieldCheck, Star, Trash2, X,
+  Settings, ShieldCheck, Sparkles, Star, Trash2, X,
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
@@ -20,6 +20,8 @@ import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { CreationPolicy, LabelDefinition } from "@open-workspace/core/document-management";
 import { driveApprovalEvents, type DriveApprovalPolicy } from "@open-workspace/core/drive-approvals";
 import { isPdfFile, type SharedDriveStorageStatus } from "@open-workspace/core/drive-ai";
+import { emptyFileQuery, fileTypeOf, formatFileQuery, hasFileFilters, matchesFileQuery, nameWordsOf, type FileQuery } from "@open-workspace/core/file-query";
+import type { KnowledgeSearchPage } from "@open-workspace/core/knowledge";
 import { driveStorageSummaryCapability, formatStorageBytes, type PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { CONTEXT_MAX_RESOURCES, FILE_RESOURCE } from "@open-workspace/core/surface";
 import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
@@ -45,6 +47,8 @@ import { OrgTemplatesModal } from "./OrgTemplatesModal";
 import { SharedDriveCover, SharedDrivePicture } from "./drive-cover";
 import { drivePages } from "./pages";
 import { uploadInParts } from "./resumable.ts";
+import { SearchBox, type SearchChip } from "./SearchBox";
+import { presetOf, presetRange, relevance, rememberSearch, searchHref, searchOf, startOfLocalDay, wordsText } from "./search";
 import "./drive.css";
 
 
@@ -81,6 +85,8 @@ const ImportWizard = lazy(() => import("@open-workspace/client-core/export-impor
 const FileApprovalModal = lazy(() => import("./FileApprovalModal"));
 const FileApprovalsPanel = lazy(() => import("./FileApprovalsPanel").then((m) => ({ default: m.FileApprovalsPanel })));
 const PublishToDriveModal = lazy(() => import("./PublishToDriveModal"));
+const AdvancedSearch = lazy(() => import("./AdvancedSearch"));
+const DateRangeDialog = lazy(() => import("./AdvancedSearch").then((m) => ({ default: m.DateRangeDialog })));
 
 const isTeamDrive = (file: WorkspaceFile) => file.kind === "project" && file.driveId === file.id;
 const mayManageDrive = (file: WorkspaceFile) => isTeamDrive(file) && can(file, "canManageAccess");
@@ -104,18 +110,14 @@ function FileMark({ file, size = 16 }: { file: WorkspaceFile; size?: number }) {
 }
 
 // The type filter lists the kinds of file the installed apps make, then the media types and folders.
-const mediaTypes: Record<string, string> = { image: "drive.type.image", video: "drive.type.video", audio: "drive.type.audio", folder: "drive.type.folder" };
+const mediaTypes: Record<string, string> = { image: "drive.type.image", video: "drive.type.video", audio: "drive.type.audio", archive: "drive.type.archive", folder: "drive.type.folder" };
 type TypeFilter = string;
 const typeFilters = () => [...fileKinds().filter((kind) => kind.creatable !== false).map((kind) => kind.id), ...Object.keys(mediaTypes)];
 const typeName = (type: TypeFilter) => mediaTypes[type] ?? describe(type).plural;
 
-function matchesType(file: WorkspaceFile, type: TypeFilter) {
-  if (type === "folder") return isContainer(file.kind);
-  if (type === "image" || type === "video" || type === "audio") return file.kind === "upload" && viewerFor(file) === type;
-  // An upload counts as the kind that opens it by default: an uploaded PDF is a PDF and an Excel file a
-  // spreadsheet, as in the reference product's type filter.
-  return file.kind === type || file.kind === "upload" && editorsFor(file)[0] === type;
-}
+// An upload counts as the kind that opens it by default: an uploaded PDF is a PDF and an Excel file a spreadsheet, as
+// in the reference product's type filter. The rule is the one drive.file.search applies for programs.
+const matchesType = (file: WorkspaceFile, type: TypeFilter) => fileTypeOf(file) === type;
 
 const dateFilters = ["today", "week", "month", "year", "lastYear"] as const;
 type DateFilter = (typeof dateFilters)[number];
@@ -135,7 +137,7 @@ function dateName(filter: DateFilter, t: T) {
     : t(filter === "year" ? "drive.thisYear" : "drive.lastYear", { year: String(filter === "year" ? year : year - 1) });
 }
 
-const sortKeys = { name: "drive.column.name", modified: "drive.column.modified", opened: "drive.column.opened" } as const;
+const sortKeys = { relevance: "drive.search.mostRelevant", name: "drive.column.name", modified: "drive.column.modified", opened: "drive.column.opened" } as const;
 type SortKey = keyof typeof sortKeys;
 
 /** Activity grouped the way the reference product groups Recent. */
@@ -181,7 +183,7 @@ export function Drive({ route, files }: AppPageProps) {
   const extensions = session?.extensions ?? [];
   const locales = messageFallbacks(locale);
   const brand = extensions.find(extension => extension.brand)?.brand;
-  const routeParts = route.split("/");
+  const routeParts = route.split("?")[0].split("/");
   const page = routeParts[1] === "drive" && routeParts[2] === "folder" ? "folder" : (routeParts[1] ?? "");
   const id = routeParts[1] === "drive" && routeParts[2] === "folder" ? routeParts[3] : routeParts[2];
   const [query, setQuery] = useState("");
@@ -201,8 +203,13 @@ export function Drive({ route, files }: AppPageProps) {
   const [selection, setSelection] = useState<string[]>([]);
   const root = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<OpenMenu>();
+  const [searchMenuChip, setSearchMenuChip] = useState<SearchChip>();
   const [action, setAction] = useState<Action>();
   const [contentQuery, setContentQuery] = useState<string>();
+  // What the search page found inside files, for the words it was asked (knowledge.search); names are found here.
+  const [content, setContent] = useState<{ scope: string; words: string; ids: Set<string> }>();
+  const [advanced, setAdvanced] = useState<FileQuery>();
+  const [customRange, setCustomRange] = useState<FileQuery>();
   const [details, setDetails] = useState<WorkspaceFile>();
   const [managedDrive, setManagedDrive] = useState<WorkspaceFile>();
   const [dialog, setDialog] = useState<"settings" | "help">();
@@ -234,7 +241,11 @@ export function Drive({ route, files }: AppPageProps) {
   const inNameOrder = byName(locale);
   const projects = files.filter((file) => file.kind === "project" && !isTrashed(files, file)).sort(inNameOrder);
   const trash = page === "trash";
-  const searching = Boolean(query.trim());
+  // The search page keeps what was asked in its address, #/search?q=…, as the reference product does (DS1).
+  const asked = searchOf(route);
+  const searching = asked !== undefined;
+  // Both Trash and an `is:trashed` search show trashed items, which offer Restore and Delete forever instead of open/move.
+  const trashedView = trash || Boolean(asked?.trashed);
   const home = page === "" && !searching;
   const driveList = page === "projects" && !searching;
   const driveRoot = here?.kind === "project" && !searching ? here : undefined;
@@ -298,11 +309,25 @@ export function Drive({ route, files }: AppPageProps) {
     return () => { active = false; };
   }, [scope]);
 
+  const wasSearching = useRef(false);
   useEffect(() => {
-    setQuery(""); setDriveName(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); setSelection([]); setMenu(undefined); setNavOpen(false);
-    setSort({ key: "name", reverse: false });
+    const opened = searchOf(route);
+    setQuery(opened ? wordsText(opened) : ""); setDriveName(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); setSelection([]); setMenu(undefined); setSearchMenuChip(undefined); setNavOpen(false);
+    if (Boolean(opened) !== wasSearching.current || !opened) setSort({ key: opened ? "relevance" : "name", reverse: false });
+    wasSearching.current = Boolean(opened);
     setManagedDrive(undefined);
   }, [route]);
+  // The words of a search are looked for inside files too, by the workspace's content search, within what the person
+  // may read (AUTH-09). Without a server, or where content search is off, names alone are searched.
+  const insideWords = asked && scope ? asked.words.join(" ") : "";
+  useEffect(() => {
+    if (!insideWords || !scope) return;
+    let current = true;
+    callCapability<KnowledgeSearchPage>("knowledge.search", { query: insideWords, type: FILE_RESOURCE, ranking: "keyword", limit: 50 })
+      .then((page) => { if (current) setContent({ scope, words: insideWords, ids: new Set(page.passages.filter((passage) => passage.resource.type === FILE_RESOURCE).map((passage) => passage.resource.id)) }); })
+      .catch(() => { if (current) setContent({ scope, words: insideWords, ids: new Set() }); });
+    return () => { current = false; };
+  }, [insideWords, scope]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(undefined), notice.undo || notice.actions?.length ? 6000 : 3300);
@@ -318,15 +343,21 @@ export function Drive({ route, files }: AppPageProps) {
   /* ---- what is listed ---- */
   const live = files.filter((file) => !isTrashed(files, file));
   // A name is found by the rules of its own language, as the server finds it for programs (GLB-048).
-  const matchesQuery = nameFilter(query, locale);
+  const askedNames = asked ? nameWordsOf(asked) : "";
+  const nameHit = nameFilter(askedNames, locale);
+  const titleHit = nameFilter(asked?.title.join(" ") ?? "", locale);
+  const contentWords = asked?.words.join(" ") ?? "";
+  const foundInside = content?.scope === scope && content?.words === contentWords ? content.ids : undefined;
+  // A file is found by its name, or by its content when the words are in it and the title words in its name.
+  const found = (file: WorkspaceFile) => nameHit(file.name) || Boolean(contentWords && foundInside?.has(file.id) && titleHit(file.name));
   const matchesDriveName = nameFilter(driveName, locale);
   const range = modified && dateRange(modified);
-  const listed = (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
+  const listed = asked ? files.filter((file) => matchesFileQuery(file, asked, { trashed: isTrashed(files, file), startOfDay: startOfLocalDay }) && found(file))
+    : (trash ? files.filter((file) => file.trashedAt && !ancestry(files, file).some((parent) => parent.trashedAt)) : live)
     .filter((file) => {
       if (type && !matchesType(file, type)) return false;
       if (labelFilter && !file.labels?.some((entry) => entry.labelId === labelFilter)) return false;
       if (range && !(file.modifiedAt >= range[0] && file.modifiedAt < range[1])) return false;
-      if (searching) return matchesQuery(file.name);
       if (trash) return true;
       if (page === "projects") return file.kind === "project" && matchesDriveName(file.name);
       // Shared with me holds what others shared on its own, not what is in a folder of theirs one sees.
@@ -343,7 +374,9 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "recent" && !searching ? (left: WorkspaceFile, right: WorkspaceFile) => (right.openedAt ?? 0) - (left.openedAt ?? 0)
       : trash ? (left: WorkspaceFile, right: WorkspaceFile) => (right.trashedAt ?? 0) - (left.trashedAt ?? 0)
         : page === "storage" && !searching ? (left: WorkspaceFile, right: WorkspaceFile) => (right.size ?? 0) - (left.size ?? 0) : undefined;
+  const rank = (file: WorkspaceFile) => relevance(file.name, askedNames, nameHit(file.name), locale);
   const chosen = sort.key === "name" ? inNameOrder
+    : sort.key === "relevance" ? (left: WorkspaceFile, right: WorkspaceFile) => rank(right) - rank(left) || activity(right) - activity(left) || inNameOrder(left, right)
     : (left: WorkspaceFile, right: WorkspaceFile) => (sort.key === "opened" ? (right.openedAt ?? 0) - (left.openedAt ?? 0) : right.modifiedAt - left.modifiedAt) || inNameOrder(left, right);
   const displayed = [...listed].sort(fixedOrder ?? ((left, right) =>
     Number(isContainer(right.kind)) - Number(isContainer(left.kind)) || (sort.reverse ? -1 : 1) * chosen(left, right)));
@@ -357,17 +390,17 @@ export function Drive({ route, files }: AppPageProps) {
   // What the person may do here, as the server said for each file: inside a folder, adding needs its editors' access.
   const mayAdd = !here || can(here, "canCreateChild");
   const principal = session?.principal;
-  const nativeSelection = !trash && selection.length > 0 && selection.length === picked.length &&
+  const nativeSelection = !trashedView && selection.length > 0 && selection.length === picked.length &&
     selection.length <= CONTEXT_MAX_RESOURCES && picked.every(file => file.kind === "doc" || file.kind === "smartdoc");
   const documentIds = nativeSelection ? selection : undefined;
-  const multipleDocuments = !trash && selection.length > 1;
-  const singlePicked = !trash && selection.length === 1 && picked.length === 1 ? picked[0] : undefined;
+  const multipleDocuments = !trashedView && selection.length > 1;
+  const singlePicked = !trashedView && selection.length === 1 && picked.length === 1 ? picked[0] : undefined;
   const singlePdf = singlePicked && isPdfFile(singlePicked) ? singlePicked : undefined;
   const singleFolder = singlePicked && (singlePicked.kind === "folder" || singlePicked.kind === "project") ? singlePicked : undefined;
   const singleOtherFile = singlePicked && !nativeSelection && !singlePdf && !singleFolder ? singlePicked : undefined;
   const workspace = principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   useEffect(() => {
-    if (trash) return;
+    if (trashedView) return;
     if (documentIds || multipleDocuments) {
       const resources = (documentIds ?? []).map(id => ({ workspace, type: FILE_RESOURCE, id }));
       return provideSurface(() => ({
@@ -417,7 +450,7 @@ export function Drive({ route, files }: AppPageProps) {
       contentRefs: [],
       viewState: { folderId: parentId, folderName: here?.name ?? "" },
     }), "editor");
-  }, [trash, documentIds, multipleDocuments, singlePdf, singleFolder, singleOtherFile, workspace, parentId, here?.id, here?.name]);
+  }, [trashedView, documentIds, multipleDocuments, singlePdf, singleFolder, singleOtherFile, workspace, parentId, here?.id, here?.name]);
   const mayCreateDrive = session === null ? !sharingHere()
     : principal?.workspace && principal.workspace.role !== "guest" && principal.scopes.includes("write");
   const all = (targets: WorkspaceFile[], what: Parameters<typeof can>[1]) => targets.length > 0 && targets.every((file) => can(file, what));
@@ -602,7 +635,7 @@ export function Drive({ route, files }: AppPageProps) {
     const [file] = targets;
     const one = targets.length === 1;
     const denied = (allowed: boolean) => allowed ? {} : { disabled: true, title: notAllowed };
-    if (trash) return [
+    if (trashedView) return [
       { id: "restore", label: t("drive.restore"), icon: <RotateCcw size={20}/>, ...denied(all(targets, "canTrash")), run: () => restore(targets) },
       { id: "purge", label: t("drive.deleteForever"), icon: <Trash2 size={20}/>, ...denied(all(targets, "canDelete")), run: () => setAction({ type: "purge", files: targets }) },
     ];
@@ -727,7 +760,7 @@ export function Drive({ route, files }: AppPageProps) {
   const coarse = typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
   function pick(event: ReactMouseEvent, file: WorkspaceFile) {
     if ((event.target as HTMLElement).closest("button")) return;
-    if ((phone || coarse) && !trash) return open(file);
+    if ((phone || coarse) && !trashedView) return open(file);
     if (event.metaKey || event.ctrlKey) {
       setSelection(selection.includes(file.id) ? selection.filter((entry) => entry !== file.id) : [...selection, file.id]);
     } else if (event.shiftKey && anchor.current) {
@@ -746,7 +779,7 @@ export function Drive({ route, files }: AppPageProps) {
   }
   function itemKeys(event: ReactKeyboardEvent, file: WorkspaceFile) {
     if (event.target !== event.currentTarget) return;
-    if (event.key === "Enter" && !trash) open(file);
+    if (event.key === "Enter" && !trashedView) open(file);
     else if (event.key === " ") { event.preventDefault(); setSelection(selection.includes(file.id) ? selection.filter((entry) => entry !== file.id) : [...selection, file.id]); }
     else if (event.key.startsWith("Arrow")) {
       const items = Array.from(document.querySelectorAll<HTMLElement>(".dr-item"));
@@ -764,7 +797,7 @@ export function Drive({ route, files }: AppPageProps) {
         search.current?.focus();
       } else if (typing || menu) return;
       else if (event.key === "Escape") setSelection([]);
-      else if ((event.key === "Delete" || event.key === "Backspace") && picked.length && !trash) {
+      else if ((event.key === "Delete" || event.key === "Backspace") && picked.length && !trashedView) {
         if (all(picked, "canTrash")) void moveToTrash(picked); else setError(notAllowed);
       }
       else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a" && order.length) { event.preventDefault(); setSelection(order.map((file) => file.id)); }
@@ -782,17 +815,17 @@ export function Drive({ route, files }: AppPageProps) {
   const itemProps = (file: WorkspaceFile) => ({
     "aria-selected": selection.includes(file.id), "aria-label": file.name, "aria-description": file.firstDaySample ? t("drive.firstDaySample") : undefined, tabIndex: 0, "data-kind": file.kind,
     onClick: (event: ReactMouseEvent) => pick(event, file),
-    onDoubleClick: (event: ReactMouseEvent) => { if (!(event.target as HTMLElement).closest("button") && !trash) open(file); },
+    onDoubleClick: (event: ReactMouseEvent) => { if (!(event.target as HTMLElement).closest("button") && !trashedView) open(file); },
     onContextMenu: (event: ReactMouseEvent) => contextMenu(event, file),
     onKeyDown: (event: ReactKeyboardEvent) => itemKeys(event, file),
     // Dragging an item carries the whole selection when the item is part of it.
-    draggable: !trash && can(file, "canMove"),
+    draggable: !trashedView && can(file, "canMove"),
     onDragStart: (event: ReactDragEvent) => {
       const dragged = selection.includes(file.id) ? picked : [file];
       event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(dragged.map((entry) => entry.id)));
       event.dataTransfer.effectAllowed = "move";
     },
-    ...(isContainer(file.kind) && !trash && can(file, "canCreateChild") ? dropTarget(file.id, file.id) : {}),
+    ...(isContainer(file.kind) && !trashedView && can(file, "canCreateChild") ? dropTarget(file.id, file.id) : {}),
     "data-drop": dropOn === file.id || undefined,
   });
   /** A protected file's mark (EN2): its content opens only in an approved browser, and no cover of it is drawn here. */
@@ -816,6 +849,14 @@ export function Drive({ route, files }: AppPageProps) {
     : null;
   const reason = (file: WorkspaceFile) => `${t((file.openedAt ?? 0) >= file.modifiedAt ? "drive.youOpened" : "drive.youModified")} • ${formatWhen(activity(file), locale)}`;
   const location = (file: WorkspaceFile) => ancestry(files, file).at(-1)?.name ?? t(file.shared ? "drive.page.shared" : "drive.myFiles");
+  /** Where a search result is, with the mark of the place: its folder or shared drive, My files, Shared with me or Trash. */
+  const place = (file: WorkspaceFile) => {
+    const parent = ancestry(files, file).at(-1);
+    if (isTrashed(files, file)) return <><Trash2 size={18} aria-hidden/><span>{t("drive.page.trash")}</span></>;
+    if (parent) return <>{parent.kind === "project" ? <FolderKanban size={18} aria-hidden/> : <Folder size={18} filled aria-hidden/>}<span><UserText>{parent.name}</UserText></span></>;
+    if (file.kind === "project") return <><FolderKanban size={18} aria-hidden/><span>{t("drive.page.projects")}</span></>;
+    return file.shared ? <><Users size={18} aria-hidden/><span>{t("drive.page.shared")}</span></> : <><HardDrive size={18} aria-hidden/><span>{t("drive.myFiles")}</span></>;
+  };
   const owner = (file: WorkspaceFile) => isMine(file) ? t("drive.me") : file.owner?.name ?? t("drive.someoneElse");
 
   const tile = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className="dr-item dr-tile" {...itemProps(file)}>
@@ -831,23 +872,29 @@ export function Drive({ route, files }: AppPageProps) {
         : isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
         : file.kind === "project" ? <SharedDriveCover file={file}/>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
-          : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
+          // Without a picture, the card names what the file is, so an Office original or a PDF is told apart from an
+          // empty file of an editor by more than the colour of its mark.
+          : <span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span>}
     </div>
     {home && <div id={`dr-foot-${file.id}`} className="dr-card-foot"><span className="dr-avatar" aria-hidden/><span>{reason(file)}</span></div>}
   </div>;
   const columns = driveList ? ["drive.column.name", "drive.teamDrives.members"] : home ? ["drive.column.name", "drive.column.reason", "drive.column.owner", "drive.column.location"]
+    // Search results say where each file is, as the reference product's do: a file found is a file to go to.
+    : searching ? ["drive.column.name", "drive.column.modified", "drive.column.owner", "drive.column.location"]
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
     <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{formatBadge(file)}{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
+      : searching ? <><td>{formatWhen(file.modifiedAt, locale)}</td><td>{owner(file)}</td>
+        <td><span className="dr-row-place">{place(file)}</span></td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
         : <><td>{owner(file)}</td>
           <td>{formatWhen((trash ? file.trashedAt : page === "recent" ? file.openedAt : undefined) ?? file.modifiedAt, locale)}</td>
           <td>{file.kind === "upload" ? formatSize(file.size ?? 0) : "—"}</td></>}
     <td className="dr-row-actions">
-      {!trash && !driveList && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
+      {!trashedView && !driveList && <>{sharingHere() && <button type="button" className="dr-quick" aria-label={t("drive.share")} title={t("drive.share")}
         onClick={() => setSharing(file.id)}><UserPlus size={18}/></button>}
         <button type="button" className="dr-quick" aria-label={t("drive.rename")} title={can(file, "canEdit") ? t("drive.rename") : notAllowed}
           disabled={!can(file, "canEdit")} onClick={() => setAction({ type: "name", file })}><Pencil size={18}/></button>
@@ -859,9 +906,11 @@ export function Drive({ route, files }: AppPageProps) {
   // Names read A to Z and dates newest first until the direction is reversed.
   const ascending = sort.key === "name" ? !sort.reverse : sort.reverse;
   const Direction = ascending ? ArrowUp : ArrowDown;
-  const sortMenu = (event: ReactMouseEvent) => below(event, (Object.keys(sortKeys) as SortKey[]).map((key) => (
-    { id: key, label: t(sortKeys[key]), checked: sort.key === key, run: () => setSort({ key, reverse: false }) })), t("drive.sort"));
-  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : "dr-list"} role="grid" aria-multiselectable>
+  const sortMenu = (event: ReactMouseEvent) => below(event, (Object.keys(sortKeys) as SortKey[])
+    // Most relevant orders search results; the time a file was opened orders the other pages.
+    .filter((key) => searching ? key !== "opened" : key !== "relevance").map((key) => (
+      { id: key, label: t(sortKeys[key]), checked: sort.key === key, run: () => setSort({ key, reverse: false }) })), t("drive.sort"));
+  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : searching ? "dr-list dr-search-list" : "dr-list"} role="grid" aria-multiselectable>
     {head && <thead><tr>{columns.map((column, index) => <th key={column} scope="col">
       {sortable && index === 0 ? <span className="dr-sort"><button type="button" onClick={sortMenu} aria-haspopup="menu">{sortLabel}</button>
         <button type="button" className="dr-sort-direction" aria-label={t("drive.reverseSortDirection")} title={t("drive.reverseSortDirection")}
@@ -889,14 +938,74 @@ export function Drive({ route, files }: AppPageProps) {
       <button type="button" aria-haspopup="menu" onClick={(event) => below(event, entries, label)}>{active ?? label}{!active && <Caret/>}</button>
       {active && <button type="button" className="dr-chip-clear" aria-label={t("drive.clearFilter", { name: label })} onClick={clear}><X size={16}/></button>}
     </span>;
-  const typeEntries = typeFilters().map((entry): Item => ({ id: entry, label: t(typeName(entry)), checked: type === entry,
-    icon: entry === "folder" ? <Folder size={20} filled/> : entry === "image" ? <FileImage size={20} className="dr-mark tone-media"/>
-      : entry === "video" ? <FileVideo size={20} className="dr-mark tone-media"/> : entry === "audio" ? <FileAudio size={20} className="dr-mark tone-media"/>
-        : <ProductIcon kind={entry} size={20}/>,
-    run: () => setType(entry) }));
+  const typeIcon = (entry: string) => entry === "folder" ? <Folder size={20} filled/> : entry === "image" ? <FileImage size={20} className="dr-mark tone-media"/>
+    : entry === "video" ? <FileVideo size={20} className="dr-mark tone-media"/> : entry === "audio" ? <FileAudio size={20} className="dr-mark tone-media"/>
+      : entry === "archive" ? <FileArchive size={20} className="dr-mark tone-plain"/> : <ProductIcon kind={entry} size={20}/>;
+  const typeEntriesFor = (current: string | undefined, choose: (type: string) => void) => typeFilters().map((entry): Item => (
+    { id: entry, label: t(typeName(entry)), checked: current === entry, icon: typeIcon(entry), run: () => choose(entry) }));
+  const typeEntries = typeEntriesFor(type, setType);
   const dateEntries = dateFilters.map((entry): Item => ({ id: entry, label: dateName(entry, t), checked: modified === entry, run: () => setModified(entry) }));
   const labelEntries = labelDefs.map((entry): Item => ({ id: entry.id, label: entry.name, checked: labelFilter === entry.id, run: () => setLabelFilter(entry.id) }));
   const activeLabelName = labelFilter ? labelDefs.find((entry) => entry.id === labelFilter)?.name : undefined;
+
+  /* ---- search (DS1): the query is in the address, and every chip writes a new one ---- */
+  const go = (query: FileQuery) => { window.location.hash = searchHref(query); };
+  const runSearch = (query: FileQuery) => { rememberSearch(scope ?? "local", formatFileQuery(query)); go(query); };
+  // The people whose files the person sees, to filter by owner: from the catalog, without the person.
+  const owners = [...new Map(files.filter((file) => file.owner && !file.owner.me && file.owner.name)
+    .map((file) => [file.owner!.id, { id: file.owner!.id, name: file.owner!.name! }])).values()].sort((left, right) => inNameOrder(left, right));
+  const ownerName = (id: string) => owners.find((entry) => entry.id === id)?.name ?? id;
+  const peopleEntries = (query: FileQuery, apply: (query: FileQuery) => void): Entry[] => [
+    { id: "me", label: t("drive.search.ownedByMe"), checked: query.owner === "me" && !query.notOwner, run: () => apply({ ...query, owner: "me", notOwner: undefined }) },
+    { id: "-me", label: t("drive.search.notOwnedByMe"), checked: query.owner === "me" && Boolean(query.notOwner), run: () => apply({ ...query, owner: "me", notOwner: true }) },
+    ...owners.length ? ["separator" as const] : [],
+    ...owners.map((entry): Item => ({ id: entry.id, label: entry.name, checked: query.owner === entry.id && !query.notOwner, run: () => apply({ ...query, owner: entry.id, notOwner: undefined }) })),
+  ];
+  const peopleName = (query: FileQuery) => !query.owner ? undefined : query.owner === "me" ? t(query.notOwner ? "drive.search.notOwnedByMe" : "drive.search.ownedByMe")
+    : t(query.notOwner ? "drive.search.notOwnedBy" : "drive.search.ownedBy", { name: ownerName(query.owner) });
+  const modifiedEntries = (query: FileQuery, apply: (query: FileQuery) => void, onCustom?: () => void): Entry[] => {
+    const preset = presetOf(query);
+    return [
+      ...dateFilters.map((entry): Item => ({ id: entry, label: dateName(entry, t), checked: preset === entry, run: () => apply({ ...query, after: undefined, before: undefined, ...presetRange(entry) }) })),
+      { id: "custom", label: t("drive.search.customRange"), checked: preset === "custom", run: () => { onCustom?.(); setCustomRange(query); } },
+    ];
+  };
+  const modifiedName = (query: FileQuery) => {
+    const preset = presetOf(query);
+    return !preset ? undefined : preset !== "custom" ? dateName(preset, t)
+      : query.after && query.before ? t("drive.search.between", { after: query.after, before: query.before })
+        : query.after ? t("drive.search.afterDay", { day: query.after }) : t("drive.search.beforeDay", { day: query.before ?? "" });
+  };
+  const places = ["my-files", "shared-with-me", "shared-drives", "starred", "trashed"] as const;
+  const placeNames = { "my-files": "drive.myFiles", "shared-with-me": "drive.page.shared", "shared-drives": "drive.page.projects", starred: "drive.starred", trashed: "drive.page.trash" } as const;
+  const placeOf = (query: FileQuery) => query.trashed ? "trashed" : query.starred ? "starred" : query.location;
+  const locationEntries = (query: FileQuery): Entry[] => [
+    { id: "anywhere", label: t("drive.search.anywhereInDrive"), checked: !placeOf(query), run: () => go({ ...query, location: undefined, starred: undefined, trashed: undefined }) },
+    ...places.map((entry): Item => ({ id: entry, label: t(placeNames[entry]), checked: placeOf(query) === entry,
+      run: () => go({ ...query, location: entry === "starred" || entry === "trashed" ? undefined : entry, starred: entry === "starred" || undefined, trashed: entry === "trashed" || undefined }) })),
+  ];
+  function searchChip(event: ReactMouseEvent, which: SearchChip, base: FileQuery, close: () => void) {
+    const box = event.currentTarget.getBoundingClientRect();
+    const pick = (next: FileQuery) => { close(); runSearch(next); };
+    const entries = which === "type" ? typeEntriesFor(base.type, (entry) => pick({ ...base, type: entry }))
+      : which === "people" ? peopleEntries(base, pick) : modifiedEntries(base, pick, close);
+    setSearchMenuChip(which);
+    setMenu({ x: box.left, y: box.bottom + 2, entries, label: t(which === "type" ? "drive.type" : which === "people" ? "drive.search.people" : "drive.modified") });
+  }
+  const titleOnly = Boolean(asked && asked.title.length && !asked.words.length);
+  const searchChips = asked && <div className="dr-chips dr-search-chips" role="group" aria-label={t("drive.search.filters")}>
+    {chip(t("drive.type"), asked.type && t(typeName(asked.type)), typeEntriesFor(asked.type, (entry) => go({ ...asked, type: entry })), () => go({ ...asked, type: undefined }))}
+    {chip(t("drive.search.people"), peopleName(asked), peopleEntries(asked, go), () => go({ ...asked, owner: undefined, notOwner: undefined }))}
+    {chip(t("drive.modified"), modifiedName(asked), modifiedEntries(asked, go), () => go({ ...asked, after: undefined, before: undefined }))}
+    {chip(t("drive.search.location"), placeOf(asked) && t(placeNames[placeOf(asked)!]), locationEntries(asked), () => go({ ...asked, location: undefined, starred: undefined, trashed: undefined }))}
+    <button type="button" className={`dr-chip dr-chip-toggle ${titleOnly ? "active" : ""}`} aria-pressed={titleOnly} disabled={!asked.words.length && !asked.title.length}
+      onClick={() => go(titleOnly ? { ...asked, words: [...asked.words, ...asked.title], title: [] } : { ...asked, title: [...asked.title, ...asked.words], words: [] })}>
+      {titleOnly && <Check size={18}/>}{t("drive.search.titleOnly")}</button>
+    {labelDefs.length > 0 && chip(t("drive.labels.filter"), asked.label && (labelDefs.find((entry) => entry.id === asked.label)?.name ?? asked.label),
+      labelDefs.map((entry): Item => ({ id: entry.id, label: entry.name, checked: asked.label === entry.id, run: () => go({ ...asked, label: entry.id }) })), () => go({ ...asked, label: undefined }))}
+    {hasFileFilters(asked) && <button type="button" className="dr-text dr-clear-filters" onClick={() => go({ ...emptyFileQuery(), words: asked.words, title: asked.title })}>
+      {t("drive.search.clearFilters")}</button>}
+  </div>;
 
   const pageName = drivePages[page as keyof typeof drivePages];
   const title = searching ? t("drive.searchResults") : home ? t("drive.welcomeToDrive") : here ? here.name : t(pageName ?? "drive.myFiles");
@@ -976,13 +1085,9 @@ export function Drive({ route, files }: AppPageProps) {
     <header className="dr-bar">
       <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
-      <form className="dr-search" role="search" onSubmit={event => { event.preventDefault(); if (scope) setContentQuery(query); }}>
-        <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
-        <input ref={search} type="search" placeholder={t("drive.searchInDrive")} aria-label={t("drive.searchInDrive")} value={query}
-          onChange={(event) => { setQuery(event.target.value); setSelection([]); }}/>
-        {query && <button type="button" aria-label={t("drive.clearSearch")} title={t("drive.clearSearch")}
-          onClick={() => { setQuery(""); search.current?.focus(); }}><X size={24}/></button>}
-      </form>
+      <SearchBox value={query} onChange={setQuery} inputRef={search} files={live} locale={locale} scope={scope ?? "local"} current={asked}
+        owners={owners} mark={(file) => <FileMark file={file}/>} owner={owner} onSearch={runSearch} onOpen={open} openChip={searchMenuChip} onChip={searchChip}
+        onAdvanced={(base) => setAdvanced(base)}/>
       <div className="dr-bar-end">
         <button type="button" className="dr-icon" aria-label={t("drive.help")} title={t("drive.help")} onClick={() => setDialog("help")}><CircleHelp size={24}/></button>
         <button type="button" className="dr-icon" aria-label={t("drive.settings")} title={t("drive.settings")} onClick={() => setDialog("settings")}><Settings size={24}/></button>
@@ -998,9 +1103,9 @@ export function Drive({ route, files }: AppPageProps) {
     {!phone && navOpen && <div className="dr-scrim" onClick={() => setNavOpen(false)}/>}
 
     <main className={`dr-panel ${dropping ? "dropping" : ""}`}
-      onDragOver={(event) => { if (!trash && mayAdd && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
+      onDragOver={(event) => { if (!trashedView && mayAdd && event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDropping(true); } }}
       onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDropping(false); }}
-      onDrop={(event) => { if (trash || !mayAdd) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
+      onDrop={(event) => { if (trashedView || !mayAdd) return; event.preventDefault(); setDropping(false); receive(event.dataTransfer.files); }}
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
       <div className={driveRoot ? "dr-head dr-drive-head" : "dr-head"}>
         {driveRoot ? <>
@@ -1033,6 +1138,9 @@ export function Drive({ route, files }: AppPageProps) {
             <a href={filePath(parent)} {...dropTarget(`crumb:${parent.id}`, parent.id)} data-drop={dropOn === `crumb:${parent.id}` || undefined}><UserText>{parent.name}</UserText></a></Fragment>)}
           <ChevronRight size={24} className="ow-mirror"/><h1><UserText>{here.name}</UserText></h1>
         </nav> : <h1><UserText>{title}</UserText></h1>}
+        {/* Words found inside files across the workspace, with answers from them: the reference product's AI overview. */}
+        {asked && scope && (asked.words.length > 0 || asked.title.length > 0) && <button type="button" className="dr-ask-pill"
+          onClick={() => setContentQuery(nameWordsOf(asked))}><Sparkles size={18}/>{t("drive.search.workspaceContent")}</button>}
         {!home && !missing && page !== "storage" && viewToggle}
       </div>
 
@@ -1066,7 +1174,7 @@ export function Drive({ route, files }: AppPageProps) {
       {!missing && (picked.length > 0 ? <div className="dr-selection" role="toolbar" aria-label={t("drive.actions")}>
         <button type="button" aria-label={t("drive.clearSelection")} title={t("drive.clearSelection")} onClick={() => setSelection([])}><X size={20}/></button>
         <span>{t("drive.selected", { count: picked.length })}</span>
-        {trash ? <>
+        {trashedView ? <>
           <button type="button" aria-label={t("drive.restore")} title={t("drive.restore")} onClick={() => void restore(picked)}><RotateCcw size={20}/></button>
           <button type="button" aria-label={t("drive.deleteForever")} title={t("drive.deleteForever")} onClick={() => setAction({ type: "purge", files: picked })}><Trash2 size={20}/></button>
         </> : <>
@@ -1089,7 +1197,7 @@ export function Drive({ route, files }: AppPageProps) {
       </div> : page === "projects" && !searching ? <div className="dr-chips">
         <input type="search" className="dr-drive-name" aria-label={t("drive.filterDrivesByName")} placeholder={t("drive.filterDrivesByName")}
           value={driveName} onChange={event => { setDriveName(event.target.value); setSelection([]); }}/>
-      </div> : page === "storage" && !searching ? null : <div className="dr-chips dr-project-actions">
+      </div> : searching ? searchChips : page === "storage" ? null : <div className="dr-chips dr-project-actions">
         {chip(t("drive.type"), type && t(typeName(type)), typeEntries, () => setType(undefined))}
         {chip(t("drive.modified"), modified && dateName(modified, t), dateEntries, () => setModified(undefined))}
         {labelDefs.length > 0 && chip(t("drive.labels.filter"), activeLabelName, labelEntries, () => setLabelFilter(undefined))}
@@ -1127,7 +1235,10 @@ export function Drive({ route, files }: AppPageProps) {
             {trash ? <Trash2 size={48}/> : page === "projects" && !searching ? <FolderKanban aria-hidden size={200}/>
               : page === "shared" ? <Users size={48}/> : <Folder size={48}/>}
             <strong>{emptyText}</strong>{emptyHint && <p>{emptyHint}</p>}
-            {(searching || type || modified || labelFilter) && <button type="button" className="dr-text" onClick={() => { setQuery(""); setType(undefined); setModified(undefined); setLabelFilter(undefined); }}>{t("drive.clearSearch")}</button>}
+            {(searching || type || modified || labelFilter) && <button type="button" className="dr-text" onClick={() => {
+              if (searching) { window.location.hash = "#/"; return; }
+              setQuery(""); setType(undefined); setModified(undefined); setLabelFilter(undefined);
+            }}>{t("drive.clearSearch")}</button>}
           </div>
             : home ? (suggestions ? <>{body(order)}{displayed.length > order.length && <button type="button" className="dr-text" onClick={() => setShowAll(true)}>{t("drive.viewMore")}</button>}</> : null)
               : page === "recent" && !searching ? groupByDay(order, (file) => file.openedAt ?? 0).map((section, index) => <section key={section.label} aria-label={t(section.label)}>
@@ -1145,7 +1256,7 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={fileInput} type="file" multiple hidden aria-label={t("drive.fileUpload")} onChange={(event) => { receive(event.currentTarget.files); event.currentTarget.value = ""; }}/>
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
-    {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => setMenu(undefined)}/></Suspense>}
+    {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => { setMenu(undefined); setSearchMenuChip(undefined); }}/></Suspense>}
     {notice && <div className="dr-toast" role="status" data-testid="drive-toast"><span>{notice.text}</span>
       {notice.actions && notice.actions.length > 0 && <div className="dr-toast-actions">
         {notice.actions.map((toastAction) => (
@@ -1206,6 +1317,11 @@ export function Drive({ route, files }: AppPageProps) {
       </Dialog>;
     })()}
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
+    {advanced && <Suspense fallback={null}><AdvancedSearch initial={advanced} onClose={() => setAdvanced(undefined)}
+      types={typeFilters().map((entry) => ({ id: entry, label: t(typeName(entry)) }))} owners={owners.map((entry) => ({ id: entry.id, label: entry.name }))}
+      labels={labelDefs.map((entry) => ({ id: entry.id, label: entry.name }))} onSearch={(query) => { setAdvanced(undefined); runSearch(query); }}/></Suspense>}
+    {customRange && <Suspense fallback={null}><DateRangeDialog initial={customRange} onClose={() => setCustomRange(undefined)}
+      onApply={(range) => { const base = customRange; setCustomRange(undefined); runSearch({ ...base, ...range }); }}/></Suspense>}
     {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery} close={() => setContentQuery(undefined)}
       scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}
       name={source => source.resource.type === FILE_RESOURCE ? files.find(file => file.id === source.resource.id)?.name : undefined}/>}

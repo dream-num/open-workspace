@@ -1216,7 +1216,7 @@ export const files: ServerModule = {
         const caller = callerOf(context);
         const labeled = await enrichViewsWithLabels(repository, caller.workspace, (await access.visible(caller)).views);
         const views = await enrichViewsWithDisclosure(caller.workspace, labeled);
-        return searchFiles(views, input, { locale: context.localization?.uiLocale });
+        return searchFiles(views, input, { locale: context.localization?.uiLocale, timeZone: context.localization?.timeZone });
       }),
       capability<{ id: string }>({
         ...query, id: "drive.file.read", acts: [{ act: "read", resource: "drive.file", target: "id", reaches: ["outside"] }],

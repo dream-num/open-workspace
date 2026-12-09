@@ -55,6 +55,7 @@
     "./event": "./src/event.ts",
     "./extensions": "./src/extensions.ts",
     "./feature-suites": "./src/feature-suites.ts",
+    "./file-query": "./src/file-query.ts",
     "./files": "./src/files.ts",
     "./forms": "./src/forms.ts",
     "./glossaries": "./src/glossaries.ts",

@@ -123,6 +123,7 @@ test("organizes local files across folders, search, recent, and trash", async ({
   await side(page, "My files").click();
   await expect(page.getByRole("heading", { name: "My files" })).toBeVisible();
   await page.getByRole("searchbox", { name: "Search in Drive" }).fill("Release notes");
+  await page.getByRole("searchbox", { name: "Search in Drive" }).press("Enter");
   await expect(row(page, "Release notes.txt")).toBeVisible();
   await actions(page, "Release notes.txt").click();
   await menuItem(page, "Move to trash").click();
@@ -236,6 +237,7 @@ test("previews uploaded files and groups files in shared drives", async ({ page 
   await menuItem(page, "Move to trash").click();
   await expect(page.getByText("No shared drives yet")).toBeVisible();
   await page.getByRole("searchbox", { name: "Search in Drive" }).fill("notes.md");
+  await page.getByRole("searchbox", { name: "Search in Drive" }).press("Enter");
   await expect(page.getByText("No matching files")).toBeVisible();
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await expect(cell(page, "notes.md")).toBeVisible();

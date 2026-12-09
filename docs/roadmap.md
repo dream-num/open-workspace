@@ -482,6 +482,14 @@ AX1, AX2 and MA1 come first. What MA7 and CA7 build for people, polls, questions
 | CL4 | Ordinary conversation history switch (`on -> off -> on`) with admin toggle policy and send-based 24-hour expiry deadlines (`CHAT-071`, `CHAT-157`) | `modules/chat` (`server/`, `client/`) | CL1 | CHAT-AT-157 | in review (`wp/cl4-chat-history-expiry`) |
 | CL5 | Distinct 1:1 ephemeral plain-text conversations alongside ordinary DMs: read-triggered countdown, multi-device semantics, manual removal, end-for-both, worker-down server enforcement, zero leakage and legal-hold precedence (`CHAT-158` to `CHAT-162`) | `modules/chat` (`server/`, `client/`) | CL1, CL4 | CHAT-AT-158 to CHAT-AT-162 | in review (`wp/cl5-chat-ephemeral-dm`) |
 
+## Drive search
+
+From [decision 0090](decisions/0090-drive-search-query.md) and the measured reference in [the Drive interface record](ui/drive.md#search). It serves the `prepare` stage of a decision: finding what is already there ([decision 0084](decisions/0084-phase-1-boundary.md)).
+
+| Id | Package | Area | Needs | Must pass | Status |
+| --- | --- | --- | --- | --- | --- |
+| DS1 | Drive search as Google Drive's: one query line (`platform/core/src/file-query.ts`) for the page, its address, `drive.file.search` (`q` and fields), the CLI and MCP; the card under the box with chips, recent searches and suggested files; the results page at `#/search?q=` with Type, People, Modified, Location, Title only and Labels, Most relevant and a Location column; words found inside Drive's files; Advanced search; a card without a picture names its type | `platform/core`, `modules/drive`, `docs` | G5, KG1 | DS1 scenarios in `platform/core/src/file-query.test.ts`, `modules/drive/server/search.test.ts`, `apps/api/src/drive-search.test.ts` (HTTP and MCP, SQLite and PostgreSQL), `tests/drive-search.spec.ts` | done (`wp/ds1-drive-search`). Creator, Shared by, Shared with, Source and To do chips wait for ports; covers of Office originals and PDFs are the next package |
+
 ## The second phase
 
 What the first phase leaves, by the owner's decisions, in one list ([decision 0065](decisions/0065-the-second-phase-has-one-list.md)). Each item is built or measured as far as the first phase goes; what it needs is named, and it becomes a package of its own when the second phase is ordered. An item is added here by the decision that defers it.

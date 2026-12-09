@@ -1,5 +1,6 @@
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import { API } from "@open-workspace/core/api";
+import type { AnchorResolutionResult, PinnedAnchor } from "@open-workspace/core/anchors";
 import {
   DECISION_CAPABILITIES,
   type DecisionAction,
@@ -15,10 +16,19 @@ import {
   type DecisionSourcePath,
   type DecisionState,
   type DecisionTimeFields,
+  type EvidenceAssertion,
+  type EvidenceExplanation,
+  type EvidenceItem,
+  type EvidenceKind,
+  type EvidenceProvenance,
   type GradedOutcomeState,
+  type ProvenanceActivity,
+  type RecommendationAdoptionLabel,
+  type StanceKind,
   type WorkDriver,
   type WorkFailureClass,
 } from "@open-workspace/core/decisions";
+import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 
 export type DecisionProposalStatus = "pending" | "confirmed" | "declined";
@@ -71,6 +81,82 @@ export interface DecisionProposalView {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EvidenceListEntry {
+  item: EvidenceItem;
+  rootOriginId: string;
+  sameSourceGroupId: string;
+  isRestatement: boolean;
+  restatementCount: number;
+  appearancesCount: number;
+  redacted: boolean;
+  redactedReason?: string;
+}
+
+export interface EvidenceOriginGroup {
+  rootOriginId: string;
+  sameSourceGroupId: string;
+  sameSource: boolean;
+  appearancesCount: number;
+  restatementCount: number;
+  countsAsIndependent: boolean;
+  primaryItem: EvidenceItem;
+  restatements: EvidenceItem[];
+  redacted: boolean;
+}
+
+export interface EvidenceListSummary {
+  totalAppearances: number;
+  independentCount: number;
+  independentConfirmations: number;
+  statedCount: number;
+  confirmedCount: number;
+  inferredCount: number;
+  rejectedCount: number;
+  redactedCount: number;
+}
+
+export interface RecommendationLabelView {
+  id: string;
+  workspaceId: string;
+  decisionId: string;
+  recommendationId: string;
+  optionId: string;
+  recommendedVersion: number;
+  chosenOptionId: string;
+  chosenVersion?: number;
+  adoptionLabel: RecommendationAdoptionLabel;
+  preferencePair?: {
+    optionId: string;
+    recommendedVersion: number;
+    finalVersion: number;
+    recommendedSummary?: string;
+    finalSummary?: string;
+    proposingEvidenceId?: string;
+  };
+  byId: string;
+  byKind: "person" | "agent";
+  onBehalfOf?: string;
+  decidedAt: number;
+  recordedAt: number;
+}
+
+export interface EvidenceListResult {
+  decisionId: string;
+  items: EvidenceItem[];
+  entries: EvidenceListEntry[];
+  groups: EvidenceOriginGroup[];
+  summary: EvidenceListSummary;
+  recommendationLabels: RecommendationLabelView[];
+}
+
+export interface MyInferredEvidenceEntry {
+  decisionId: string;
+  decisionQuestion: string;
+  decisionState: DecisionState;
+  item: EvidenceItem;
+  redacted: boolean;
 }
 
 export interface CreateDecisionInput {
@@ -158,6 +244,7 @@ export const decisionsApi = {
     cost?: string;
     needs?: string[];
     closesAt?: string;
+    proposedByEvidenceId?: string;
   }) => callCapability<{ decision: DecisionRecord; option: DecisionOption }>(DECISION_CAPABILITIES.optionAdd, input),
 
   updateOption: (input: {
@@ -169,6 +256,7 @@ export const decisionsApi = {
     cost?: string;
     needs?: string[];
     closesAt?: string;
+    proposedByEvidenceId?: string;
   }) => callCapability<{ decision: DecisionRecord; option: DecisionOption }>(DECISION_CAPABILITIES.optionUpdate, input),
 
   removeOption: (input: { decisionId: string; optionId: string }) =>
@@ -242,4 +330,95 @@ export const decisionsApi = {
 
   declineProposal: (input: { id: string; reason?: string }) =>
     callCapability<DecisionProposalView>("decisions.proposal.decline", input),
+
+  // BP89 Decision Evidence & Lineage
+  listEvidence: (input: {
+    decisionId: string;
+    kind?: EvidenceKind;
+    kinds?: EvidenceKind[];
+    optionId?: string;
+    optionVersion?: number;
+    assertion?: EvidenceAssertion;
+    assertions?: EvidenceAssertion[];
+    includeSuperseded?: boolean;
+    asOf?: string;
+    knownAt?: string;
+    limit?: number;
+  }) => callCapability<EvidenceListResult>(DECISION_CAPABILITIES.evidenceList, input),
+
+  addEvidence: (input: {
+    decisionId: string;
+    kind: EvidenceKind;
+    stance?: StanceKind;
+    optionId?: string;
+    optionVersion?: number;
+    anchor: PinnedAnchor;
+    quote?: PassageAnchorQuote;
+    authorId?: string;
+    authorKind?: "person" | "agent";
+    validFrom?: string;
+    validTo?: string;
+    assertion?: EvidenceAssertion;
+    conditions?: string[];
+    scope?: DecisionScope;
+    outcomeStepKey?: string;
+    gradedOutcome?: GradedOutcomeState;
+    provenance?: Partial<EvidenceProvenance> & { wasGeneratedBy?: Partial<ProvenanceActivity> };
+    derivedFrom?: string[];
+    confidence?: number;
+    summary?: string;
+    basis?: string[];
+    metadata?: Record<string, unknown>;
+  }) => callCapability<EvidenceItem>(DECISION_CAPABILITIES.evidenceAdd, input),
+
+  updateEvidence: (input: {
+    evidenceId: string;
+    stance?: StanceKind;
+    optionId?: string;
+    optionVersion?: number;
+    anchor?: PinnedAnchor;
+    quote?: PassageAnchorQuote;
+    validFrom?: string;
+    validTo?: string | null;
+    conditions?: string[];
+    scope?: DecisionScope;
+    outcomeStepKey?: string;
+    gradedOutcome?: GradedOutcomeState;
+    derivedFrom?: string[];
+    confidence?: number;
+    summary?: string;
+    basis?: string[];
+    metadata?: Record<string, unknown>;
+  }) => callCapability<EvidenceItem>(DECISION_CAPABILITIES.evidenceUpdate, input),
+
+  withdrawEvidence: (input: { evidenceId: string; reason?: string; effectiveAt?: string }) =>
+    callCapability<EvidenceItem>(DECISION_CAPABILITIES.evidenceWithdraw, input),
+
+  confirmEvidence: (input: { evidenceId: string; decision: "confirmed" | "rejected"; note?: string }) =>
+    callCapability<EvidenceItem>(DECISION_CAPABILITIES.evidenceConfirm, input),
+
+  explainEvidence: (evidenceId: string) =>
+    callCapability<EvidenceExplanation>(DECISION_CAPABILITIES.evidenceExplain, { evidenceId }),
+
+  myInferredEvidence: (limit = 100) =>
+    callCapability<{ items: MyInferredEvidenceEntry[] }>("decisions.evidence.mine", { limit }),
+
+  resolveAnchor: async (input: {
+    decisionId: string;
+    optionId?: string;
+    version?: number;
+    revision?: string;
+  }): Promise<AnchorResolutionResult | undefined> => {
+    const params = new URLSearchParams();
+    if (input.optionId) params.set("option", input.optionId);
+    if (input.version !== undefined) params.set("version", String(input.version));
+    if (input.revision) params.set("revision", input.revision);
+    const query = params.toString();
+    const res = await fetch(
+      `${API}/decisions/${encodeURIComponent(input.decisionId)}/anchor${query ? `?${query}` : ""}`,
+      { credentials: "same-origin" },
+    );
+    if (!res.ok) return undefined;
+    return (await res.json()) as AnchorResolutionResult;
+  },
 };

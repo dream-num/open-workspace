@@ -83,6 +83,14 @@ export interface DecisionsServiceOptions {
   capabilities?: () => CapabilityRegistry | undefined;
   isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
+  hasEvidence?: (workspaceId: string, decisionId: string, evidenceId: string) => Promise<boolean>;
+  onDecided?: (
+    workspaceId: string,
+    decision: StoredDecision,
+    chosenOptionId: string,
+    chosenOptionVersion: number | null,
+    decidedAtMs: number,
+  ) => Promise<void>;
 }
 
 export interface DecisionProposalView {
@@ -1364,6 +1372,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const title = input.title.trim();
     const summary = input.summary.trim();
     if (!title || !summary) throw new WorkspaceError("invalid_input", "Option title and summary are required.");
+    if (input.proposedByEvidenceId && options.hasEvidence) {
+      const exists = await options.hasEvidence(context.workspace, stored.id, input.proposedByEvidenceId);
+      if (!exists) {
+        throw new WorkspaceError("invalid_input", "proposedByEvidenceId does not reference an evidence item on this decision.");
+      }
+    }
     const at = now();
     const optionId = randomUUID();
     const opt: StoredDecisionOption = {
@@ -1434,6 +1448,12 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       .sort((a, b) => a.version - b.version);
     const latest = existingVersions.at(-1);
     if (!latest) throw new WorkspaceError("not_found", "Option version history is missing.");
+    if (input.proposedByEvidenceId && options.hasEvidence) {
+      const exists = await options.hasEvidence(context.workspace, stored.id, input.proposedByEvidenceId);
+      if (!exists) {
+        throw new WorkspaceError("invalid_input", "proposedByEvidenceId does not reference an evidence item on this decision.");
+      }
+    }
 
     const createsNewVersion =
       input.summary !== undefined ||
@@ -1801,6 +1821,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: next.id },
       );
     });
+    await options.onDecided?.(context.workspace, next, input.optionId, chosenOptionVersion, at);
 
     return hydrateDecision(context, next);
   }
@@ -2670,6 +2691,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           );
         }
       });
+
+      if (input.state === "decided") {
+        await options.onDecided?.(context.workspace, next, chosenOptionId ?? "none", chosenOptionVersion, at);
+      }
 
       const sysCtx: ExecutionContext = { ...context, actor: { kind: "system", id: "system:decisions", name: "Decisions" } };
       return hydrateDecision(sysCtx, next);

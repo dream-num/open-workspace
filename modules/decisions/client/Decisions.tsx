@@ -19,6 +19,7 @@ import {
   Pencil,
   Plus,
   RotateCw,
+  ShieldCheck,
   Trash2,
   X,
 } from "@open-workspace/client-core/ui/icons";
@@ -38,10 +39,22 @@ import {
   type DecisionSourcePath,
   type DecisionState,
 } from "@open-workspace/core/decisions";
-import { decisionsApi, type DecisionProposalView } from "./api";
+import {
+  decisionsApi,
+  type DecisionProposalView,
+  type MyInferredEvidenceEntry,
+  type RecommendationLabelView,
+} from "./api";
+import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
+import {
+  decisionAnchorHref,
+  parseDecisionAnchorRoute,
+  resolveDecisionPassageTarget,
+  type DecisionAnchorTarget,
+} from "./knowledge-navigation";
 import "./decisions.css";
 
-type NavSection = "all" | "waiting" | "decided" | "proposals";
+type NavSection = "all" | "waiting" | "decided" | "proposals" | "my-inferred";
 
 interface ChatDraftPrefill {
   sourceKind: string;
@@ -55,6 +68,7 @@ interface ChatDraftPrefill {
 
 function parseRoute(route: string): {
   decisionId?: string;
+  anchorTarget?: DecisionAnchorTarget;
   section?: NavSection;
   openNew: boolean;
   prefill?: ChatDraftPrefill;
@@ -82,8 +96,12 @@ function parseRoute(route: string): {
   if (parts[1] === "proposals") {
     return { section: "proposals", openNew, prefill };
   }
-  if (parts[1] && parts[1] !== "new") {
-    return { decisionId: decodeURIComponent(parts[1]), openNew: false };
+  if (parts[1] === "my-inferred") {
+    return { section: "my-inferred", openNew: false };
+  }
+  const anchorTarget = parseDecisionAnchorRoute(route);
+  if (anchorTarget) {
+    return { decisionId: anchorTarget.decisionId, anchorTarget, openNew: false };
   }
   return { openNew, prefill };
 }
@@ -101,11 +119,14 @@ export default function Decisions({ app, route }: AppPageProps) {
   const session = useSession();
   const modelsConfigured = useModelsConfigured();
   const workspaceId = session?.principal?.workspace?.id ?? "default";
+  const currentUserId = session?.principal?.user?.id;
 
   const parsed = useMemo(() => parseRoute(route), [route]);
   const [section, setSection] = useState<NavSection>(parsed.section ?? "all");
   const [decisions, setDecisions] = useState<DecisionRecord[]>([]);
   const [proposals, setProposals] = useState<DecisionProposalView[]>([]);
+  const [myInferred, setMyInferred] = useState<MyInferredEvidenceEntry[]>([]);
+  const [myInferredCount, setMyInferredCount] = useState(0);
   const [proposalFilter, setProposalFilter] = useState<"pending" | "all">("pending");
   const [pendingProposalCount, setPendingProposalCount] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -138,8 +159,12 @@ export default function Decisions({ app, route }: AppPageProps) {
     setLoading(true);
     setError("");
     try {
-      const pendingRes = await decisionsApi.listProposals({ status: "pending", limit: 100 });
+      const [pendingRes, inferredRes] = await Promise.all([
+        decisionsApi.listProposals({ status: "pending", limit: 100 }),
+        decisionsApi.myInferredEvidence(100),
+      ]);
       setPendingProposalCount(pendingRes.proposals.length);
+      setMyInferredCount(inferredRes.items.length);
       if (section === "proposals") {
         if (proposalFilter === "pending") {
           setProposals(pendingRes.proposals);
@@ -147,6 +172,8 @@ export default function Decisions({ app, route }: AppPageProps) {
           const allProps = await decisionsApi.listProposals({ limit: 100 });
           setProposals(allProps.proposals);
         }
+      } else if (section === "my-inferred") {
+        setMyInferred(inferredRes.items);
       } else {
         const listRes = await decisionsApi.list({
           ...(section === "waiting" ? { role: "decider", states: ["open", "preparing", "ready"] } : {}),
@@ -268,6 +295,19 @@ export default function Decisions({ app, route }: AppPageProps) {
             <span>{t("decisions.nav.proposals")}</span>
             {pendingProposalCount > 0 && <span className="dc-badge-count">{pendingProposalCount}</span>}
           </button>
+          <button
+            type="button"
+            className={!parsed.decisionId && section === "my-inferred" ? "dc-active" : undefined}
+            data-testid="decisions-my-inferred-tab"
+            onClick={() => {
+              setSection("my-inferred");
+              if (parsed.decisionId) location.hash = "#/decisions/my-inferred";
+            }}
+          >
+            <ShieldCheck size={18} aria-hidden />
+            <span>{t("decisions.nav.myInferred")}</span>
+            {myInferredCount > 0 && <span className="dc-badge-count">{myInferredCount}</span>}
+          </button>
         </nav>
 
         <main className="dc-panel">
@@ -285,11 +325,118 @@ export default function Decisions({ app, route }: AppPageProps) {
           {parsed.decisionId ? (
             <DecisionDetailView
               decisionId={parsed.decisionId}
+              workspaceId={workspaceId}
+              currentUserId={currentUserId}
+              anchorTarget={parsed.anchorTarget}
               locale={locale}
               onBack={() => {
                 location.hash = "#/decisions";
               }}
             />
+          ) : section === "my-inferred" ? (
+            <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
+              <div className="dc-panel-head">
+                <h1 id="dc-inferred-heading">{t("decisions.heading.myInferred")}</h1>
+              </div>
+              <p className="dc-muted">{t("decisions.myInferred.subtitle")}</p>
+              {statusMessage && <p className="dc-status" role="status">{statusMessage}</p>}
+              {error && <p className="dc-error" role="alert">{error}</p>}
+              {loading ? (
+                <p className="dc-muted" role="status">{t("decisions.list.loading")}</p>
+              ) : myInferred.length === 0 ? (
+                <p className="dc-empty">{t("decisions.myInferred.empty")}</p>
+              ) : (
+                <div className="dc-list">
+                  {myInferred.map((entry) => (
+                    <article
+                      key={entry.item.id}
+                      className="dc-card"
+                      data-testid={`my-inferred-card-${entry.item.id}`}
+                    >
+                      <div className="dc-card-top">
+                        <a
+                          className="dc-card-title"
+                          href={decisionAnchorHref(
+                            {
+                              kind: "decision",
+                              decisionId: entry.decisionId,
+                              ...(entry.item.optionId ? { optionId: entry.item.optionId } : {}),
+                              ...(entry.item.optionVersion !== undefined ? { version: entry.item.optionVersion } : {}),
+                            },
+                            { evidenceId: entry.item.id },
+                          )}
+                        >
+                          {entry.decisionQuestion}
+                        </a>
+                        <div className="dc-chip-row">
+                          <span className="dc-pill">{t(`decisions.evidence.kind.${entry.item.kind}`)}</span>
+                          {entry.item.stance && (
+                            <span className={`dc-pill dc-stance-${entry.item.stance}`}>
+                              {t(`decisions.evidence.stance.${entry.item.stance}`)}
+                            </span>
+                          )}
+                          <span className="dc-pill dc-assertion-inferred">
+                            {entry.item.provenance.confidence !== undefined
+                              ? t("decisions.evidence.assertion.inferredConfidence", {
+                                percent: Math.round(entry.item.provenance.confidence * 100),
+                              })
+                              : t("decisions.evidence.assertion.inferred")}
+                          </span>
+                        </div>
+                      </div>
+                      {entry.item.quote?.exact && (
+                        <blockquote className="dc-evidence-quote" dir="auto">
+                          “{entry.item.quote.exact}”
+                        </blockquote>
+                      )}
+                      {entry.item.summary && <p className="dc-muted">{entry.item.summary}</p>}
+                      {!entry.redacted && (
+                        <div className="dc-card-actions">
+                          <button
+                            type="button"
+                            className="dc-primary dc-btn-inline"
+                            data-testid={`my-inferred-confirm-${entry.item.id}`}
+                            onClick={() => {
+                              setError("");
+                              setStatusMessage("");
+                              void decisionsApi
+                                .confirmEvidence({ evidenceId: entry.item.id, decision: "confirmed" })
+                                .then(() => {
+                                  setStatusMessage(t("decisions.evidence.statusConfirmed"));
+                                  return loadList();
+                                })
+                                .catch((failure) => setError(errorText(failure)));
+                            }}
+                          >
+                            <Check size={14} aria-hidden />
+                            <span>{t("decisions.evidence.confirm")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="dc-secondary dc-btn-inline"
+                            data-testid={`my-inferred-reject-${entry.item.id}`}
+                            onClick={() => {
+                              setError("");
+                              setStatusMessage("");
+                              void decisionsApi
+                                .confirmEvidence({ evidenceId: entry.item.id, decision: "rejected" })
+                                .then(() => {
+                                  setStatusMessage(t("decisions.evidence.statusRejected"));
+                                  return loadList();
+                                })
+                                .catch((failure) => setError(errorText(failure)));
+                            }}
+                          >
+                            <X size={14} aria-hidden />
+                            <span>{t("decisions.evidence.reject")}</span>
+                          </button>
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
           ) : section === "proposals" ? (
             <section aria-labelledby="dc-proposals-heading">
               <div className="dc-panel-head">
@@ -705,10 +852,16 @@ function NewDecisionDialog({
 
 function DecisionDetailView({
   decisionId,
+  workspaceId,
+  currentUserId,
+  anchorTarget,
   locale,
   onBack,
 }: {
   decisionId: string;
+  workspaceId: string;
+  currentUserId?: string;
+  anchorTarget?: DecisionAnchorTarget;
   locale: string;
   onBack(): void;
 }) {
@@ -718,6 +871,10 @@ function DecisionDetailView({
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [resolvedTarget, setResolvedTarget] = useState<DecisionAnchorTarget | undefined>(anchorTarget);
+  const [anchorBannerDismissed, setAnchorBannerDismissed] = useState(false);
+  const [anchorUnavailableReason, setAnchorUnavailableReason] = useState<string>();
+  const [recommendationLabels, setRecommendationLabels] = useState<RecommendationLabelView[]>([]);
 
   // Add option
   const [showAddOption, setShowAddOption] = useState(false);
@@ -781,6 +938,48 @@ function DecisionDetailView({
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    setAnchorBannerDismissed(false);
+    setAnchorUnavailableReason(undefined);
+    if (!anchorTarget?.anchor) {
+      setResolvedTarget(anchorTarget);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      const target = await resolveDecisionPassageTarget(anchorTarget);
+      if (!active) return;
+      setResolvedTarget(target);
+      if (target.optionId) {
+        setExpandedHistory((prev) => ({ ...prev, [target.optionId!]: true }));
+      }
+      const res = await decisionsApi.resolveAnchor({
+        decisionId: target.decisionId,
+        ...(target.optionId ? { optionId: target.optionId } : {}),
+        ...(target.version !== undefined ? { version: target.version } : {}),
+        ...(target.revision ? { revision: target.revision } : {}),
+      });
+      if (!active) return;
+      if (res && res.status === "unavailable") {
+        setAnchorUnavailableReason(res.reason ?? "not_found");
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [anchorTarget]);
+
+  useEffect(() => {
+    if (!decision || !resolvedTarget?.anchor || !resolvedTarget.optionId) return;
+    const selector = resolvedTarget.version !== undefined
+      ? `[data-testid="decision-option-version-${CSS.escape(resolvedTarget.optionId)}-v${resolvedTarget.version}"]`
+      : `[data-testid="decision-option-${CSS.escape(resolvedTarget.optionId)}"]`;
+    const el = document.querySelector(selector);
+    if (el && "scrollIntoView" in el) {
+      (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }, [decision, resolvedTarget, expandedHistory]);
 
   async function runAction(fn: () => Promise<void>, successMessage?: string) {
     setBusy(true);
@@ -902,6 +1101,33 @@ function DecisionDetailView({
 
       {notice && <p className="dc-status" role="status">{notice}</p>}
       {error && <p className="dc-error" role="alert">{error}</p>}
+
+      {resolvedTarget?.anchor && !anchorBannerDismissed && (
+        <div
+          className="dc-anchor-banner"
+          role="status"
+          data-testid="decision-anchor-banner"
+        >
+          <span>
+            {anchorUnavailableReason
+              ? t("decisions.anchor.unavailable", { reason: anchorUnavailableReason })
+              : resolvedTarget.optionId
+                ? t("decisions.anchor.focusedOption", {
+                  option: optionTitleById.get(resolvedTarget.optionId) ?? resolvedTarget.optionId,
+                  version: resolvedTarget.version ?? decision.options.find((o) => o.id === resolvedTarget.optionId)?.currentVersion ?? 1,
+                })
+                : t("decisions.anchor.focusedDecision")}
+          </span>
+          <button
+            type="button"
+            className="dc-icon-btn"
+            aria-label={t("decisions.new.close")}
+            onClick={() => setAnchorBannerDismissed(true)}
+          >
+            <X size={16} aria-hidden />
+          </button>
+        </div>
+      )}
 
       <div className="dc-detail-grid">
         <div className="dc-stack">
@@ -1038,12 +1264,20 @@ function DecisionDetailView({
               decision.options.map((opt) => {
                 const latest = opt.versions[opt.versions.length - 1];
                 const isChosen = decision.choice?.optionId === opt.id;
-                const isHistoryOpen = Boolean(expandedHistory[opt.id]);
+                const isAnchorOption = Boolean(resolvedTarget?.anchor && resolvedTarget.optionId === opt.id);
+                const isHistoryOpen = Boolean(expandedHistory[opt.id] || isAnchorOption);
+                const modifiedAdoption = decision.recommendations.find(
+                  (r) => r.optionId === opt.id && r.adoptionLabel === "modified_then_adopted",
+                );
+                const matchedRecLabel = recommendationLabels.find(
+                  (l) => l.optionId === opt.id && l.adoptionLabel === "modified_then_adopted",
+                );
                 return (
                   <div
                     key={opt.id}
-                    className={`dc-subcard ${isChosen ? "chosen" : ""}`}
+                    className={`dc-subcard ${isChosen ? "chosen" : ""} ${isAnchorOption && resolvedTarget?.version === undefined ? "dc-anchor-focused" : ""}`}
                     data-testid={`decision-option-${opt.id}`}
+                    data-anchor-focused={isAnchorOption && resolvedTarget?.version === undefined ? "true" : undefined}
                   >
                     <div className="dc-card-top">
                       <div className="dc-chip-row">
@@ -1051,6 +1285,19 @@ function DecisionDetailView({
                         <span className="dc-pill" data-testid={`option-version-${opt.id}`}>
                           {t("decisions.detail.chosenVersion", { version: opt.currentVersion })}
                         </span>
+                        {modifiedAdoption && (
+                          <span
+                            className="dc-pill dc-modified-adopted-pill"
+                            data-testid={`option-modified-adopted-${opt.id}`}
+                          >
+                            {t("decisions.adoption.modified_then_adopted")}
+                            {matchedRecLabel?.preferencePair
+                              ? ` (v${matchedRecLabel.preferencePair.recommendedVersion} → v${matchedRecLabel.preferencePair.finalVersion})`
+                              : decision.choice?.optionVersion
+                                ? ` (v${modifiedAdoption.optionVersion} → v${decision.choice.optionVersion})`
+                                : ""}
+                          </span>
+                        )}
                       </div>
                       {!isClosed && (
                         <div className="dc-row">
@@ -1153,7 +1400,7 @@ function DecisionDetailView({
                       </>
                     )}
 
-                    {opt.versions.length > 1 && (
+                    {(opt.versions.length > 1 || isAnchorOption || opt.versions.some((v) => v.proposedByEvidenceId)) && (
                       <div>
                         <button
                           type="button"
@@ -1167,12 +1414,36 @@ function DecisionDetailView({
                         </button>
                         {isHistoryOpen && (
                           <div className="dc-version-list">
-                            {opt.versions.map((ver) => (
-                              <div key={ver.id} className="dc-version-row">
-                                <strong>{t("decisions.detail.optionVersionRow", { version: ver.version, summary: ver.summary })}</strong>
-                                {ver.cost ? ` · ${ver.cost}` : ""}
-                              </div>
-                            ))}
+                            {opt.versions.map((ver) => {
+                              const isFocusedVersion = Boolean(
+                                isAnchorOption && resolvedTarget?.version === ver.version,
+                              );
+                              return (
+                                <div
+                                  key={ver.id}
+                                  className={`dc-version-row ${isFocusedVersion ? "dc-anchor-focused" : ""}`}
+                                  data-testid={`decision-option-version-${opt.id}-v${ver.version}`}
+                                  data-anchor-focused={isFocusedVersion ? "true" : undefined}
+                                >
+                                  <strong>{t("decisions.detail.optionVersionRow", { version: ver.version, summary: ver.summary })}</strong>
+                                  {ver.cost ? ` · ${ver.cost}` : ""}
+                                  {ver.proposedByEvidenceId && (
+                                    <>
+                                      {" · "}
+                                      <a
+                                        className="dc-anchor-link"
+                                        href={decisionAnchorHref(
+                                          { kind: "decision", decisionId: decision.id, optionId: opt.id, version: ver.version },
+                                          { evidenceId: ver.proposedByEvidenceId },
+                                        )}
+                                      >
+                                        {t("decisions.evidence.proposedByEvidence")}
+                                      </a>
+                                    </>
+                                  )}
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
@@ -1182,6 +1453,17 @@ function DecisionDetailView({
               })
             )}
           </section>
+
+          {/* Decision Evidence & Provenance (BP89) */}
+          <DecisionEvidencePanel
+            decision={decision}
+            workspaceId={workspaceId}
+            currentUserId={currentUserId}
+            locale={locale}
+            focusedEvidenceId={resolvedTarget?.evidenceId}
+            onRecommendationLabelsLoaded={setRecommendationLabels}
+            onDecisionRefresh={reload}
+          />
 
           {/* Recommendations & Agent brief */}
           <section className="dc-section-box">

@@ -149,6 +149,48 @@
 .dc-details-summary { cursor: pointer; font-size: var(--ow-font-size-13); color: var(--ow-color-primary); font-weight: var(--ow-font-weight-medium); }
 .dc-pinned-preview { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: var(--ow-radius-12); background: var(--ow-color-surface-tonal); font-size: var(--ow-font-size-13); }
 
+/* BP89 Evidence assertions, stances, lineage grouping, and decision anchor highlight */
+.dc-assertion-stated { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dc-assertion-confirmed { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.dc-assertion-inferred { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.dc-assertion-rejected { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dc-stance-agree { background: var(--ow-color-success-container); color: var(--ow-color-on-success-container); }
+.dc-stance-agree_with_conditions { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+.dc-stance-disagree { background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.dc-stance-question, .dc-stance-abstain { background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); }
+.dc-independent-pill { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.dc-same-source-pill { background: var(--ow-color-tertiary-container); color: var(--ow-color-on-tertiary-container); }
+.dc-modified-adopted-pill { background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); }
+
+.dc-origin-group { display: grid; gap: 6px; }
+.dc-same-source-bar { padding-inline-start: 14px; border-inline-start: 2px solid var(--ow-color-outline-variant); display: grid; gap: 8px; }
+.dc-restatement-list { display: grid; gap: 8px; }
+.dc-restatement-card { background: var(--ow-color-surface-tonal); }
+.dc-evidence-quote {
+  margin: 2px 0; padding: 8px 12px; border-inline-start: 3px solid var(--ow-color-primary);
+  background: var(--ow-color-surface-tonal); border-radius: 0 var(--ow-radius-8) var(--ow-radius-8) 0;
+  font-size: var(--ow-font-size-13); color: var(--ow-color-on-surface);
+}
+.dc-evidence-conditions { margin: 2px 0; padding-inline-start: 20px; font-size: var(--ow-font-size-13); display: grid; gap: 2px; }
+.dc-anchor-link { color: var(--ow-color-primary); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); text-decoration: none; }
+.dc-anchor-link:hover { text-decoration: underline; }
+.dc-lineage-list { margin: 4px 0 0; padding-inline-start: 20px; display: grid; gap: 6px; font-size: var(--ow-font-size-13); }
+.dc-lineage-list li { display: flex; align-items: baseline; gap: 6px; }
+
+.dc-anchor-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 14px; border-radius: var(--ow-radius-12);
+  background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container);
+  font-size: var(--ow-font-size-13);
+}
+.dc-anchor-focused {
+  border-color: var(--ow-color-primary) !important;
+  box-shadow: 0 0 0 2px var(--ow-color-primary-container);
+  background: var(--ow-color-surface-tonal);
+  border-radius: var(--ow-radius-8);
+}
+.dc-version-row.dc-anchor-focused { padding: 6px 10px; border: 1px solid var(--ow-color-primary); }
+
 @media (max-width: 860px) {
   .dc-layout { grid-template-columns: 1fr; padding: 4px 10px 16px; }
   .dc-nav { flex-direction: row; flex-wrap: wrap; align-items: center; }

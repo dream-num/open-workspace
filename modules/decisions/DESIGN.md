@@ -8,17 +8,18 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 
 - `server/repository.ts`: pure TypeScript repository contract (`DecisionsRepository`, `DECISIONS_REPOSITORY`), stored row interfaces, and an in-memory fallback for isolated unit tests.
 - `server/service.ts`: business rules, access control, option versioning (`E.2`), live material-read verification and masking, recommendation adoption classification, human-confirmation enforcement for proposals and outside agents (`Z.3a`, `Z.14`), Part K attention notices, and event publication.
-- `server/index.ts`: `ServerModule` manifest (`resourceRoles`, `attentionKinds`, `events`, `knowledge` facts projection, `PASSAGE_SOURCES` registration, `DECISIONS_PORT` and `DECISION_SOURCE_PORT` providers, and capabilities across HTTP, MCP, CLI, and Flows).
-- `client/`: lazy-loaded GM3 Decisions app (`#/decisions`, `#/decisions/:id`, `#/decisions?new=1&...`) using semantic `--ow-*` tokens, paired EN + `zh-CN` catalogs, and model-free notices via `useModelsConfigured()`.
-- `platform/database/src/schema/decisions.ts`, `sqlite/decisions.ts`, `postgres/decisions.ts`: paired SQLite and PostgreSQL migrations (`705`–`707`) and repositories.
+- `server/evidence-repository.ts`, `evidence-service.ts`, `evidence-capabilities.ts`, `evidence-routes.ts`, `knowledge-decision-anchor.ts` (`BP89`): append-only bitemporal evidence repository & service (`DECISION_EVIDENCE_PORT`), PROV-O lineage & `"same source"` independent confirmation counting, E.2 recommendation learning labels, fail-closed live source-rights redaction (with lineage anti-laundering), `decisions.evidence.*` capabilities & events, and canonical `decision` `PassageAnchor` producer/resolver.
+- `server/index.ts`: `ServerModule` manifest (`resourceRoles`, `attentionKinds`, `events`, `knowledge` facts projection, `PASSAGE_SOURCES` registration, `DECISIONS_PORT`, `DECISION_SOURCE_PORT`, and `DECISION_EVIDENCE_PORT` providers, and capabilities across HTTP, MCP, CLI, and Flows).
+- `client/`: lazy-loaded GM3 Decisions app (`#/decisions`, `#/decisions/:id`, `#/decisions?new=1&...`, `#/decisions?decision=...&option=...&version=...`), `DecisionEvidencePanel.tsx`, `knowledge-navigation.ts`, `"My inferred positions"` view, semantic `--ow-*` tokens, paired EN + `zh-CN` catalogs, and model-free notices via `useModelsConfigured()`.
+- `platform/database/src/schema/decisions.ts`, `decisions-evidence.ts`, `sqlite/decisions.ts`, `postgres/decisions.ts`, `decisions-evidence.ts`: paired SQLite and PostgreSQL migrations (`705`–`707`, `715`–`717`) and repositories.
 
 ## Contracts
 
 All shared types, JSON Schemas, capability/event constants, and pure helpers live in `@open-workspace/core/decisions` (`platform/core/src/decisions.ts`) and `@open-workspace/server-core/decisions` (`platform/server-core/src/decisions.ts`), settled in `BP85`:
 
-- **Ports provided:** `DECISIONS_PORT` (`decisions.service`) and `DECISION_SOURCE_PORT` (`decisions.sources`), both looked up `on-use` by consuming modules (`approvals`, `copilot`, `minutes`, `automation`) so modules stay decoupled.
+- **Ports provided:** `DECISIONS_PORT` (`decisions.service`), `DECISION_SOURCE_PORT` (`decisions.sources`), and `DECISION_EVIDENCE_PORT` (`decisions.evidence`), all looked up `on-use` by consuming modules (`approvals`, `copilot`, `minutes`, `automation`, and sibling Wave 2/3 modules) so modules stay decoupled.
 - **Grant resource kinds:** `decisions.decision` and `decisions.proposal` (declared in `platform/core/src/grant.ts`, mapped to core roles `viewer`, `commenter`, `editor`, `manager` in `manifest.resourceRoles`).
-- **Capabilities served (`BP73`):**
+- **Capabilities served (`BP73`, `BP89`):**
   - `decisions.decision.create`, `get`, `list`, `update`, `withdraw`, `reopen`
   - `decisions.option.add`, `update`, `remove`
   - `decisions.material.attach`, `detach`
@@ -26,12 +27,13 @@ All shared types, JSON Schemas, capability/event constants, and pure helpers liv
   - `decisions.decide`
   - `decisions.action.link`
   - `decisions.proposal.list`, `confirm`, `decline`
-- **Events published (`BP73`):** `decisions.decision.opened`, `changed`, `ready`, `decided`, `reopened`, `withdrawn`, and `decisions.action.linked`.
+  - `decisions.evidence.add`, `update`, `withdraw`, `list`, `confirm`, `explain`, `mine` (`BP89`)
+- **Events published (`BP73`, `BP89`):** `decisions.decision.opened`, `changed`, `ready`, `decided`, `reopened`, `withdrawn`, `decisions.action.linked`, and `decisions.evidence.added`, `confirmed`, `withdrawn`, `corrected`.
 - **Attention kind:** `decisions.waiting` (`P1`, `decision: true`, default action `decisions.decide`, elevating to `P0` when deadline/closing time is imminent).
 
 ## Data
 
-Migrations `705`–`707` (strictly additive, paired SQLite & PostgreSQL, every table referencing `workspaces (id) ON DELETE CASCADE`):
+Migrations `705`–`707` and `715`–`717` (strictly additive, paired SQLite & PostgreSQL, every table referencing `workspaces (id) ON DELETE CASCADE`):
 
 - **`705` — `decisions`:** core decision state, question, optional `type_id`, lifecycle `state`, `source_path` + `source_json`, people (`owner_id`, `decider_ids_json`, `consulted_ids_json`, `informed_ids_json`), `deadline_at`, chosen option (`chosen_option_id`, `chosen_option_version`, `decided_by`, `decided_at`, `rationale`, `conditions_json`), `scope`, `reversibility`, `project_id`, `department_id`, `sensitivity_label_id`, `time_fields_json`, `context_completeness_json`, `reopened_count`, `recommendation_json`, `agent_decision_json`, `policies_applied_json`, `exceptions_json`, `assumptions_json`, `depends_on_ids_json`, `outcome_steps_json`, `fields_json`, `expected_outcome`, `created_by`, `created_at`, `updated_at`, `version`.
 - **`706` — `decision_options`, `decision_option_versions`, `decision_materials`, `decision_actions`:**
@@ -41,6 +43,9 @@ Migrations `705`–`707` (strictly additive, paired SQLite & PostgreSQL, every t
 - **`707` — `decision_source_links`, `decision_proposals`:**
   - `decision_source_links`: unique `(workspace_id, source_kind, source_type, source_id)` link from originating domain records (approvals, pending changes, minutes, chat threads, comments, flow steps, AIOps plans, AI releases) to a decision without duplicating source state (`Z.2`).
   - `decision_proposals`: proposed decisions from minutes, chat, comments, or Copilot model suggestions with status `pending` / `confirmed` / `declined`. Proposals never become `decided` until a human confirms them; declining marks the proposal `declined` and leaves zero decision record behind.
+- **`715`–`717` (`BP89`) — `decision_evidence`, bitemporal/option-version indexes, `decision_recommendation_labels`:**
+  - `decision_evidence`: append-only bitemporal evidence rows (`valid_from`, `valid_to`, `recorded_at`, `superseded_at`, `superseded_by_id`) storing pinned `anchor_json`, `quote_json`, `assertion` (`stated` / `inferred` / `confirmed` / `rejected`), `stance`, `(option_id, option_version)`, `conditions_json`, `scope`, `outcome_step_key`, `graded_outcome`, W3C PROV-O `provenance_json` (`wasGeneratedBy`, `wasDerivedFrom`, `confidence`, `basis`), and `metadata_json`. Corrections, confirmations, rejections, and withdrawals close the prior record interval and insert a new row linked via `superseded_by_id` / `wasDerivedFrom` without overwriting history.
+  - `decision_recommendation_labels`: exact per-recommendation learning labels (`adopted`, `modified_then_adopted`, `not_adopted`) and preference pairs (`recommended_version -> chosen_version`) recorded when a decision is decided (`E.2`).
 
 ## How it works
 
@@ -64,12 +69,19 @@ Migrations `705`–`707` (strictly additive, paired SQLite & PostgreSQL, every t
 - **Path 3 (`outside_agent`):** Outside agents over MCP or CLI calling `decisions.decision.create` or `decisions.recommend` are automatically stamped with `source.path = "outside_agent"`, `agentId`, `onBehalfOf`, and AI-labelled recommendation attribution, while `decisions.decide` refuses finalizing `decided` until a signed-in person confirms.
 - **No-model notice:** When `!useModelsConfigured()`, the Decisions page displays a plain non-error notice (`"Suggestions and briefs need a model, or your own agent connected over MCP"`) linking to `#/admin/p/models.ai` and MCP docs, with zero empty AI controls.
 
-### Knowledge Graph Projection (`Z.1`)
+### Knowledge Graph Projection & `decision` Anchors (`Z.1`, `E.9`)
 
-`modules/decisions/server` declares `knowledge.facts` on `decisions.decision.decided` and registers `"decisions.decision"` in `PASSAGE_SOURCES` so every decided decision projects a bitemporal `Decision` entity (`validFrom` = `decidedAt` / `effectiveFrom`, `recordedAt` = event time) with `authorOf`, `decidedIn` (meeting, conversation, or document), and `partOf` (project) relations under live caller access checks.
+`modules/decisions/server` declares `knowledge.facts` on `decisions.decision.decided` and registers `"decisions.decision"` in `PASSAGE_SOURCES` (`server/knowledge-decision-anchor.ts`) so every decided decision projects a bitemporal `Decision` entity (`validFrom` = `decidedAt` / `effectiveFrom`, `recordedAt` = event time) with `authorOf`, `decidedIn` (meeting, conversation, or document), and `partOf` (project) relations under live caller access checks. The passage source emits canonical `kind: "decision"` `PassageAnchor` values (`{ kind: "decision", decisionId, optionId?, version? }`) for the decision and every immutable `OptionVersion`, paired with deep-link navigation (`client/knowledge-navigation.ts`) that opens the decision, expands version history, and focuses the exact option version or evidence item.
+
+### Bitemporal Evidence, Provenance & Redaction (`BP89`, `Z.17 E.1`–`E.4`, `E.11`, `E.14`, `E.16`)
+
+- **Append-only bitemporal history:** Corrections, confirmations, rejections, and withdrawals close the previous row's `supersededAt` / `validTo` interval and append a new row linked via `supersededById` and `provenance.wasDerivedFrom`. Queries accept `asOf` (valid time) and `knownAt` (record time).
+- **Anti-spoofing & author-only confirmation:** Model, extraction, or outside-agent callers are forced to `assertion: "inferred"` regardless of payload; `inferred` items never satisfy approval/decision requirements. Only the person whose position an `inferred` item represents may confirm or reject it (`decisions.evidence.confirm`), and `"My inferred positions"` (`decisions.evidence.mine`) is strictly scoped to `caller.userId` with zero cross-person lookup.
+- **Lineage & independent counting:** Cycle-safe ancestor traversal resolves every restatement to its independent root origin(s), groups appearances under `"same source"`, and counts confirmations/positions strictly once per independent root origin.
+- **Fail-closed live source-rights redaction:** Every read re-checks both decision read access and live read access to the cited source (plus any unreadable ancestor in a restatement's lineage chain). Unreadable sources return a redacted stub (`redacted: true`, anchor resource kind + `"A cited <kind> is restricted"`) stripping `quote`, `summary`, `conditions`, and sensitive metadata.
 
 ## Open
 
 - `BP74`: full RACI/DACI decision rights evaluation in `modules/authorization` and per-type `agentDecision` (`with_review` / bounded `without_review`).
 - `BP75`: model-drafted `decision-brief` skill, drafted rationale, and semantic precedent ranking.
-- `BP76`, `BP83`, `BP84`, `BP89`–`BP92`: Admin decision types, post-decision reviews, time/watch triggers, policies in force, and evidence/stance workflows.
+- `BP76`, `BP83`, `BP84`, `BP90`–`BP92`: Admin decision types, post-decision reviews, time/watch triggers, policies in force, one-click non-voting stances, evidence-grounded briefs, and forward-only extraction.

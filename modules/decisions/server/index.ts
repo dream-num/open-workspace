@@ -36,13 +36,24 @@ import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
-import { DECISIONS_PORT, DECISION_SOURCE_PORT, type DecisionProposalOptionInput, type DecisionSourceKind } from "@open-workspace/server-core/decisions";
+import {
+  DECISIONS_PORT,
+  DECISION_EVIDENCE_PORT,
+  DECISION_SOURCE_PORT,
+  type DecisionProposalOptionInput,
+  type DecisionSourceKind,
+} from "@open-workspace/server-core/decisions";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
+import { DECISION_EVIDENCE_REPOSITORY, memoryDecisionEvidenceRepository } from "./evidence-repository.ts";
+import { createDecisionEvidenceService } from "./evidence-service.ts";
+import { buildEvidenceCapabilities, decisionEvidenceEvents } from "./evidence-capabilities.ts";
+import { registerEvidenceRoutes } from "./evidence-routes.ts";
+import { createDecisionAnchorResolver, createDecisionPassageSource } from "./knowledge-decision-anchor.ts";
 import { createDecisionsService, DECISION_RESOURCE, PROPOSAL_RESOURCE } from "./service.ts";
 
 /*
@@ -290,9 +301,9 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT],
-    optional: [AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
-    events: decisionEvents,
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT],
+    optional: [DECISION_EVIDENCE_REPOSITORY, AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
+    events: [...decisionEvents, ...decisionEvidenceEvents],
     knowledge: {
       facts: [
         {
@@ -346,20 +357,66 @@ export const decisions: ServerModule = {
     const notifications = services.find(NOTIFICATIONS);
     notifications?.catalog("decisions", notificationTexts);
 
+    const decisionsRepository = services.get(DECISIONS_REPOSITORY);
+    const evidenceRepository = services.find(DECISION_EVIDENCE_REPOSITORY) ?? memoryDecisionEvidenceRepository();
+    const authorization = services.find(AUTHORIZATION);
+    const events = services.get(EVENTS);
+    const getCapabilities = () => services.find(CAPABILITIES);
+    const isOn = (workspace: string) => server.isOn(workspace, { fresh: true });
+
+    const evidenceService = createDecisionEvidenceService({
+      evidenceRepository,
+      decisionsRepository,
+      events,
+      authorization,
+      capabilities: getCapabilities,
+      now: server.now,
+    });
+
     const service = createDecisionsService({
-      repository: services.get(DECISIONS_REPOSITORY),
-      events: services.get(EVENTS),
-      authorization: services.find(AUTHORIZATION),
+      repository: decisionsRepository,
+      events,
+      authorization,
       notifications,
       memberships: services.find(MEMBERSHIPS),
-      capabilities: () => services.find(CAPABILITIES),
-      isOn: (workspace) => server.isOn(workspace, { fresh: true }),
+      capabilities: getCapabilities,
+      isOn,
       now: server.now,
+      hasEvidence: async (workspaceId, decisionId, evidenceId) => {
+        const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
+        return Boolean(found && found.decisionId === decisionId);
+      },
+      onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs) => {
+        await evidenceService.recordRecommendationLabelsForDecision(
+          workspaceId,
+          decision,
+          chosenOptionId,
+          chosenOptionVersion,
+          decidedAtMs,
+        );
+      },
+    });
+
+    const decisionPassageSource = createDecisionPassageSource({
+      repository: decisionsRepository,
+      capabilities: getCapabilities,
+      isOn,
+    });
+    const decisionAnchorResolver = createDecisionAnchorResolver({
+      repository: decisionsRepository,
     });
 
     services.provide(DECISIONS_PORT, service.decisionsPort);
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
-    services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
+    services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
+    services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
+
+    registerEvidenceRoutes({
+      app: server.app,
+      allow: server.allow,
+      evidenceService,
+      anchorResolver: decisionAnchorResolver,
+    });
 
     const define = <Input,>(
       definition: CapabilityDefinition,
@@ -1048,6 +1105,6 @@ export const decisions: ServerModule = {
       }, (input, context) => service.declineProposal(context, input)),
     ];
 
-    return { capabilities };
+    return { capabilities: [...capabilities, ...buildEvidenceCapabilities(evidenceService, memberAvailability)] };
   },
 };

@@ -31,6 +31,7 @@ import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-w
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
 import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
 import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
+import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CALENDAR_COEXISTENCE_REPOSITORY } from "@open-workspace/calendar-server/coexistence-repository";
@@ -562,6 +563,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ADMIN_PRIVILEGES, adminPrivileges)
     .bind(APPROVALS_REPOSITORY, database.approvals)
     .bind(DECISIONS_REPOSITORY, database.decisions)
+    .bind(DECISION_EVIDENCE_REPOSITORY, database.decisionEvidence)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CALENDAR_COEXISTENCE_REPOSITORY, database.calendarCoexistence)

@@ -28,7 +28,7 @@ const probe = () => powershell("Get-CimInstance Win32_Service -Filter \"Name='Op
 const query = () => JSON.parse(probe());
 // The installed command resolves its versioned Node and releases the MSI-owned bootstrap before an upgrade.
 const cli = (args, input) => run(join(system, "cmd.exe"), ["/d", "/s", "/c",
-  '"' + [join(app, "open-workspace.cmd"), ...args].map(arg => '"' + arg + '"').join(" ") + '"'], {
+  '"' + [join(app, "openworkspace.cmd"), ...args].map(arg => '"' + arg + '"').join(" ") + '"'], {
   windowsVerbatimArguments: true, timeout: 270_000,
   env: { ...process.env, WORKSPACE_SERVER: "http://localhost:3010", XDG_CONFIG_HOME: join(work, "profile") }, input,
 });

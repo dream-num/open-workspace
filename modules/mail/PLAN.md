@@ -4,12 +4,12 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 
 ## E1: The contract, Stalwart and the local test
 
-Needs: W4, W5, W6, W14; N0 for `open-workspace add`.
+Needs: W4, W5, W6, W14; N0 for `openworkspace add`.
 
 1. The contract: `MailProvider` with its declared abilities, bindings, sends, delivery records; the capability and event definitions
 2. The Stalwart provider over JMAP; accounts and domains through its management interface; one instance per organization
 3. Settings and secrets: whether self-hosted mail is available, its mode, the JMAP address and credentials (MAIL-003)
-4. `open-workspace add mail --test`: a pinned upstream release checked by its checksum, SQLite, Alice and Bob, the machine only, the demonstration domain only, a retry that keeps what is there; macOS ARM64 first
+4. `openworkspace add mail --test`: a pinned upstream release checked by its checksum, SQLite, Alice and Bob, the machine only, the demonstration domain only, a retry that keeps what is there; macOS ARM64 first
 5. Admin › Apps › Mail: not configured, start the test, connect an instance, its state and domains, test the connection
 6. How a workspace account signs in to Stalwart (the design's open question), settled and written down
 

@@ -199,7 +199,7 @@ try {
   }
   const broken = join(root, "bad-release");
   await mkdir(join(broken, "bin"), { recursive: true });
-  await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { "open-workspace": "bin/open-workspace.mjs" } }));
+  await writeFile(join(broken, "package.json"), JSON.stringify({ name: "@open-workspace/server", version: "0.1.1", type: "module", bin: { openworkspace: "bin/open-workspace.mjs" } }));
   await writeFile(join(broken, "bin/open-workspace.mjs"), "#!/usr/bin/env node\nsetTimeout(() => process.exit(1), 50);\n", { mode: 0o755 });
   host.check = (runner, data, release) => checkService({ ...runner, startTimeout: release === working ? 60000 : 1500 }, data, release);
   await assert.rejects(manageService("upgrade", { package: broken }, host), /did not report ready/u);

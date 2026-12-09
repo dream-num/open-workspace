@@ -60,7 +60,7 @@ Needs: A1. [Decision 0054](../../docs/decisions/0054-ai-features-are-turned-on.m
 Needs: A1, N0.
 
 1. The preset for a model server of the company's own (`self-hosted`): an address, an optional initial model list (`models` on `models.connection.create`, plus discovery from `/v1/models`), marked private by default. Done
-2. `services/llm`: `node-llama-cpp` behind `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/catalog`, its own `package.json`, lockfile and container image; `open-workspace add llm`; a commercial-use-only catalog (`Apache-2.0` / `MIT`) with `--catalog` and `--fetch` verifying byte size and SHA-256 and recording source, version and license in `catalog-provenance.json`. Done
+2. `services/llm`: `node-llama-cpp` behind `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` and `/v1/catalog`, its own `package.json`, lockfile and container image; `openworkspace add llm`; a commercial-use-only catalog (`Apache-2.0` / `MIT`) with `--catalog` and `--fetch` verifying byte size and SHA-256 and recording source, version and license in `catalog-provenance.json`. Done
 
 | Id | Held by |
 | --- | --- |

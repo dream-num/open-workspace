@@ -317,7 +317,7 @@ jobs:
           JS
           npm publish --ignore-scripts --registry http://127.0.0.1:4873 ./*.tgz
           WORKSPACE_TEST_INSTALLED_CHAT=1 node verify-install.mjs
-          installed=$(npm exec --yes --package @open-workspace/server -- which open-workspace)
+          installed=$(npm exec --yes --package @open-workspace/server -- which openworkspace)
           prefix=$(dirname "$(dirname "$(dirname "$installed")")")
           node --input-type=module - "$prefix" <<'JS'
           import { execFileSync } from "node:child_process";

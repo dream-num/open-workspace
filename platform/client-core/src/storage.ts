@@ -153,11 +153,39 @@ export async function duplicateFile(id: string, name: string) {
 }
 
 /**
+ * One-shot in-memory snapshot handoff from Drive's read-only Office preview to the full editor when a person
+ * chooses "Create copy & edit": avoids converting the exact same original Office binary a second time.
+ */
+const stashedSnapshots = new Map<string, unknown>();
+
+export function stashPreviewSnapshot(fileId: string, snapshot: unknown) {
+  if (snapshot === undefined) return;
+  if (stashedSnapshots.size >= 8) {
+    const oldest = stashedSnapshots.keys().next().value;
+    if (oldest !== undefined) stashedSnapshots.delete(oldest);
+  }
+  stashedSnapshots.set(fileId, snapshot);
+}
+
+export function takePreviewSnapshot(fileId: string): unknown | undefined {
+  const snapshot = stashedSnapshots.get(fileId);
+  if (snapshot !== undefined) stashedSnapshots.delete(fileId);
+  return snapshot;
+}
+
+/**
  * Opens an uploaded Office or PDF file with an editor: a new file of that product appears next to the upload,
  * holding the upload's bytes until the editor converts them on first open. The upload itself stays as it is.
+ * When `name` is provided, the newly created copy is renamed cleanly while leaving the original untouched.
  */
-export async function createFromUpload(id: string, kind: Kind) {
+export async function createFromUpload(id: string, kind: Kind, name?: string) {
   const converted = await (await store()).convert(id, kind);
+  const trimmed = name?.trim();
+  if (trimmed && trimmed !== converted.name) {
+    await (await store()).update(converted.id, { name: trimmed });
+    notify();
+    return { ...converted, name: trimmed };
+  }
   notify();
   return converted;
 }

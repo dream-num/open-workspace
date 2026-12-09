@@ -6,7 +6,7 @@ import {
   StarFilled,
   ArrowRight, Link, Lock, UserPlus, Users,
 } from "@open-workspace/client-core/ui/icons";
-import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type KeyboardEvent as ReactKeyboardEvent,
+import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { Cover } from "@open-workspace/client-core/covers";
@@ -33,11 +33,11 @@ import { ancestry, can, formatWhen, isContainer, isDocument, isMine, isTrashed, 
 import { serverStatus } from "@open-workspace/client-core/server";
 import { byName, nameFilter } from "@open-workspace/client-core/names";
 import { arrangeNavigation, NAVIGATION_SEPARATOR, navigationGroups, type NavigationEntry } from "@open-workspace/client-core/navigation";
-import { composing, UserText } from "@open-workspace/client-core/text";
+import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-workspace/client-core/text";
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, officeFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
@@ -206,7 +206,10 @@ export function Drive({ route, files }: AppPageProps) {
   const [details, setDetails] = useState<WorkspaceFile>();
   const [managedDrive, setManagedDrive] = useState<WorkspaceFile>();
   const [dialog, setDialog] = useState<"settings" | "help">();
-  const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown> }>();
+  const [notice, setNotice] = useState<{ text: string; undo?: () => Promise<unknown>; actions?: { label: string; testId?: string; run: () => void }[] }>();
+  const [copyTarget, setCopyTarget] = useState<{ file: WorkspaceFile; kind: Kind; name: string } | null>(null);
+  const [copyBusy, setCopyBusy] = useState(false);
+  const [copyError, setCopyError] = useState("");
   const [error, setError] = useState("");
   const [navOpen, setNavOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -302,7 +305,7 @@ export function Drive({ route, files }: AppPageProps) {
   }, [route]);
   useEffect(() => {
     if (!notice) return;
-    const timer = window.setTimeout(() => setNotice(undefined), notice.undo ? 6000 : 3300);
+    const timer = window.setTimeout(() => setNotice(undefined), notice.undo || notice.actions?.length ? 6000 : 3300);
     return () => window.clearTimeout(timer);
   }, [notice]);
 
@@ -426,11 +429,12 @@ export function Drive({ route, files }: AppPageProps) {
   function create(kind: Kind) {
     return perform(async () => open(await createFile(kind, parentId, { name: t(describe(kind).title) })));
   }
-  async function upload(uploads: File[], paths?: Map<File, string[]>) {
+  async function upload(uploads: File[], paths?: Map<File, string[]>): Promise<WorkspaceFile[]> {
     // Converting needs the workspace server when the file opens, so without it the files are kept as they are.
     const convert = readPreference("convert-uploads") === "on" && uploads.some((blob) => convertsOnUpload(blob.name))
       && Boolean((await serverStatus(true))?.ok);
     const folders = new Map<string, string | null>([["", parentId]]);
+    const created: WorkspaceFile[] = [];
     for (const blob of uploads) {
       // A folder upload recreates the folders of the files' relative paths under the current location.
       let location = "";
@@ -450,15 +454,17 @@ export function Drive({ route, files }: AppPageProps) {
       if (sharingHere() && blob.size > RESUMABLE_ABOVE) {
         const progress = (key: "drive.uploading" | "drive.uploadGoesOn") => (sent: number, total: number) =>
           setNotice({ text: t(key, { name: blob.name, sent: formatSize(sent), total: formatSize(total) }) });
-        await uploadInParts(blob, {
+        const uploaded = await uploadInParts(blob, {
           name, parentId: target, mediaType: blob.type || undefined, preview,
           ...(editor ? { kind: editor, importName: blob.name } : {}),
           onProgress: progress("drive.uploading"), onRetry: progress("drive.uploadGoesOn"),
         });
+        created.push(uploaded);
         filesChanged();
-      } else if (editor) await createFile(editor, target, { name, blob, importName: blob.name });
-      else await createFile("upload", target, { name: blob.name, blob, preview });
+      } else if (editor) created.push(await createFile(editor, target, { name, blob, importName: blob.name }));
+      else created.push(await createFile("upload", target, { name: blob.name, blob, preview }));
     }
+    return created;
   }
   function receive(list: FileList | null, folder = false) {
     const uploadDisabled = creationPolicy
@@ -468,14 +474,46 @@ export function Drive({ route, files }: AppPageProps) {
     const uploads = Array.from(list ?? []).filter((file) => !file.name.startsWith("."));
     if (!uploads.length) return;
     const paths = folder ? new Map(uploads.map((file) => [file, file.webkitRelativePath.split("/").slice(0, -1)])) : undefined;
-    void perform(() => upload(uploads, paths),
-      uploads.length === 1 ? t("drive.fileUploaded") : t("drive.filesUploaded", { count: uploads.length }));
-  }
-  function openWith(file: WorkspaceFile, kind: Kind) {
-    return perform(async () => {
-      if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
-      open(await createFromUpload(file.id, kind));
+    void perform(async () => {
+      const created = await upload(uploads, paths);
+      if (uploads.length === 1 && created.length === 1) {
+        const uploaded = created[0];
+        const editors = uploaded.kind === "upload" ? editorsFor(uploaded) : [];
+        if (editors.length > 0) {
+          setNotice({
+            text: t("drive.uploadToast.originalKept", { name: uploaded.name }),
+            actions: [
+              { label: t("drive.uploadToast.preview"), testId: "drive-upload-toast-preview", run: () => open(uploaded) },
+              { label: t("drive.uploadToast.editCopy"), testId: "drive-upload-toast-edit", run: () => requestCopy(uploaded, editors[0]) },
+            ],
+          });
+          return;
+        }
+      }
+      setNotice({ text: uploads.length === 1 ? t("drive.fileUploaded") : t("drive.filesUploaded", { count: uploads.length }) });
     });
+  }
+  function requestCopy(file: WorkspaceFile, kind: Kind) {
+    setCopyError("");
+    setCopyTarget({ file, kind, name: file.name.replace(/\.[^.]+$/, "") || file.name });
+  }
+  async function submitCopy(event: ReactFormEvent) {
+    event.preventDefault();
+    if (!copyTarget || copyBusy) return;
+    const copyName = limited(copyTarget.name.trim(), NAME_LENGTH);
+    if (!copyName) return;
+    setCopyBusy(true);
+    setCopyError("");
+    try {
+      if (!(await serverStatus(true))?.ok) throw new Error(t("drive.startTheWorkspaceServerPnpmServe"));
+      const copy = await createFromUpload(copyTarget.file.id, copyTarget.kind, copyName);
+      setCopyTarget(null);
+      open(copy);
+    } catch (err) {
+      setCopyError(errorText(err));
+    } finally {
+      setCopyBusy(false);
+    }
   }
   function save(file: WorkspaceFile) {
     return perform(async () => {
@@ -575,10 +613,10 @@ export function Drive({ route, files }: AppPageProps) {
       ...(one ? [isContainer(file.kind)
         ? { id: "open", label: t("drive.open"), icon: <Folder size={20}/>, run: () => open(file) }
         : { id: "open", label: t("drive.openWith"), icon: <ExternalLink size={20}/>, children: [
-          { id: "open.default", label: file.kind === "upload" ? t("drive.preview") : t(productName(file.kind)),
+          { id: "open.default", label: file.kind === "upload" ? (editors.length > 0 ? t("drive.preview.openOriginal") : t("drive.preview")) : t(productName(file.kind)),
             icon: isDocument(file.kind) ? <ProductIcon kind={file.kind} size={20}/> : <Eye size={20}/>, run: () => open(file) },
-          ...editors.map((kind) => ({ id: `open.${kind}`, label: t(productName(kind)), icon: <ProductIcon kind={kind} size={20}/>,
-            run: () => openWith(file, kind) })),
+          ...editors.map((kind) => ({ id: `open.${kind}`, label: t("drive.preview.editAsCopy", { app: t(productName(kind)) }), icon: <ProductIcon kind={kind} size={20}/>,
+            run: () => requestCopy(file, kind) })),
           "separator" as const,
           { id: "open.tab", label: t("drive.openInNewTab"), icon: <ExternalLink size={20}/>, run: () => { window.open(filePath(file), "_blank", "noopener"); } },
         ] satisfies Entry[] }, "separator" as const] : []),
@@ -765,6 +803,11 @@ export function Drive({ route, files }: AppPageProps) {
     </span>
     : null;
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
+  const formatBadge = (file: WorkspaceFile) => {
+    if (file.kind !== "upload") return null;
+    const format = officeFormatLabel(file);
+    return format ? <span className={`dr-format-badge tone-${uploadTone(file)}`} data-testid="drive-format-badge">{format}</span> : null;
+  };
   const labelBadges = (file: WorkspaceFile) => file.labels?.length
     ? file.labels.map((entry) => <span key={entry.labelId} className={`dr-label-chip dr-label-${entry.color ?? "gray"}`}><UserText>{entry.labelName}</UserText></span>)
     : null;
@@ -781,7 +824,7 @@ export function Drive({ route, files }: AppPageProps) {
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{formatBadge(file)}{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
@@ -796,7 +839,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{formatBadge(file)}{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -1103,9 +1146,65 @@ export function Drive({ route, files }: AppPageProps) {
     <input ref={folderInput} type="file" multiple hidden aria-label={t("drive.folderUpload")} {...{ webkitdirectory: "" }}
       onChange={(event) => { receive(event.currentTarget.files, true); event.currentTarget.value = ""; }}/>
     {menu && <Suspense fallback={null}><FloatingMenu menu={menu} container={root} onClose={() => setMenu(undefined)}/></Suspense>}
-    {notice && <div className="dr-toast" role="status"><span>{notice.text}</span>
+    {notice && <div className="dr-toast" role="status" data-testid="drive-toast"><span>{notice.text}</span>
+      {notice.actions && notice.actions.length > 0 && <div className="dr-toast-actions">
+        {notice.actions.map((toastAction) => (
+          <button key={toastAction.label} type="button" data-testid={toastAction.testId} onClick={() => { setNotice(undefined); toastAction.run(); }}>
+            {toastAction.label}
+          </button>
+        ))}
+      </div>}
       {notice.undo && <button type="button" onClick={() => { const undo = notice.undo!; setNotice(undefined); void perform(undo); }}>{t("drive.undo")}</button>}
       <button type="button" aria-label={t("drive.close")} onClick={() => setNotice(undefined)}><X size={18}/></button></div>}
+    {copyTarget && (() => {
+      const targetEditors = editorsFor(copyTarget.file);
+      return <Dialog title={t("drive.copyDialog.title")} className="dv-copy-dialog" onClose={() => { if (!copyBusy) setCopyTarget(null); }}>
+        <form className="dv-copy-form" data-testid="drive-edit-copy-dialog" onSubmit={(event) => void submitCopy(event)}>
+          <p className="dv-copy-body">{t("drive.copyDialog.body", { name: copyTarget.file.name, app: t(productName(copyTarget.kind)) })}</p>
+          <label className="dv-copy-field">
+            <span>{t("drive.copyDialog.nameLabel")}</span>
+            <input
+              type="text"
+              value={copyTarget.name}
+              dir="auto"
+              disabled={copyBusy}
+              autoFocus
+              required
+              onChange={(event) => setCopyTarget((current) => current ? { ...current, name: limitedInput(event, NAME_LENGTH) } : current)}
+              onKeyDown={(event) => { if (event.key === "Enter" && composing(event)) event.preventDefault(); }}
+            />
+          </label>
+          {targetEditors.length > 1 && <div className="dv-copy-apps" role="radiogroup" aria-label={t("drive.copyDialog.appLabel")}>
+            <span className="dv-copy-apps-label">{t("drive.copyDialog.appLabel")}</span>
+            <div className="dv-copy-app-pills">
+              {targetEditors.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={copyTarget.kind === kind}
+                  className={`dv-copy-app-pill ${copyTarget.kind === kind ? "active" : ""}`}
+                  disabled={copyBusy}
+                  onClick={() => setCopyTarget((current) => current ? { ...current, kind } : current)}
+                >
+                  <ProductIcon kind={kind} size={18}/>
+                  <span>{t(productName(kind))}</span>
+                </button>
+              ))}
+            </div>
+          </div>}
+          {copyError && <p className="error" role="alert">{copyError}</p>}
+          <div className="dialog-actions">
+            <button type="button" className="secondary" disabled={copyBusy} onClick={() => setCopyTarget(null)}>
+              {t("workspace.cancel")}
+            </button>
+            <button type="submit" className="primary" data-testid="drive-edit-copy-confirm" disabled={copyBusy || !copyTarget.name.trim()}>
+              {t(copyBusy ? "drive.copyDialog.creating" : "drive.copyDialog.confirm")}
+            </button>
+          </div>
+        </form>
+      </Dialog>;
+    })()}
     {action && <FileDialog action={action} files={files} onSubmit={submit} onClose={() => setAction(undefined)}/>}
     {contentQuery !== undefined && scope && <WorkspaceSearch key={scope + page + (here?.id ?? "")} initial={contentQuery} close={() => setContentQuery(undefined)}
       scope={here ? { place: { workspace, type: FILE_RESOURCE, id: here.id }, label: here.name } : { module: "drive", label: t("drive.drive") }}

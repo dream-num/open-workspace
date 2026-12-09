@@ -33,8 +33,9 @@ async function sameOnEveryStore(page: Page, request: APIRequestContext, origin: 
   await page.getByLabel("File upload").setInputFiles({ name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
   await cell(page, "stock.csv").dblclick();
   await expect(page.locator(".dv-paper pre")).toContainText("Pens,82");
-  // Opening it with Sheets converts a copy on the server; the editor works on it through collaboration.
-  await page.getByRole("button", { name: "Open with Sheets" }).click();
+  // Editing an uploaded file asks to create a collaborative copy on the server; the editor works on it through collaboration.
+  await page.getByTestId("drive-preview-edit-btn").click();
+  await page.getByRole("button", { name: "Create copy & edit" }).click();
   await expect(page.getByLabel("File name")).toHaveValue("stock");
   await saved(page, 30_000);
   expect(firstSheet(await downloadSnapshot(page))[2][0].v).toBe("Cards");
@@ -66,11 +67,11 @@ test("a preview opened during an upload displays the content when it arrives", a
     await page.getByLabel("File upload").setInputFiles({ name: "delayed.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
     await cell(page, "delayed.csv").dblclick();
     await expect(page.getByRole("status")).toHaveText("Waiting for file contents…");
-    await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeDisabled();
+    await expect(page.getByTestId("drive-preview-edit-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
   } finally { resume(); }
   await expect(page.locator(".dv-paper pre")).toHaveText(csv.trim(), { timeout: 20_000 });
-  await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeEnabled();
+  await expect(page.getByTestId("drive-preview-edit-btn")).toBeEnabled();
   await expect(page.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
 });
 
@@ -87,7 +88,7 @@ test("an unavailable upload shows an error and cannot be converted", async ({ pa
     await page.reload();
     await expect(page.getByRole("alert")).toContainText(status === 404 ? "The uploaded file is unavailable." : String(status));
     await expect(page.getByText("Waiting for file contents…")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Open with Sheets" })).toBeDisabled();
+    await expect(page.getByTestId("drive-preview-edit-btn")).toBeDisabled();
     await expect(page.getByRole("button", { name: "Download", exact: true })).toBeDisabled();
     await page.unroute(content);
   }

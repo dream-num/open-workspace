@@ -10,7 +10,13 @@ import {
   CollabError, isCommentOnlyChangeset, UnitSnapshotMaterializer, type CreateUnitFromDataInput, type CustomData, type UniverCollabService,
 } from "@univerjs-pro/collaboration-service";
 import type { UniverCommentService } from "@univerjs-pro/collaboration-comment-service";
-import type { UniverHistoryService } from "@univerjs-pro/collaboration-history-service";
+import {
+  DefaultHistoryPolicy,
+  type HistoryRecord,
+  type IHistoryDatabaseAdapter,
+  type IHistoryPolicy,
+  type UniverHistoryService,
+} from "@univerjs-pro/collaboration-history-service";
 import { getBoardsEmptySnapshot } from "@univerjs-pro/boards";
 import { getPdfsEmptySnapshot, type IPdfUnitData } from "@univerjs-pro/pdfs";
 import { getSlidesEmptySnapshot, PageElementTypeEnum, PlaceholderTypeEnum, type ISlideData } from "@univerjs-pro/slides";
@@ -612,6 +618,17 @@ export function setUpCollaboration(options: CollaborationOptions) {
         });
         if (held) throw denied(reviewHeld().message);
       }
+      // AGH-136: tag collaborative edits made while the editor is participating in a meeting presenting this file.
+      if (context && !ctx.customData.trusted && unitInfo?.file) {
+        const meetingTitle = await options.presentations?.()?.activeMeetingTitle?.(
+          context.workspace,
+          context.actor.id,
+          changeset.unitID,
+        ).catch(() => undefined);
+        if (meetingTitle) {
+          ctx.customData.meetingEditNote = `Edited during ${meetingTitle}`;
+        }
+      }
     }
     await next();
     // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.
@@ -809,7 +826,8 @@ export function setUpCollaboration(options: CollaborationOptions) {
         && await options.presentations?.()?.mayViewPresented(caller.context, id)) {
         // EN2: enforce protected-file browser approval on presented files too, re-throwing refusal.
         await protectedFor(caller, id, "open");
-        recordTemporaryViewer(id, caller.user);
+        const hasDriveRead = documents ? await documents.allowed(caller, id, "read").catch(() => false) : false;
+        if (!hasDriveRead) recordTemporaryViewer(id, caller.user);
         return { type: existing.unit.type, revision: existing.unit.headRevision };
       }
       const file = await fileFor(caller, id);
@@ -1090,6 +1108,77 @@ export function setUpCollaboration(options: CollaborationOptions) {
       await materializer.dispose();
     },
   };
+}
+
+/**
+ * Wraps the collaboration history adapter and policy so edits committed while the editor is in a running meeting
+ * presenting the file start their own history segment annotated with `"Edited during <meeting title>"` in
+ * `HistoryRecord.additionalFields` (AGH-136). Register BEFORE constructing `UniverHistoryService` so committed
+ * changesets are tagged before the history indexer evaluates them.
+ */
+export function createMeetingHistoryWrapper(service: UniverCollabService, inner: IHistoryDatabaseAdapter): {
+  dbAdapter: IHistoryDatabaseAdapter;
+  policy: IHistoryPolicy;
+} {
+  const noteByRevision = new Map<string, string>();
+  const noteBySegment = new Map<string, string | undefined>();
+  const keyOf = (unitID: string, revision: number) => `${unitID}\u0000${revision}`;
+
+  const remember = <V>(map: Map<string, V>, key: string, value: V) => {
+    map.set(key, value);
+    if (map.size > 5000) {
+      const oldest = map.keys().next().value;
+      if (oldest !== undefined) map.delete(oldest);
+    }
+  };
+
+  service.on("changesetCommitted", ({ changeset, customData }) => {
+    const note = typeof customData?.meetingEditNote === "string" ? customData.meetingEditNote : undefined;
+    if (note && !isCommentOnlyChangeset(changeset)) {
+      remember(noteByRevision, keyOf(changeset.unitID, changeset.revision), note);
+    }
+  });
+
+  const basePolicy = new DefaultHistoryPolicy();
+  const policy: IHistoryPolicy = {
+    evaluate(input) {
+      const base = basePolicy.evaluate(input);
+      const nextNote = noteByRevision.get(keyOf(input.unitID, input.changeset.revision));
+      const prevNote = input.currentRecord
+        ? noteBySegment.get(keyOf(input.unitID, input.currentRecord.startRevision))
+        : undefined;
+      if (nextNote !== prevNote) {
+        return { startsNewHistory: true, forceNextHistory: base.forceNextHistory };
+      }
+      return base;
+    },
+  };
+
+  const dbAdapter: IHistoryDatabaseAdapter = {
+    async getLatestRecord(context, unitID) {
+      const latest = await inner.getLatestRecord(context, unitID);
+      if (latest) remember(noteBySegment, keyOf(unitID, latest.startRevision), latest.additionalFields);
+      return latest;
+    },
+    async appendRecord(context, record, options) {
+      const revKey = keyOf(record.unitID, record.startRevision);
+      const meetingNote = noteByRevision.get(revKey);
+      const annotated: HistoryRecord = meetingNote && !record.additionalFields
+        ? { ...record, additionalFields: meetingNote }
+        : record;
+      const result = await inner.appendRecord(context, annotated, options);
+      if (result.status === "appended" || result.status === "already-exists") {
+        remember(noteBySegment, revKey, annotated.additionalFields);
+        if (result.status === "appended") noteByRevision.delete(revKey);
+      }
+      return result;
+    },
+    listRecords: (context, unitID, options) => inner.listRecords(context, unitID, options),
+    listCreators: (context, unitID, options) => inner.listCreators(context, unitID, options),
+    ...(inner.dispose ? { dispose: () => inner.dispose!() } : {}),
+  };
+
+  return { dbAdapter, policy };
 }
 
 /** A few lines of a document's text for its card, as the editors write them. */

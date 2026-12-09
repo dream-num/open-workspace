@@ -5,14 +5,16 @@ import { CALL_AGENT_DEFAULTS } from "@open-workspace/core/call-agent";
 import {
   activePresentationPageId, applyPresentationOperation, isPresentableKind, navigationOperationForPage,
   pageSwitchTarget, PRESENTATION_DEFAULTS, presentationCapabilities, validatePresentationOperation,
-  type CallPresentation, type PresentableKind, type PresentationNarrationEnd, type PresentationNarrationSource,
-  type PresentationNarrationState, type PresentationViewOperation, type PresentationViewState,
+  type CallPresentation, type PresentableKind, type PresentationEffectiveRights, type PresentationNarrationEnd,
+  type PresentationNarrationSource, type PresentationNarrationState, type PresentationViewOperation,
+  type PresentationViewState,
 } from "@open-workspace/core/call-presentation";
 import type { Availability } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { appointmentMark, carryAppointment, withAppointment, type AgentDelegations, type HostAct, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CallAgentAnswers, CallAgents } from "@open-workspace/server-core/call-agents";
 import type { CallPresentations, PresentationCollab, PresentationPageContent } from "@open-workspace/server-core/call-presentations";
 import type { Calls } from "@open-workspace/server-core/calls";
@@ -54,10 +56,16 @@ interface ActiveNarration {
 interface ActivePresentation {
   workspace: string;
   call: string;
+  /** Title of the meeting/call presenting this file, used for Office history notes (AGH-136). */
+  title?: string;
   file: CallPresentation["file"];
   presenter: CallPresentation["presenter"];
   /** True when the host started the presentation or approved showing a non-public file (AGH-131). */
   hostAuthorized: boolean;
+  /** True when the presenter explicitly chose view-only mode for this presentation (AGH-137). */
+  presenterViewOnly: boolean;
+  /** True when view-only mode was active at start (presenter choice or organization policy). */
+  viewOnly: boolean;
   since: number;
   view?: PresentationViewState;
   narration?: PresentationNarrationState;
@@ -89,6 +97,7 @@ export interface NarrateResult {
 export interface PresentationServiceOptions {
   calls: Calls;
   documents?: () => Documents | undefined;
+  authorization?: () => Authorization | undefined;
   collab?: () => PresentationCollab | undefined;
   events?: Events;
   audiences?: () => Audiences | undefined;
@@ -102,6 +111,10 @@ export interface PresentationServiceOptions {
   /** Optional lazy hook called on first/each use and event so the host module can bind late-starting services. */
   onUse?: () => void;
   throttleMs?(workspace: string): Promise<number>;
+  /** Organization policy `meet.present.followerRights` (`"own"` default, or `"view_only"`). */
+  followerRights?(workspace: string): Promise<"own" | "view_only">;
+  /** Resolves the current human-readable meeting title for a running call (AGH-136). */
+  callTitle?(workspace: string, call: string): Promise<string | undefined>;
   available?(context: ExecutionContext): Promise<Availability>;
   now?: () => number;
 }
@@ -109,11 +122,12 @@ export interface PresentationServiceOptions {
 const callKey = (workspace: string, call: string) => `${workspace}\u0000${call}`;
 const fileKey = (workspace: string, file: string) => `${workspace}\u0000${file}`;
 
-function snapshotOf(entry: ActivePresentation): CallPresentation {
+function snapshotOf(entry: ActivePresentation, orgViewOnly = false): CallPresentation {
   return {
     file: { ...entry.file },
     presenter: { ...entry.presenter },
     since: entry.since,
+    ...(entry.viewOnly || orgViewOnly ? { viewOnly: true } : {}),
     ...(entry.view ? { view: { ...entry.view, operations: { ...entry.view.operations } } } : {}),
     ...(entry.narration ? { narration: { ...entry.narration } } : {}),
   };
@@ -301,7 +315,7 @@ export function createPresentationService(options: PresentationServiceOptions) {
 
   async function start(
     context: ExecutionContext,
-    input: { call: string; file: string; takeover?: boolean; view?: PresentationViewOperation },
+    input: { call: string; file: string; takeover?: boolean; viewOnly?: boolean; view?: PresentationViewOperation },
   ): Promise<{ presentation: CallPresentation }> {
     bindLate();
     await requireActiveAgentIfAgent(context, input.call);
@@ -354,10 +368,16 @@ export function createPresentationService(options: PresentationServiceOptions) {
     const collab = options.collab?.();
     if (collab) await collab.ensureUnit(caller, file.id);
 
+    const followerRightsPolicy = (await options.followerRights?.(context.workspace)) ?? "own";
+    const presenterViewOnly = Boolean(input.viewOnly);
+    const viewOnly = presenterViewOnly || followerRightsPolicy === "view_only";
+    const resolvedTitle = call.title?.trim() || (await options.callTitle?.(context.workspace, input.call).catch(() => undefined))?.trim();
+
     const startedAt = now();
     const entry: ActivePresentation = {
       workspace: context.workspace,
       call: input.call,
+      ...(resolvedTitle ? { title: resolvedTitle } : {}),
       file: { id: file.id, name: file.name, kind: file.kind },
       presenter: {
         participant: participant.id,
@@ -366,6 +386,8 @@ export function createPresentationService(options: PresentationServiceOptions) {
         ...(participant.kind ? { kind: participant.kind } : {}),
       },
       hostAuthorized,
+      presenterViewOnly,
+      viewOnly,
       since: startedAt,
       ...(initialOp ? { view: applyPresentationOperation(undefined, initialOp, startedAt) } : {}),
       viewers: new Set(),
@@ -450,16 +472,86 @@ export function createPresentationService(options: PresentationServiceOptions) {
     return { view: { ...existing.view, operations: { ...existing.view.operations } } };
   }
 
+  async function effectiveRightsFor(
+    context: ExecutionContext,
+    entry: ActivePresentation,
+    followerRightsPolicy: "own" | "view_only",
+  ): Promise<PresentationEffectiveRights> {
+    const documents = options.documents?.();
+    const hasAccount = context.actor.kind === "person" && Boolean(context.actor.id);
+    const caps = hasAccount && documents?.capabilities
+      ? await documents.capabilities(callerOf(context), entry.file.id).catch(() => undefined)
+      : undefined;
+    if (caps?.canRead) {
+      const explained = await options.authorization?.()?.explain(context, {
+        workspace: context.workspace,
+        type: "drive.file",
+        id: entry.file.id,
+      }).catch(() => undefined);
+      const role: PresentationEffectiveRights["role"] = explained?.role ?? (
+        caps.canManageAccess ? "manager"
+          : caps.canEdit ? "editor"
+          : caps.canComment ? "commenter"
+          : "viewer"
+      );
+      const isPresenter = entry.presenter.user === context.actor.id;
+      const viewOnlyReason: "organization" | "presenter" | undefined = !isPresenter
+        ? (followerRightsPolicy === "view_only"
+            ? "organization"
+            : entry.presenterViewOnly
+              ? "presenter"
+              : undefined)
+        : undefined;
+      return {
+        access: "own",
+        role,
+        canEdit: viewOnlyReason ? false : Boolean(caps.canEdit),
+        canComment: viewOnlyReason ? false : Boolean(caps.canComment),
+        canCopy: Boolean(caps.canCopy),
+        canPrint: Boolean(caps.canPrint),
+        canDownload: Boolean(caps.canDownload),
+        canViewHistory: Boolean(caps.canReadHistory),
+        ...(viewOnlyReason ? { viewOnlyReason } : {}),
+      };
+    }
+    return {
+      access: "temporary",
+      role: "viewer",
+      canEdit: false,
+      canComment: false,
+      canCopy: false,
+      canPrint: false,
+      canDownload: false,
+      canViewHistory: false,
+      viewOnlyReason: "temporary",
+    };
+  }
+
   async function get(
     context: ExecutionContext,
     input: { call: string },
-  ): Promise<{ presentation?: CallPresentation; throttleMs: number }> {
+  ): Promise<{
+    presentation?: CallPresentation;
+    throttleMs: number;
+    effectiveRights?: PresentationEffectiveRights;
+    followerRightsPolicy: "own" | "view_only";
+  }> {
     bindLate();
     const call = await calls.get(context, input.call);
     if (!call) throw new WorkspaceError("not_found", "This call is unavailable to you.");
     const existing = callOver(call.state) ? undefined : byCall.get(callKey(context.workspace, input.call));
-    const throttleMs = (await options.throttleMs?.(context.workspace)) ?? PRESENTATION_DEFAULTS.throttleMs;
-    return { ...(existing ? { presentation: snapshotOf(existing) } : {}), throttleMs };
+    const [throttleMs, followerRightsPolicy] = await Promise.all([
+      options.throttleMs?.(context.workspace).then((v) => v ?? PRESENTATION_DEFAULTS.throttleMs) ?? Promise.resolve(PRESENTATION_DEFAULTS.throttleMs),
+      options.followerRights?.(context.workspace).then((v) => v ?? "own") ?? Promise.resolve<"own" | "view_only">("own"),
+    ]);
+    if (!existing) return { throttleMs, followerRightsPolicy };
+    const effectiveRights = await effectiveRightsFor(context, existing, followerRightsPolicy);
+    return {
+      presentation: snapshotOf(existing, followerRightsPolicy === "view_only"),
+      throttleMs,
+      effectiveRights,
+      followerRightsPolicy,
+    };
   }
 
   /** Whether spoken narration is available for this organization right now (requires call voice + speech model). */
@@ -853,6 +945,34 @@ export function createPresentationService(options: PresentationServiceOptions) {
         }
       }
       return false;
+    },
+    async activeMeetingTitle(workspace, userId, fileId) {
+      const callKeys = byFile.get(fileKey(workspace, fileId));
+      if (!callKeys || !callKeys.size) return undefined;
+      for (const ck of callKeys) {
+        const entry = byCall.get(ck);
+        if (!entry) continue;
+        const list = await calls.participants?.(workspace, entry.call).catch(() => undefined);
+        if (list) {
+          if (!list.some((p) => p.admission === "admitted" && p.user.id === userId)) continue;
+        } else {
+          const userCtx: ExecutionContext = {
+            workspace,
+            actor: { id: userId, name: userId, kind: "person" },
+            scopes: ["read"],
+            channel: "page",
+            requestId: `present-title-${now()}`,
+          };
+          const call = await calls.get(userCtx, entry.call).catch(() => undefined);
+          if (!call || callOver(call.state)) continue;
+          const participant = await calls.participant(userCtx, entry.call).catch(() => undefined);
+          if (participant?.admission !== "admitted") continue;
+        }
+        const fresh = await options.callTitle?.(workspace, entry.call).catch(() => undefined);
+        const title = fresh?.trim() || entry.title?.trim();
+        return title || "Meeting";
+      }
+      return undefined;
     },
   };
 

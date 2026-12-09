@@ -1,4 +1,4 @@
-import { lazy, useId } from "react";
+import { lazy } from "react";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
 import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import type { AppManifest } from "@open-workspace/client-core/apps";
@@ -8,28 +8,6 @@ import { File, HardDrive } from "@open-workspace/client-core/ui/icons";
 import { drivePages } from "./pages";
 
 registerMessages("drive", { "en-US": () => import("./messages"), "zh-CN": () => import("./messages.zh-CN") });
-
-/**
- * Drive's own mark: an open folder in the blues of this workspace, its front leaning forward with a cloud on
- * it. Drawn for this application.
- */
-function DriveMark({ size }: { size: number }) {
-  // Each drawing names its own blends: one in a drawing that is not shown paints nothing for the others.
-  const id = useId();
-  return <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden>
-    <defs>
-      <linearGradient id={`${id}-back`} x1="8" y1="8" x2="40" y2="30" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#0b57d0"/><stop offset="1" stopColor="#0842a0"/>
-      </linearGradient>
-      <linearGradient id={`${id}-front`} x1="8" y1="18" x2="40" y2="42" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#3db4ff"/><stop offset="1" stopColor="#0b6fe0"/>
-      </linearGradient>
-    </defs>
-    <path fill={`url(#${id}-back)`} d="M5 12.5A4.5 4.5 0 0 1 9.5 8h9.1c1.3 0 2.5.5 3.4 1.5l2.2 2.4c.5.5 1.1.8 1.8.8h12.5a4.5 4.5 0 0 1 4.5 4.5V34H5z"/>
-    <path fill={`url(#${id}-front)`} d="M3.6 21.7A4.2 4.2 0 0 1 7.8 17h32.4a4.2 4.2 0 0 1 4.2 4.7l-1.7 15a4.8 4.8 0 0 1-4.8 4.3H10.1a4.8 4.8 0 0 1-4.8-4.3z"/>
-    <path fill="#fff" d="M19.3 34.2a4 4 0 0 1-.4-7.98 5.7 5.7 0 0 1 10.9-.95 4.5 4.5 0 0 1-.8 8.93z"/>
-  </svg>;
-}
 
 /**
  * Drive is the home app: the file manager most visits start on. Its page loads on demand like every other app's, so
@@ -62,9 +40,8 @@ const driveResourceLinks: ResourceLinkDeclaration = {
 export const drive: AppManifest = {
   id: "drive",
   name: "Drive",
-  color: "#5f6368",
+  color: "#1a73e8",
   icon: HardDrive,
-  Mark: DriveMark,
   Page: Drive,
   home: true,
   resourceLinks: [driveResourceLinks],

@@ -37,6 +37,8 @@ const Recover = lazy(() => import("./Join").then((module) => ({ default: module.
 const Setup = lazy(() => import("./setup/Setup"));
 // Track B Personal Onboarding 3-step wizard (`#/onboarding`), lazy-loaded to keep the initial bundle small.
 const PersonalOnboarding = lazy(() => import("./onboarding/PersonalOnboarding"));
+// Shared left-navigation shell for personal configuration pages (`AppManifest.account`), lazy-loaded on demand.
+const AccountShell = lazy(() => import("./AccountShell"));
 const getRoute = () => window.location.hash.slice(1) || "/";
 /** The changes to files others make, which the lists and the open file follow. */
 const FILE_EVENTS = ["files.file.*"];
@@ -242,13 +244,15 @@ function WorkspacePage({ route }: { route: string }) {
   if (refused) return refused;
   // A dedicated mobile page has its own component type. A shared page keeps its state on resize.
   const Page = pageFor(shown, form);
+  const inAccountShell = Boolean(shown.account?.(who?.principal?.workspace));
+  const pageNode = <Page key={shown.id} app={shown} route={route} files={all}/>;
   return <>
     <EmergencyStopBanner/>
     {PageIdentity && <PageIdentity>{identity =>
       <TabTitle title={identity ? `${appIdentityName(shown, identity)} - Open ${appName(shown)}` : tabTitle}/>
     }</PageIdentity>}
     <Suspense fallback={<main className="message" role="status"/>}>
-      <Page key={shown.id} app={shown} route={route} files={all}/>
+      {inAccountShell ? <AccountShell app={shown}>{pageNode}</AccountShell> : pageNode}
     </Suspense><PanelHost/><AttentionHost/><TooltipHost/>
   </>;
 }

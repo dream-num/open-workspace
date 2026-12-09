@@ -11,10 +11,16 @@
 
 /** The class names of the components, as a skin styles them. */
 export const skinClasses: readonly string[] = [
-  "account", "account-brand", "account-brand-logo", "account-brand-mark", "account-brand-name", "account-close",
-  "account-group", "account-invitation", "account-note", "account-organization", "account-panel", "account-person",
-  "account-row", "account-text", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card", "apps-count",
-  "apps-link-mark", "apps-links", "apps-panel-actions", "apps-panel-full", "apps-panel-open", "apps-panel-pin", "apps-panel-row", "apps-panels", "at-actions", "at-badge", "at-badge-p0", "at-badge-p1", "at-badge-p2", "at-badge-p3", "at-btn", "at-btn-primary", "at-drawer", "at-drawer-body", "at-drawer-close", "at-drawer-head", "at-facts", "at-history", "at-links", "at-note", "at-section", "at-snackbar", "at-snackbar-undo", "at-warn",
+  "ac-body", "ac-content", "ac-drawer", "ac-drawer-toggle", "ac-nav", "ac-nav-foot", "ac-nav-head", "ac-nav-label",
+  "ac-nav-link", "ac-nav-section", "ac-rail", "ac-shell", "account", "account-app-mark", "account-brand",
+  "account-brand-logo", "account-brand-mark", "account-brand-name", "account-card", "account-chevron", "account-close",
+  "account-footer", "account-footer-action", "account-group", "account-invitation", "account-note",
+  "account-organization", "account-panel", "account-person", "account-person-head", "account-person-meta",
+  "account-pill", "account-quick", "account-quick-tile", "account-row", "account-row-label", "account-section",
+  "account-section-label", "account-text", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card",
+  "apps-count", "apps-group", "apps-group-grid", "apps-group-title", "apps-link-mark", "apps-links",
+  "apps-panel-actions", "apps-panel-full", "apps-panel-open", "apps-panel-pin", "apps-panel-row", "apps-panels",
+  "at-actions", "at-badge", "at-badge-p0", "at-badge-p1", "at-badge-p2", "at-badge-p3", "at-btn", "at-btn-primary", "at-drawer", "at-drawer-body", "at-drawer-close", "at-drawer-head", "at-facts", "at-history", "at-links", "at-note", "at-section", "at-snackbar", "at-snackbar-undo", "at-warn",
   "atmo-aurora", "atmo-aurora-alive", "atmo-aurora-field", "atmo-aurora-field-a", "atmo-aurora-field-b",
   "atmo-aurora-field-c", "atmo-aurora-grid", "atmo-aurora-subtle", "atmo-aurora-vivid", "atmo-blur-title",
   "atmo-blur-word", "atmo-hairline", "atmo-hairline-alive", "atmo-hairline-compact", "atmo-hairline-fallback",

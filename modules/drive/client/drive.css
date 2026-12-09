@@ -26,7 +26,7 @@
 .dr-icon:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .dr-nav-toggle { display: none; margin-inline-start: 8px; }
 .dr-logo { display: flex; align-items: center; flex: 0 0 236px; height: var(--ow-control-height-48); margin-inline-start: 20px; padding-inline-start: 4px; }
-.dr-logo > span:last-child { padding-inline-start: 4px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.dr-logo > span:last-child { padding-inline-start: 8px; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-48) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .dr-search { display: flex; align-items: center; flex: 0 1 834px; min-width: 0; height: var(--ow-control-height-48); padding: 0 5px; border-radius: var(--ow-radius-28); background: var(--ow-color-surface-container); }
 .dr-search:focus-within { background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .dr-search button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }

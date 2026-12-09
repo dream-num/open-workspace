@@ -49,6 +49,7 @@ export const drive: AppManifest = {
   // Where a file's address opens nothing for this person, Drive offers to ask whoever may share it (AGP-033).
   unavailableFile: lazy(() => import("./AskForAccess")),
   title(route, files, t) {
+    if (route.split("?")[0] === "/search") return t("drive.searchResults");
     const parts = route.split("/");
     const page = parts[1] === "drive" && parts[2] === "folder" ? "folder" : (parts[1] ?? "");
     const id = parts[1] === "drive" && parts[2] === "folder" ? parts[3] : parts[2];

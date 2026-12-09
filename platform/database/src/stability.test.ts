@@ -141,6 +141,23 @@ async function seedCheckpoint250Data(driver: SqlDriver) {
     "INSERT INTO config_values (scope, scope_id, key, value, lock, version, changed_by, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     ["organization", "org-stable", "workspace.locale", JSON.stringify("en-US"), null, 1, "u-ada", SEED_NOW],
   );
+  // Pre-780 Chat direct conversation, member and message to verify CL1 migration 780 preserves direct_key
+  // and assigns no deletion deadlines or pin/clear state to existing rows.
+  await driver.run(
+    "INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at, changed_at, last_position, last_activity_at, deleted_at, version, encrypted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at, changed_at, last_position, last_activity_at, deleted_at, version, encrypted) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+    ["org-stable", "dm-ada-bob", "direct", "", null, "!room-dm-1", 0, 0, JSON.stringify({ membersMayAdd: true, everyone: "members" }), "u-ada|u-bob", "u-ada", SEED_NOW, SEED_NOW, 1, SEED_NOW, null, 1, null],
+  );
+  await driver.run(
+    "INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
+    ["org-stable", "dm-ada-bob", "u-ada", "member", "active", 0, JSON.stringify({ mode: "all" }), "u-ada", SEED_NOW, "default", 0, 0, SEED_NOW],
+  );
+  await driver.run(
+    "INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by, mentions, everyone, files, meeting, notice, retaining, pending_edits, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by, mentions, everyone, files, meeting, notice, retaining, pending_edits, voice, app, state_sequence) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)",
+    ["org-stable", "msg-dm-1", "dm-ada-bob", "$ev-dm-1", 1, "", "u-ada", SEED_NOW, null, null, null, null, "[]", 0, "[]", null, null, 0, "[]", null, null, null],
+  );
 }
 
 async function verifyUpgradedDatabase(driver: SqlDriver) {
@@ -224,6 +241,35 @@ async function verifyUpgradedDatabase(driver: SqlDriver) {
     ["organization", "org-stable", "workspace.locale"],
   );
   assert.deepEqual(setting, { value: JSON.stringify("en-US"), version: 1 });
+
+  // 2b. Pre-780 Chat direct conversation, member and message survive migration 780 intact with no deletion deadlines.
+  const chatConv = await driver.get<{ direct_key: string; ephemeral_config: string | null; ephemeral_ended_at: number | null; ephemeral_ended_by: string | null }>(
+    "SELECT direct_key, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by FROM chat_conversations WHERE workspace_id = ? AND id = ?",
+    "SELECT direct_key, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by FROM chat_conversations WHERE workspace_id = $1 AND id = $2",
+    ["org-stable", "dm-ada-bob"],
+  );
+  assert.deepEqual(chatConv, { direct_key: "u-ada|u-bob", ephemeral_config: null, ephemeral_ended_at: null, ephemeral_ended_by: null });
+
+  const chatMember = await driver.get<{ pinned_at: number | null; cleared_before_position: number | string }>(
+    "SELECT pinned_at, cleared_before_position FROM chat_members WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?",
+    "SELECT pinned_at, cleared_before_position FROM chat_members WHERE workspace_id = $1 AND conversation_id = $2 AND user_id = $3",
+    ["org-stable", "dm-ada-bob", "u-ada"],
+  );
+  assert.equal(chatMember?.pinned_at, null);
+  assert.equal(Number(chatMember?.cleared_before_position), 0);
+
+  const chatMsg = await driver.get<{
+    history_enabled: number | null; expires_at: number | null; unread_expires_at: number | null; read_triggered_at: number | null;
+    has_image: number; has_video: number; has_link: number; has_file: number; classified_at: number | null;
+  }>(
+    "SELECT history_enabled, expires_at, unread_expires_at, read_triggered_at, has_image, has_video, has_link, has_file, classified_at FROM chat_messages WHERE workspace_id = ? AND id = ?",
+    "SELECT history_enabled, expires_at, unread_expires_at, read_triggered_at, has_image, has_video, has_link, has_file, classified_at FROM chat_messages WHERE workspace_id = $1 AND id = $2",
+    ["org-stable", "msg-dm-1"],
+  );
+  assert.deepEqual(chatMsg, {
+    history_enabled: null, expires_at: null, unread_expires_at: null, read_triggered_at: null,
+    has_image: 0, has_video: 0, has_link: 0, has_file: 0, classified_at: null,
+  });
 
   // 3. Every table declared in workspaceTables is queryable after upgrade.
   for (const table of workspaceTables) {

@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { SpaceMeetingSlot, SpaceMeetingState } from "@open-workspace/core/space-meeting";
@@ -15,6 +15,12 @@ import { token } from "@open-workspace/server-core/module";
  * been read; and each person's upload folders in Drive. Every row carries its organization.
  */
 
+export interface StoredEphemeralConfig {
+  initiator: string;
+  readSeconds: number;
+  unreadSeconds: number;
+}
+
 export interface StoredConversation {
   workspace: string;
   id: string;
@@ -28,6 +34,12 @@ export interface StoredConversation {
   encrypted?: boolean;
   /** Whether history is on for this conversation (default true; CHT-BP-001, CHT-BP-002). */
   historyEnabled?: boolean;
+  /** Ephemeral conversation timer configuration when `kind === "ephemeral"` (CHAT-158). */
+  ephemeralConfig?: StoredEphemeralConfig;
+  /** Epoch ms when an ephemeral conversation was ended for both participants (CHAT-160). */
+  ephemeralEndedAt?: number;
+  /** Participant id who ended the ephemeral conversation (CHAT-160). */
+  ephemeralEndedBy?: string;
   allowsGuests: boolean;
   discoverable: boolean;
   settings: SpaceSettings;
@@ -75,6 +87,10 @@ export interface StoredMember {
   notify: NotifyLevel;
   muted: boolean;
   starred: boolean;
+  /** Epoch ms when the member pinned this conversation, independent of starring (CHAT-154). */
+  pinnedAt?: number;
+  /** Monotonic personal clear position floor; messages at or before this position are hidden (CHAT-155). */
+  clearedBeforePosition?: number;
   changedAt: number;
 }
 
@@ -109,9 +125,24 @@ export interface StoredMessage {
   /** The provider's event that holds the text in effect: after an edit, or a voice message's transcript. */
   editEvent?: string;
   removedAt?: number;
-  removedBy?: "author" | "manager" | "administrator" | "retention";
+  removedBy?: "author" | "manager" | "administrator" | "retention" | "expiry";
   removedKind?: "remove" | "recall";
   removedMode?: "remove" | "recall";
+  /** Per-message history flag captured at send time (`false` when sent with history off; CHAT-157). */
+  historyEnabled?: boolean;
+  /** Effective expiry timestamp in epoch ms (CHAT-150, CHAT-157, CHAT-159). */
+  expiresAt?: number;
+  /** Unread expiry deadline for ephemeral messages (CHAT-159). */
+  unreadExpiresAt?: number;
+  /** Server timestamp when first confirmed display started the read countdown (CHAT-159). */
+  readTriggeredAt?: number;
+  /** Structured content classification flags for type-filtered search (CHAT-070, CHAT-153). */
+  hasImage?: boolean;
+  hasVideo?: boolean;
+  hasLink?: boolean;
+  hasFile?: boolean;
+  /** Epoch ms when the message was classified for type-filtered search; absent if unclassified. */
+  classifiedAt?: number;
   /** Personal notifications index. The provider keeps the full references and ranges with the text. */
   mentions: string[];
   everyone: boolean;
@@ -718,21 +749,21 @@ export interface ChatRepository {
   deleteMessages(workspace: string, ids: string[]): Promise<StoredMessage[]>;
   /**
    * The messages of the main timeline (`thread` "") or of a thread, from `from` on, before or after a position,
-   * newest first or oldest first.
+   * newest first or oldest first. When `now` is provided, messages whose `expiresAt <= now` are excluded.
    */
-  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc" }): Promise<StoredMessage[]>;
-  /** What each of these roots' threads holds from `from` on, not counting removed replies. */
-  threads(workspace: string, conversation: string, roots: string[], from: number): Promise<ThreadStats[]>;
+  timeline(workspace: string, conversation: string, query: { thread: string; from: number; before?: number; after?: number; author?: string; limit: number; order: "asc" | "desc"; now?: number }): Promise<StoredMessage[]>;
+  /** What each of these roots' threads holds from `from` on, not counting removed or expired replies. */
+  threads(workspace: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadStats[]>;
 
   /**
    * For each conversation the person is an active member of: unread messages of the main timeline, unread messages
-   * that mention them anywhere, and followed threads with unread replies (CHAT-031). Removed messages, notices and their
-   * own messages are not unread.
+   * that mention them anywhere, and followed threads with unread replies (CHAT-031). Removed messages, expired
+   * messages (when `now` is given), notices, messages at or before personal clear floor, and their own messages are not unread.
    */
-  unread(workspace: string, user: string): Promise<UnreadCounts[]>;
+  unread(workspace: string, user: string, now?: number): Promise<UnreadCounts[]>;
   /** A Home row's unread timeline messages and followed thread replies in their original order. */
-  unreadMessages(workspace: string, user: string, conversation: string, from: number, limit: number): Promise<StoredMessage[]>;
-  threadUnread(workspace: string, user: string, conversation: string, roots: string[], from: number): Promise<ThreadUnread[]>;
+  unreadMessages(workspace: string, user: string, conversation: string, from: number, limit: number, now?: number): Promise<StoredMessage[]>;
+  threadUnread(workspace: string, user: string, conversation: string, roots: string[], from: number, now?: number): Promise<ThreadUnread[]>;
   reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
   /** Moves a read position forward. Answers whether it moved. */
   putRead(entry: ReadPosition): Promise<boolean>;
@@ -744,11 +775,11 @@ export interface ChatRepository {
   followed(workspace: string, user: string, limit: number): Promise<Follow[]>;
 
   /** Newest addressed message with no later personal reply, once per accessible conversation/thread. */
-  awaitingReply(workspace: string, user: string, conversation: string | undefined, limit: number): Promise<{ conversation: string; root: string; source: string }[]>;
-  /** Messages that mention the person by id, newest first, across their conversations, not removed. */
-  mentioning(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredMessage[]>;
+  awaitingReply(workspace: string, user: string, conversation: string | undefined, limit: number, now?: number): Promise<{ conversation: string; root: string; source: string }[]>;
+  /** Messages that mention the person by id, newest first, across their conversations, not removed or expired. */
+  mentioning(workspace: string, user: string, query: { before?: number; limit: number; now?: number }): Promise<StoredMessage[]>;
   /** Messages with files in a conversation, newest first (CHAT-045). */
-  withFiles(workspace: string, conversation: string, query: { before?: number; from: number; limit: number }): Promise<StoredMessage[]>;
+  withFiles(workspace: string, conversation: string, query: { before?: number; from: number; limit: number; now?: number }): Promise<StoredMessage[]>;
 
   reactions(workspace: string, messages: string[]): Promise<StoredReaction[]>;
   reactionByEvent(workspace: string, eventId: string): Promise<StoredReaction | undefined>;
@@ -800,6 +831,17 @@ export interface ChatRepository {
   searchProviderEvents(workspace: string, rooms: string[], tokens: string[], beforeSeq: number | undefined, limit: number): Promise<{ room: string; eventId: string; seq: number }[]>;
   putProviderMedia(entry: StoredProviderMedia): Promise<void>;
   providerMedia(workspace: string, id: string): Promise<StoredProviderMedia | undefined>;
+
+  /** Lifecycle, conversation controls, type-filtered search and ephemeral helpers (CL1; migration 780). */
+  setPin(workspace: string, conversation: string, user: string, pinnedAt: number | null, at: number): Promise<void>;
+  clearHistory(workspace: string, conversation: string, user: string, position: number, at: number): Promise<number>;
+  dueForExpiry(workspace: string, now: number, limit: number): Promise<StoredMessage[]>;
+  triggerEphemeralRead(workspace: string, conversation: string, messageIds: string[], now: number, readSeconds: number): Promise<{ id: string; expiresAt: number; readTriggeredAt: number }[]>;
+  updateEphemeralTimer(workspace: string, conversation: string, config: StoredEphemeralConfig, at: number): Promise<void>;
+  endEphemeral(workspace: string, conversation: string, endedBy: string, endedAt: number): Promise<void>;
+  searchByType(workspace: string, filter: { conversations: string[]; floors: Record<string, number>; type: SearchMessageType; sender?: string; after?: number; before?: number; beforePosition?: number; now: number; limit: number }): Promise<StoredMessage[]>;
+  unclassifiedMessages(workspace: string, limit: number): Promise<StoredMessage[]>;
+  setMessageClassifications(workspace: string, updates: { id: string; hasImage: boolean; hasVideo: boolean; hasLink: boolean; hasFile: boolean; classifiedAt: number }[]): Promise<void>;
 }
 
 /** The database layer answers it, and the server entry binds it. */

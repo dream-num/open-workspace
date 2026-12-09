@@ -33,6 +33,7 @@ import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMe
 import { meetingViewOf } from "./meetings.ts";
 import { project, rolesBefore, systemContext, type ProjectionDeps, type Removal } from "./projection.ts";
 import { originalForwardReceipts } from "./forward-origins.ts";
+import { canReadMessage, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type { AnswerFeedback, ChatRepository, StoredChatInvitation, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import { admitsGuests, directKey, permissionsOf, policyFor, selfKey, type GuestRules, type PolicyRules } from "./rules.ts";
 import type { ChatSettings } from "./settings.ts";
@@ -349,8 +350,9 @@ export function createChat(deps: ChatDeps) {
   async function conversationViews(context: ExecutionContext, rows: { conversation: StoredConversation; member: StoredMember }[]): Promise<ConversationView[]> {
     if (!rows.length) return [];
     const { workspace } = context;
+    const at = now();
     const [unread, guests, history, voice, calls, policies, takeBack] = await Promise.all([
-      repository.unread(workspace, context.actor.id),
+      repository.unread(workspace, context.actor.id, at),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
@@ -371,7 +373,7 @@ export function createChat(deps: ChatDeps) {
       const members = memberLists[index]!.filter(user => roles.has(user) || user === context.actor.id);
       const shown = [member.user, ...members.filter(user => user !== member.user)].slice(0, MAX_PEOPLE);
       for (const user of shown) profileIds.add(user);
-      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 3, order: "desc" }))
+      const last = conversation.lastPosition ? (await repository.timeline(workspace, conversation.id, { thread: "", from: readableFloor(member), limit: 3, order: "desc", now: at }))
         .find((entry) => !entry.notice) : undefined;
       if (last && !last.app && everyone.has(last.sender)) profileIds.add(last.sender);
       previews.push({ conversation, member, members, shown, last });
@@ -404,7 +406,10 @@ export function createChat(deps: ChatDeps) {
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
         historyEnabled: conversation.historyEnabled ?? true,
         historyLocked: policies.historyDefaultLocked,
-        settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
+        settings: conversation.settings, starred: member.starred,
+        ...(member.pinnedAt !== undefined ? { pinned: true, pinnedAt: member.pinnedAt } : {}),
+        ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
+        muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
@@ -461,8 +466,9 @@ export function createChat(deps: ChatDeps) {
   async function messageQuotes(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, eventIds: string[]) {
     const quotes = new Map<string, MessageQuote>();
     if (!eventIds.length || !conversation.room) return quotes;
+    const at = now();
     let sources = (await repository.messagesByEvents(context.workspace, eventIds)).filter(source =>
-      source.conversation === conversation.id && source.position >= member.firstPosition && !source.removedAt && !source.notice);
+      source.conversation === conversation.id && canReadMessage(member, source, at) && !source.notice);
     if (agentCall(context) || context.flowStep) {
       // A grant on one message alone must not open the message it happens to quote.
       const checks = await Promise.all(sources.map(source => deps.registry?.check("chat.message.get", { conversation: conversation.id, message: source.id }, context)));
@@ -488,7 +494,9 @@ export function createChat(deps: ChatDeps) {
   async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
     if (!stored.length) return [];
     const { workspace } = context;
-    const readable = stored.filter((message) => !message.removedAt && !message.notice);
+    const at = now();
+    const floor = readableFloor(member);
+    const readable = stored.filter((message) => !message.removedAt && !message.notice && !isMessageExpired(message, at));
     const contents = conversation.room
       ? await provider.read(workspace, conversation.room, readable.flatMap(message => message.editEvent ? [message.eventId, message.editEvent] : [message.eventId])).catch(() => new Map<string, ProviderEvent>())
       : new Map<string, ProviderEvent>();
@@ -510,8 +518,8 @@ export function createChat(deps: ChatDeps) {
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
     const [threads, unread, follows, reactions, quotes] = await Promise.all([
-      repository.threads(workspace, conversation.id, roots, member.firstPosition),
-      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
+      repository.threads(workspace, conversation.id, roots, floor, at),
+      repository.threadUnread(workspace, context.actor.id, conversation.id, roots, floor, at),
       repository.follows(workspace, context.actor.id, conversation.id),
       repository.reactions(workspace, stored.map((message) => message.id)),
       messageQuotes(context, conversation, member, [...new Set(quoteIds)]),
@@ -592,7 +600,7 @@ export function createChat(deps: ChatDeps) {
 
   async function oneMessage(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string) {
     const message = await repository.message(context.workspace, id);
-    if (!message || message.conversation !== conversation.id || message.position < member.firstPosition) throw messageNotFound();
+    if (!message || message.conversation !== conversation.id || message.position < readableFloor(member) || isMessageExpired(message, now())) throw messageNotFound();
     return message;
   }
 
@@ -1081,7 +1089,10 @@ export function createChat(deps: ChatDeps) {
               workspace, conversation: existing.id, user: context.actor.id, role: "member", state: "active",
               firstPosition: mine?.firstPosition ?? 0, history: mine?.history ?? { mode: "all" },
               addedBy: context.actor.id, addedAt: at, notify: mine?.notify ?? "default",
-              muted: mine?.muted ?? false, starred: mine?.starred ?? false, changedAt: at,
+              muted: mine?.muted ?? false, starred: mine?.starred ?? false,
+              ...(mine?.pinnedAt !== undefined ? { pinnedAt: mine.pinnedAt } : {}),
+              clearedBeforePosition: mine?.clearedBeforePosition ?? 0,
+              changedAt: at,
             };
             const otherUser = others[0];
             const otherMember = existingMembers.find((entry) => entry.user === otherUser);
@@ -1094,7 +1105,10 @@ export function createChat(deps: ChatDeps) {
                 workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
                 firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
                 addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
-                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false,
+                ...(otherMember?.pinnedAt !== undefined ? { pinnedAt: otherMember.pinnedAt } : {}),
+                clearedBeforePosition: otherMember?.clearedBeforePosition ?? 0,
+                changedAt: at,
               });
             }
             const nextMembers = [
@@ -1132,7 +1146,10 @@ export function createChat(deps: ChatDeps) {
                 workspace, conversation: existing.id, user: otherUser, role: "member", state: "active",
                 firstPosition: otherMember?.firstPosition ?? 0, history: otherMember?.history ?? { mode: "all" },
                 addedBy: context.actor.id, addedAt: at, notify: otherMember?.notify ?? "default",
-                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false, changedAt: at,
+                muted: otherMember?.muted ?? false, starred: otherMember?.starred ?? false,
+                ...(otherMember?.pinnedAt !== undefined ? { pinnedAt: otherMember.pinnedAt } : {}),
+                clearedBeforePosition: otherMember?.clearedBeforePosition ?? 0,
+                changedAt: at,
               };
               const nextMembers = [...existingMembers.filter((entry) => entry.user !== otherUser), rejoined];
               await carryMembers(existing, nextMembers);
@@ -1667,34 +1684,36 @@ export function createChat(deps: ChatDeps) {
       if ((input.forAssistant || context.actor.agent) && conversation.encrypted) {
         throw new WorkspaceError("forbidden", "An end-to-end encrypted conversation cannot be read by an assistant.");
       }
+      const at = now();
+      const floor = readableFloor(member);
       const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
       if (input.unreadOnly) {
         if (input.thread !== undefined || input.around !== undefined || input.before !== undefined || input.after !== undefined)
           throw new WorkspaceError("invalid_input", "Read unread messages from the conversation without a thread or page position.");
-        const scan = () => repository.unreadMessages(context.workspace, context.actor.id, conversation.id, member.firstPosition, limit + 1);
+        const scan = () => repository.unreadMessages(context.workspace, context.actor.id, conversation.id, floor, limit + 1, at);
         const rows = await scan();
         const messages = await messageViews(context, conversation, member, rows.slice(0, limit));
         const current = await within(context, input.conversation);
-        if (current.member.firstPosition !== member.firstPosition || (input.forAssistant || context.actor.agent) && current.conversation.encrypted)
+        if (readableFloor(current.member) !== floor || (input.forAssistant || context.actor.agent) && current.conversation.encrypted)
           throw new WorkspaceError("forbidden", "The selected unread history is no longer available.");
         const latest = await scan();
         if (rows.some((row, index) => latest[index]?.id !== row.id || latest[index]?.editEvent !== row.editEvent))
           throw new WorkspaceError("conflict", "The unread messages changed. Select the conversation again.");
-        return { messages, older: false, newer: rows.length > limit, firstPosition: member.firstPosition };
+        return { messages, older: false, newer: rows.length > limit, firstPosition: floor };
       }
       const thread = input.thread ?? "";
       let root: ChatMessage | undefined;
       if (thread) {
         const stored = await repository.message(context.workspace, thread);
         if (!stored || stored.conversation !== conversation.id || stored.thread) throw new WorkspaceError("not_found", "There is no such thread.");
-        // A root from before what the reader was given is not shown; its later replies are (CHAT-004).
-        if (stored.position >= member.firstPosition) [root] = await messageViews(context, conversation, member, [stored]);
+        // A root from before what the reader was given or already expired is not shown; its later replies are (CHAT-004, CHAT-150).
+        if (stored.position >= floor && !isMessageExpired(stored, at)) [root] = await messageViews(context, conversation, member, [stored]);
       }
       let stored: StoredMessage[];
       let older = false;
       let newer = false;
       const page = (query: { before?: number; after?: number; limit: number; order: "asc" | "desc" }) =>
-        repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, ...query });
+        repository.timeline(context.workspace, conversation.id, { thread, from: floor, now: at, ...query });
       if (input.around) {
         const target = await oneMessage(context, conversation, member, input.around);
         if (target.thread !== thread) throw messageNotFound();
@@ -1714,7 +1733,7 @@ export function createChat(deps: ChatDeps) {
         stored = found.slice(0, limit).reverse();
         newer = input.before !== undefined;
       }
-      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: member.firstPosition };
+      return { messages: await messageViews(context, conversation, member, stored), older, newer, ...(root ? { root } : {}), firstPosition: floor };
     },
 
     async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {
@@ -1739,7 +1758,7 @@ export function createChat(deps: ChatDeps) {
           const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
           if (kind) {
             const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
-              thread, from: current.member.firstPosition, after: latest.position, author: reader.actor.id, limit: 1, order: "desc",
+              thread, from: readableFloor(current.member), after: latest.position, author: reader.actor.id, limit: 1, order: "desc", now: now(),
             })).length > 0;
             const answered = await replied(root) || kind === "direct" && !latest.thread && await replied("");
             view.assistantRelation = { kind, answered };
@@ -1760,17 +1779,19 @@ export function createChat(deps: ChatDeps) {
         throw error;
       }
       const { member } = await within(context, input.conversation);
+      const at = now();
+      const floor = readableFloor(member);
       const inspect = async (id?: string) => {
         if (!id) return { state: "none" as const };
         const found = await repository.message(context.workspace, id);
-        if (!found || found.conversation !== input.conversation || found.position < member.firstPosition) return { state: "missing" as const };
+        if (!found || found.conversation !== input.conversation || found.position < floor || isMessageExpired(found, at)) return { state: "missing" as const };
         return { state: found.removedAt ? "removed" as const : "ok" as const, found };
       };
       const threadInfo = await inspect(input.thread);
       let thread = threadInfo.state;
       // A removed root leaves a readable thread as long as a reply survives within this member's history.
       if (thread === "removed" && input.thread) {
-        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], member.firstPosition);
+        const replies = await repository.threads(context.workspace, input.conversation, [input.thread], floor, at);
         if (replies.length) thread = "ok";
       }
       const messageInfo = await inspect(input.message);
@@ -2143,7 +2164,7 @@ export function createChat(deps: ChatDeps) {
         if (stored.thread !== thread) throw new WorkspaceError("invalid_input", thread ? "That message is not a reply in this thread." : "That message is in a thread: name the thread.");
         position = stored.position;
       } else {
-        const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: member.firstPosition, limit: 1, order: "desc" });
+        const [latest] = await repository.timeline(context.workspace, conversation.id, { thread, from: readableFloor(member), limit: 1, order: "desc", now: now() });
         position = latest?.position ?? 0;
       }
       const moved = await repository.atomically(context.workspace, async (store) => {
@@ -2177,22 +2198,24 @@ export function createChat(deps: ChatDeps) {
     async threads(context: ExecutionContext, input: { conversation?: string; filter?: "all" | "following" | "mentions" | "awaitingReply"; limit?: number }) {
       const filter = input.filter ?? "all";
       const limit = Math.min(input.limit ?? 30, 100);
+      const at = now();
       const roots: { conversation: string; root: string; source?: string }[] = [];
       if (filter === "awaitingReply") {
-        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit));
+        roots.push(...await repository.awaitingReply(context.workspace, context.actor.id, input.conversation, limit, at));
       } else if (filter === "following") {
         for (const follow of await repository.followed(context.workspace, context.actor.id, 200)) {
           if (!input.conversation || follow.conversation === input.conversation) roots.push({ conversation: follow.conversation, root: follow.thread });
         }
       } else if (filter === "mentions") {
-        for (const message of await repository.mentioning(context.workspace, context.actor.id, { limit: 200 })) {
+        for (const message of await repository.mentioning(context.workspace, context.actor.id, { limit: 200, now: at })) {
           if (message.thread && (!input.conversation || message.conversation === input.conversation)) roots.push({ conversation: message.conversation, root: message.thread });
         }
       } else {
         if (!input.conversation) throw new WorkspaceError("invalid_input", "Name the conversation, or filter by following or mentions.");
         const { conversation, member } = await within(context, input.conversation);
-        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: member.firstPosition, limit: 500, order: "desc" });
-        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), member.firstPosition);
+        const floor = readableFloor(member);
+        const main = await repository.timeline(context.workspace, conversation.id, { thread: "", from: floor, limit: 500, order: "desc", now: at });
+        const stats = await repository.threads(context.workspace, conversation.id, main.map((message) => message.id), floor, at);
         for (const stat of stats.sort((left, right) => right.lastPosition - left.lastPosition)) roots.push({ conversation: conversation.id, root: stat.root });
       }
       const seen = new Set<string>();
@@ -2210,7 +2233,7 @@ export function createChat(deps: ChatDeps) {
           }
           const { conversation, member } = await within(context, id);
           const stored = await repository.message(context.workspace, root);
-          if (!stored || stored.position < member.firstPosition) continue;
+          if (!stored || stored.position < readableFloor(member) || isMessageExpired(stored, at)) continue;
           out.push(...await messageViews(context, conversation, member, [stored]));
         } catch (error) {
           if (!(error instanceof WorkspaceError)) throw error;
@@ -2220,7 +2243,7 @@ export function createChat(deps: ChatDeps) {
     },
 
     async mentions(context: ExecutionContext, input: { before?: number; limit?: number }) {
-      const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const found = await repository.mentioning(context.workspace, context.actor.id, { ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100), now: now() });
       const out: ChatMessage[] = [];
       for (const message of found) {
         try {
@@ -2257,7 +2280,7 @@ export function createChat(deps: ChatDeps) {
 
     async files(context: ExecutionContext, input: { conversation: string; before?: number; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
-      const found = await repository.withFiles(context.workspace, conversation.id, { from: member.firstPosition, ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100) });
+      const found = await repository.withFiles(context.workspace, conversation.id, { from: readableFloor(member), ...(input.before !== undefined ? { before: input.before } : {}), limit: Math.min(input.limit ?? 30, 100), now: now() });
       const cards = await cardsFor(context, found.flatMap((message) => message.files));
       const people = await peopleOf(context.workspace, found.map((message) => message.sender));
       return found.flatMap((message) => message.files.map((file) => ({
@@ -2505,7 +2528,7 @@ export function createChat(deps: ChatDeps) {
       const entry = await repository.conversationMembership(workspace, input.conversation, requester);
       if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || !entry.conversation.room) return;
       const root = await repository.message(workspace, input.thread);
-      if (!root || root.conversation !== input.conversation || root.position < entry.member.firstPosition || root.thread || root.notice || root.removedAt) return;
+      if (!root || root.conversation !== input.conversation || !canReadMessage(entry.member, root, now()) || root.thread || root.notice) return;
       const connector = await deps.connectors.get(workspace, requester, "chat", input.connector);
       if (connector) return { conversation: entry.conversation, root, connector };
     },
@@ -2617,6 +2640,7 @@ export function createChat(deps: ChatDeps) {
     appAudience,
     currentReader,
     within,
+    now,
   };
   return service;
 }

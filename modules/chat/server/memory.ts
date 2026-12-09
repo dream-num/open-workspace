@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { isMessageExpired, readableFloor } from "./lifecycle.ts";
 import type {
   ChatRepository, ForwardDelivery, StoredForwardRule, EditState, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction,
   StoredSpaceAgent, UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDigest, StoredDecision,
@@ -471,7 +472,12 @@ export function memoryChat(): ChatRepository {
           .map(({ user, notify, muted }) => ({ user, notify, muted }));
       },
       memberships: async (workspace, user) => copy([...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user)),
-      async putMember(entry) { t().members.set(key(entry.workspace, entry.conversation, entry.user), copy(entry)); },
+      async putMember(entry) {
+        const next = copy(entry);
+        next.clearedBeforePosition = entry.clearedBeforePosition ?? 0;
+        if (next.pinnedAt === undefined) delete next.pinnedAt;
+        t().members.set(key(entry.workspace, entry.conversation, entry.user), next);
+      },
       async nextPosition(workspace) {
         const next = (t().counters.get(workspace) ?? 0) + 1;
         t().counters.set(workspace, next);
@@ -494,7 +500,12 @@ export function memoryChat(): ChatRepository {
       async putMessage(entry) {
         const clash = messagesOf(entry.workspace).find((other) => other.eventId === entry.eventId && other.id !== entry.id);
         if (clash) throw new Error("UNIQUE constraint failed: chat_messages.event_id");
-        t().messages.set(key(entry.workspace, entry.id), copy(entry));
+        const next = copy(entry);
+        if (!next.hasImage) delete next.hasImage;
+        if (!next.hasVideo) delete next.hasVideo;
+        if (!next.hasLink) delete next.hasLink;
+        if (!next.hasFile) delete next.hasFile;
+        t().messages.set(key(entry.workspace, entry.id), next);
         if (entry.removedAt !== undefined) {
           for (const [name, reaction] of t().reactions) if (reaction.workspace === entry.workspace && reaction.message === entry.id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === entry.workspace && notification.message === entry.id) t().notifications.delete(name);
@@ -513,16 +524,18 @@ export function memoryChat(): ChatRepository {
         }
         return copy(deleted);
       },
-      async timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {
+      async timeline(workspace, conversation, { thread, from, before, after, author, limit, order, now }) {
         const found = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === thread && entry.position >= from
           && (before === undefined || entry.position < before) && (after === undefined || entry.position > after)
-          && (author === undefined || entry.sender === author && !entry.app && !entry.notice && !entry.removedAt));
+          && (author === undefined || entry.sender === author && !entry.app && !entry.notice && !entry.removedAt)
+          && (now === undefined || !isMessageExpired(entry, now)));
         found.sort((left, right) => order === "asc" ? left.position - right.position : right.position - left.position);
         return copy(found.slice(0, limit));
       },
-      async threads(workspace, conversation, roots, from) {
+      async threads(workspace, conversation, roots, from, now) {
         return roots.flatMap((root) => {
-          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && !entry.removedAt && entry.position >= from)
+          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && !entry.removedAt && entry.position >= from
+            && (now === undefined || !isMessageExpired(entry, now)))
             .sort((left, right) => right.position - left.position);
           if (!replies.length) return [];
           const repliers: string[] = [];
@@ -530,10 +543,12 @@ export function memoryChat(): ChatRepository {
           return [{ root, replies: replies.length, lastAt: replies[0].sentAt, lastPosition: replies[0].position, repliers }];
         });
       },
-      async unread(workspace, user) {
+      async unread(workspace, user, now) {
         const active = [...t().members.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.state === "active");
         return active.map((member) => {
-          const messages = messagesOf(workspace).filter((entry) => entry.conversation === member.conversation && entry.position >= member.firstPosition);
+          const floor = readableFloor(member);
+          const messages = messagesOf(workspace).filter((entry) => entry.conversation === member.conversation && entry.position >= floor
+            && (now === undefined || !isMessageExpired(entry, now)));
           const unread = messages.filter((entry) => !entry.thread && unreadFor(entry, user, readOf(workspace, user, member.conversation, ""))).length;
           const mentions = messages.filter((entry) => mentionsOf(entry, user) && unreadFor(entry, user, readOf(workspace, user, member.conversation, entry.thread))).length;
           const followed = [...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.conversation === member.conversation && entry.following);
@@ -542,16 +557,18 @@ export function memoryChat(): ChatRepository {
           return { conversation: member.conversation, unread, mentions, threadUnread };
         }).sort((left, right) => left.conversation < right.conversation ? -1 : 1);
       },
-      async unreadMessages(workspace, user, conversation, from, limit) {
+      async unreadMessages(workspace, user, conversation, from, limit, now) {
         const followed = new Set((await repository.follows(workspace, user, conversation)).filter(entry => entry.following).map(entry => entry.thread));
-        const messages = messagesOf(workspace).filter(entry => entry.conversation === conversation && entry.position >= from &&
-          (!entry.thread || followed.has(entry.thread)) && unreadFor(entry, user, readOf(workspace, user, conversation, entry.thread)));
+        const messages = messagesOf(workspace).filter(entry => entry.conversation === conversation && entry.position >= from
+          && (now === undefined || !isMessageExpired(entry, now))
+          && (!entry.thread || followed.has(entry.thread)) && unreadFor(entry, user, readOf(workspace, user, conversation, entry.thread)));
         return copy(messages.sort((a, b) => a.position - b.position).slice(0, limit));
       },
-      async threadUnread(workspace, user, conversation, roots, from) {
+      async threadUnread(workspace, user, conversation, roots, from, now) {
         return roots.map((root) => {
           const read = readOf(workspace, user, conversation, root);
-          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && entry.position >= from && unreadFor(entry, user, read));
+          const replies = messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.thread === root && entry.position >= from
+            && (now === undefined || !isMessageExpired(entry, now)) && unreadFor(entry, user, read));
           return { root, unread: replies.length, mentions: replies.filter((entry) => mentionsOf(entry, user)).length };
         });
       },
@@ -571,15 +588,17 @@ export function memoryChat(): ChatRepository {
         return copy([...t().follows.values()].filter((entry) => entry.workspace === workspace && entry.user === user && entry.following
           && activeMember(workspace, entry.conversation, user)).sort((left, right) => last(right) - last(left)).slice(0, limit));
       },
-      async awaitingReply(workspace, user, conversation, limit) {
+      async awaitingReply(workspace, user, conversation, limit, now) {
         const messages = messagesOf(workspace).sort((a, b) => b.position - a.position);
         const pending = new Map<string, { conversation: string; source: string; root: string }>();
         for (const message of messages) {
           const room = t().conversations.get(key(workspace, message.conversation)), member = activeMember(workspace, message.conversation, user);
           if (!room || room.deletedAt || room.encrypted || !member || member.muted || member.notify === "none" || (conversation && room.id !== conversation)) continue;
+          const floor = readableFloor(member);
           const root = message.thread || message.id;
           const visibleRoot = t().messages.get(key(workspace, root));
-          if (!visibleRoot || visibleRoot.removedAt || visibleRoot.position < member.firstPosition || message.position < member.firstPosition) continue;
+          if (!visibleRoot || visibleRoot.removedAt || visibleRoot.position < floor || message.position < floor) continue;
+          if (now !== undefined && (isMessageExpired(message, now) || isMessageExpired(visibleRoot, now))) continue;
           if (message.removedAt || message.notice || message.app || message.sender === user) continue;
           const direct = room.kind === "direct";
           if (!direct && !message.mentions.includes(user) && !(message.thread && t().follows.get(key(workspace, room.id, root, user))?.following)) continue;
@@ -591,14 +610,17 @@ export function memoryChat(): ChatRepository {
         }
         return [...pending.values()];
       },
-      async mentioning(workspace, user, { before, limit }) {
+      async mentioning(workspace, user, { before, limit, now }) {
         return copy(messagesOf(workspace).filter((entry) => {
           const member = activeMember(workspace, entry.conversation, user);
-          return member && mentionsOf(entry, user) && (entry.app !== undefined || entry.sender !== user) && !entry.removedAt && entry.position >= member.firstPosition && (before === undefined || entry.position < before);
+          return member && mentionsOf(entry, user) && (entry.app !== undefined || entry.sender !== user) && !entry.removedAt
+            && entry.position >= readableFloor(member) && (now === undefined || !isMessageExpired(entry, now))
+            && (before === undefined || entry.position < before);
         }).sort((left, right) => right.position - left.position).slice(0, limit));
       },
-      async withFiles(workspace, conversation, { before, from, limit }) {
+      async withFiles(workspace, conversation, { before, from, limit, now }) {
         return copy(messagesOf(workspace).filter((entry) => entry.conversation === conversation && entry.files.length && !entry.removedAt && entry.position >= from
+          && (now === undefined || !isMessageExpired(entry, now))
           && (before === undefined || entry.position < before)).sort((left, right) => right.position - left.position).slice(0, limit));
       },
       reactions: async (workspace, messages) => copy([...t().reactions.values()].filter((entry) => entry.workspace === workspace && messages.includes(entry.message))
@@ -743,6 +765,106 @@ export function memoryChat(): ChatRepository {
       },
       async putProviderMedia(entry) { t().providerMedia.set(key(entry.workspace, entry.id), copy(entry)); },
       providerMedia: async (workspace, id) => copy(t().providerMedia.get(key(workspace, id))),
+      async setPin(workspace, conversation, user, pinnedAt, at) {
+        const member = t().members.get(key(workspace, conversation, user));
+        if (!member) return;
+        if (pinnedAt === null) delete member.pinnedAt;
+        else member.pinnedAt = pinnedAt;
+        member.changedAt = at;
+      },
+      async clearHistory(workspace, conversation, user, position, at) {
+        const member = t().members.get(key(workspace, conversation, user));
+        if (!member) return 0;
+        const next = Math.max(member.clearedBeforePosition ?? 0, position);
+        member.clearedBeforePosition = next;
+        member.changedAt = at;
+        return next;
+      },
+      async dueForExpiry(workspace, now, limit) {
+        if (limit <= 0) return [];
+        return copy(messagesOf(workspace)
+          .filter((entry) => entry.removedAt === undefined && typeof entry.expiresAt === "number" && entry.expiresAt <= now)
+          .sort((left, right) => (left.expiresAt! - right.expiresAt!) || (left.position - right.position))
+          .slice(0, limit));
+      },
+      async triggerEphemeralRead(workspace, conversation, messageIds, now, readSeconds) {
+        if (!messageIds.length) return [];
+        const readDeadline = now + readSeconds * 1000;
+        const updated: { id: string; expiresAt: number; readTriggeredAt: number }[] = [];
+        for (const id of new Set(messageIds)) {
+          const entry = t().messages.get(key(workspace, id));
+          if (!entry || entry.conversation !== conversation) continue;
+          if (entry.readTriggeredAt !== undefined || entry.removedAt !== undefined) continue;
+          if (entry.expiresAt !== undefined && entry.expiresAt <= now) continue;
+          const candidates = [readDeadline];
+          if (typeof entry.unreadExpiresAt === "number") candidates.push(entry.unreadExpiresAt);
+          if (typeof entry.expiresAt === "number") candidates.push(entry.expiresAt);
+          const nextExpiry = Math.min(...candidates);
+          entry.readTriggeredAt = now;
+          entry.expiresAt = nextExpiry;
+          updated.push({ id: entry.id, expiresAt: nextExpiry, readTriggeredAt: now });
+        }
+        return updated.sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+      },
+      async updateEphemeralTimer(workspace, conversation, config, at) {
+        const room = t().conversations.get(key(workspace, conversation));
+        if (!room) return;
+        room.ephemeralConfig = copy(config);
+        room.changedAt = at;
+        room.version += 1;
+      },
+      async endEphemeral(workspace, conversation, endedBy, endedAt) {
+        const room = t().conversations.get(key(workspace, conversation));
+        if (!room || room.ephemeralEndedAt !== undefined) return;
+        room.ephemeralEndedAt = endedAt;
+        room.ephemeralEndedBy = endedBy;
+        room.changedAt = endedAt;
+        room.version += 1;
+      },
+      async searchByType(workspace, filter) {
+        if (!filter.conversations.length || filter.limit <= 0) return [];
+        const allowed = new Set(filter.conversations);
+        const matchesType = (entry: StoredMessage) => {
+          switch (filter.type) {
+            case "image": return Boolean(entry.hasImage);
+            case "video": return Boolean(entry.hasVideo);
+            case "link": return Boolean(entry.hasLink);
+            case "file": return Boolean(entry.hasFile);
+            case "text": return !entry.hasImage && !entry.hasVideo && !entry.hasFile && !entry.voice;
+          }
+        };
+        return copy(messagesOf(workspace)
+          .filter((entry) => allowed.has(entry.conversation)
+            && entry.removedAt === undefined
+            && entry.notice === undefined
+            && !isMessageExpired(entry, filter.now)
+            && entry.position >= (filter.floors[entry.conversation] ?? 0)
+            && matchesType(entry)
+            && (filter.sender === undefined || entry.sender === filter.sender)
+            && (filter.after === undefined || entry.sentAt >= filter.after)
+            && (filter.before === undefined || entry.sentAt < filter.before)
+            && (filter.beforePosition === undefined || entry.position < filter.beforePosition))
+          .sort((left, right) => right.position - left.position)
+          .slice(0, filter.limit));
+      },
+      async unclassifiedMessages(workspace, limit) {
+        if (limit <= 0) return [];
+        return copy(messagesOf(workspace)
+          .filter((entry) => entry.classifiedAt === undefined && entry.removedAt === undefined && entry.notice === undefined)
+          .sort((left, right) => right.position - left.position)
+          .slice(0, limit));
+      },
+      async setMessageClassifications(workspace, updates) {
+        for (const entry of updates) {
+          const stored = t().messages.get(key(workspace, entry.id));
+          if (!stored) continue;
+          if (entry.hasImage) stored.hasImage = true; else delete stored.hasImage;
+          if (entry.hasVideo) stored.hasVideo = true; else delete stored.hasVideo;
+          if (entry.hasLink) stored.hasLink = true; else delete stored.hasLink;
+          if (entry.hasFile) stored.hasFile = true; else delete stored.hasFile;
+          stored.classifiedAt = entry.classifiedAt;
+        }
+      },
     };
     return repository;
   }

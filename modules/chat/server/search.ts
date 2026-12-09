@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 import type { ChatMessage } from "@open-workspace/chat-contracts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { canReadMessage } from "./lifecycle.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -46,6 +47,7 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
   /** Reads the provider's candidates from `state` on, keeping what the caller may see, up to `limit`. */
   async function scan(context: ExecutionContext, input: SearchInput, rooms: Readable, from: State, limit: number) {
     let state = from;
+    const at = chat.now();
     const kept: StoredMessage[] = [];
     for (let page = 0; page < PAGES; page++) {
       const found = await provider.search(context.workspace, [...rooms.keys()], input.query.trim(), state.next);
@@ -56,9 +58,9 @@ export function chatSearch(chat: Chat, repository: ChatRepository, provider: Cha
         used++;
         const message = messages.find((entry) => entry.eventId === hit.eventId || entry.editEvent === hit.eventId);
         const where = rooms.get(hit.room);
-        // Only the text in effect, in a conversation the caller reads, from what they were given, and not removed.
-        if (!message || !where || message.conversation !== where.conversation.id || message.removedAt || message.notice) continue;
-        if ((message.editEvent ?? message.eventId) !== hit.eventId || message.position < where.member.firstPosition) continue;
+        // Only the text in effect, in a conversation the caller reads, within readable floor, not removed and not expired.
+        if (!message || !where || message.conversation !== where.conversation.id || message.notice) continue;
+        if ((message.editEvent ?? message.eventId) !== hit.eventId || !canReadMessage(where.member, message, at)) continue;
         if (input.sender && message.sender !== input.sender) continue;
         if (input.after !== undefined && message.sentAt < input.after) continue;
         if (input.before !== undefined && message.sentAt >= input.before) continue;

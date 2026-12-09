@@ -806,7 +806,7 @@ export const chat: ServerModule = {
     }
     // Where the content index is installed, messages are a source of it (KG1); without it nothing changes.
     services.find(PASSAGE_SOURCES)?.register(MESSAGE, chatPassages(service, repository, provider, services.find(CAPABILITIES),
-      workspace => isOn(workspace, { fresh: true })));
+      workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
     const consumer = startConsumer({ repository, provider, events, roles: service.rolesOf, run: working, log });

@@ -1,6 +1,6 @@
 import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
-  ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
+  ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredEphemeralConfig, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
   StoredTodoReminder, StoredTodoPreference, StoredTodoWeekly, StoredSpaceMeeting,
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
@@ -619,6 +619,28 @@ const chatBuiltinProvider = (big: string) => `
   );
 `;
 
+// CL1 (CHAT-150): unified lifecycle, personal pin & clear floor, classification flags for type-filtered search,
+// and ephemeral conversation state. Strictly additive with NULL/0 defaults so existing rows receive no expiry.
+const chatLifecycleAndEphemeral = `
+  ALTER TABLE chat_members ADD COLUMN pinned_at BIGINT;
+  ALTER TABLE chat_members ADD COLUMN cleared_before_position BIGINT NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN history_enabled INTEGER;
+  ALTER TABLE chat_messages ADD COLUMN expires_at BIGINT;
+  ALTER TABLE chat_messages ADD COLUMN unread_expires_at BIGINT;
+  ALTER TABLE chat_messages ADD COLUMN read_triggered_at BIGINT;
+  ALTER TABLE chat_messages ADD COLUMN has_image INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN has_video INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN has_link INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN has_file INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE chat_messages ADD COLUMN classified_at BIGINT;
+  ALTER TABLE chat_conversations ADD COLUMN ephemeral_config TEXT;
+  ALTER TABLE chat_conversations ADD COLUMN ephemeral_ended_at BIGINT;
+  ALTER TABLE chat_conversations ADD COLUMN ephemeral_ended_by TEXT;
+  CREATE INDEX IF NOT EXISTS chat_messages_expires ON chat_messages (workspace_id, expires_at) WHERE expires_at IS NOT NULL AND removed_at IS NULL;
+  CREATE INDEX IF NOT EXISTS chat_messages_unclassified ON chat_messages (workspace_id, position DESC) WHERE classified_at IS NULL AND removed_at IS NULL AND notice IS NULL;
+  CREATE INDEX IF NOT EXISTS chat_messages_type_scan ON chat_messages (workspace_id, conversation_id, position DESC) WHERE removed_at IS NULL AND notice IS NULL;
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -642,6 +664,7 @@ export const chatMigrations: Migration[] = [
   { id: 525, name: "chat: per-conversation history setting and pending invitations queue (BP33)", sqlite: chatPoliciesBp33("INTEGER"), postgres: chatPoliciesBp33("BIGINT") },
   { id: 703, name: "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)", sqlite: chatMessageRecall, postgres: chatMessageRecall },
   { id: 704, name: "chat: built-in stateless provider events and voice media metadata", sqlite: chatBuiltinProvider("INTEGER"), postgres: chatBuiltinProvider("BIGINT") },
+  { id: 780, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -666,6 +689,9 @@ const conversationRow = (row: Row): StoredConversation => ({
   ...(row.description !== null ? { description: String(row.description) } : {}), ...(row.room_id !== null ? { room: String(row.room_id) } : {}),
   ...(row.encrypted !== null ? { encrypted: Boolean(Number(row.encrypted)) } : {}),
   ...(row.history_enabled !== undefined && row.history_enabled !== null ? { historyEnabled: Boolean(Number(row.history_enabled)) } : {}),
+  ...(row.ephemeral_config !== undefined && row.ephemeral_config !== null ? { ephemeralConfig: JSON.parse(String(row.ephemeral_config)) as StoredEphemeralConfig } : {}),
+  ...(row.ephemeral_ended_at !== undefined && row.ephemeral_ended_at !== null ? { ephemeralEndedAt: Number(row.ephemeral_ended_at) } : {}),
+  ...(row.ephemeral_ended_by !== undefined && row.ephemeral_ended_by !== null ? { ephemeralEndedBy: String(row.ephemeral_ended_by) } : {}),
   allowsGuests: Boolean(Number(row.allows_guests)), discoverable: Boolean(Number(row.discoverable)), settings: JSON.parse(String(row.settings)) as SpaceSettings,
   ...(row.direct_key !== null ? { directKey: String(row.direct_key) } : {}), createdBy: String(row.created_by), createdAt: Number(row.created_at),
   changedAt: Number(row.changed_at), lastPosition: Number(row.last_position), lastActivityAt: Number(row.last_activity_at),
@@ -675,7 +701,10 @@ const memberRow = (row: Row): StoredMember => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), user: String(row.user_id), role: row.role as StoredMember["role"],
   state: row.state as StoredMember["state"], firstPosition: Number(row.first_position), history: JSON.parse(String(row.history)) as HistoryGrant,
   ...(row.added_by !== null ? { addedBy: String(row.added_by) } : {}), addedAt: Number(row.added_at), notify: row.notify as StoredMember["notify"],
-  muted: Boolean(Number(row.muted)), starred: Boolean(Number(row.starred)), changedAt: Number(row.changed_at),
+  muted: Boolean(Number(row.muted)), starred: Boolean(Number(row.starred)),
+  ...(row.pinned_at !== undefined && row.pinned_at !== null ? { pinnedAt: Number(row.pinned_at) } : {}),
+  clearedBeforePosition: Number(row.cleared_before_position ?? 0),
+  changedAt: Number(row.changed_at),
 });
 const messageRow = (row: Row): StoredMessage => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), id: String(row.id), eventId: String(row.event_id),
@@ -684,6 +713,15 @@ const messageRow = (row: Row): StoredMessage => ({
   ...(row.removed_at !== null ? { removedAt: Number(row.removed_at) } : {}), ...(row.removed_by !== null ? { removedBy: row.removed_by as StoredMessage["removedBy"] } : {}),
   ...(row.removed_kind !== null && row.removed_kind !== undefined ? { removedKind: row.removed_kind as StoredMessage["removedKind"] } : {}),
   ...(row.removed_mode !== null && row.removed_mode !== undefined ? { removedMode: row.removed_mode as StoredMessage["removedMode"] } : {}),
+  ...(row.history_enabled !== null && row.history_enabled !== undefined ? { historyEnabled: Boolean(Number(row.history_enabled)) } : {}),
+  ...(row.expires_at !== null && row.expires_at !== undefined ? { expiresAt: Number(row.expires_at) } : {}),
+  ...(row.unread_expires_at !== null && row.unread_expires_at !== undefined ? { unreadExpiresAt: Number(row.unread_expires_at) } : {}),
+  ...(row.read_triggered_at !== null && row.read_triggered_at !== undefined ? { readTriggeredAt: Number(row.read_triggered_at) } : {}),
+  ...(Number(row.has_image) ? { hasImage: true } : {}),
+  ...(Number(row.has_video) ? { hasVideo: true } : {}),
+  ...(Number(row.has_link) ? { hasLink: true } : {}),
+  ...(Number(row.has_file) ? { hasFile: true } : {}),
+  ...(row.classified_at !== null && row.classified_at !== undefined ? { classifiedAt: Number(row.classified_at) } : {}),
   ...(row.app !== null ? { app: JSON.parse(String(row.app)) as StoredMessage["app"] } : {}),
   ...(row.state_sequence != null ? { stateSequence: Number(row.state_sequence) } : {}),
   mentions: JSON.parse(String(row.mentions)) as string[], everyone: Boolean(Number(row.everyone)), files: JSON.parse(String(row.files)) as string[], ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
@@ -802,6 +840,8 @@ const list = (values: unknown[]) => values.map(() => "?").join(", ");
 export type ChatStatements = { [K in Exclude<keyof ChatRepository, "atomically">]: ChatRepository[K] extends (...input: infer I) => Promise<infer O> ? (...input: I) => Steps<O> : never };
 
 const notRemovedNorNotice = "m.removed_at IS NULL AND m.notice IS NULL";
+/** Effective minimum readable position for member alias `cm` combining `first_position` and `cleared_before_position`. */
+const memberFloor = "CASE WHEN cm.cleared_before_position > 0 AND cm.cleared_before_position + 1 > cm.first_position THEN cm.cleared_before_position + 1 ELSE cm.first_position END";
 /** A person's read position on the thread (or main timeline) of `m`. */
 const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r WHERE r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.user_id = ${user} AND r.thread_id = m.thread_id), 0)`;
 const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
@@ -1377,14 +1417,16 @@ export const chatStatements: ChatStatements = {
   },
   *putConversation(entry) {
     yield q(`INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at,
-        changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        changed_at, last_position, last_activity_at, deleted_at, version, encrypted, history_enabled, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET kind = excluded.kind, name = excluded.name, description = excluded.description, room_id = excluded.room_id,
         allows_guests = excluded.allows_guests, discoverable = excluded.discoverable, settings = excluded.settings, direct_key = excluded.direct_key,
         changed_at = excluded.changed_at, last_position = excluded.last_position, last_activity_at = excluded.last_activity_at, deleted_at = excluded.deleted_at,
-        version = excluded.version, encrypted = excluded.encrypted, history_enabled = excluded.history_enabled`,
+        version = excluded.version, encrypted = excluded.encrypted, history_enabled = excluded.history_enabled,
+        ephemeral_config = excluded.ephemeral_config, ephemeral_ended_at = excluded.ephemeral_ended_at, ephemeral_ended_by = excluded.ephemeral_ended_by`,
     entry.workspace, entry.id, entry.kind, entry.name, entry.description, entry.room, entry.allowsGuests, entry.discoverable, JSON.stringify(entry.settings),
     entry.directKey, entry.createdBy, entry.createdAt, entry.changedAt, entry.lastPosition, entry.lastActivityAt, entry.deletedAt, entry.version, entry.encrypted,
-    entry.historyEnabled ?? true);
+    entry.historyEnabled ?? true, json(entry.ephemeralConfig), entry.ephemeralEndedAt, entry.ephemeralEndedBy);
   },
   *setDepartment(workspace, id, department) {
     yield q("UPDATE chat_conversations SET department_id = ? WHERE workspace_id = ? AND id = ?", department, workspace, id);
@@ -1407,7 +1449,7 @@ export const chatStatements: ChatStatements = {
   },
   *conversationMembership(workspace, conversation, user) {
     const [row] = yield q(`SELECT c.*, m.conversation_id, m.user_id, m.role, m.state, m.first_position, m.history,
-        m.added_by, m.added_at, m.notify, m.muted, m.starred, m.changed_at AS member_changed_at
+        m.added_by, m.added_at, m.notify, m.muted, m.starred, m.pinned_at, m.cleared_before_position, m.changed_at AS member_changed_at
       FROM chat_conversations c JOIN chat_members m ON m.workspace_id = c.workspace_id AND m.conversation_id = c.id
       WHERE c.workspace_id = ? AND c.id = ? AND m.user_id = ?`, workspace, conversation, user);
     return row && { conversation: conversationRow(row), member: memberRow({ ...row, changed_at: row.member_changed_at }) };
@@ -1435,13 +1477,13 @@ export const chatStatements: ChatStatements = {
     return (yield q("SELECT * FROM chat_members WHERE workspace_id = ? AND user_id = ? ORDER BY conversation_id", workspace, user)).map(memberRow);
   },
   *putMember(entry) {
-    yield q(`INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, changed_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    yield q(`INSERT INTO chat_members (workspace_id, conversation_id, user_id, role, state, first_position, history, added_by, added_at, notify, muted, starred, pinned_at, cleared_before_position, changed_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, conversation_id, user_id) DO UPDATE SET role = excluded.role, state = excluded.state, first_position = excluded.first_position,
         history = excluded.history, added_by = excluded.added_by, added_at = excluded.added_at, notify = excluded.notify, muted = excluded.muted,
-        starred = excluded.starred, changed_at = excluded.changed_at`,
+        starred = excluded.starred, pinned_at = excluded.pinned_at, cleared_before_position = excluded.cleared_before_position, changed_at = excluded.changed_at`,
     entry.workspace, entry.conversation, entry.user, entry.role, entry.state, entry.firstPosition, JSON.stringify(entry.history), entry.addedBy, entry.addedAt,
-    entry.notify, entry.muted, entry.starred, entry.changedAt);
+    entry.notify, entry.muted, entry.starred, entry.pinnedAt, entry.clearedBeforePosition ?? 0, entry.changedAt);
   },
   *nextPosition(workspace) {
     const [row] = yield q(`INSERT INTO chat_counters (workspace_id, value) VALUES (?, 1)
@@ -1480,14 +1522,21 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        removed_kind, removed_mode, mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        removed_kind, removed_mode, history_enabled, expires_at, unread_expires_at, read_triggered_at, has_image, has_video, has_link, has_file, classified_at,
+        mentions, everyone, files, shared, meeting, notice, voice, app, state_sequence)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
+        history_enabled = excluded.history_enabled, expires_at = excluded.expires_at, unread_expires_at = excluded.unread_expires_at, read_triggered_at = excluded.read_triggered_at,
+        has_image = excluded.has_image, has_video = excluded.has_video, has_link = excluded.has_link, has_file = excluded.has_file, classified_at = excluded.classified_at,
         mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, shared = excluded.shared,
         meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
+    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode,
+    entry.historyEnabled, entry.expiresAt, entry.unreadExpiresAt, entry.readTriggeredAt,
+    Boolean(entry.hasImage), Boolean(entry.hasVideo), Boolean(entry.hasLink), Boolean(entry.hasFile), entry.classifiedAt,
+    JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);
@@ -1510,7 +1559,7 @@ export const chatStatements: ChatStatements = {
     for (const table of ["chat_thread_resolutions", "chat_agent_faq"]) yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND thread_id IN (${list(ids)})`, workspace, ...ids);
     return (yield q(`DELETE FROM chat_messages WHERE workspace_id = ? AND id IN (${list(ids)}) RETURNING *`, workspace, ...ids)).map(messageRow);
   },
-  *timeline(workspace, conversation, { thread, from, before, after, author, limit, order }) {
+  *timeline(workspace, conversation, { thread, from, before, after, author, limit, order, now }) {
     // Seek to the tighter lower bound. Giving SQLite both can make it scan from the
     // member's first visible position even when the client is catching up near the tail.
     const seekAfter = after !== undefined && after >= from;
@@ -1518,15 +1567,16 @@ export const chatStatements: ChatStatements = {
     const values: unknown[] = [workspace, conversation, thread, seekAfter ? after : from];
     if (author !== undefined) { where.push("sender = ? AND app IS NULL AND notice IS NULL AND removed_at IS NULL"); values.push(author); }
     if (before !== undefined) { where.push("position < ?"); values.push(before); }
+    if (now !== undefined) { where.push("(expires_at IS NULL OR expires_at > ?)"); values.push(now); }
     return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position ${order === "asc" ? "ASC" : "DESC"} LIMIT ?`, ...values, limit)).map(messageRow);
   },
-  *threads(workspace, conversation, roots, from) {
+  *threads(workspace, conversation, roots, from, now) {
     if (!roots.length) return [];
-    const scope = `workspace_id = ? AND conversation_id = ? AND thread_id IN (${list(roots)}) AND removed_at IS NULL AND position >= ?`;
-    const totals = yield q(`SELECT thread_id, COUNT(*) AS replies, MAX(position) AS last_position FROM chat_messages WHERE ${scope} GROUP BY thread_id`,
-      workspace, conversation, ...roots, from);
+    const scope = `workspace_id = ? AND conversation_id = ? AND thread_id IN (${list(roots)}) AND removed_at IS NULL AND position >= ?${now !== undefined ? " AND (expires_at IS NULL OR expires_at > ?)" : ""}`;
+    const args = [workspace, conversation, ...roots, from, ...(now !== undefined ? [now] : [])];
+    const totals = yield q(`SELECT thread_id, COUNT(*) AS replies, MAX(position) AS last_position FROM chat_messages WHERE ${scope} GROUP BY thread_id`, ...args);
     if (!totals.length) return [];
-    const senders = yield q(`SELECT thread_id, sender, MAX(position) AS latest FROM chat_messages WHERE ${scope} AND app IS NULL GROUP BY thread_id, sender`, workspace, conversation, ...roots, from);
+    const senders = yield q(`SELECT thread_id, sender, MAX(position) AS latest FROM chat_messages WHERE ${scope} AND app IS NULL GROUP BY thread_id, sender`, ...args);
     const last = yield q(`SELECT thread_id, sent_at FROM chat_messages WHERE workspace_id = ? AND conversation_id = ? AND position IN (${list(totals)})`,
       workspace, conversation, ...totals.map((row) => Number(row.last_position)));
     return roots.flatMap((root) => {
@@ -1536,18 +1586,20 @@ export const chatStatements: ChatStatements = {
       return [{ root, replies: Number(total.replies), lastAt: Number(last.find((row) => row.thread_id === root)?.sent_at ?? 0), lastPosition: Number(total.last_position), repliers }];
     });
   },
-  *unread(workspace, user) {
+  *unread(workspace, user, now) {
     // A joined read marker gives the timeline index one starting position, even for a long, mostly read room.
-    const after = (read: string) => `CASE WHEN cm.first_position > COALESCE(${read}.position, 0) THEN cm.first_position - 1 ELSE COALESCE(${read}.position, 0) END`;
-    const eligible = `(m.app IS NOT NULL OR m.sender <> cm.user_id) AND ${notRemovedNorNotice}`;
+    const after = (read: string) => `CASE WHEN (${memberFloor}) > COALESCE(${read}.position, 0) THEN (${memberFloor}) - 1 ELSE COALESCE(${read}.position, 0) END`;
+    const notExpired = now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : "";
+    const eligible = `(m.app IS NOT NULL OR m.sender <> cm.user_id) AND ${notRemovedNorNotice}${notExpired}`;
+    const nowArgs = now !== undefined ? [now] : [];
     const rows = yield q(`SELECT cm.conversation_id,
         (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id AND m.thread_id = ''
           AND m.position > ${after("main_read")} AND ${eligible}) AS unread,
         (SELECT COUNT(*) FROM chat_mentions x JOIN chat_messages m ON m.workspace_id = x.workspace_id AND m.id = x.message_id
-          WHERE x.workspace_id = cm.workspace_id AND x.user_id = cm.user_id AND x.conversation_id = cm.conversation_id AND x.position >= cm.first_position
+          WHERE x.workspace_id = cm.workspace_id AND x.user_id = cm.user_id AND x.conversation_id = cm.conversation_id AND x.position >= (${memberFloor})
             AND m.everyone = 0 AND ${eligible} AND m.position > ${readOf("cm.user_id")})
         + (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id
-          AND m.everyone = 1 AND m.position >= cm.first_position AND ${eligible} AND m.position > ${readOf("cm.user_id")}) AS mentions,
+          AND m.everyone = 1 AND m.position >= (${memberFloor}) AND ${eligible} AND m.position > ${readOf("cm.user_id")}) AS mentions,
         (SELECT COUNT(*) FROM chat_follows f LEFT JOIN chat_reads thread_read ON thread_read.workspace_id = f.workspace_id
             AND thread_read.conversation_id = f.conversation_id AND thread_read.thread_id = f.thread_id AND thread_read.user_id = f.user_id
           WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
@@ -1555,21 +1607,21 @@ export const chatStatements: ChatStatements = {
               AND m.thread_id = f.thread_id AND m.position > ${after("thread_read")} AND ${eligible})) AS thread_unread
       FROM chat_members cm LEFT JOIN chat_reads main_read ON main_read.workspace_id = cm.workspace_id AND main_read.conversation_id = cm.conversation_id
         AND main_read.user_id = cm.user_id AND main_read.thread_id = ''
-      WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, workspace, user);
+      WHERE cm.workspace_id = ? AND cm.user_id = ? AND cm.state = 'active' ORDER BY cm.conversation_id`, ...nowArgs, ...nowArgs, ...nowArgs, ...nowArgs, workspace, user);
     return rows.map((row) => ({ conversation: String(row.conversation_id), unread: Number(row.unread), mentions: Number(row.mentions), threadUnread: Number(row.thread_unread) }));
   },
-  *unreadMessages(workspace, user, conversation, from, limit) {
+  *unreadMessages(workspace, user, conversation, from, limit, now) {
     return (yield q(`SELECT m.* FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ?
-      AND (m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice} AND m.position > ${readOf("?")}
+      AND (m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice}${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""} AND m.position > ${readOf("?")}
       AND (m.thread_id = '' OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id = m.workspace_id
         AND f.conversation_id = m.conversation_id AND f.thread_id = m.thread_id AND f.user_id = ? AND f.following = 1))
-      ORDER BY m.position LIMIT ?`, workspace, conversation, from, user, user, user, limit)).map(messageRow);
+      ORDER BY m.position LIMIT ?`, workspace, conversation, from, user, ...(now !== undefined ? [now] : []), user, user, limit)).map(messageRow);
   },
-  *threadUnread(workspace, user, conversation, roots, from) {
+  *threadUnread(workspace, user, conversation, roots, from, now) {
     if (!roots.length) return [];
     const rows = yield q(`SELECT m.thread_id, COUNT(*) AS unread, SUM(CASE WHEN ${mentionsUser("?")} THEN 1 ELSE 0 END) AS mentions FROM chat_messages m
-      WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.thread_id IN (${list(roots)}) AND m.position >= ? AND (m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice}
-        AND m.position > ${readOf("?")} GROUP BY m.thread_id`, user, workspace, conversation, ...roots, from, user, user);
+      WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.thread_id IN (${list(roots)}) AND m.position >= ? AND (m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice}${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""}
+        AND m.position > ${readOf("?")} GROUP BY m.thread_id`, user, workspace, conversation, ...roots, from, user, ...(now !== undefined ? [now] : []), user);
     return roots.map((root) => {
       const row = rows.find((entry) => entry.thread_id === root);
       return { root, unread: Number(row?.unread ?? 0), mentions: Number(row?.mentions ?? 0) };
@@ -1602,7 +1654,7 @@ export const chatStatements: ChatStatements = {
       ORDER BY COALESCE((SELECT MAX(m.position) FROM chat_messages m WHERE m.workspace_id = f.workspace_id AND m.conversation_id = f.conversation_id AND m.thread_id = f.thread_id), 0) DESC,
         f.conversation_id, f.thread_id LIMIT ?`, workspace, user, limit)).map(followRow);
   },
-  *awaitingReply(workspace, user, conversation, limit) {
+  *awaitingReply(workspace, user, conversation, limit, now) {
     const root = "COALESCE(NULLIF(m.thread_id, ''), m.id)";
     // Rank messages still awaiting this member, then return a single readable root per thread (one pending main DM).
     const rows = yield q(`WITH pending AS (
@@ -1613,8 +1665,9 @@ export const chatStatements: ChatStatements = {
       JOIN chat_messages m ON m.workspace_id=cm.workspace_id AND m.conversation_id=cm.conversation_id
       JOIN chat_messages r ON r.workspace_id=m.workspace_id AND r.id=${root}
       WHERE cm.workspace_id=? AND cm.user_id=? AND cm.state='active' AND cm.muted=0 AND cm.notify<>'none'
-        AND c.deleted_at IS NULL AND COALESCE(c.encrypted,0)=0 AND m.position>=cm.first_position AND r.position>=cm.first_position
+        AND c.deleted_at IS NULL AND COALESCE(c.encrypted,0)=0 AND m.position>=(${memberFloor}) AND r.position>=(${memberFloor})
         AND r.removed_at IS NULL AND m.sender<>cm.user_id AND m.app IS NULL AND m.notice IS NULL AND m.removed_at IS NULL
+        ${now !== undefined ? "AND (m.expires_at IS NULL OR m.expires_at > ?) AND (r.expires_at IS NULL OR r.expires_at > ?)" : ""}
         ${conversation ? "AND m.conversation_id=?" : ""}
         AND (c.kind='direct' OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id)
           OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id=m.workspace_id AND f.conversation_id=m.conversation_id AND f.user_id=cm.user_id AND f.thread_id=m.thread_id AND f.following=1))
@@ -1622,19 +1675,19 @@ export const chatStatements: ChatStatements = {
           AND a.sender=cm.user_id AND a.app IS NULL AND a.notice IS NULL AND a.removed_at IS NULL AND a.position>m.position
           AND (a.thread_id=${root} OR (c.kind='direct' AND m.thread_id='' AND a.thread_id='')))
     ) SELECT conversation_id, source, root FROM pending WHERE rank=1 ORDER BY position DESC LIMIT ?`,
-      workspace, user, ...(conversation ? [conversation] : []), limit);
+      workspace, user, ...(now !== undefined ? [now, now] : []), ...(conversation ? [conversation] : []), limit);
     return rows.map(row => ({ conversation: String(row.conversation_id), source: String(row.source), root: String(row.root) }));
   },
-  *mentioning(workspace, user, { before, limit }) {
+  *mentioning(workspace, user, { before, limit, now }) {
     return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_members cm ON cm.workspace_id = m.workspace_id AND cm.conversation_id = m.conversation_id AND cm.user_id = ?
-      WHERE m.workspace_id = ? AND cm.state = 'active' AND m.position >= cm.first_position AND (m.app IS NOT NULL OR m.sender <> ?) AND m.removed_at IS NULL AND ${mentionsUser("?")}
+      WHERE m.workspace_id = ? AND cm.state = 'active' AND m.position >= (${memberFloor}) AND (m.app IS NOT NULL OR m.sender <> ?) AND m.removed_at IS NULL${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""} AND ${mentionsUser("?")}
         ${before !== undefined ? "AND m.position < ?" : ""} ORDER BY m.position DESC LIMIT ?`,
-    user, workspace, user, user, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+    user, workspace, user, ...(now !== undefined ? [now] : []), user, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
   },
-  *withFiles(workspace, conversation, { before, from, limit }) {
-    return (yield q(`SELECT * FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ? AND m.removed_at IS NULL
+  *withFiles(workspace, conversation, { before, from, limit, now }) {
+    return (yield q(`SELECT * FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ? AND m.removed_at IS NULL${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""}
         AND EXISTS (SELECT 1 FROM chat_files x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id) ${before !== undefined ? "AND m.position < ?" : ""}
-      ORDER BY m.position DESC LIMIT ?`, workspace, conversation, from, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+      ORDER BY m.position DESC LIMIT ?`, workspace, conversation, from, ...(now !== undefined ? [now] : []), ...(before !== undefined ? [before] : []), limit)).map(messageRow);
   },
   *reactions(workspace, messages) {
     if (!messages.length) return [];
@@ -1816,5 +1869,103 @@ export const chatStatements: ChatStatements = {
   *providerMedia(workspace, id) {
     const [row] = yield q("SELECT * FROM chat_provider_media WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && providerMediaRow(row);
+  },
+  *setPin(workspace, conversation, user, pinnedAt, at) {
+    yield q("UPDATE chat_members SET pinned_at = ?, changed_at = ? WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?",
+      pinnedAt, at, workspace, conversation, user);
+  },
+  *clearHistory(workspace, conversation, user, position, at) {
+    const [row] = yield q(`UPDATE chat_members
+      SET cleared_before_position = CASE WHEN cleared_before_position >= ? THEN cleared_before_position ELSE ? END,
+          changed_at = ?
+      WHERE workspace_id = ? AND conversation_id = ? AND user_id = ?
+      RETURNING cleared_before_position`,
+    position, position, at, workspace, conversation, user);
+    return row ? Number(row.cleared_before_position) : 0;
+  },
+  *dueForExpiry(workspace, now, limit) {
+    if (limit <= 0) return [];
+    return (yield q(`SELECT * FROM chat_messages
+      WHERE workspace_id = ? AND expires_at IS NOT NULL AND expires_at <= ? AND removed_at IS NULL
+      ORDER BY expires_at ASC LIMIT ?`, workspace, now, limit)).map(messageRow);
+  },
+  *triggerEphemeralRead(workspace, conversation, messageIds, now, readSeconds) {
+    const ids = [...new Set(messageIds)];
+    if (!ids.length) return [];
+    const readDeadline = now + readSeconds * 1000;
+    const rows = yield q(`UPDATE chat_messages
+      SET read_triggered_at = ?,
+          expires_at = CASE
+            WHEN unread_expires_at IS NOT NULL AND unread_expires_at < ?
+              AND (expires_at IS NULL OR unread_expires_at <= expires_at)
+              THEN unread_expires_at
+            WHEN expires_at IS NOT NULL AND expires_at < ?
+              THEN expires_at
+            ELSE ?
+          END
+      WHERE workspace_id = ? AND conversation_id = ? AND id IN (${list(ids)})
+        AND read_triggered_at IS NULL AND removed_at IS NULL
+        AND (expires_at IS NULL OR expires_at > ?)
+      RETURNING id, expires_at, read_triggered_at`,
+    now, readDeadline, readDeadline, readDeadline, workspace, conversation, ...ids, now);
+    return rows
+      .map((row) => ({ id: String(row.id), expiresAt: Number(row.expires_at), readTriggeredAt: Number(row.read_triggered_at) }))
+      .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0));
+  },
+  *updateEphemeralTimer(workspace, conversation, config, at) {
+    yield q("UPDATE chat_conversations SET ephemeral_config = ?, changed_at = ?, version = version + 1 WHERE workspace_id = ? AND id = ?",
+      JSON.stringify(config), at, workspace, conversation);
+  },
+  *endEphemeral(workspace, conversation, endedBy, endedAt) {
+    yield q(`UPDATE chat_conversations
+      SET ephemeral_ended_at = ?, ephemeral_ended_by = ?, changed_at = ?, version = version + 1
+      WHERE workspace_id = ? AND id = ? AND ephemeral_ended_at IS NULL`,
+    endedAt, endedBy, endedAt, workspace, conversation);
+  },
+  *searchByType(workspace, filter) {
+    if (!filter.conversations.length || filter.limit <= 0) return [];
+    const where = ["workspace_id = ?", "removed_at IS NULL", "notice IS NULL", "(expires_at IS NULL OR expires_at > ?)"];
+    const values: unknown[] = [workspace, filter.now];
+    const conversations = [...new Set(filter.conversations)];
+    const nonZeroFloors = conversations.filter((id) => (filter.floors[id] ?? 0) > 0);
+    if (conversations.length === 1) {
+      where.push("conversation_id = ?");
+      values.push(conversations[0]);
+      if (nonZeroFloors.length) {
+        where.push("position >= ?");
+        values.push(filter.floors[conversations[0]]);
+      }
+    } else if (!nonZeroFloors.length) {
+      where.push(`conversation_id IN (${list(conversations)})`);
+      values.push(...conversations);
+    } else {
+      where.push(`(${conversations.map(() => "(conversation_id = ? AND position >= ?)").join(" OR ")})`);
+      for (const id of conversations) values.push(id, filter.floors[id] ?? 0);
+    }
+    switch (filter.type) {
+      case "image": where.push("has_image = 1"); break;
+      case "video": where.push("has_video = 1"); break;
+      case "link": where.push("has_link = 1"); break;
+      case "file": where.push("has_file = 1"); break;
+      case "text": where.push("has_image = 0 AND has_video = 0 AND has_file = 0 AND voice IS NULL"); break;
+    }
+    if (filter.sender !== undefined) { where.push("sender = ?"); values.push(filter.sender); }
+    if (filter.after !== undefined) { where.push("sent_at >= ?"); values.push(filter.after); }
+    if (filter.before !== undefined) { where.push("sent_at < ?"); values.push(filter.before); }
+    if (filter.beforePosition !== undefined) { where.push("position < ?"); values.push(filter.beforePosition); }
+    return (yield q(`SELECT * FROM chat_messages WHERE ${where.join(" AND ")} ORDER BY position DESC LIMIT ?`, ...values, filter.limit)).map(messageRow);
+  },
+  *unclassifiedMessages(workspace, limit) {
+    if (limit <= 0) return [];
+    return (yield q(`SELECT * FROM chat_messages
+      WHERE workspace_id = ? AND classified_at IS NULL AND removed_at IS NULL AND notice IS NULL
+      ORDER BY position DESC LIMIT ?`, workspace, limit)).map(messageRow);
+  },
+  *setMessageClassifications(workspace, updates) {
+    for (const entry of updates) {
+      yield q(`UPDATE chat_messages SET has_image = ?, has_video = ?, has_link = ?, has_file = ?, classified_at = ?
+        WHERE workspace_id = ? AND id = ?`,
+      entry.hasImage, entry.hasVideo, entry.hasLink, entry.hasFile, entry.classifiedAt, workspace, entry.id);
+    }
   },
 };

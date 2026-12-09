@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX, MESSAGE,
-  quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -287,10 +287,36 @@ export function createChat(deps: ChatDeps) {
     const roles = await rolesOf(workspace, activeIds);
     return activeIds.some((user) => roles.get(user) === "guest");
   }
+  async function ephemeralPreservationConflict(
+    ctx: ExecutionContext,
+    input: { resourceId: string; containerId?: string; userIds: string[]; createdAt: number; asOf: number },
+  ): Promise<{ blockedBy: "hold" | "rule"; holdId?: string; ruleId?: string; reason: string } | undefined> {
+    if (!deps.retention) return undefined;
+    const decision = await deps.retention.canDeleteByPolicy(ctx, {
+      app: "chat",
+      resourceId: input.resourceId,
+      ...(input.containerId ? { containerId: input.containerId } : {}),
+      userIds: input.userIds,
+      createdAt: input.createdAt,
+      asOf: input.asOf,
+    });
+    if (decision.allowed) return undefined;
+    if (decision.blockedBy === "hold") {
+      return { blockedBy: "hold", holdId: decision.holdId, reason: decision.reason ?? "Blocked by an active legal hold." };
+    }
+    if (decision.blockedBy === "rule") {
+      const rule = decision.ruleId ? await deps.retention.getRule?.(ctx, decision.ruleId)?.catch(() => undefined) : undefined;
+      if (!rule || rule.action === "keep") {
+        return { blockedBy: "rule", ruleId: decision.ruleId, reason: decision.reason ?? "Blocked by an active retention keep rule." };
+      }
+    }
+    return undefined;
+  }
+
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
     const policies = await settings.policies(context.workspace);
     const needsExternalCheck = knownExternal === undefined && (
-      ((conversation.kind === "direct" || conversation.kind === "group") && policies.externalMessaging === "off")
+      ((conversation.kind === "direct" || conversation.kind === "group" || conversation.kind === "ephemeral") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
     );
     const [guests, calls, voice, agentsAvailable, hasExternal] = await Promise.all([
@@ -312,6 +338,7 @@ export function createChat(deps: ChatDeps) {
       historyToggleAllowedBy: policies.historyToggleAllowedBy,
       isAdmin: administers(context.role) || context.scopes.includes("admin"),
       hasExternal,
+      ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
   }
@@ -399,10 +426,17 @@ export function createChat(deps: ChatDeps) {
     const views: ConversationView[] = [];
     for (const { conversation, member, members, shown, last } of previews) {
       const counts = unread.find((entry) => entry.conversation === conversation.id);
+      const isEphemeral = conversation.kind === "ephemeral";
+      const ephemeralEnded = isEphemeral && conversation.ephemeralEndedAt !== undefined;
       let lastView: ConversationView["last"];
-      if (last) {
-        const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
-        lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+      if (last && !ephemeralEnded) {
+        if (isEphemeral) {
+          // Never leak ephemeral message text into conversation list previews (CHAT-161).
+          lastView = last.removedAt ? undefined : { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: "" };
+        } else {
+          const text = last.removedAt ? "" : await textOf(context, conversation, last).catch(() => "");
+          lastView = { id: last.id, sender: authorOf(people, last, organizations), sentAt: last.sentAt, snippet: last.removedAt ? "" : snippet(text), ...(last.voice && !last.removedAt ? { voice: true } : {}) };
+        }
       }
       const reads = await repository.reads(workspace, context.actor.id, conversation.id);
       const external = members.some(user => roles.get(user) === "guest");
@@ -416,27 +450,39 @@ export function createChat(deps: ChatDeps) {
         historyToggleAllowedBy: policies.historyToggleAllowedBy,
         isAdmin: administers(context.role) || context.scopes.includes("admin"),
         hasExternal: external,
+        ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
       };
+      const ephemeralView: EphemeralConversationView | undefined = isEphemeral && conversation.ephemeralConfig ? {
+        initiator: conversation.ephemeralConfig.initiator,
+        readSeconds: conversation.ephemeralConfig.readSeconds,
+        unreadSeconds: conversation.ephemeralConfig.unreadSeconds,
+        canEnd: "both",
+        ...(conversation.ephemeralEndedAt !== undefined ? { endedAt: conversation.ephemeralEndedAt } : {}),
+        ...(conversation.ephemeralEndedBy !== undefined ? { endedBy: conversation.ephemeralEndedBy } : {}),
+      } : undefined;
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
         ...(conversation.encrypted ? { encrypted: true } : {}),
         external, allowsGuests: conversation.allowsGuests, discoverable: conversation.discoverable,
-        historyEnabled: conversation.historyEnabled ?? true,
-        historyLocked: policies.historyDefaultLocked,
-        ...(policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
+        historyEnabled: isEphemeral ? false : (conversation.historyEnabled ?? true),
+        historyLocked: isEphemeral ? true : policies.historyDefaultLocked,
+        ...(!isEphemeral && policies.historyOffExpiryHours !== undefined ? { historyOffExpiryHours: policies.historyOffExpiryHours } : {}),
         settings: conversation.settings, starred: member.starred,
         pinned: Boolean(member.pinnedAt),
         ...(member.pinnedAt !== undefined ? { pinnedAt: member.pinnedAt } : {}),
         ...(member.clearedBeforePosition ? { clearedBeforePosition: member.clearedBeforePosition } : {}),
         muted: member.muted, notify: member.notify,
-        unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
+        unread: ephemeralEnded ? 0 : (counts?.unread ?? 0),
+        threadUnread: ephemeralEnded ? 0 : (counts?.threadUnread ?? 0),
+        mentions: ephemeralEnded ? 0 : (counts?.mentions ?? 0),
         readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
         takeBack,
         messageWindows,
+        ...(ephemeralView ? { ephemeral: ephemeralView } : {}),
       });
     }
     return views;
@@ -515,10 +561,20 @@ export function createChat(deps: ChatDeps) {
     return quotes;
   }
 
-  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, stored: StoredMessage[]): Promise<ChatMessage[]> {
-    if (!stored.length) return [];
+  async function messageViews(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, rawStored: StoredMessage[]): Promise<ChatMessage[]> {
+    if (!rawStored.length) return [];
+    if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) return [];
     const { workspace } = context;
     const at = now();
+    const stored = rawStored.filter((message) => {
+      if (message.notice) return true;
+      if (message.removedAt !== undefined) {
+        if (conversation.kind === "ephemeral" && message.removedBy === "expiry") return false;
+        return !isMessageExpired(message, at);
+      }
+      return !isMessageExpired(message, at);
+    });
+    if (!stored.length) return [];
     const floor = readableFloor(member);
     const readable = stored.filter((message) => !message.removedAt && !message.notice && !isMessageExpired(message, at));
     const contents = conversation.room
@@ -606,7 +662,17 @@ export function createChat(deps: ChatDeps) {
         }),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
-        ...(message.expiresAt !== undefined && !removed ? { expiresAt: message.expiresAt } : {}),
+        ...(!removed && message.expiresAt !== undefined ? { expiresAt: message.expiresAt } : {}),
+        ...(!removed && message.readTriggeredAt !== undefined ? { readTriggeredAt: message.readTriggeredAt } : {}),
+        ...(!removed && conversation.kind === "ephemeral" && message.expiresAt !== undefined && message.unreadExpiresAt !== undefined ? {
+          ephemeral: {
+            readSeconds: conversation.ephemeralConfig?.readSeconds ?? Math.max(1, Math.round((message.expiresAt - (message.readTriggeredAt ?? message.sentAt)) / 1000)),
+            unreadSeconds: Math.max(1, Math.round((message.unreadExpiresAt - message.sentAt) / 1000)),
+            unreadExpiresAt: message.unreadExpiresAt,
+            ...(message.readTriggeredAt !== undefined ? { readTriggeredAt: message.readTriggeredAt } : {}),
+            expiresAt: message.expiresAt,
+          },
+        } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
         // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
         ...(message.voice && !removed ? { voice: (({ media: _media, ...clip }) => clip)(message.voice) } : {}),
@@ -624,8 +690,10 @@ export function createChat(deps: ChatDeps) {
   }
 
   async function oneMessage(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string) {
+    if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) throw messageNotFound();
     const message = await repository.message(context.workspace, id);
     if (!message || message.conversation !== conversation.id || message.position < readableFloor(member) || isMessageExpired(message, now())) throw messageNotFound();
+    if (conversation.kind === "ephemeral" && message.removedBy === "expiry") throw messageNotFound();
     return message;
   }
 
@@ -1022,55 +1090,70 @@ export function createChat(deps: ChatDeps) {
     let removed = 0;
     let preservedByHold = 0;
     let preservedByRule = 0;
+    const convCache = new Map<string, StoredConversation | undefined>();
+    const membersCache = new Map<string, string[]>();
     for (const message of due) {
-      if (!isDueForRemoval(message, asOf)) continue;
+      if (message.notice || !isDueForRemoval(message, asOf)) continue;
       evaluated.add(message.id);
       let ruleId: string | undefined;
       let deletionReason: string | undefined;
-      if (!message.notice && deps.retention) {
+      if (deps.retention) {
+        if (!membersCache.has(message.conversation)) {
+          membersCache.set(message.conversation, await repository.activeMemberIds(workspace, message.conversation));
+        }
+        const participants = [...new Set([message.sender, ...(membersCache.get(message.conversation) ?? [])])];
         const decision = await deps.retention.canDeleteByPolicy(ctx, {
           app: "chat",
           resourceId: message.id,
           containerId: message.conversation,
-          userIds: [message.sender],
+          userIds: participants,
           createdAt: message.sentAt,
           asOf,
         });
         if (!decision.allowed) {
-          checked++;
-          if (decision.blockedBy === "hold") preservedByHold++;
-          else preservedByRule++;
-          continue;
+          if (decision.blockedBy === "hold") {
+            checked++;
+            preservedByHold++;
+            continue;
+          }
+          const rule = decision.ruleId ? await deps.retention.getRule?.(ctx, decision.ruleId)?.catch(() => undefined) : undefined;
+          if (!rule || rule.action === "keep") {
+            checked++;
+            preservedByRule++;
+            continue;
+          }
+        } else {
+          ruleId = decision.ruleId;
+          deletionReason = decision.reason;
         }
-        ruleId = decision.ruleId;
-        deletionReason = decision.reason;
       }
       checked++;
       if (dryRun) {
         removed++;
         continue;
       }
-      if (!message.notice) {
-        const conversation = await repository.conversation(workspace, message.conversation);
-        const state = await repository.atomically(workspace, async (store) => {
-          const fresh = await store.message(workspace, message.id);
-          if (!fresh || fresh.removedAt !== undefined) return undefined;
-          const edit = await store.editState(workspace, message.id);
-          if (edit && !edit.retaining) await store.putEditState(workspace, message.id, { ...edit, retaining: true });
-          return edit;
-        });
-        if (!state) continue;
-        if (conversation?.room) {
-          const roomId = conversation.room;
-          const edits = new Set<string>();
-          for (const transaction of state.pending) {
-            edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
-          }
-          for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
-          if (message.editEvent) edits.add(message.editEvent);
-          for (const event of [...edits, message.eventId]) {
-            await provider.redact(workspace, roomId, event, "Removed by conversation expiry timer.");
-          }
+      if (!convCache.has(message.conversation)) {
+        convCache.set(message.conversation, await repository.conversation(workspace, message.conversation));
+      }
+      const conversation = convCache.get(message.conversation);
+      const state = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.message(workspace, message.id);
+        if (!fresh || fresh.removedAt !== undefined) return undefined;
+        const edit = await store.editState(workspace, message.id);
+        if (edit && !edit.retaining) await store.putEditState(workspace, message.id, { ...edit, retaining: true });
+        return edit;
+      });
+      if (!state) continue;
+      if (conversation?.room) {
+        const roomId = conversation.room;
+        const edits = new Set<string>();
+        for (const transaction of state.pending) {
+          edits.add(await provider.settleEdit(workspace, roomId, message.sender, message.eventId, transaction));
+        }
+        for (const event of await provider.edits(workspace, roomId, message.eventId)) edits.add(event);
+        if (message.editEvent) edits.add(message.editEvent);
+        for (const event of [...edits, message.eventId]) {
+          await provider.redact(workspace, roomId, event, "Removed by conversation expiry timer.");
         }
       }
       const marked = await repository.atomically(workspace, async (store) => {
@@ -1903,11 +1986,16 @@ export function createChat(deps: ChatDeps) {
 
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
       const { conversation, member } = await within(context, input.conversation);
-      if ((input.forAssistant || context.actor.agent) && conversation.encrypted) {
-        throw new WorkspaceError("forbidden", "An end-to-end encrypted conversation cannot be read by an assistant.");
+      if ((input.forAssistant || context.actor.agent || context.channel === "automation") && (conversation.encrypted || conversation.kind === "ephemeral")) {
+        throw new WorkspaceError("forbidden", conversation.kind === "ephemeral"
+          ? "An ephemeral conversation cannot be read by an assistant or automated flow."
+          : "An end-to-end encrypted conversation cannot be read by an assistant.");
       }
       const at = now();
       const floor = readableFloor(member);
+      if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) {
+        return { messages: [], older: false, newer: false, firstPosition: floor };
+      }
       const limit = Math.min(Math.max(input.limit ?? PAGE, 1), 200);
       if (input.unreadOnly) {
         if (input.thread !== undefined || input.around !== undefined || input.before !== undefined || input.after !== undefined)
@@ -1916,7 +2004,7 @@ export function createChat(deps: ChatDeps) {
         const rows = await scan();
         const messages = await messageViews(context, conversation, member, rows.slice(0, limit));
         const current = await within(context, input.conversation);
-        if (readableFloor(current.member) !== floor || (input.forAssistant || context.actor.agent) && current.conversation.encrypted)
+        if (readableFloor(current.member) !== floor || (input.forAssistant || context.actor.agent || context.channel === "automation") && (current.conversation.encrypted || current.conversation.kind === "ephemeral"))
           throw new WorkspaceError("forbidden", "The selected unread history is no longer available.");
         const latest = await scan();
         if (rows.some((row, index) => latest[index]?.id !== row.id || latest[index]?.editEvent !== row.editEvent))
@@ -1961,15 +2049,16 @@ export function createChat(deps: ChatDeps) {
     async message(context: ExecutionContext, input: { conversation: string; message: string; forAssistant?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
       const recheck = input.forAssistant || context.actor.agent || context.channel === "automation";
-      if (recheck && conversation.encrypted) throw messageNotFound();
+      if (recheck && (conversation.encrypted || conversation.kind === "ephemeral")) throw messageNotFound();
       const stored = await oneMessage(context, conversation, member, input.message);
       const [view] = await messageViews(context, conversation, member, [stored]);
+      if (!view) throw messageNotFound();
       if (recheck) {
         // Matrix can answer after the source or the reader's standing changed. Check the local index before releasing its text.
         const reader = await currentReader(context);
         if (!reader || context.actor.kind === "person" && !memberships) throw notFound();
         const current = await within(reader, input.conversation);
-        if (current.conversation.encrypted || current.conversation.room !== conversation.room) throw messageNotFound();
+        if (current.conversation.encrypted || current.conversation.kind === "ephemeral" || current.conversation.room !== conversation.room) throw messageNotFound();
         const latest = await oneMessage(reader, current.conversation, current.member, input.message);
         if (latest.removedAt !== stored.removedAt) throw messageNotFound();
         if ((latest.editEvent ?? latest.eventId) !== (stored.editEvent ?? stored.eventId))
@@ -2000,13 +2089,21 @@ export function createChat(deps: ChatDeps) {
         }
         throw error;
       }
-      const { member } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
       const at = now();
       const floor = readableFloor(member);
+      if (conversation.kind === "ephemeral" && conversation.ephemeralEndedAt !== undefined) {
+        return {
+          conversation: "ok" as const,
+          thread: input.thread ? "missing" as const : "none" as const,
+          message: input.message ? "missing" as const : "none" as const,
+          ...(input.thread || input.message ? { reason: "This ephemeral conversation has ended." } : {}),
+        };
+      }
       const inspect = async (id?: string) => {
         if (!id) return { state: "none" as const };
         const found = await repository.message(context.workspace, id);
-        if (!found || found.conversation !== input.conversation || found.position < floor || isMessageExpired(found, at)) return { state: "missing" as const };
+        if (!found || found.conversation !== input.conversation || found.position < floor || isMessageExpired(found, at) || found.removedBy === "expiry") return { state: "missing" as const };
         return { state: found.removedAt ? "removed" as const : "ok" as const, found };
       };
       const threadInfo = await inspect(input.thread);
@@ -2030,6 +2127,39 @@ export function createChat(deps: ChatDeps) {
     async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") {
+        if (conversation.ephemeralEndedAt !== undefined) {
+          throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+        }
+        const ephemeralPolicy = await settings.ephemeral(context.workspace);
+        if (!ephemeralPolicy.enabled) {
+          throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+        }
+        if (input.files?.length) throw new WorkspaceError("forbidden", "Files and attachments aren't allowed in ephemeral conversations.");
+        if (input.meeting) throw new WorkspaceError("forbidden", "Meetings aren't allowed in ephemeral conversations.");
+        if (input.thread) throw new WorkspaceError("forbidden", "Threads aren't allowed in ephemeral conversations.");
+        if (input.quote) throw new WorkspaceError("forbidden", "Quoted replies aren't allowed in ephemeral conversations.");
+        if (input.everyone) throw new WorkspaceError("forbidden", "Mentioning everyone isn't allowed in ephemeral conversations.");
+        if (input.share) throw new WorkspaceError("forbidden", "File sharing isn't allowed in ephemeral conversations.");
+        if (input.mentions?.some((entry) => entry.ref.kind !== "person")) {
+          throw new WorkspaceError("forbidden", "Apps, connectors, groups, and agents can't be mentioned in ephemeral conversations.");
+        }
+        if (!(input.text ?? "").trim()) throw new WorkspaceError("invalid_input", "Ephemeral messages require plain text.");
+        const participants = [...new Set([context.actor.id, ...(await repository.activeMemberIds(context.workspace, conversation.id))])];
+        const at = now();
+        const conflict = await ephemeralPreservationConflict(context, {
+          resourceId: input.id ?? "ephemeral-send",
+          containerId: conversation.id,
+          userIds: participants,
+          createdAt: at,
+          asOf: at,
+        });
+        if (conflict) {
+          throw new WorkspaceError("precondition_failed", conflict.reason, {
+            detail: { reason: "legal_hold_conflict", blockedBy: conflict.blockedBy },
+          });
+        }
+      }
       must((await permissions(context, conversation, member)).post);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
@@ -2041,6 +2171,9 @@ export function createChat(deps: ChatDeps) {
       const existing = await repository.message(context.workspace, id);
       if (existing) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
+        if (existing.removedAt !== undefined || isMessageExpired(existing, now())) {
+          throw new WorkspaceError("conflict", "That message has already expired or been removed.");
+        }
         return service.message(context, { conversation: conversation.id, message: id });
       }
       limitRate(context, await settings.perMinute(context.workspace));
@@ -2142,6 +2275,9 @@ export function createChat(deps: ChatDeps) {
      */
     async sendVoice(context: ExecutionContext, input: RecordingInput & { conversation: string; thread?: string; quote?: string; id?: string }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Voice messages aren't available in ephemeral conversations.");
+      }
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       const existing = await repository.message(context.workspace, id);
       if (existing) {
@@ -2198,6 +2334,9 @@ export function createChat(deps: ChatDeps) {
 
     async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean }) {
       const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") {
+        throw new WorkspaceError("forbidden", "Messages in an ephemeral conversation cannot be edited.");
+      }
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
@@ -2303,55 +2442,60 @@ export function createChat(deps: ChatDeps) {
           mode: stored.removedKind === "recall" ? "recall" : "remove",
         };
       }
+      const isEphemeral = conversation.kind === "ephemeral";
       if (!by) {
         if (own) {
-          // CHAT-156: enforce independent admin delete switch and age window on authors' own ordinary messages,
-          // while preserving window-free moderation for space managers and organization administrators.
-          const windows = await settings.messageWindows(context.workspace);
-          if (!windows.deleteEnabled) {
-            if (isSpaceManager && !isUndo && !isAgentCaller) {
-              by = "manager";
-            } else {
-              throw new WorkspaceError("forbidden", "Your organization does not allow deleting sent messages.", {
-                detail: { reason: "delete_disabled" },
-                retryable: false,
-              });
-            }
-          } else if (windows.deleteWindowMinutes > 0 && now() - stored.sentAt > windows.deleteWindowMinutes * 60_000) {
-            if (isSpaceManager && !isUndo && !isAgentCaller) {
-              by = "manager";
-            } else {
-              throw new WorkspaceError("precondition_failed", formatMessageWindowError("deleted", windows.deleteWindowMinutes), {
-                detail: { reason: "delete_window_passed", windowMinutes: windows.deleteWindowMinutes },
-                retryable: false,
-              });
-            }
-          } else if (policy.mode === "recall") {
-            const ageMs = now() - stored.sentAt;
-            const windowMs = policy.windowMinutes * 60_000;
-            if (ageMs > windowMs) {
+          if (isEphemeral) {
+            by = "author";
+          } else {
+            // CHAT-156: enforce independent admin delete switch and age window on authors' own ordinary messages,
+            // while preserving window-free moderation for space managers and organization administrators.
+            const windows = await settings.messageWindows(context.workspace);
+            if (!windows.deleteEnabled) {
               if (isSpaceManager && !isUndo && !isAgentCaller) {
                 by = "manager";
               } else {
-                throw new WorkspaceError("precondition_failed", formatRecallWindowError(policy.windowMinutes), {
-                  detail: { reason: "recall_window_passed", windowMinutes: policy.windowMinutes },
+                throw new WorkspaceError("forbidden", "Your organization does not allow deleting sent messages.", {
+                  detail: { reason: "delete_disabled" },
                   retryable: false,
                 });
+              }
+            } else if (windows.deleteWindowMinutes > 0 && now() - stored.sentAt > windows.deleteWindowMinutes * 60_000) {
+              if (isSpaceManager && !isUndo && !isAgentCaller) {
+                by = "manager";
+              } else {
+                throw new WorkspaceError("precondition_failed", formatMessageWindowError("deleted", windows.deleteWindowMinutes), {
+                  detail: { reason: "delete_window_passed", windowMinutes: windows.deleteWindowMinutes },
+                  retryable: false,
+                });
+              }
+            } else if (policy.mode === "recall") {
+              const ageMs = now() - stored.sentAt;
+              const windowMs = policy.windowMinutes * 60_000;
+              if (ageMs > windowMs) {
+                if (isSpaceManager && !isUndo && !isAgentCaller) {
+                  by = "manager";
+                } else {
+                  throw new WorkspaceError("precondition_failed", formatRecallWindowError(policy.windowMinutes), {
+                    detail: { reason: "recall_window_passed", windowMinutes: policy.windowMinutes },
+                    retryable: false,
+                  });
+                }
+              } else {
+                by = "author";
               }
             } else {
               by = "author";
             }
-          } else {
-            by = "author";
           }
         } else {
           by = "manager";
         }
       }
-      const kind: RemovalKind = policy.mode === "recall" && by === "author" ? "recall" : "remove";
-      const mode: MessageTakeBackMode = policy.mode;
+      const kind: RemovalKind = !isEphemeral && policy.mode === "recall" && by === "author" ? "recall" : "remove";
+      const mode: MessageTakeBackMode = isEphemeral ? "remove" : policy.mode;
       let recalledText: RecalledText | undefined;
-      if (kind === "recall" && by === "author" && policy.reedit && !stored.voice && !stored.app) {
+      if (!isEphemeral && kind === "recall" && by === "author" && policy.reedit && !stored.voice && !stored.app) {
         const eventId = stored.editEvent ?? stored.eventId;
         const fetched = await provider.read(context.workspace, room(conversation), [eventId]).catch(() => new Map<string, ProviderEvent>());
         const record = contentOf(fetched.get(eventId));
@@ -2369,12 +2513,27 @@ export function createChat(deps: ChatDeps) {
           }
         }
       }
-      await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
-      // Any replacement event (edited text or a voice message's transcript) goes with the message.
-      if (stored.editEvent) {
-        await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
+      const at = now();
+      let preserveProviderRecord = false;
+      if (isEphemeral) {
+        const participants = [...new Set([stored.sender, ...(await repository.activeMemberIds(context.workspace, conversation.id))])];
+        const conflict = await ephemeralPreservationConflict(context, {
+          resourceId: stored.id,
+          containerId: conversation.id,
+          userIds: participants,
+          createdAt: stored.sentAt,
+          asOf: at,
+        });
+        preserveProviderRecord = Boolean(conflict);
       }
-      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
+      if (!preserveProviderRecord) {
+        await provider.redact(context.workspace, room(conversation), stored.eventId, by === "author" ? undefined : `Removed by ${by}.`);
+        // Any replacement event (edited text or a voice message's transcript) goes with the message.
+        if (stored.editEvent) {
+          await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
+        }
+      }
+      await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at, sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
       if (stored.voice && stored.voice.size > 0) {
         await deps.storageQuota?.addUsageDelta(context.workspace, "chat", "user", stored.sender, -stored.voice.size, -1).catch(() => undefined);
       }
@@ -2552,7 +2711,8 @@ export function createChat(deps: ChatDeps) {
 
     /** Before a card is sent (CHAT-041, CHAT-063): who in the conversation cannot open each file, and whether the sender may grant it. */
     async checkFiles(context: ExecutionContext, input: { conversation: string; files: string[] }) {
-      const { conversation } = await within(context, input.conversation);
+      const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind === "ephemeral") must((await permissions(context, conversation, member)).shareFiles);
       const members = (await repository.members(context.workspace, conversation.id)).filter((member) => member.state === "active" && member.user !== context.actor.id);
       const roles = await rolesOf(context.workspace, members.map((member) => member.user));
       const people = await peopleOf(context.workspace, members.map((member) => member.user));
@@ -2628,7 +2788,13 @@ export function createChat(deps: ChatDeps) {
      * Expires up to `limit` messages whose explicit `expiresAt` deadline has arrived (CHAT-157, CHAT-162).
      * Honors active legal holds and keep rules via `RETENTION_PORT` before destructive provider redaction.
      */
-    async expireDue(workspace: string, limit = 100, options?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number }): Promise<RetentionSweepResult> {
+    async expireDue(
+      workspace: string,
+      limitOrOptions: number | { dryRun?: boolean; context?: ExecutionContext; asOf?: number; limit?: number } = 100,
+      maybeOptions?: { dryRun?: boolean; context?: ExecutionContext; asOf?: number },
+    ): Promise<RetentionSweepResult> {
+      const limit = typeof limitOrOptions === "number" ? limitOrOptions : (limitOrOptions.limit ?? 200);
+      const options = typeof limitOrOptions === "number" ? maybeOptions : limitOrOptions;
       return (await runExpireDue(workspace, limit, options)).result;
     },
 
@@ -2764,7 +2930,285 @@ export function createChat(deps: ChatDeps) {
           if (expired.length < 200) break;
         }
       }
-      return { dryRun, checked, removed, preservedByHold, preservedByRule, asOf };
+      return {
+        dryRun,
+        checked,
+        removed,
+        preservedByHold,
+        preservedByRule,
+        asOf,
+      };
+    },
+
+    /** Starts a distinct 1:1 ephemeral plain-text conversation alongside the pair's ordinary DM (CHAT-158). */
+    async createEphemeral(context: ExecutionContext, input: { person: string; readSeconds?: number; unreadSeconds?: number }): Promise<ConversationView> {
+      const { workspace } = context;
+      const role = await callerRole(context);
+      const ephemeralPolicy = await settings.ephemeral(workspace);
+      if (!ephemeralPolicy.enabled) {
+        throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+      }
+      const person = input.person.trim();
+      if (!person || person === context.actor.id) {
+        throw new WorkspaceError("invalid_input", "Choose another person to start an ephemeral conversation with.");
+      }
+      const roles = await rolesOf(workspace, [person]);
+      const otherRole = roles.get(person);
+      if (!otherRole) {
+        throw new WorkspaceError("invalid_input", "That person is not an active member of this organization.");
+      }
+      const guests = await guestRules(workspace);
+      if (role === "guest" && (!guests.directMessages || otherRole === "guest")) {
+        throw new WorkspaceError("forbidden", "Guests can't start ephemeral conversations here.");
+      }
+      if (role === "guest") await checkExternalGuest(workspace, context.actor.id, "direct");
+      if (otherRole === "guest") await checkExternalGuest(workspace, person, "direct");
+
+      const readSeconds = input.readSeconds ?? ephemeralPolicy.defaultReadSeconds;
+      const unreadSeconds = input.unreadSeconds ?? ephemeralPolicy.defaultUnreadSeconds;
+      const timerError = validateEphemeralTimers(ephemeralPolicy, readSeconds, unreadSeconds);
+      if (timerError) throw new WorkspaceError("invalid_input", timerError);
+
+      const at = now();
+      const conflict = await ephemeralPreservationConflict(context, {
+        resourceId: "ephemeral-create",
+        userIds: [context.actor.id, person],
+        createdAt: at,
+        asOf: at,
+      });
+      if (conflict) {
+        throw new WorkspaceError("precondition_failed", conflict.reason, {
+          detail: { reason: "legal_hold_conflict", blockedBy: conflict.blockedBy },
+        });
+      }
+
+      const id = randomUUID();
+      const conversation: StoredConversation = {
+        workspace,
+        id,
+        kind: "ephemeral",
+        name: "",
+        allowsGuests: false,
+        discoverable: false,
+        historyEnabled: false,
+        ephemeralConfig: { initiator: context.actor.id, readSeconds, unreadSeconds },
+        settings: defaultSpaceSettings,
+        createdBy: context.actor.id,
+        createdAt: at,
+        changedAt: at,
+        lastPosition: 0,
+        lastActivityAt: at,
+        version: 1,
+      };
+      const members: StoredMember[] = [context.actor.id, person].map((user) => ({
+        workspace,
+        conversation: id,
+        user,
+        role: "member",
+        state: "active",
+        firstPosition: 0,
+        history: { mode: "all" },
+        addedBy: context.actor.id,
+        addedAt: at,
+        notify: "default",
+        muted: false,
+        starred: false,
+        changedAt: at,
+      }));
+      conversation.room = await provider.createRoom(workspace, { id, kind: "ephemeral", name: "" }, await providerMembers(workspace, members));
+      await repository.atomically(workspace, async (store) => {
+        await store.putConversation(conversation);
+        for (const member of members) await store.putMember(member);
+        await publish(context, "chat.conversation.created", { conversation: id, kind: "ephemeral" }, id);
+        for (const member of members) {
+          await publish(context, "chat.member.added", { conversation: id, user: member.user, role: member.role, history: "all", count: null }, id);
+          await publish(context, "chat.membership.changed", { conversation: id, member: true }, member.user);
+        }
+      });
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id } });
+      return service.conversation(context, id);
+    },
+
+    /** Updates an ephemeral conversation's timers for future sends only; initiator only (CHAT-158). */
+    async setEphemeralTimer(context: ExecutionContext, input: { conversation: string; readSeconds: number; unreadSeconds: number }): Promise<ConversationView> {
+      const { workspace } = context;
+      const { conversation } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral" || !conversation.ephemeralConfig) {
+        throw new WorkspaceError("invalid_input", "Timers can only be changed in an ephemeral conversation.");
+      }
+      if (conversation.ephemeralEndedAt !== undefined) {
+        throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+      }
+      if (conversation.ephemeralConfig.initiator !== context.actor.id) {
+        throw new WorkspaceError("forbidden", "Only the person who started this ephemeral conversation can change its timers.");
+      }
+      const ephemeralPolicy = await settings.ephemeral(workspace);
+      if (!ephemeralPolicy.enabled) {
+        throw new WorkspaceError("not_enabled", "Ephemeral conversations are turned off by your organization.");
+      }
+      const timerError = validateEphemeralTimers(ephemeralPolicy, input.readSeconds, input.unreadSeconds);
+      if (timerError) throw new WorkspaceError("invalid_input", timerError);
+
+      const at = now();
+      const nextConfig = {
+        initiator: conversation.ephemeralConfig.initiator,
+        readSeconds: input.readSeconds,
+        unreadSeconds: input.unreadSeconds,
+      };
+      await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt) throw notFound();
+        if (fresh.ephemeralEndedAt !== undefined) throw new WorkspaceError("precondition_failed", "This ephemeral conversation has ended.");
+        await store.updateEphemeralTimer(workspace, conversation.id, nextConfig, at);
+        await publish(context, "chat.ephemeral.timer.changed", {
+          conversation: conversation.id,
+          readSeconds: nextConfig.readSeconds,
+          unreadSeconds: nextConfig.unreadSeconds,
+          changedBy: context.actor.id,
+        }, conversation.id);
+        await notice(store, context, fresh, {
+          kind: "ephemeral_timer",
+          by: context.actor.id,
+          readSeconds: nextConfig.readSeconds,
+          unreadSeconds: nextConfig.unreadSeconds,
+        });
+      });
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id: conversation.id } });
+      return service.conversation(context, conversation.id);
+    },
+
+    /**
+     * Confirms first visible display of specific incoming ephemeral messages by the recipient (CHAT-159).
+     * Atomically sets readTriggeredAt = now and expiresAt = min(unreadExpiresAt, now + readSeconds * 1000).
+     * Sender views and repeat recipient displays never start or extend the countdown.
+     */
+    async displayEphemeral(context: ExecutionContext, input: { conversation: string; messages: string[] }): Promise<{ updated: { id: string; expiresAt: number; readTriggeredAt: number }[] }> {
+      const { workspace } = context;
+      const { conversation, member } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral" || !conversation.ephemeralConfig) {
+        throw new WorkspaceError("invalid_input", "Display confirmation is only for ephemeral conversations.");
+      }
+      if (conversation.ephemeralEndedAt !== undefined) return { updated: [] };
+      const uniqueIds = [...new Set(input.messages.filter((id): id is string => typeof id === "string" && id.length > 0))].slice(0, 200);
+      if (!uniqueIds.length) return { updated: [] };
+
+      const at = now();
+      const floor = readableFloor(member);
+      const found = await repository.messagesById(workspace, uniqueIds);
+      const eligibleIds = found
+        .filter((stored) =>
+          stored.conversation === conversation.id
+          && !stored.notice
+          && !stored.app
+          && stored.sender !== context.actor.id
+          && stored.position >= floor
+          && stored.removedAt === undefined
+          && stored.readTriggeredAt === undefined
+          && (stored.expiresAt === undefined || stored.expiresAt > at))
+        .map((stored) => stored.id);
+      if (!eligibleIds.length) return { updated: [] };
+
+      const updated = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt || fresh.ephemeralEndedAt !== undefined || !fresh.ephemeralConfig) return [];
+        const rows = await store.triggerEphemeralRead(workspace, conversation.id, eligibleIds, at, fresh.ephemeralConfig.readSeconds);
+        for (const entry of rows) {
+          await publish(context, "chat.ephemeral.displayed", {
+            conversation: conversation.id,
+            message: entry.id,
+            expiresAt: entry.expiresAt,
+          }, conversation.id);
+        }
+        return rows;
+      });
+      return { updated };
+    },
+
+    /**
+     * Explicitly ends an ephemeral conversation for both participants (CHAT-160).
+     * Allowed for either active participant even after an administrator turns ephemeral chat off.
+     */
+    async endEphemeral(context: ExecutionContext, input: { conversation: string }): Promise<{ conversation: string; endedAt: number; endedBy: string }> {
+      const { workspace } = context;
+      const { conversation } = await within(context, input.conversation);
+      if (conversation.kind !== "ephemeral") {
+        throw new WorkspaceError("invalid_input", "Only ephemeral conversations can be ended for both participants.");
+      }
+      const at = now();
+      const ended = await repository.atomically(workspace, async (store) => {
+        const fresh = await store.conversation(workspace, conversation.id);
+        if (!fresh || fresh.deletedAt) throw notFound();
+        if (fresh.ephemeralEndedAt !== undefined) {
+          return { endedAt: fresh.ephemeralEndedAt, endedBy: fresh.ephemeralEndedBy ?? context.actor.id };
+        }
+        await store.endEphemeral(workspace, conversation.id, context.actor.id, at);
+        await publish(context, "chat.ephemeral.ended", {
+          conversation: conversation.id,
+          endedBy: context.actor.id,
+        }, conversation.id);
+        return { endedAt: at, endedBy: context.actor.id };
+      });
+      const participants = await repository.activeMemberIds(workspace, conversation.id);
+      const roomId = conversation.room;
+      let position = 0;
+      for (;;) {
+        const batch = await repository.messagesAfter(workspace, position, 200, conversation.id);
+        if (!batch.length) break;
+        position = batch[batch.length - 1].position;
+        for (const msg of batch) {
+          if (msg.notice || msg.removedAt !== undefined) continue;
+          const userIds = [...new Set([msg.sender, ...participants])];
+          const conflict = await ephemeralPreservationConflict(context, {
+            resourceId: msg.id,
+            containerId: conversation.id,
+            userIds,
+            createdAt: msg.sentAt,
+            asOf: at,
+          });
+          if (conflict) {
+            await repository.atomically(workspace, async (store) => {
+              const fresh = await store.message(workspace, msg.id);
+              if (!fresh || fresh.removedAt !== undefined) return;
+              const nextExpires = fresh.expiresAt !== undefined ? Math.min(fresh.expiresAt, at) : at;
+              if (fresh.expiresAt !== nextExpires) await store.putMessage({ ...fresh, expiresAt: nextExpires });
+            });
+            continue;
+          }
+          if (roomId) {
+            const edits = await provider.edits(workspace, roomId, msg.eventId).catch(() => [] as string[]);
+            const toRedact = new Set<string>([msg.eventId, ...edits, ...(msg.editEvent ? [msg.editEvent] : [])]);
+            for (const eventId of toRedact) {
+              await provider.redact(workspace, roomId, eventId, "Ephemeral conversation ended.");
+            }
+          }
+          await repository.atomically(workspace, async (store) => {
+            const fresh = await store.message(workspace, msg.id);
+            if (!fresh || fresh.removedAt !== undefined) return;
+            const { shared: _shared, meeting: _meeting, voice: _voice, ...rest } = fresh;
+            await store.putMessage({
+              ...rest,
+              expiresAt: fresh.expiresAt !== undefined ? Math.min(fresh.expiresAt, at) : at,
+              removedAt: at,
+              removedBy: "expiry",
+              removedKind: "remove",
+              removedMode: "remove",
+              mentions: [],
+              everyone: false,
+              files: [],
+            });
+            await publish(context, "chat.message.removed", {
+              conversation: conversation.id,
+              message: fresh.id,
+              thread: fresh.thread || null,
+              by: "expiry",
+              kind: "remove",
+            }, conversation.id);
+          });
+        }
+        if (batch.length < 200) break;
+      }
+      noteAudit(context, { service: "chat", resource: { workspace, type: CONVERSATION, id: conversation.id } });
+      return { conversation: conversation.id, endedAt: ended.endedAt, endedBy: ended.endedBy };
     },
 
     /** Someone who left the organization, or a guest when guests are turned off, is out of every conversation (CHAT-005, CHAT-066). */
@@ -2772,7 +3216,7 @@ export function createChat(deps: ChatDeps) {
       const context = systemContext(workspace);
       for (const member of (await repository.memberships(workspace, user)).filter((entry) => entry.state === "active")) {
         const conversation = await repository.conversation(workspace, member.conversation);
-        if (conversation && !conversation.deletedAt && conversation.kind !== "direct" && conversation.kind !== "self") await removePerson(context, conversation, user, reason);
+        if (conversation && !conversation.deletedAt && conversation.kind !== "direct" && conversation.kind !== "self" && conversation.kind !== "ephemeral") await removePerson(context, conversation, user, reason);
       }
       await provider.revoke(workspace, user);
     },
@@ -2798,7 +3242,7 @@ export function createChat(deps: ChatDeps) {
       const role = (await memberships.roles(workspace, [requester])).get(requester);
       if (!role || role === "guest") return;
       const entry = await repository.conversationMembership(workspace, input.conversation, requester);
-      if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || !entry.conversation.room) return;
+      if (!entry || entry.member.state !== "active" || entry.conversation.deletedAt || entry.conversation.encrypted || entry.conversation.kind === "ephemeral" || !entry.conversation.room) return;
       const root = await repository.message(workspace, input.thread);
       if (!root || root.conversation !== input.conversation || !canReadMessage(entry.member, root, now()) || root.thread || root.notice) return;
       const connector = await deps.connectors.get(workspace, requester, "chat", input.connector);
@@ -2923,8 +3367,13 @@ export function createChat(deps: ChatDeps) {
       const fileMeta = allFiles.length > 0 ? await resolveFileMeta(documents, workspace, allFiles) : new Map();
       const contents = new Map<string, ProviderEvent>();
       const failedConversations = new Set<string>();
+      const ephemeralConversations = new Set<string>();
       for (const [conversationId, messages] of byConversation) {
         const conversation = await repository.conversation(workspace, conversationId);
+        if (conversation?.kind === "ephemeral") {
+          ephemeralConversations.add(conversationId);
+          continue;
+        }
         if (!conversation?.room) continue;
         const eventIds = messages.map((message) => message.editEvent ?? message.eventId);
         try {
@@ -2939,6 +3388,10 @@ export function createChat(deps: ChatDeps) {
       const updates: { id: string; hasImage: boolean; hasVideo: boolean; hasLink: boolean; hasFile: boolean; classifiedAt: number }[] = [];
       for (const message of batch) {
         if (failedConversations.has(message.conversation)) continue;
+        if (ephemeralConversations.has(message.conversation)) {
+          updates.push({ id: message.id, hasImage: false, hasVideo: false, hasLink: false, hasFile: false, classifiedAt: at });
+          continue;
+        }
         const record = contentOf(contents.get(message.editEvent ?? message.eventId));
         const classified = classifyMessageContent(
           {

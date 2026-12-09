@@ -98,4 +98,32 @@ export default {
     label: "消息删除时限（分钟）",
     description: "作者发送普通消息后允许删除或移除的分钟数（0 表示不限时，最高 10080 即 7 天）。聊天室管理员与组织管理员不受时限约束。",
   },
+  "chat.ephemeral.enabled": {
+    label: "阅后即焚会话",
+    description: "是否允许成员在普通私聊之外发起独立的一对一阅后即焚纯文本会话。默认关闭。",
+  },
+  "chat.ephemeral.minReadSeconds": {
+    label: "最短已读销毁时长（秒）",
+    description: "阅后即焚会话允许设置的已读后最短销毁秒数（5 至 604800，默认 5 秒）。",
+  },
+  "chat.ephemeral.maxReadSeconds": {
+    label: "最长已读销毁时长（秒）",
+    description: "阅后即焚会话允许设置的已读后最长销毁秒数（5 至 2592000，默认 604800 即 7 天）。",
+  },
+  "chat.ephemeral.defaultReadSeconds": {
+    label: "默认已读销毁时长（秒）",
+    description: "新建阅后即焚会话时默认的已读后销毁秒数（5 至 2592000，默认 30 秒）。",
+  },
+  "chat.ephemeral.minUnreadSeconds": {
+    label: "最短未读保留时长（秒）",
+    description: "阅后即焚会话允许设置的未读消息最短保留秒数（60 至 2592000，默认 300 即 5 分钟）。",
+  },
+  "chat.ephemeral.maxUnreadSeconds": {
+    label: "最长未读保留时长（秒）",
+    description: "阅后即焚会话允许设置的未读消息最长保留秒数（60 至 2592000，默认 604800 即 7 天）。",
+  },
+  "chat.ephemeral.defaultUnreadSeconds": {
+    label: "默认未读保留时长（秒）",
+    description: "新建阅后即焚会话时默认的未读消息保留秒数（60 至 2592000，默认 86400 即 24 小时）。",
+  },
 } satisfies Record<string, SettingTranslation>;

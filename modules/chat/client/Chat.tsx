@@ -1,4 +1,4 @@
-import { chatPlace, chatRoute, type ChatInvitationView, type ChatPerson, type ConversationView } from "@open-workspace/chat-contracts";
+import { chatPlace, chatRoute, type ChatInvitationView, type ChatPerson, type ConversationView, type EphemeralPolicy } from "@open-workspace/chat-contracts";
 import { snippet } from "@open-workspace/chat-contracts/text";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, appName, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -7,7 +7,7 @@ import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { AppDisplayName, AppsLauncher, appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { AtSign, Bell, BellOff, House, Menu, MessageSquarePlus, Pin, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
+import { AtSign, Bell, BellOff, Clock3, House, Menu, MessageSquarePlus, Pin, Search, Settings, Star, Users, X } from "@open-workspace/client-core/ui/icons";
 import type { TranslationStatus } from "@open-workspace/core/translation";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
@@ -15,7 +15,7 @@ import "./chat.css";
 import { chatApi } from "./api";
 import { chatStorage } from "./local";
 import { Conversation, nameOf } from "./Conversation";
-import { FindChatDialog, NewConversationDialog, NewSpaceDialog } from "./Dialogs";
+import { FindChatDialog, NewConversationDialog, NewEphemeralDialog, NewSpaceDialog } from "./Dialogs";
 import { ChatSettings } from "./Settings";
 import { taskPlace, TaskView } from "./Task";
 import { Avatar, External } from "./Message";
@@ -28,7 +28,7 @@ import { BrowseSpaces, EmptyPanel, HomeList, MentionsList, SearchView } from "./
  * it (K2): the lists, the unread marks, and, where the person allowed them, the browser's notifications (CHAT-033).
  */
 
-type Status = { configured: boolean; ready: boolean; reason?: string } | { missing: string };
+type Status = { configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy } | { missing: string };
 
 export default function Chat({ app, route, files }: AppPageProps) {
   const t = useT();
@@ -45,7 +45,8 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
-  const [dialog, setDialog] = useState<"conversation" | "space" | "find">();
+  const [dialog, setDialog] = useState<"conversation" | "ephemeral" | "space" | "find">();
+  const [ephemeralTarget, setEphemeralTarget] = useState<ChatPerson>();
   const [search, setSearch] = useState(place.view === "search" ? place.query : "");
   const routeSearchQuery = place.view === "search" ? place.query : undefined;
   useEffect(() => {
@@ -58,11 +59,13 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const currentRef = useRef(current);
   currentRef.current = current;
 
-  useEffect(() => {
+  const refreshStatus = useCallback(() => {
     void chatApi.status().then(setStatus, (failure) => setStatus({ missing: failure instanceof CapabilityRefusal && failure.code !== "not_found" ? failure.message : t("chat.notOnServer") }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  useEffect(() => { refreshStatus(); }, [refreshStatus]);
   const ready = status && "configured" in status && status.configured;
+  const ephemeralPolicy = status && "configured" in status ? status.ephemeral : undefined;
   // Translation is offered only where a translator serves Chat (CAT-46); the answer belongs to the account it was read for.
   const [translation, setTranslation] = useState<{ scope: string; status: TranslationStatus }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -89,6 +92,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   useLiveEvents(ready ? ["chat.*"] : [], (event: EventEnvelope) => {
     reloadSoon();
     const type = event.type.slice(event.module.length + 1);
+    if (type === "policy.changed") refreshStatus();
     if (type === "membership.changed" && (event.data as { conversation?: string }).conversation === currentRef.current) {
       // A rejoin can grant a different history window. Reopen with no state or requests from the old membership.
       setMembershipVersion((version) => version + 1);
@@ -97,6 +101,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, () => {
     // Replay loss may hide a leave/rejoin and its updated history window. Reload the authorized view.
     setMembershipVersion((version) => version + 1);
+    refreshStatus();
     reloadSoon();
   });
 
@@ -105,9 +110,20 @@ export default function Chat({ app, route, files }: AppPageProps) {
     const data = event.data as { conversation: string; thread: string | null; message: string; reason: string };
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
     if (data.conversation === currentRef.current && document.visibilityState === "visible") return;
-    const message = await chatApi.message(data.conversation, data.message).catch(() => undefined);
     const view = (conversations ?? []).find((entry) => entry.id === data.conversation) ?? await chatApi.conversation(data.conversation).catch(() => undefined);
-    if (!message || !view) return;
+    if (!view) return;
+    // Ephemeral notifications are strictly content-free and never fetch message text (CHAT-161).
+    if (view.kind === "ephemeral") {
+      const shown = new Notification(nameOf(view, me, t), { body: t("chat.ephemeral.notificationBody"), tag: event.id });
+      shown.onclick = () => {
+        window.focus();
+        location.hash = `#${chatRoute({ conversation: data.conversation })}`;
+        shown.close();
+      };
+      return;
+    }
+    const message = await chatApi.message(data.conversation, data.message).catch(() => undefined);
+    if (!message) return;
     const sender = message.sender.kind === "app" && !message.sender.platform && !message.sender.personalAgent ? `${message.sender.name} (${t(message.sender.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")})` : message.sender.name;
     const shown = new Notification(view.kind === "space" ? `${sender} · ${nameOf(view, me, t)}` : sender, {
       body: snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment")), tag: event.id,
@@ -193,12 +209,15 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
     const unread = view.unread > 0 || view.threadUnread > 0;
-    return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
+    return <a key={view.id} className={`ch-nav-item ${unread ? "unread" : ""}`} data-pinned={view.pinned ? "true" : undefined} data-kind={view.kind} href={`#${chatRoute({ conversation: view.id })}`} aria-current={current === view.id ? "page" : undefined}>
       {view.kind === "space" ? <span className="ch-avatar space small" aria-hidden>{name[0]?.toUpperCase()}</span>
         : view.kind === "group" ? <span className="ch-avatar small" aria-hidden><Users size={14}/></span>
         : <Avatar person={view.people.find((person) => person.id !== me) ?? view.people[0]} size={24}/>}
       <span className="ch-nav-name">{name}</span>
       {view.pinned && <span className="ch-pin-badge" title={t("chat.pinned")} aria-label={t("chat.pinned")}><Pin size={14} filled/></span>}
+      {view.kind === "ephemeral" && <span className={`ch-chip ch-ephemeral-badge ch-ephemeral-nav ${view.ephemeral?.endedAt !== undefined ? "ended" : ""}`}
+        aria-label={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}
+        title={t(view.ephemeral?.endedAt !== undefined ? "chat.ephemeral.endedBadge" : "chat.ephemeral.badge")}><Clock3 size={12}/></span>}
       {view.mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
       {view.unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: view.unread })}>{view.unread}</span>
         : view.threadUnread > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: view.threadUnread })}/>}
@@ -211,6 +230,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       <nav className="ch-drawer" aria-label={t("chat.navigation")}>
         <Popover className="ch-new" label={t("chat.newChat")} align="start" icon={<><MessageSquarePlus size={20}/><span>{t("chat.newChat")}</span></>}>
           <button type="button" onClick={() => setDialog("conversation")}>{t("chat.startConversation")}</button>
+          {ephemeralPolicy?.enabled && <button type="button" onClick={() => { setEphemeralTarget(undefined); setDialog("ephemeral"); }}>{t("chat.ephemeral.start")}</button>}
           <button type="button" onClick={() => setDialog("find")}>{t("chat.find.open")}</button>
           <button type="button" onClick={() => void chatApi.self().then((view) => { load(); location.hash = `#${chatRoute({ conversation: view.id })}`; })}>{t("chat.self.open")}</button>
           <button type="button" onClick={() => setDialog("space")}>{t("chat.createSpace")}</button>
@@ -261,6 +281,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
         {place.view === "agent" ? privateConversation || <EmptyPanel text={t("chat.agentUnavailable")}/>
           : place.view === "task" ? <TaskView key={JSON.stringify([storage.scope, place.conversation, place.id, membershipVersion])} conversation={place.conversation} id={place.id} me={me}/>
           : place.view === "conversation" ? <Conversation key={JSON.stringify([storage.scope, place.conversation, membershipVersion])} storage={storage} id={place.conversation} thread={place.thread} message={place.message} ask={place.ask} me={me} catalog={files} translation={offered ? { automatic: offered.automatic.value } : undefined}
+          ephemeralPolicy={ephemeralPolicy} onStartEphemeral={(person) => { setEphemeralTarget(person); setDialog("ephemeral"); }}
           onLeft={() => { load(); location.hash = "#/chat"; }} onChanged={load}/>
           : place.view === "mentions" ? <MentionsList conversations={conversations ?? []} me={me}/>
           : place.view === "starred" ? <HomeList conversations={conversations} me={me} title={t("chat.starred")} starred/>
@@ -272,6 +293,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     {settingsOpen && offered && <ChatSettings automatic={offered.automatic} onClose={() => setSettingsOpen(false)}
       onChanged={(automatic) => setTranslation((current) => current && { ...current, status: { ...current.status, automatic } })}/>}
     {dialog === "conversation" && <NewConversationDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
+    {dialog === "ephemeral" && ephemeralPolicy && <NewEphemeralDialog me={me} policy={ephemeralPolicy} initialPerson={ephemeralTarget} onClose={() => { setDialog(undefined); setEphemeralTarget(undefined); }} onMade={(view) => { setDialog(undefined); setEphemeralTarget(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
     {dialog === "find" && <FindChatDialog onClose={() => setDialog(undefined)} onFound={(id) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: id })}`; }}/>}
     {dialog === "space" && <NewSpaceDialog me={me} onClose={() => setDialog(undefined)} onMade={(view) => { setDialog(undefined); load(); location.hash = `#${chatRoute({ conversation: view.id })}`; }}/>}
   </main>;

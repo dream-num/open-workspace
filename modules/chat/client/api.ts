@@ -1,5 +1,5 @@
 import type {
-  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
+  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
@@ -91,11 +91,20 @@ export const chatApi = {
     callCapability<TranslatedMessages>("translation.message.translate", { conversation, messages, to }),
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
-  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
+  /** Distinct 1:1 ephemeral plain-text conversations (CHAT-158 to CHAT-160). */
+  createEphemeral: (input: { person: string; readSeconds?: number; unreadSeconds?: number }) =>
+    callCapability<ConversationView>("chat.ephemeral.create", input),
+  setEphemeralTimer: (conversation: string, readSeconds: number, unreadSeconds: number) =>
+    callCapability<ConversationView>("chat.ephemeral.timer.set", { conversation, readSeconds, unreadSeconds }),
+  displayEphemeral: (conversation: string, messages: string[]) =>
+    callCapability<{ updated: { id: string; expiresAt: number; readTriggeredAt: number }[] }>("chat.ephemeral.display", { conversation, messages }),
+  endEphemeral: (conversation: string) =>
+    callCapability<{ conversation: string; endedAt: number; endedBy: string }>("chat.ephemeral.end", { conversation }),
   create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.create", input),
   setHistory: (conversation: string, historyEnabled: boolean) =>
@@ -125,6 +134,7 @@ export const chatApi = {
     messageEditWindowMinutes: number;
     messageDeleteEnabled: boolean;
     messageDeleteWindowMinutes: number;
+    ephemeral: Partial<EphemeralPolicy>;
   }>) => callCapability<ChatPolicyView>("chat.policy.update", input),
   retentionSweep: (dryRun = false) => callCapability<RetentionSweepResult>("chat.retention.sweep", { dryRun }),
   summarize: (conversation: string, options: { thread?: string; limit?: number; includeFiles?: boolean } = {}) =>

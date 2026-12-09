@@ -10,7 +10,7 @@ import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-wor
 import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CirclePause, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -343,6 +343,14 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
     case "space": return t("chat.notice.space", { by: names([notice.by]), name: notice.name });
     case "guests_off": return t("chat.notice.guestsOff", { by: names([notice.by]) });
     case "history": return t(notice.enabled ? "chat.notice.historyOn" : "chat.notice.historyOff", { by: names([notice.by]) });
+    case "ephemeral_timer": {
+      const fmt = (seconds: number) => seconds >= 86_400 && seconds % 86_400 === 0 ? t("chat.ephemeral.unitDays", { count: seconds / 86_400 })
+        : seconds >= 3600 && seconds % 3600 === 0 ? t("chat.ephemeral.unitHours", { count: seconds / 3600 })
+        : seconds >= 60 && seconds % 60 === 0 ? t("chat.ephemeral.unitMinutes", { count: seconds / 60 })
+        : t("chat.ephemeral.unitSeconds", { count: seconds });
+      return t("chat.notice.ephemeralTimer", { by: names([notice.by]), read: fmt(notice.readSeconds), unread: fmt(notice.unreadSeconds) });
+    }
+    case "ephemeral_ended": return t("chat.notice.ephemeralEnded", { by: names([notice.by]) });
     case "call": return t("chat.notice.call", { name: names([notice.by]) });
   }
 }
@@ -366,7 +374,7 @@ export interface MessageActions {
   pin?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
-  copyLink(message: ChatMessage): void;
+  copyLink?(message: ChatMessage): void;
 }
 
 export function isOwnMessageSender(sender: ChatAuthor, me: string): boolean {
@@ -410,12 +418,39 @@ interface MessageProps {
   stanceTarget?: DecisionStanceProposalTarget; children?: ReactNode;
 }
 
+/** Live per-message countdown badge shown on messages inside an ephemeral conversation (CHAT-158, CHAT-159). */
+function EphemeralCountdown({ expiresAt, readTriggeredAt }: { expiresAt: number; readTriggeredAt?: number }) {
+  const t = useT();
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const remainingMs = expiresAt - Date.now();
+    if (remainingMs <= 0) return;
+    const stepMs = remainingMs <= 120_000 ? 1000 : 15_000;
+    const timer = window.setInterval(() => setTick(Date.now()), stepMs);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const seconds = Math.max(0, Math.ceil((expiresAt - tick) / 1000));
+  const remaining = seconds >= 86_400 ? t("chat.ephemeral.unitDays", { count: Math.ceil(seconds / 86_400) })
+    : seconds >= 3600 ? t("chat.ephemeral.unitHours", { count: Math.ceil(seconds / 3600) })
+    : seconds >= 60 ? t("chat.ephemeral.unitMinutes", { count: Math.ceil(seconds / 60) })
+    : t("chat.ephemeral.unitSeconds", { count: seconds });
+  return <span
+    className={`ch-chip ch-ephemeral-countdown ${readTriggeredAt !== undefined ? "triggered" : "unread"}`}
+    data-testid="ephemeral-countdown"
+    data-read-triggered={readTriggeredAt !== undefined ? "true" : "false"}
+    data-expires-at={String(expiresAt)}
+  >
+    <Clock3 size={12} aria-hidden/>
+    {t(readTriggeredAt !== undefined ? "chat.ephemeral.countdownRead" : "chat.ephemeral.countdownUnread", { remaining })}
+  </span>;
+}
+
 export function MessageView(props: MessageProps) {
   const locale = useLocale();
   const { message, me } = props;
   // Matrix can deliver different edit events in the same millisecond.
   // A voice message keeps its player while its transcript arrives: what is playing goes on playing.
-  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, locale]);
+  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, message.expiresAt, message.readTriggeredAt, locale]);
   return <MessageRow key={version} {...props} locale={locale}/>;
 }
 
@@ -512,11 +547,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     : editDeadline !== undefined && now > editDeadline && messageWindows
       ? formatMessageWindowReason("edit", messageWindows.editWindowMinutes, t)
       : undefined;
-  const deleteDisabledReason = messageWindows && !messageWindows.deleteEnabled
-    ? t("chat.delete.disabled")
-    : deleteDeadline !== undefined && now > deleteDeadline && messageWindows
-      ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
-      : undefined;
+  const deleteDisabledReason = conversation.kind === "ephemeral"
+    ? undefined
+    : messageWindows && !messageWindows.deleteEnabled
+      ? t("chat.delete.disabled")
+      : deleteDeadline !== undefined && now > deleteDeadline && messageWindows
+        ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
+        : undefined;
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
     tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
     onMouseEnter={refreshClock} onFocus={refreshClock}>
@@ -526,7 +563,15 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         <span className="ch-name"><AuthorName author={message.sender}/></span>
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
+        {conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
+          <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
+        )}
       </div>}
+      {compact && conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
+        <div className="ch-head ch-head-ephemeral">
+          <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
+        </div>
+      )}
       {removed ? (isRecallNotice ? <p className="ch-removed ch-recalled">
         <span>{removedNoticeText(message, me, t)}</span>
         {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
@@ -582,7 +627,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       {mine && actions.edit && !message.voice && (editDisabledReason
         ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
         : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
-      {!nonMessageCard && actions.remove && (effectiveTakeBack?.mode === "recall" ? (
+      {!nonMessageCard && actions.remove && (conversation.kind !== "ephemeral" && effectiveTakeBack?.mode === "recall" ? (
         mine ? (
           !deleteDisabledReason && !recallExpired
             ? <button type="button" aria-label={t("chat.recall")} title={t("chat.recall")} onClick={() => actions.remove!(message)}><Undo2 size={18}/></button>
@@ -610,7 +655,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {actions.makeDecision && <button type="button" data-testid="chat-make-decision" onClick={() => actions.makeDecision!(message)}><ListChecks size={18}/>{t("chat.makeDecision")}</button>}
         {actions.proposeForDecision && <button type="button" data-testid="chat-propose-for-decision" onClick={() => actions.proposeForDecision!(message)}><ListChecks size={18}/>{t("chat.proposeForDecision")}</button>}
       </Popover>}
-      <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
+      {actions.copyLink && <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink!(message)}><LinkIcon size={18}/></button>}
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
     </div>}
   </article>;

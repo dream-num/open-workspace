@@ -92,15 +92,21 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const memberIds = new Set(members.map((member) => member.user));
     // A mention names a member of the conversation; one of someone else is text alone (CHAT-011).
     const mentions = mentioned.filter((user) => memberIds.has(user));
-    const classifiedAt = event.message.files.length === 0 || deps.fileMeta !== undefined ? deps.now() : undefined;
-    const classified = classifiedAt !== undefined ? classifyMessageContent(event.message, deps.fileMeta) : undefined;
-    const historyOff = conversation.kind !== "self" && conversation.kind !== "ephemeral" && conversation.historyEnabled === false;
+    const isEphemeral = conversation.kind === "ephemeral";
+    const classifiedAt = isEphemeral || event.message.files.length === 0 || deps.fileMeta !== undefined ? deps.now() : undefined;
+    const classified = !isEphemeral && classifiedAt !== undefined ? classifyMessageContent(event.message, deps.fileMeta) : undefined;
+    const historyOff = conversation.kind !== "self" && !isEphemeral && conversation.historyEnabled === false;
     const expiryHours = deps.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS;
-    const expiresAt = historyOff ? event.at + expiryHours * 3_600_000 : undefined;
+    const ephemeralUnreadExpiresAt = isEphemeral && conversation.ephemeralConfig
+      ? event.at + conversation.ephemeralConfig.unreadSeconds * 1000
+      : undefined;
+    const expiresAt = ephemeralUnreadExpiresAt ?? (historyOff ? event.at + expiryHours * 3_600_000 : undefined);
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
-      ...(conversation.kind !== "ephemeral" ? { historyEnabled: !historyOff } : {}),
+      historyEnabled: isEphemeral ? false : !historyOff,
+      ...(ephemeralUnreadExpiresAt !== undefined ? { unreadExpiresAt: ephemeralUnreadExpiresAt } : {}),
       ...(expiresAt !== undefined ? { expiresAt } : {}),
+      ...(isEphemeral && classifiedAt !== undefined ? { classifiedAt } : {}),
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(classified ? {
@@ -159,7 +165,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
     }
-    if (!app && !namesAgent(context) && sender && event.message.picked) {
+    if (!app && !namesAgent(context) && sender && event.message.picked && conversation.kind !== "ephemeral") {
       const seen = new Set<string>();
       for (const { ref } of event.message.mentions) {
         if (ref.resource.type !== CONVERSATION || ref.resource.workspace !== workspace || ref.resource.id !== conversation.id

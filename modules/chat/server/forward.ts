@@ -82,7 +82,7 @@ export function chatForwarding(deps: ForwardDeps) {
     }
     if (ref.kind === "conversation") {
       const view = await chat.conversation(context, ref.id);
-      if (!view.may.post.allowed) return blocked("unavailable");
+      if (!view.may.post.allowed || view.kind === "ephemeral") return blocked("unavailable");
       if (view.kind === "self") return own;
       if (view.kind === "direct") {
         const other = view.people.find(person => person.id !== me);
@@ -168,6 +168,9 @@ export function chatForwarding(deps: ForwardDeps) {
       return sources.get(id);
     }
     const { conversation } = await chat.within(context, input.conversation);
+    if (conversation.kind === "ephemeral") {
+      throw new WorkspaceError("forbidden", "Messages from an ephemeral conversation cannot be forwarded.");
+    }
     const source = await chat.message(context, { conversation: conversation.id, message: input.message });
     if (source.removed || source.unavailable || source.notice) throw new WorkspaceError("not_found", "That message is no longer available for forwarding.");
     const use: ChatTargetUse = { purpose, from: conversation.id, message: source.id };

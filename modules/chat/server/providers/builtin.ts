@@ -139,8 +139,10 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
     async state(_workspace): Promise<ProviderState> {
       return { configured: true, ready: true, server: "Open Workspace built-in", version: "1.0" };
     },
-    async createRoom(_workspace, _conversation, _members) {
-      return `${BUILTIN_ROOM_PREFIX}${randomUUID()}`;
+    async createRoom(_workspace, conversation, _members) {
+      return conversation.kind === "ephemeral"
+        ? `${BUILTIN_ROOM_PREFIX}eph:${randomUUID()}`
+        : `${BUILTIN_ROOM_PREFIX}${randomUUID()}`;
     },
     async setMembers(_workspace, _room, _members) {
       // Membership and roles are enforced authoritatively in chat_conversations and chat_members.
@@ -177,7 +179,8 @@ export function builtinChatProvider(options: BuiltinProviderOptions): ChatProvid
           at,
           payload: { message: storedMessage },
           // Voice messages are found by their transcript event, never their placeholder body.
-          ...(!storedMessage.voice && searchTextOf(storedMessage.text) ? { searchText: searchTextOf(storedMessage.text) } : {}),
+          // Ephemeral rooms are never indexed for search (CHAT-161).
+          ...(!storedMessage.voice && !room.startsWith(`${BUILTIN_ROOM_PREFIX}eph:`) && searchTextOf(storedMessage.text) ? { searchText: searchTextOf(storedMessage.text) } : {}),
         };
         await store.putProviderEvent(row);
         return toProviderEvent(row) as Extract<ProviderEvent, { type: "message" }>;

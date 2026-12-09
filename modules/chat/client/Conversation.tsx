@@ -695,6 +695,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     ...(view?.may.post.allowed && { quote: (entry: ChatMessage) => {
       if (inThread) setThreadEditing(undefined); else setEditing(undefined);
+      const targetThread = inThread ? openThread : undefined;
+      const existing = storage.drafts.get(id, targetThread);
+      storage.drafts.set(id, targetThread, { ...(existing ?? { text: "", picked: [] }), quote: entry.id });
       setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
     } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),

@@ -482,10 +482,11 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   .ch-bar { grid-template-columns: max-content minmax(0, 1fr) max-content; column-gap: 8px; }
   .ch-logo > span:last-child { display: none; }
   .ch-back { display: inline-grid; }
-  .ch-thread { position: absolute; inset: 0; z-index: 5; border-inline-start: 0; }
+  .ch-main { isolation: isolate; }
+  .ch-thread { position: absolute; inset: 0; z-index: 25; border-inline-start: 0; }
   .ch-thread .narrow { display: block; }
   .ch-thread .wide { display: none; }
-  .ch-side { position: absolute; inset: 0; z-index: 5; }
+  .ch-side { position: absolute; inset: 0; z-index: 25; }
   .ch-conversation-tools { gap: 0; }
   /* Keep every conversation's name readable when its controls need a second row: a direct message's, a group's and
      one's own have as many as a space's, and squeezed their name to nothing at 390px. */

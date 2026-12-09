@@ -95,7 +95,7 @@ export function sqliteFeatureSuites(database: SqliteDatabase): FeatureSuitesRepo
         );
       }
     },
-  });
+  }, { joins: true });
 }
 
 export function postgresFeatureSuites(database: PostgresDatabase): FeatureSuitesRepository {
@@ -128,5 +128,5 @@ export function postgresFeatureSuites(database: PostgresDatabase): FeatureSuites
         );
       }
     },
-  });
+  }, { joins: true });
 }

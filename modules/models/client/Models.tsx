@@ -247,7 +247,7 @@ export default function AiModels({ route }: AdminPageProps) {
       <p className="ad-message" role="status">{t("models.suiteDisabledTab.body")}</p>
       <p><a className="ad-button primary" href="#/admin/p/workspace.featureSuites">{t("models.suiteDisabledTab.action")}</a></p>
     </section>}
-    {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
+    {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases && aiOperationsEnabled}/>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp} modelsConfigured={modelsConfigured}/>}

@@ -37,14 +37,18 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   // BP93: Enable the `policies` Feature Suite (default OFF) for this test and restore in finally.
   await call(admin, "admin.featureSuites.set", { suiteId: "policies", enabled: true });
 
+  let salesDeptId: string | undefined;
+  let engDeptId: string | undefined;
   try {
   // Set up Sales and Engineering departments; assign Bob -> Sales.
   const salesDept = await call<{ id: string }>(admin, "organization.department.create", {
     name: `BP84 Sales ${stamp}`,
   });
+  salesDeptId = salesDept.id;
   const engDept = await call<{ id: string }>(admin, "organization.department.create", {
     name: `BP84 Engineering ${stamp}`,
   });
+  engDeptId = engDept.id;
   await call(admin, "organization.member.departments.set", {
     userId: salesUserId,
     primaryDepartmentId: salesDept.id,
@@ -177,6 +181,17 @@ test("BP84-Lite E2E: My policies department scoping, date picker (20 Mar v1 vs 2
   await expect(pinSection.getByTestId("policy-exception-chip")).toContainText("One-off exception");
   await expect(pinSection.getByTestId("policy-exception-reason")).toContainText("Strategic enterprise renewal");
   } finally {
+    await call(admin, "organization.member.departments.set", {
+      userId: salesUserId,
+      primaryDepartmentId: null,
+      secondaryDepartmentIds: [],
+    }).catch(() => undefined);
+    if (salesDeptId) {
+      await call(admin, "organization.department.archive", { id: salesDeptId }).catch(() => undefined);
+    }
+    if (engDeptId) {
+      await call(admin, "organization.department.archive", { id: engDeptId }).catch(() => undefined);
+    }
     await call(admin, "admin.featureSuites.set", { suiteId: "policies", enabled: false }).catch(() => undefined);
   }
 });

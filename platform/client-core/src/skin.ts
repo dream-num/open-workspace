@@ -18,7 +18,7 @@ export const skinClasses: readonly string[] = [
   "atmo-aurora", "atmo-aurora-alive", "atmo-aurora-field", "atmo-aurora-field-a", "atmo-aurora-field-b",
   "atmo-aurora-field-c", "atmo-aurora-grid", "atmo-aurora-subtle", "atmo-aurora-vivid", "atmo-blur-title",
   "atmo-blur-word", "atmo-hairline", "atmo-hairline-alive", "atmo-hairline-compact", "atmo-hairline-fallback",
-  "atmo-hairline-layer", "atmo-hairline-node", "atmo-hairline-pulse", "atmo-hairline-svg", "atmo-spotlight",
+  "atmo-hairline-frameless", "atmo-hairline-layer", "atmo-hairline-node", "atmo-hairline-pulse", "atmo-hairline-svg", "atmo-spotlight",
   "atmo-spotlight-active", "atmo-spotlight-flush", "avatar", "bare", "branded", "consent",
   "consent-actions", "consent-code", "consent-duration", "consent-everything", "consent-grants", "consent-items", "consent-note", "consent-notice", "consent-organization", "consent-other", "consent-scopes", "consent-wide",
   "current", "destructive", "dialog-actions", "disabled", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",

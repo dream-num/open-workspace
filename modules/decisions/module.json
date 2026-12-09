@@ -6,6 +6,38 @@
     "zh-CN": {
       "name": "决策",
       "description": "工作区决策记录、版本化选项、固定依据材料、建议与待确认提案。"
+    },
+    "zh-TW": {
+      "name": "決策",
+      "description": "工作區決策紀錄、版本化選項、固定依據材料、建議與待確認提案。"
+    },
+    "ja-JP": {
+      "name": "意思決定",
+      "description": "ワークスペースの意思決定記録：論点、バージョン管理された選択肢、固定された根拠資料、推奨案、判断理由、関連アクション、提案キュー。"
+    },
+    "ko-KR": {
+      "name": "의사결정",
+      "description": "작업 공간 의사결정 기록: 질문, 버전 관리된 선택지, 고정된 근거 자료, 권장 사항, 결정 사유, 연결된 작업 및 제안된 의사결정."
+    },
+    "de-DE": {
+      "name": "Entscheidungen",
+      "description": "Zentrales Entscheidungsregister: Fragestellungen, versionierte Optionen, angeheftete Unterlagen, Empfehlungen, Begründungen, verknüpfte Aufgaben und vorgeschlagene Entscheidungen."
+    },
+    "fr-FR": {
+      "name": "Décisions",
+      "description": "Registre des décisions de travail : questions, options versionnées, documents épinglés, recommandations, justifications, actions liées et décisions proposées."
+    },
+    "es-ES": {
+      "name": "Decisiones",
+      "description": "Registro de decisiones de trabajo: preguntas, opciones con versiones, materiales fijados, recomendaciones, fundamentos, acciones vinculadas y decisiones propuestas."
+    },
+    "pt-BR": {
+      "name": "Decisões",
+      "description": "Registro de decisões de trabalho: perguntas, opções com versões, materiais fixados, recomendações, justificativas, ações vinculadas e decisões propostas."
+    },
+    "ar-SA": {
+      "name": "القرارات",
+      "description": "سجل القرارات العملية: الأسئلة والخيارات بإصدارات والمواد المثبتة والتوصيات والمبررات والإجراءات المرتبطة والقرارات المقترحة."
     }
   }
 }

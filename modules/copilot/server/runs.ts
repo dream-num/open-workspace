@@ -740,8 +740,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (!crowded && entry.module === "drive") return 2;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
-      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, personal learning & AI disclosure settings, bitemporal knowledge management, and attention-kind catalog wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
-      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.ics\.import$|copilot\.wake\.(?:get|set)$|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.)|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$)/.test(entry.id)) return 4;
+      // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, and attention-kind catalog wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
+      if (crowded && /^(?:admin\.(?:import|export\.personal)\.|calendar\.(?:ics\.import$|provider\.|externalAccount\.|external\.write$)|copilot\.wake\.(?:get|set)$|decisions\.|drive\.(?:approval\.|file\.(?:lock|unlock|versions)$|policy\.approvals\.)|forms\.|approvals\.|knowledge\.(?:fact\.|facts\.|conflict\.)|mail\.anchor\.resolve$|models\.(?:learning|disclosure)\.|notifications\.attention\.kinds$)/.test(entry.id)) return 4;
       return 3;
     };
     const tool = (entry: CatalogEntry, as?: OutsideTool): AgentTool => ({

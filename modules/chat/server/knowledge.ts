@@ -5,6 +5,7 @@ import type { ResourceRef } from "@open-workspace/core/resource";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
 import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
+import { canReadMessage, isMessageExpired } from "./lifecycle.ts";
 import type { ChatProvider } from "./provider.ts";
 import type { ChatRepository, StoredConversation, StoredMember, StoredMessage } from "./repository.ts";
 import type { Chat } from "./service.ts";
@@ -26,8 +27,8 @@ const revisionOf = (message: StoredMessage, space: StoredConversation) => create
   .update(JSON.stringify([message.conversation, message.eventId, message.editEvent ?? null, message.linkPreview?.title ?? null, ...(topicsAllowed(space, message) ? ["topics"] : [])])).digest("hex");
 const indexable = (message: StoredMessage | undefined): message is StoredMessage => Boolean(message && !message.removedAt && !message.notice);
 
-export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, provider: ChatProvider,
-  registry: CapabilityRegistry | undefined, enabled: (workspace: string) => Promise<boolean>): IndexedSource {
+export function chatPassages(chat: Pick<Chat, "within" | "currentReader"> & { now?: () => number }, repository: ChatRepository, provider: ChatProvider,
+  registry: CapabilityRegistry | undefined, enabled: (workspace: string) => Promise<boolean>, now: () => number = chat.now ?? Date.now): IndexedSource {
   return {
     module: "chat",
     indexingPlace: { type: CONVERSATION, async ancestors(place) {
@@ -59,9 +60,9 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
     async read(resource) {
       if (!own(resource, MESSAGE)) return undefined;
       const message = await repository.message(resource.workspace, resource.id);
-      if (!indexable(message)) return undefined;
+      if (!indexable(message) || isMessageExpired(message, now())) return undefined;
       const conversation = await repository.conversation(resource.workspace, message.conversation);
-      if (!conversation || conversation.deletedAt || conversation.encrypted || !conversation.room) return undefined;
+      if (!conversation || conversation.deletedAt || conversation.encrypted || conversation.kind === "ephemeral" || !conversation.room) return undefined;
       const event = message.editEvent ?? message.eventId;
       const content = (await provider.read(resource.workspace, conversation.room, [event])).get(event);
       // The provider leaves out what it cannot give at the moment. Failing keeps what is indexed and lets the task try again.
@@ -78,20 +79,21 @@ export function chatPassages(chat: Pick<Chat, "within" | "currentReader">, repos
       if (!await enabled(context.workspace)) return resources.map(() => undefined);
       const reader = await chat.currentReader(context);
       if (!reader) return resources.map(() => undefined);
+      const at = now();
       const memberships = new Map<string, { member: StoredMember; conversation: StoredConversation } | undefined>();
       const revisions: (string | undefined)[] = [];
       for (const resource of resources) {
         const message = resource.workspace === context.workspace && own(resource, MESSAGE) ? await repository.message(context.workspace, resource.id) : undefined;
-        if (!indexable(message)) { revisions.push(undefined); continue; }
+        if (!indexable(message) || isMessageExpired(message, at)) { revisions.push(undefined); continue; }
         if (!memberships.has(message.conversation)) {
           // The rule Chat's own reads use: an active member, in a conversation that still exists and admits them.
-          memberships.set(message.conversation, await chat.within(reader, message.conversation).then(found => found.conversation.encrypted ? undefined : found, (error: unknown) => {
+          memberships.set(message.conversation, await chat.within(reader, message.conversation).then(found => found.conversation.encrypted || found.conversation.kind === "ephemeral" ? undefined : found, (error: unknown) => {
             if (error instanceof WorkspaceError) return undefined;
             throw error;
           }));
         }
         const current = memberships.get(message.conversation);
-        const readable = current && message.position >= current.member.firstPosition && (!needsProductGrant(reader) ||
+        const readable = current && canReadMessage(current.member, message, at) && (!needsProductGrant(reader) ||
           await registry?.admitRead("chat.message.get", { conversation: message.conversation, message: message.id }, reader, mode));
         revisions.push(readable ? revisionOf(message, current.conversation) : undefined);
       }

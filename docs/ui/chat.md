@@ -321,4 +321,19 @@ Rendered inside `ChatPolicyPanel` (`Admin › Apps › Chat`) with the existing 
 | Policy note (`.ch-policy-note`) | `12px/16px` `--ow-color-on-surface-variant` | States that space managers and administrators can still remove any message at any time, that recalled messages follow retention rules and legal holds, and that changing the mode applies only to later actions |
 | Help disclosure | Native `<details>` / `<summary>` (`13px/20px` weight `500` `--ow-color-primary` summary; `12px/18px` `--ow-color-on-surface-variant` body) | Explains the published default sources (Feishu 24-hour default, WeChat 2-minute minimum and 5-minute client-only re-edit) and bridged platform limits (such as Feishu's 24-hour ceiling) |
 
+## Message hover toolbar, More menu, and phone action sheet (LK5)
+
+`CHAT-139` to `CHAT-146` ([requirements-chat.md](../requirements-chat.md#41-workspace-link-cards-outside-link-previews-and-the-message-toolbar-lk0lk5)). Follows Google Chat's floating hover/focus toolbar above every message (plain bubbles and messages with cards) and three-group More menu (`docs/ui/chat.md`, "A space and its threads"):
+
+- **Two-pill hover / keyboard-focus toolbar (`.ch-actions`)**: floats above the message (`top: -24px`), rendered as two side-by-side rounded pill groups (`border-radius: 20px`, `padding: 2px 4px`, `28 × 28px` round icon buttons, `6px` gap between pills):
+  - **Quick reactions pill (`.ch-actions-reactions`)**: 3 per-person most recently used emoji buttons synced across devices via user-scoped `chat.quickReactions`. Until a person has used 3 emoji, remaining slots are filled from the defaults `["👍", "😂", "❤️"]`; adding a reaction prepends that emoji to the caller's recent-3 list.
+  - **Actions pill (`.ch-actions-tools`)**: on one's own message — Add reaction, Edit (when editable), Reply in thread, More (`⋮`); on another's message — Add reaction, Reply in thread, Reply (Quote in reply), More (`⋮`).
+- **Three-group More menu (`.ch-more-menu`)**: `min-width: 210px`, `border-radius: 16px`, `padding: 8px 0`, `32px` rows (`padding: 6px 12px`, `14px/20px`), with `ArrowUp`/`ArrowDown`/`Home`/`End` navigation and `Escape` closing and returning focus to the More trigger:
+  1. `Quote in reply`, `Forward message` (and `Reply in thread` if not inline)
+  2. `Mark as unread` (`chat.unread.mark`), `Star` / `Unstar` (`chat.message.star` / `chat.message.unstar`), `Pin to board` (relabelled existing pin), `Forward to inbox` (`chat.message.to.inbox`, shown only when Mail is installed and the caller has a workspace mailbox), `Add to Tasks` (`chat.message.to.task`, shown only when Tasks is installed and enabled), `Copy message link` (with `"Link copied"` toast), followed by Open Workspace extensions: `Translate` and `Mark as a decision`
+  3. `Delete` (zh `删除`) in remove mode, or `Recall` (zh `撤回`) in recall mode (shown disabled with reason after the recall window elapses; omitted for readers without delete/recall rights)
+- **Phone long-press bottom sheet (`390 × 844`, `CHAT-146`)**: long-pressing a message opens `.ch-message-sheet` (`border-radius: 24px 24px 0 0`) with the 3 quick reactions + Add reaction (`48 × 48px` targets) on top, followed by inline actions and all three More menu groups in the same order (`48px` minimum row height).
+- **Starred messages view**: `#/chat/starred` adds a dedicated **Starred messages** section (`chat.starred.list`, newest first) above starred conversations, each clicking through to its message and offering an inline Unstar button. Verified at `1440 × 900` and `390 × 844` in `tests/chat-toolbar.spec.ts`.
+
+
 

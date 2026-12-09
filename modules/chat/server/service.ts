@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
+  CHAT_VOICE_MESSAGE_USE, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -19,6 +19,9 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import { confirmedActOf, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ChatPostTarget } from "@open-workspace/server-core/chat-posts";
+import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { InboxForward } from "@open-workspace/server-core/inbox-forward";
+import type { SpaceTodos } from "@open-workspace/server-core/space-todos";
 import type { Mentionable } from "@open-workspace/server-core/mentionable";
 import { displayMentions, draftMentions, offersApps, offersGoals, personWriting, referenceNames as directoryNames } from "./mentions.ts";
 import type { Events } from "@open-workspace/server-core/events";
@@ -103,10 +106,16 @@ export interface ChatDeps {
   onRecallBridged?(workspace: string, conversation: string, message: string): Promise<BridgeRecallWarning[]>;
   /** Outside https link preview service (LK4; CHAT-131 to CHAT-133). */
   linkPreviews?: () => LinkPreviewService | undefined;
-  /** Configuration service for reading/updating personal Chat preferences such as `chat.linkPreviews.personal`. */
+  /** Configuration service for reading/updating personal Chat preferences (`chat.linkPreviews.personal`, `chat.quickReactions`). */
   configuration?: ConfigurationService;
   /** Deployment public URL, used to distinguish workspace links from outside URLs on edit. */
   publicUrl?: string;
+  /** Optional Mail port for delivering a forwarded message into the caller's own workspace mailbox (CHAT-144). */
+  inboxForward?: () => InboxForward | undefined;
+  /** Optional Tasks port for adding a message as a personal task (CHAT-145). */
+  spaceTodos?: () => SpaceTodos | undefined;
+  /** Public origin of the workspace page for message & file links in forwarded mail / tasks. */
+  origin?: () => string;
   now?: () => number;
 }
 
@@ -160,6 +169,66 @@ export function createChat(deps: ChatDeps) {
   const transcribing = new Set<Promise<void>>();
   /** Messages sent in the last minute, by person: the rate limit of CHAT-015. */
   const recent = new Map<string, number[]>();
+
+  function normalizeQuickReactions(raw: readonly unknown[] | undefined): string[] {
+    const out: string[] = [];
+    for (const item of raw ?? []) {
+      if (typeof item !== "string") continue;
+      const clean = item.trim();
+      if (!clean || [...clean].length > 8 || out.includes(clean)) continue;
+      out.push(clean);
+      if (out.length === 3) break;
+    }
+    for (const fallback of DEFAULT_QUICK_REACTIONS) {
+      if (out.length === 3) break;
+      if (!out.includes(fallback)) out.push(fallback);
+    }
+    return out;
+  }
+
+  async function getQuickReactions(context: ExecutionContext): Promise<string[]> {
+    if (!deps.configuration || context.actor.kind !== "person") return [...DEFAULT_QUICK_REACTIONS];
+    const value = await deps.configuration.value<string[]>("chat.quickReactions", placesOf(context.workspace, context.actor.id)).catch(() => undefined);
+    return normalizeQuickReactions(value);
+  }
+
+  async function saveQuickReactions(context: ExecutionContext, emojis: string[]): Promise<void> {
+    if (!deps.configuration || context.actor.kind !== "person") return;
+    const place = placesOf(context.workspace, context.actor.id);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const current = await deps.configuration.stored("chat.quickReactions", "user", place).catch(() => undefined);
+      try {
+        await deps.configuration.change("chat.quickReactions", "user", place, {
+          value: emojis,
+          expectedVersion: current?.version ?? 0,
+          actor: context.actor.id,
+        }, context);
+        return;
+      } catch (error) {
+        if (attempt === 0 && error instanceof WorkspaceError && error.code === "conflict") continue;
+        return;
+      }
+    }
+  }
+
+  async function recordQuickReaction(context: ExecutionContext, emoji: string): Promise<void> {
+    const current = await getQuickReactions(context);
+    const next = normalizeQuickReactions([emoji, ...current.filter((item) => item !== emoji)]);
+    if (next.length === current.length && next.every((item, idx) => item === current[idx])) return;
+    await saveQuickReactions(context, next);
+  }
+
+  async function conversationTitleOf(context: ExecutionContext, conversation: StoredConversation): Promise<string> {
+    if (conversation.name.trim()) return conversation.name.trim();
+    if (conversation.kind === "self") return `${context.actor.name || context.actor.id} (you)`;
+    const members = (await repository.members(context.workspace, conversation.id))
+      .filter((entry) => entry.state === "active")
+      .map((entry) => entry.user);
+    const others = members.filter((id) => id !== context.actor.id);
+    const namesMap = await peopleOf(context.workspace, others.length ? others : members);
+    const list = (others.length ? others : members).map((id) => personOf(namesMap, id).name).filter(Boolean);
+    return list.join(", ") || "Direct message";
+  }
 
   async function quotedEvent(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, id: string, thread?: string) {
     const source = await oneMessage(context, conversation, member, id);
@@ -455,6 +524,7 @@ export function createChat(deps: ChatDeps) {
         historyDefaultLocked: policies.historyDefaultLocked,
         hasExternal: external,
       };
+      const mainRead = reads.find((entry) => entry.thread === "");
       views.push({
         id: conversation.id, kind: conversation.kind, name: conversation.name, ...(conversation.description ? { description: conversation.description } : {}),
         people: shown.map((user) => personOf(people, user)), mentionableConnectors: [], memberCount: members.length, role: member.role,
@@ -464,7 +534,7 @@ export function createChat(deps: ChatDeps) {
         historyLocked: policies.historyDefaultLocked,
         settings: conversation.settings, starred: member.starred, muted: member.muted, notify: member.notify,
         unread: counts?.unread ?? 0, threadUnread: counts?.threadUnread ?? 0, mentions: counts?.mentions ?? 0,
-        readPosition: reads.find((entry) => entry.thread === "")?.position ?? 0, createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
+        readPosition: mainRead?.position ?? 0, ...(mainRead?.markedUnread ? { markedUnread: true } : {}), createdAt: conversation.createdAt, lastActivityAt: conversation.lastActivityAt,
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
@@ -567,13 +637,15 @@ export function createChat(deps: ChatDeps) {
       deps.approvalCards ? deps.approvalCards(context, conversation.id, messageIds).catch(() => new Map<string, ChatApprovalCard>()) : new Map<string, ChatApprovalCard>(),
     ]);
     const proposalByMessage = new Map(proposals.filter((entry) => entry.pollMessageId).map((entry) => [entry.pollMessageId!, meetingViewOf(entry)]));
-    const [threads, unread, follows, reactions, quotes] = await Promise.all([
+    const [threads, unread, follows, reactions, quotes, starredIds] = await Promise.all([
       repository.threads(workspace, conversation.id, roots, member.firstPosition),
       repository.threadUnread(workspace, context.actor.id, conversation.id, roots, member.firstPosition),
       repository.follows(workspace, context.actor.id, conversation.id),
       repository.reactions(workspace, stored.map((message) => message.id)),
       messageQuotes(context, conversation, member, [...new Set(quoteIds)]),
+      repository.starredMessageIds(workspace, context.actor.id, messageIds),
     ]);
+    const starredSet = new Set(starredIds);
     const people = await peopleOf(workspace, [
       ...stored.filter((message) => !message.app).map((message) => message.sender), ...readable.flatMap((message) => message.mentions), ...threads.flatMap((thread) => thread.repliers),
       ...stored.flatMap((message) => message.app?.personalFace ? [message.app.requester] : []),
@@ -689,6 +761,7 @@ export function createChat(deps: ChatDeps) {
         ...(!removed && surveyCards.has(message.id) ? { survey: surveyCards.get(message.id) } : {}),
         ...(!removed && approvalCards.has(message.id) ? { approvalCard: approvalCards.get(message.id) } : {}),
         ...(!removed && Boolean(message.app?.personalFace || message.app?.organizationAgent || message.app?.task) ? { aiGenerated: true } : {}),
+        ...(!removed && starredSet.has(message.id) ? { starred: true } : {}),
       };
     });
   }
@@ -1770,7 +1843,7 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) {
       await callerRole(context);
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
@@ -1786,6 +1859,10 @@ export function createChat(deps: ChatDeps) {
           expectedVersion: current.version,
           actor: context.actor.id,
         }, context);
+      }
+      if (input.quickReactions !== undefined && deps.configuration && context.actor.kind === "person") {
+        const next = normalizeQuickReactions(input.quickReactions);
+        await saveQuickReactions(context, next);
         await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
       }
       if (input.conversation) {
@@ -1799,9 +1876,12 @@ export function createChat(deps: ChatDeps) {
           await publish(context, "chat.preference.changed", { conversation: member.conversation, thread: null }, context.actor.id);
         });
       }
-      const pausedUntil = await repository.pausedUntil(context.workspace, context.actor.id);
-      const linkPref = (await settings.linkPreviews(context.workspace, context.actor.id)).personal;
-      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref };
+      const [pausedUntil, linkPref, quickReactions] = await Promise.all([
+        repository.pausedUntil(context.workspace, context.actor.id),
+        settings.linkPreviews(context.workspace, context.actor.id).then((v) => v.personal),
+        getQuickReactions(context),
+      ]);
+      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions };
     },
 
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
@@ -2324,6 +2404,9 @@ export function createChat(deps: ChatDeps) {
         await provider.redact(context.workspace, room(conversation), mine.eventId);
         await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${mine.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: mine.eventId });
       }
+      if (input.on && context.actor.kind === "person" && deps.configuration) {
+        await recordQuickReaction(context, emoji);
+      }
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
@@ -2348,6 +2431,207 @@ export function createChat(deps: ChatDeps) {
         return changed;
       });
       return { conversation: conversation.id, thread: thread || null, position, moved };
+    },
+
+    /** Marks a conversation or thread unread starting from a specific message (CHAT-141). */
+    async markUnread(context: ExecutionContext, input: { conversation: string; thread?: string; message: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
+      if (input.thread !== undefined && stored.thread !== input.thread) {
+        throw new WorkspaceError("invalid_input", input.thread ? "That message is not a reply in this thread." : "That message is in a thread: name the thread.");
+      }
+      const thread = stored.thread;
+      const position = Math.max(0, stored.position - 1);
+      const moved = await repository.atomically(context.workspace, async (store) => {
+        const changed = await store.setRead({
+          workspace: context.workspace, conversation: conversation.id, user: context.actor.id, thread, position, at: now(), markedUnread: true,
+        });
+        if (changed) {
+          await publish(context, "chat.read.changed", { conversation: conversation.id, thread: thread || null }, context.actor.id);
+        }
+        return changed;
+      });
+      return { conversation: conversation.id, thread: thread || null, position, moved };
+    },
+
+    /** Privately stars a message for the caller alone (CHAT-142). */
+    async starMessage(context: ExecutionContext, input: { conversation: string; message: string }) {
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
+      const starredAt = now();
+      await repository.atomically(context.workspace, async (store) => {
+        const added = await store.starMessage({
+          workspace: context.workspace, personId: context.actor.id, messageId: stored.id, conversationId: conversation.id, starredAt,
+        });
+        if (added) {
+          await publish(context, "chat.message.starred", { conversation: conversation.id, message: stored.id, starred: true }, context.actor.id);
+          await publish(context, "chat.preference.changed", { conversation: conversation.id, thread: stored.thread || null }, context.actor.id);
+        }
+      });
+      return { conversation: conversation.id, message: stored.id, starred: true, starredAt };
+    },
+
+    /** Privately unstars a message for the caller alone (CHAT-142). */
+    async unstarMessage(context: ExecutionContext, input: { conversation: string; message: string }) {
+      await callerRole(context);
+      await repository.atomically(context.workspace, async (store) => {
+        const removed = await store.unstarMessage(context.workspace, context.actor.id, input.message);
+        if (removed) {
+          await publish(context, "chat.message.starred", { conversation: input.conversation, message: input.message, starred: false }, context.actor.id);
+          await publish(context, "chat.preference.changed", { conversation: input.conversation, thread: null }, context.actor.id);
+        }
+      });
+      return { conversation: input.conversation, message: input.message, starred: false };
+    },
+
+    /** Lists the caller's privately starred messages newest first, omitting any they can no longer read (CHAT-142). */
+    async starredMessages(context: ExecutionContext, input: { limit?: number; cursor?: string } = {}): Promise<{ messages: StarredMessageView[]; cursor?: string }> {
+      await callerRole(context);
+      const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
+      let beforeAt: number | undefined;
+      let beforeId: string | undefined;
+      if (input.cursor) {
+        const sep = input.cursor.indexOf(":");
+        if (sep > 0) {
+          const parsedAt = Number(input.cursor.slice(0, sep));
+          const parsedId = input.cursor.slice(sep + 1);
+          if (Number.isFinite(parsedAt) && parsedId) {
+            beforeAt = parsedAt;
+            beforeId = parsedId;
+          }
+        }
+      }
+      const results: StarredMessageView[] = [];
+      let nextCursor: string | undefined;
+      const accessCache = new Map<string, { conversation: StoredConversation; member: StoredMember; title: string } | null>();
+      const batchSize = Math.min(limit * 2, 100);
+      for (let rounds = 0; rounds < 10 && results.length < limit; rounds++) {
+        const rows = await repository.starredMessages(context.workspace, context.actor.id, {
+          ...(beforeAt !== undefined ? { beforeAt, beforeId } : {}),
+          limit: batchSize,
+        });
+        if (!rows.length) break;
+        for (let i = 0; i < rows.length; i++) {
+          const row = rows[i];
+          let access = accessCache.get(row.conversationId);
+          if (access === undefined) {
+            try {
+              const found = await within(context, row.conversationId);
+              const title = await conversationTitleOf(context, found.conversation);
+              access = { ...found, title };
+            } catch {
+              access = null;
+            }
+            accessCache.set(row.conversationId, access);
+          }
+          if (!access) continue;
+          const stored = await repository.message(context.workspace, row.messageId);
+          if (!stored || stored.conversation !== access.conversation.id || stored.position < access.member.firstPosition || stored.removedAt || stored.notice) continue;
+          const [view] = await messageViews(context, access.conversation, access.member, [stored]);
+          if (!view || view.removed) continue;
+          results.push({ conversation: access.conversation.id, conversationName: access.title, message: { ...view, starred: true }, starredAt: row.starredAt });
+          if (results.length >= limit) {
+            const hasMoreInBatch = i + 1 < rows.length;
+            const hasMorePages = rows.length === batchSize;
+            if (hasMoreInBatch || hasMorePages) nextCursor = `${row.starredAt}:${row.messageId}`;
+            break;
+          }
+        }
+        if (results.length >= limit || rows.length < batchSize) break;
+        const last = rows[rows.length - 1];
+        beforeAt = last.starredAt;
+        beforeId = last.messageId;
+      }
+      return { messages: results, ...(nextCursor ? { cursor: nextCursor } : {}) };
+    },
+
+    /** Forwards a message into the caller's own workspace mailbox via INBOX_FORWARD (CHAT-144). */
+    async forwardToInbox(context: ExecutionContext, input: { conversation: string; message: string }) {
+      const inbox = deps.inboxForward?.();
+      if (!inbox || !(await inbox.available(context))) {
+        throw new WorkspaceError("not_configured", "Forward to inbox requires Mail with a workspace mailbox.");
+      }
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
+      const [view] = await messageViews(context, conversation, member, [stored]);
+      if (!view) throw messageNotFound();
+      const baseOrigin = (deps.origin?.() ?? "").replace(/\/+$/, "");
+      const link = `${baseOrigin}/#${chatRoute({ conversation: conversation.id, ...(view.thread ? { thread: view.thread } : {}), message: view.id })}`;
+      const title = await conversationTitleOf(context, conversation);
+      const sentIso = new Date(view.sentAt).toISOString();
+      const fileLines = view.files
+        .filter((card) => card.state === "ok")
+        .map((card) => `- ${card.name ?? card.id}: ${baseOrigin}/#/file/${encodeURIComponent(card.id)}`);
+      const bodyParts = [
+        `From: ${view.sender.name}`,
+        `Conversation: ${title}`,
+        `Time: ${sentIso}`,
+        "",
+        view.text || "(No text)",
+        ...(fileLines.length ? ["", "Files:", ...fileLines] : []),
+        "",
+        `Open in Chat: ${link}`,
+      ];
+      const subject = `Chat: ${view.sender.name} in ${title}`.slice(0, 200);
+      const delivered = await inbox.deliver(context, { subject, text: bodyParts.join("\n"), link });
+      return { conversation: conversation.id, message: view.id, delivered: true, ...(delivered.id ? { mailId: delivered.id } : {}) };
+    },
+
+    /** Creates a personal task in the caller's default Tasks list from a Chat message (CHAT-145). */
+    async addToTask(context: ExecutionContext, input: { conversation: string; message: string }) {
+      const todos = deps.spaceTodos?.();
+      if (!todos?.createFromSource) {
+        throw new WorkspaceError("not_enabled", "Tasks is not installed or enabled.");
+      }
+      const { conversation, member } = await within(context, input.conversation);
+      const stored = await oneMessage(context, conversation, member, input.message);
+      if (stored.removedAt || stored.notice) throw new WorkspaceError("conflict", "That message was removed.");
+      const [view] = await messageViews(context, conversation, member, [stored]);
+      if (!view) throw messageNotFound();
+      const baseOrigin = (deps.origin?.() ?? "").replace(/\/+$/, "");
+      const link = `${baseOrigin}/#${chatRoute({ conversation: conversation.id, ...(view.thread ? { thread: view.thread } : {}), message: view.id })}`;
+      const cleanText = view.text.trim();
+      const firstOkFile = view.files.find((card) => card.state === "ok");
+      const rawTitle = cleanText || firstOkFile?.name || `Message from ${view.sender.name}`;
+      const title = rawTitle.replace(/\s+/g, " ").slice(0, 120);
+      const fileLines = view.files
+        .filter((card) => card.state === "ok")
+        .map((card) => `${card.name ?? card.id}: ${baseOrigin}/#/file/${encodeURIComponent(card.id)}`);
+      const notes = [cleanText, ...fileLines, link].filter(Boolean).join("\n\n");
+      const task = await todos.createFromSource(context, {
+        title,
+        notes,
+        link,
+        source: {
+          workspace: context.workspace,
+          type: CONVERSATION,
+          id: conversation.id,
+          source: { connection: view.thread ?? "", id: view.id },
+        },
+      });
+      return { conversation: conversation.id, message: view.id, task };
+    },
+
+    async quickReactions(context: ExecutionContext): Promise<string[]> {
+      return getQuickReactions(context);
+    },
+
+    async hasMailbox(context: ExecutionContext): Promise<boolean> {
+      const inbox = deps.inboxForward?.();
+      if (!inbox) return false;
+      return inbox.available(context).catch(() => false);
+    },
+
+    async hasTasks(context: ExecutionContext): Promise<boolean> {
+      const todos = deps.spaceTodos?.();
+      if (!todos?.createFromSource) return false;
+      if (!deps.registry) return true;
+      const check = await deps.registry.check("todos.item.create", { title: "check" }, context).catch(() => undefined);
+      if (check?.refusal?.code === "not_enabled" || check?.refusal?.code === "not_found") return false;
+      return true;
     },
 
     async unread(context: ExecutionContext) {

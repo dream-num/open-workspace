@@ -102,4 +102,8 @@ export default {
     label: "预览我发送的外部链接",
     description: "个人偏好设置：关闭后，你发送的外部 https 链接保持为普通链接，不附带预览卡片。",
   },
+  "chat.quickReactions": {
+    label: "快捷回应表情",
+    description: "消息悬浮工具栏上显示的最近使用的 3 个表情，未满 3 个时由默认表情补足。",
+  },
 } satisfies Record<string, SettingTranslation>;

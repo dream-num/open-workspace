@@ -1,5 +1,5 @@
 import {
-  forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
+  DEFAULT_QUICK_REACTIONS, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
   historyDefaults, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
@@ -162,6 +162,9 @@ export const chatSettings: ConfigDefinition[] = [
     description: "How many minutes each organization caches fetched outside link previews; 0 disables caching (default 60; CHAT-132)." }),
   setting({ key: "chat.linkPreviews.personal", scopes: ["user"], type: "boolean", default: true, label: "Preview outside links I send",
     description: "Personal preference: when off, outside https links you send stay plain links without preview cards (CHAT-132)." }),
+  // CHAT-139: per-person most recently used quick reactions, synced across devices via user-scoped settings.
+  setting({ key: "chat.quickReactions", scopes: ["user"], type: "list", default: [...DEFAULT_QUICK_REACTIONS], label: "Quick reactions",
+    description: "The caller's three most recently used emoji shown on the message hover bar, filled with defaults until three have been used (CHAT-139)." }),
 ];
 
 /** How a module reads a setting for an organization, department or user. */

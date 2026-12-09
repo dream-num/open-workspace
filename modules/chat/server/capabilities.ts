@@ -200,6 +200,7 @@ const message = {
     forwarded: { type: "object", required: ["conversationName", "authorName", "sentAt"], properties: { platform: { type: "string", minLength: 1 }, conversationName: { type: "string" }, authorName: { type: "string" },
       sentAt: { type: "integer" }, source: { type: "object", properties: { conversation: { type: "string" }, message: { type: "string" } } } } },
     unavailable: { type: "boolean" },
+    starred: { type: "boolean", description: "Whether this message is privately starred by the current caller." },
     agentAnswer: { type: "object", description: "For an answer of the space's agent: whether a member marked it wrong since a manager last marked it corrected, and what the caller said of it.",
       properties: { disputed: { const: true }, mine: { enum: ["helpful", "wrong", "corrected"] } } },
     todoReminder: {
@@ -321,12 +322,27 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "chat.status.get",
         acts: [{ act: "read", resource: "workspace.module" }],
-        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, and what to do when not.",
-        input: object({}), output: { type: "object", required: ["configured", "ready"], properties: { configured: { type: "boolean" }, ready: { type: "boolean" }, reason: { type: "string" } } },
+        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, what to do when not, and whether the caller can forward to inbox or add to Tasks along with their recent quick reactions.",
+        input: object({}), output: {
+          type: "object", required: ["configured", "ready"],
+          properties: {
+            configured: { type: "boolean" },
+            ready: { type: "boolean" },
+            reason: { type: "string" },
+            hasMailbox: { type: "boolean", description: "Whether the caller has a workspace mailbox for Forward to inbox." },
+            hasTasks: { type: "boolean", description: "Whether Tasks is installed and enabled for Add to Tasks." },
+            quickReactions: { type: "array", items: { type: "string" }, description: "The caller's three recent quick-reaction emoji." },
+          },
+        },
       },
       run: async (_input: Input, context: ExecutionContext) => {
-        const state = await deps.provider.state(context.workspace);
-        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}) };
+        const [state, hasMailbox, hasTasks, quickReactions] = await Promise.all([
+          deps.provider.state(context.workspace),
+          chat.hasMailbox(context),
+          chat.hasTasks(context),
+          chat.quickReactions(context),
+        ]);
+        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), hasMailbox, hasTasks, quickReactions };
       },
     },
     query({
@@ -517,14 +533,15 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
-      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); or whether outside https links they send generate preview cards.",
+      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); whether outside https links they send generate preview cards; or the caller's three quick-reaction emoji.",
       input: object({
         conversation: conversationId, starred: { type: "boolean", description: "Star or unstar the conversation." }, muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." }, notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
         outsideLinkPreviews: { type: "boolean", description: "Personal toggle for generating outside https link previews on messages you send." },
+        quickReactions: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 3, description: "Up to three recent quick-reaction emoji stored per person across devices." },
       }),
-      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean })),
+      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -726,6 +743,117 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId, thread: threadRoot("The thread's root, to mark the thread."), message: string("Read up to this message; by default the latest.") }, ["conversation"]),
       output: { type: "object", required: ["conversation", "position", "moved"], properties: { conversation: { type: "string" }, thread: { type: ["string", "null"] }, position: { type: "integer" }, moved: { type: "boolean" } } },
     }, (input, context) => chat.read(context, input as { conversation: string; thread?: string; message?: string })),
+    command({
+      id: "chat.unread.mark", idempotent: true,
+      acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
+      description: "Marks the caller's main timeline of a conversation, or one thread, unread starting from a specific message by moving their read position just before that message across devices and emitting chat.read.changed.",
+      input: object({
+        conversation: conversationId,
+        thread: threadRoot("Optional thread root when marking a thread reply unread; inferred from the message if omitted."),
+        message: messageId,
+      }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "position", "moved"],
+        properties: {
+          conversation: { type: "string" },
+          thread: { type: ["string", "null"] },
+          position: { type: "integer", description: "The updated read position just before the marked message." },
+          moved: { type: "boolean", description: "Whether the read position or unread flag changed." },
+        },
+      },
+    }, (input, context) => chat.markUnread(context, input as { conversation: string; thread?: string; message: string })),
+    command({
+      id: "chat.message.star", idempotent: true,
+      acts: [{ act: "read", resource: "chat.message", target: "message" }, { act: "edit", resource: "chat.preference" }],
+      description: "Privately stars a readable Chat message for the caller alone so it appears in their Starred view. Other members cannot see who starred a message, and losing access hides it.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "message", "starred", "starredAt"],
+        properties: {
+          conversation: { type: "string" },
+          message: { type: "string" },
+          starred: { type: "boolean" },
+          starredAt: { type: "integer" },
+        },
+      },
+    }, (input, context) => chat.starMessage(context, input as { conversation: string; message: string })),
+    command({
+      id: "chat.message.unstar", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Removes a Chat message from the caller's private Starred messages list. Idempotent when the message is not currently starred.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "message", "starred"],
+        properties: {
+          conversation: { type: "string" },
+          message: { type: "string" },
+          starred: { type: "boolean" },
+        },
+      },
+    }, (input, context) => chat.unstarMessage(context, input as { conversation: string; message: string })),
+    query({
+      id: "chat.starred.list",
+      acts: [{ act: "read", resource: "chat.message" }],
+      description: "Lists the caller's privately starred Chat messages newest first across their conversations, automatically filtering out any message or conversation the caller can no longer read.",
+      input: object({
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum number of starred messages to return (default 50)." },
+        cursor: { type: "string", description: "Pagination cursor returned by a previous call to chat.starred.list." },
+      }),
+      output: {
+        type: "object", required: ["messages"],
+        properties: {
+          messages: {
+            type: "array",
+            items: {
+              type: "object", required: ["conversation", "conversationName", "message", "starredAt"],
+              properties: {
+                conversation: { type: "string" },
+                conversationName: { type: "string" },
+                message,
+                starredAt: { type: "integer" },
+              },
+            },
+          },
+          cursor: { type: "string", description: "Cursor for the next page when more starred messages exist." },
+        },
+      },
+    }, (input, context) => chat.starredMessages(context, input as { limit?: number; cursor?: string })),
+    command({
+      id: "chat.message.to.inbox", idempotent: false,
+      acts: [{ act: "read", resource: "chat.message", target: "message" }],
+      description: "Forwards a readable Chat message—including sender, conversation title, timestamp, message text, file cards as links, and a link back—strictly into the caller's own workspace mailbox via Mail. Refuses if Mail or a workspace mailbox is unavailable.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "message", "delivered"],
+        properties: {
+          conversation: { type: "string" },
+          message: { type: "string" },
+          delivered: { type: "boolean" },
+          mailId: { type: "string", description: "Identifier of the email delivered into the caller's inbox." },
+        },
+      },
+    }, (input, context) => chat.forwardToInbox(context, input as { conversation: string; message: string })),
+    command({
+      id: "chat.message.to.task", idempotent: false,
+      acts: [{ act: "read", resource: "chat.message", target: "message" }],
+      description: "Creates an open personal task in the caller's default Tasks list from a readable Chat message, using up to the first 120 characters as the title, the full text and link back as notes, and linking the message as the task's source.",
+      input: object({ conversation: conversationId, message: messageId }, ["conversation", "message"]),
+      output: {
+        type: "object", required: ["conversation", "message", "task"],
+        properties: {
+          conversation: { type: "string" },
+          message: { type: "string" },
+          task: {
+            type: "object", required: ["id", "list", "title"],
+            properties: {
+              id: { type: "string" },
+              list: { type: "string" },
+              title: { type: "string" },
+            },
+          },
+        },
+      },
+    }, (input, context) => chat.addToTask(context, input as { conversation: string; message: string })),
     query({
       id: "chat.unread.get",
       acts: [{ act: "read", resource: "chat.conversation" }],

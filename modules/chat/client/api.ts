@@ -9,7 +9,7 @@ import type { SpaceMeetingActionItem, SpaceMeetingView } from "@open-workspace/c
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ChatPollView, ChatSurveyView, SpaceStandupConfigView, SpaceStandupRoundView, StandupAnswerEntry } from "@open-workspace/core/space-async";
 import type {
-  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings,
+  ChatMessage, ChatNotification, ChatPerson, ConversationKind, ConversationRole, ConversationView, ForwardInput, ForwardPreview, ForwardReceipt, ForwardSend, FileCard, HistoryGrant, MeetingCard, Mention, NotifyLevel, OutsideLinkPreview, SpaceSettings, StarredMessageView,
 } from "@open-workspace/chat-contracts";
 import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
@@ -92,7 +92,7 @@ export const chatApi = {
     callCapability<TranslatedMessages>("translation.message.translate", { conversation, messages, to }),
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
-  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string }>("chat.status.get"),
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
@@ -154,8 +154,8 @@ export const chatApi = {
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean }) =>
-    callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean }>("chat.preference.update", input),
+  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+    callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
@@ -172,6 +172,18 @@ export const chatApi = {
   removeMessage: (conversation: string, message: string) => callCapability<RemoveMessageResult>("chat.message.remove", { conversation, message }),
   react: (conversation: string, message: string, emoji: string, on: boolean) =>
     on ? callCapability<ChatMessage>("chat.reaction.add", { conversation, message, emoji }) : callCapability<ChatMessage>("chat.reaction.remove", { conversation, message, emoji }),
+  markUnread: (conversation: string, message: string, thread?: string) =>
+    callCapability<{ conversation: string; thread: string | null; position: number; moved: boolean }>("chat.unread.mark", { conversation, message, ...(thread ? { thread } : {}) }),
+  starMessage: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; starred: boolean; starredAt: number }>("chat.message.star", { conversation, message }),
+  unstarMessage: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; starred: boolean }>("chat.message.unstar", { conversation, message }),
+  starredMessages: (input: { limit?: number; cursor?: string } = {}) =>
+    callCapability<{ messages: StarredMessageView[]; cursor?: string }>("chat.starred.list", input),
+  toInbox: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; delivered: boolean; mailId?: string }>("chat.message.to.inbox", { conversation, message }),
+  toTask: (conversation: string, message: string) =>
+    callCapability<{ conversation: string; message: string; task: { id: string; list: string; title: string } }>("chat.message.to.task", { conversation, message }),
   task: (id: string) => callCapability<MentionTaskView>(mentionTaskCapabilities.get, { id }),
   answerTask: (reply: MentionTaskAnswer) => callCapability(mentionTaskCapabilities.answer, reply),
   cancelTask: (id: string) => callCapability(mentionTaskCapabilities.cancel, { id }),

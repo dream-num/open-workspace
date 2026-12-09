@@ -1,4 +1,4 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
@@ -11,10 +11,10 @@ import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-wor
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
-import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { Check, CircleCheck, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
 import { FileCardAccess } from "./FileCardAccess";
@@ -366,6 +366,8 @@ export interface MessageActions {
   translate?(message: ChatMessage): Promise<Translation>;
   /** Its translation for a reader who turned automatic translation on; nothing when it reads as written. */
   automatic?(message: ChatMessage): Promise<Translation | undefined>;
+  /** The caller's three recent quick-reaction emoji (CHAT-139). */
+  quickReactions?: readonly string[];
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -373,7 +375,11 @@ export interface MessageActions {
   cancelTask(message: ChatMessage, task: string): Promise<void>;
   quote?(message: ChatMessage): void;
   forward?(message: ChatMessage): void;
+  markUnread?(message: ChatMessage): void;
+  toggleStar?(message: ChatMessage): void;
   pin?(message: ChatMessage): void;
+  toInbox?(message: ChatMessage): void;
+  toTask?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
@@ -470,6 +476,12 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     catch (failure) { setAsking({ error: errorText(failure) }); }
   }
   const [reacting, setReacting] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const longPressTimer = useRef<number | undefined>(undefined);
+  const longPressOrigin = useRef<{ x: number; y: number } | undefined>(undefined);
   const effectiveTakeBack = takeBack ?? conversation.takeBack;
   const nonMessageCard = Boolean(message.notice || message.approvalCard || message.meetingProposal);
   const recallDeadline = effectiveTakeBack?.mode === "recall" ? message.sentAt + effectiveTakeBack.windowMinutes * 60_000 : undefined;
@@ -485,6 +497,44 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining + 250, 2_147_000_000));
     return () => window.clearTimeout(timer);
   }, [recallDeadline, mine, message.removed, nonMessageCard, now]);
+  useEffect(() => () => { if (longPressTimer.current !== undefined) window.clearTimeout(longPressTimer.current); }, []);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const focusFirst = window.requestAnimationFrame(() => {
+      const items = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
+      items?.[0]?.focus();
+    });
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (moreMenuRef.current?.contains(target) || moreTriggerRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMoreOpen(false);
+        moreTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFirst);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSheetOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sheetOpen]);
   const refreshClock = () => {
     if (recallDeadline !== undefined && now <= recallDeadline) setNow(Date.now());
   };
@@ -499,15 +549,150 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const isOwnRecall = message.removed?.kind === "recall" && isOwnMessageSender(message.sender, me);
   const recallExpired = recallDeadline !== undefined && now > recallDeadline;
   const recallReason = effectiveTakeBack?.mode === "recall" ? formatRecallReason(effectiveTakeBack.windowMinutes, t) : undefined;
+  const quickEmojis = actions.quickReactions?.length ? actions.quickReactions.slice(0, 3) : [...DEFAULT_QUICK_REACTIONS];
+  const canEdit = Boolean(mine && actions.edit && !message.voice && !message.unavailable);
+  const threadInline = Boolean(actions.reply);
+
+  type MoreItem = {
+    key: string;
+    label: string;
+    icon: ReactNode;
+    onSelect?: () => void;
+    disabled?: boolean;
+    reason?: string;
+    danger?: boolean;
+    testId?: string;
+  };
+  const group1: MoreItem[] = [];
+  if (actions.reply && !threadInline) {
+    group1.push({ key: "replyInThread", label: t("chat.replyInThread"), icon: <MessageCircleReply size={18}/>, onSelect: () => actions.reply!(message) });
+  }
+  if (actions.quote && !message.unavailable) {
+    group1.push({ key: "quote", label: t("chat.quote.action"), icon: <Reply size={18}/>, onSelect: () => actions.quote!(message) });
+  }
+  if (actions.forward && !message.unavailable) {
+    group1.push({ key: "forward", label: t("chat.forward.action"), icon: <Reply size={18} className="ch-forward-icon"/>, onSelect: () => actions.forward!(message) });
+  }
+
+  const group2: MoreItem[] = [];
+  if (actions.markUnread) {
+    group2.push({ key: "markUnread", label: t("chat.markAsUnread"), icon: <Mail size={18}/>, onSelect: () => actions.markUnread!(message) });
+  }
+  if (actions.toggleStar) {
+    group2.push({
+      key: "star",
+      label: message.starred ? t("chat.message.unstar") : t("chat.message.star"),
+      icon: message.starred ? <StarFilled size={18}/> : <Star size={18}/>,
+      onSelect: () => actions.toggleStar!(message),
+    });
+  }
+  if (actions.pin && conversation.kind !== "self" && !message.unavailable) {
+    group2.push({ key: "pin", label: t("chat.pin.action"), icon: <Pin size={18}/>, onSelect: () => actions.pin!(message) });
+  }
+  if (actions.toInbox && !message.unavailable) {
+    group2.push({ key: "toInbox", label: t("chat.forwardToInbox"), icon: <MoveToInbox size={18}/>, onSelect: () => actions.toInbox!(message) });
+  }
+  if (actions.toTask && !message.unavailable) {
+    group2.push({ key: "toTask", label: t("chat.addToTasks"), icon: <CircleCheck size={18}/>, onSelect: () => actions.toTask!(message) });
+  }
+  group2.push({ key: "copyLink", label: t("chat.copyLink"), icon: <LinkIcon size={18}/>, onSelect: () => actions.copyLink(message) });
+  if (canTranslate) {
+    group2.push({ key: "translate", label: t("chat.translateMessage"), icon: <Globe size={18}/>, disabled: asking === "loading", onSelect: () => void translate() });
+  }
+  if (actions.makeDecision && !message.unavailable) {
+    group2.push({ key: "makeDecision", label: t("chat.makeDecision"), icon: <ListChecks size={18}/>, testId: "chat-make-decision", onSelect: () => actions.makeDecision!(message) });
+  }
+  if (actions.proposeForDecision && !message.unavailable) {
+    group2.push({ key: "proposeForDecision", label: t("chat.proposeForDecision"), icon: <ListChecks size={18}/>, testId: "chat-propose-for-decision", onSelect: () => actions.proposeForDecision!(message) });
+  }
+
+  const group3: MoreItem[] = [];
+  if (!nonMessageCard && actions.remove) {
+    if (effectiveTakeBack?.mode === "recall") {
+      if (mine) {
+        if (!recallExpired) {
+          group3.push({ key: "recall", label: t("chat.recall"), icon: <Undo2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+        } else if (manager) {
+          group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+        } else {
+          group3.push({ key: "recallDisabled", label: t("chat.recall"), icon: <Undo2 size={18}/>, disabled: true, reason: recallReason });
+        }
+      } else if (manager) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      }
+    } else if (mine || manager) {
+      group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+    }
+  }
+  const moreGroups = [group1, group2, group3].filter((group) => group.length > 0);
+
+  function handleMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length].focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    } else if (event.key === "Tab") {
+      setMoreOpen(false);
+    }
+  }
+
+  function clearLongPress() {
+    if (longPressTimer.current !== undefined) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = undefined;
+    }
+    longPressOrigin.current = undefined;
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLElement>) {
+    if (removed) return;
+    if (event.pointerType === "mouse" && !(window.matchMedia?.("(max-width: 600px)").matches)) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, textarea, [role='menu'], [role='dialog']")) return;
+    clearLongPress();
+    longPressOrigin.current = { x: event.clientX, y: event.clientY };
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = undefined;
+      refreshClock();
+      setSheetOpen(true);
+    }, 450);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLElement>) {
+    if (!longPressOrigin.current) return;
+    const dx = event.clientX - longPressOrigin.current.x;
+    const dy = event.clientY - longPressOrigin.current.y;
+    if (dx * dx + dy * dy > 100) clearLongPress();
+  }
+
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
-    onMouseEnter={refreshClock} onFocus={refreshClock}>
+    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
+    onMouseEnter={refreshClock} onFocus={refreshClock}
+    onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
+    onContextMenu={(event) => {
+      if (removed || !window.matchMedia?.("(max-width: 600px)").matches) return;
+      if ((event.target as HTMLElement | null)?.closest("a, input, textarea")) return;
+      event.preventDefault();
+      refreshClock();
+      setSheetOpen(true);
+    }}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
         <span className="ch-name"><AuthorName author={message.sender}/></span>
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
+        {message.starred && !removed && <span className="ch-starred-mark" title={t("chat.message.starred")} aria-label={t("chat.message.starred")}><StarFilled size={12} aria-hidden/></span>}
       </div>}
       {removed ? (isRecallNotice ? <p className="ch-removed ch-recalled">
         <span>{removedNoticeText(message, me, t)}</span>
@@ -566,38 +751,88 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </>}
       {children}
     </div>
-    {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
-      {["👍", "❤️", "🎉"].map((emoji) => {
-        const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
-        const label = t("chat.quickReaction", { emoji });
-        return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
-          onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
-      })}
-      <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
-      {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
-        onClick={() => void translate()}><Globe size={18}/></button>}
-      {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
-      {mine && actions.edit && !message.voice && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
-      {!nonMessageCard && actions.remove && (effectiveTakeBack?.mode === "recall" ? (
-        mine ? (
-          !recallExpired
-            ? <button type="button" aria-label={t("chat.recall")} title={t("chat.recall")} onClick={() => actions.remove!(message)}><Undo2 size={18}/></button>
-            : manager
-              ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-              : <button type="button" disabled aria-label={t("chat.recall")} title={recallReason} aria-description={recallReason}><Undo2 size={18}/></button>
-        ) : manager
-          ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-          : null
-      ) : (mine || manager) && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>)}
-      {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
-        {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
-        {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
-        {actions.pin && conversation.kind !== "self" && <button type="button" onClick={() => actions.pin!(message)}><Bookmark size={18}/>{t("chat.pin.action")}</button>}
-        {actions.makeDecision && <button type="button" data-testid="chat-make-decision" onClick={() => actions.makeDecision!(message)}><ListChecks size={18}/>{t("chat.makeDecision")}</button>}
-        {actions.proposeForDecision && <button type="button" data-testid="chat-propose-for-decision" onClick={() => actions.proposeForDecision!(message)}><ListChecks size={18}/>{t("chat.proposeForDecision")}</button>}
-      </Popover>}
-      <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
+    {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")} data-menu-open={moreOpen || reacting ? "true" : undefined}>
+      <div className="ch-actions-pill ch-actions-reactions" role="group" aria-label={t("chat.quickReactions")}>
+        {quickEmojis.map((emoji) => {
+          const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+          const label = t("chat.quickReaction", { emoji });
+          return <button key={emoji} type="button" data-testid="chat-quick-reaction" aria-label={label} title={label} aria-pressed={pressed}
+            onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
+        })}
+      </div>
+      <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
+        <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
+        {mine ? <>
+          {canEdit && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
+          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
+        </> : <>
+          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
+          {actions.quote && !message.unavailable && <button type="button" aria-label={t("chat.reply")} title={t("chat.reply")} onClick={() => actions.quote!(message)}><Reply size={18}/></button>}
+        </>}
+        {moreGroups.length > 0 && <div className="ch-more-wrap">
+          <button ref={moreTriggerRef} type="button" className="ch-more-trigger" aria-label={t("chat.moreOptions")} title={t("chat.moreOptions")}
+            aria-haspopup="menu" aria-expanded={moreOpen}
+            onClick={() => { setReacting(false); refreshClock(); setMoreOpen((open) => !open); }}>
+            <EllipsisVertical size={18}/>
+          </button>
+          {moreOpen && <div ref={moreMenuRef} className="ch-more-menu" role="menu" data-testid="chat-more-menu" aria-label={t("chat.moreOptions")} onKeyDown={handleMoreMenuKeyDown}>
+            {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-more-group" role="group">
+              {groupIndex > 0 && <hr className="ch-more-divider" role="separator"/>}
+              {group.map((item) => <button key={item.key} type="button" role="menuitem" className={item.danger ? "danger" : undefined}
+                data-testid={item.testId} data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}
+                onClick={() => {
+                  if (item.disabled) return;
+                  setMoreOpen(false);
+                  item.onSelect?.();
+                }}>
+                <span className="ch-more-icon" aria-hidden>{item.icon}</span>
+                <span className="ch-more-label">
+                  <span>{item.label}</span>
+                  {item.disabled && item.reason && <small className="ch-more-reason">{item.reason}</small>}
+                </span>
+              </button>)}
+            </div>)}
+          </div>}
+        </div>}
+      </div>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
+    </div>}
+    {!removed && sheetOpen && <div className="ch-sheet-backdrop" onClick={() => setSheetOpen(false)}>
+      <div className="ch-message-sheet" role="dialog" aria-modal="true" aria-label={t("chat.messageActions")} data-testid="chat-message-sheet" onClick={(event) => event.stopPropagation()}>
+        <div className="ch-sheet-handle" aria-hidden/>
+        <div className="ch-sheet-reactions" role="group" aria-label={t("chat.quickReactions")}>
+          {quickEmojis.map((emoji) => {
+            const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+            const label = t("chat.quickReaction", { emoji });
+            return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
+              onClick={() => { setSheetOpen(false); actions.react(message, emoji, !pressed); }}>{emoji}</button>;
+          })}
+          <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")}
+            onClick={() => { setSheetOpen(false); setReacting(true); }}><SmilePlus size={20}/></button>
+        </div>
+        <div className="ch-sheet-items">
+          {(canEdit || actions.reply) && <div className="ch-sheet-group">
+            {canEdit && <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>}
+            {actions.reply && <button type="button" onClick={() => { setSheetOpen(false); actions.reply!(message); }}><MessageCircleReply size={20}/><span>{t("chat.replyInThread")}</span></button>}
+          </div>}
+          {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">
+            {(groupIndex > 0 || canEdit || actions.reply) && <hr className="ch-more-divider" role="separator"/>}
+            {group.map((item) => <button key={item.key} type="button" className={item.danger ? "danger" : undefined}
+              data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}
+              onClick={() => {
+                if (item.disabled) return;
+                setSheetOpen(false);
+                item.onSelect?.();
+              }}>
+              <span className="ch-more-icon" aria-hidden>{item.icon}</span>
+              <span className="ch-more-label">
+                <span>{item.label}</span>
+                {item.disabled && item.reason && <small className="ch-more-reason">{item.reason}</small>}
+              </span>
+            </button>)}
+          </div>)}
+        </div>
+      </div>
     </div>}
   </article>;
 }

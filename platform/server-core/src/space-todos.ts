@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Instant, PlainDate, PlainTime, TimeZoneId } from "@open-workspace/core/localization";
+import type { ResourceRef } from "@open-workspace/core/resource";
 import { token } from "./module.ts";
 
 /*
@@ -41,6 +42,14 @@ export interface SpaceTodoProposal {
   thread?: string;
 }
 
+/** Input for creating a personal task in the caller's default list from another module's resource (LK0/LK5; CHAT-145). */
+export interface CreateTaskFromSourceInput {
+  title: string;
+  notes?: string;
+  link?: string;
+  source: ResourceRef;
+}
+
 export interface SpaceTodos {
   /** Ensures the space's shared list exists and is granted to the conversation (AGH-231). */
   ensureSpaceList(context: ExecutionContext, conversation: string, title: string): Promise<{ id: string; title: string }>;
@@ -58,6 +67,8 @@ export interface SpaceTodos {
   listOpen(workspace: string, conversation: string, timeZone: TimeZoneId): Promise<SpaceTodoItem[]>;
   /** Reads a single to-do by id for reminder verification and check-mark completion matching (system read). */
   getSystem(workspace: string, id: string, timeZone: TimeZoneId): Promise<SpaceTodoItem | undefined>;
+  /** Creates a task in the caller's default personal Tasks list linked back to `source` (CHAT-145, LK5). */
+  createFromSource?(context: ExecutionContext, input: CreateTaskFromSourceInput): Promise<{ id: string; list: string; title: string }>;
 }
 
 /** Looked up on-use because Todos and Chat are independent modules. */

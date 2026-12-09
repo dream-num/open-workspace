@@ -904,7 +904,7 @@ export function Drive({ route, files }: AppPageProps) {
     // Most relevant orders search results; the time a file was opened orders the other pages.
     .filter((key) => searching ? key !== "opened" : key !== "relevance").map((key) => (
       { id: key, label: t(sortKeys[key]), checked: sort.key === key, run: () => setSort({ key, reverse: false }) })), t("drive.sort"));
-  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : "dr-list"} role="grid" aria-multiselectable>
+  const list = (entries: WorkspaceFile[], head = true) => <table className={driveList ? "dr-list dr-drives-list" : searching ? "dr-list dr-search-list" : "dr-list"} role="grid" aria-multiselectable>
     {head && <thead><tr>{columns.map((column, index) => <th key={column} scope="col">
       {sortable && index === 0 ? <span className="dr-sort"><button type="button" onClick={sortMenu} aria-haspopup="menu">{sortLabel}</button>
         <button type="button" className="dr-sort-direction" aria-label={t("drive.reverseSortDirection")} title={t("drive.reverseSortDirection")}

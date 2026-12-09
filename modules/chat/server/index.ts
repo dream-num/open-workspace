@@ -96,7 +96,9 @@ import { chatPassages } from "./knowledge.ts";
 import { chatRecipients } from "./recipients.ts";
 import { startConsumer } from "./consumer.ts";
 import { systemContext } from "./projection.ts";
+import { builtinChatProvider } from "./providers/builtin.ts";
 import { matrixProvider } from "./providers/matrix.ts";
+import { routingChatProvider } from "./providers/routing.ts";
 import { CHAT_REPOSITORY } from "./repository.ts";
 import { chatSearch } from "./search.ts";
 import { spacePlaceMemoryPolicy } from "./place-memory.ts";
@@ -246,7 +248,13 @@ export const chat: ServerModule = {
     const settings = chatSettingsOf(configuration);
     const events = services.find(EVENTS);
     const time = services.find(TIME) ?? createTimeService();
-    const provider = matrixProvider((workspace) => settings.matrix(workspace));
+    const builtin = builtinChatProvider({
+      repository,
+      blobs: services.find(BLOB_STORAGE)?.area("chat-voice"),
+      now: () => Date.parse(time.now()),
+    });
+    const matrix = matrixProvider((workspace) => settings.matrix(workspace));
+    const provider = routingChatProvider({ backend: (workspace) => settings.backend(workspace), builtin, matrix });
     // Calls are a feature of their own (RTC-001): installed, a conversation can start one; left out, Chat is text.
     const rtc = services.find(CALLS);
     // The agents of spaces are built on the service, which shows them: the holder is filled right after it.
@@ -714,7 +722,7 @@ export const chat: ServerModule = {
       chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
     }));
     services.provide(DEPARTMENT_CHAT_SPACES, {
-      available: async (workspace) => (await isOn(workspace, { fresh: true })) && Boolean(await settings.matrix(workspace)),
+      available: async (workspace) => (await isOn(workspace, { fresh: true })) && await settings.configured(workspace),
       ensureSpace: (caller, input) => service.ensureDepartmentSpace(caller, input),
       syncMembers: (caller, input) => service.syncDepartmentSpaceMembers(caller, input),
     });

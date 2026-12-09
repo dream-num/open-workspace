@@ -452,16 +452,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // 11. Decide Step 3 (Frank) via Interactive Chat Card (`APPROVAL_CARD_ACTIONS.decideFromCard`), verifying card binding & unauthorized refusal!
     const frankStep3 = afterCarol.steps[3];
     const frankCardMessageId = `approval-card:${req.id}:${frankStep3.id}:${frank.id}`;
-    const frankCardConvId = `conv-dm-${frank.id}`;
-    await database.approvals.putChatCard({
-      workspaceId: orgId,
-      messageId: frankCardMessageId,
-      conversationId: frankCardConvId,
-      requestId: req.id,
-      stepId: frankStep3.id,
-      recipientUserId: frank.id,
-      createdAt: Date.now(),
-    });
+    const deliveredFrankCard = await database.approvals.getChatCard(orgId, frankCardMessageId);
+    assert.ok(deliveredFrankCard, "Built-in Chat automatically delivers the interactive approval card to Frank");
+    const frankCardConvId = deliveredFrankCard.conversationId;
     const bobCtx: ExecutionContext = {
       workspace: orgId,
       role: "member",
@@ -1214,16 +1207,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }, grace.headers);
     const step0Id = staleCardReq.steps[0].id;
     const step0MsgId = `approval-card:${staleCardReq.id}:${step0Id}:${linus.id}`;
-    const step0ConvId = `conv-stale-${linus.id}`;
-    await database.approvals.putChatCard({
-      workspaceId: orgId,
-      messageId: step0MsgId,
-      conversationId: step0ConvId,
-      requestId: staleCardReq.id,
-      stepId: step0Id,
-      recipientUserId: linus.id,
-      createdAt: Date.now(),
-    });
+    const deliveredStep0Card = await database.approvals.getChatCard(orgId, step0MsgId);
+    assert.ok(deliveredStep0Card, "Built-in Chat automatically delivers the interactive approval card to Linus");
+    const step0ConvId = deliveredStep0Card.conversationId;
     const linusCtx: ExecutionContext = {
       workspace: orgId,
       role: "member",

@@ -8,7 +8,7 @@ metadata:
 
 # The workspace's Chat
 
-Open Workspace {{version}}. Use this when an organization's Chat says it is not set up, when it is set up for the first time, or when an administrator wants to change what guests may do, what new members read of the past, or how long messages are kept. Chat runs where the organization has a Matrix homeserver (Tuwunel) of its own, reachable from the workspace's server only: people never sign in to it themselves, the workspace logs them in with a key the homeserver checks. Outside chat platforms (Slack, Feishu, Lark) are the skills `admin-slack` and `admin-feishu-lark`; this one is Chat's own settings, in Admin › Apps › Chat, and its overview, in Admin › Apps › Google Chat.
+Open Workspace {{version}}. Use this when an administrator wants to review Chat's storage backend, optionally connect an external Matrix homeserver (Tuwunel), disable Chat (`AT-20`), or change what guests may do, what new members read of the past, or how long messages are kept. By default (`setting:chat.provider` = `auto`), Chat works immediately using the built-in stateless workspace database (SQLite or PostgreSQL) and shared blob storage (`chat-voice`), scaling horizontally without Tuwunel. Optionally, an organization can connect a private Matrix homeserver (Tuwunel) via `open-workspace add chat` or `setting:chat.matrix.url` + `setting:chat.matrix.jwtKey`, which seamlessly overrides the built-in backend for that organization. Outside chat platforms (Slack, Feishu, Lark) are the skills `admin-slack` and `admin-feishu-lark`; this one is Chat's own settings, in Admin › Apps › Chat, and its overview, in Admin › Apps › Google Chat.
 
 ## Rules
 
@@ -26,10 +26,11 @@ Open Workspace {{version}}. Use this when an organization's Chat says it is not 
 
 ## Steps
 
-1. **The homeserver**, with the administrator who runs it:
-   - `setting:chat.matrix.url`: its address as the workspace's server reaches it, on the private network.
-   - `setting:chat.matrix.jwtKey`: the key of the homeserver's `[global.jwt]` section. It is a secret: the administrator types it into Admin › Apps › Chat › **Message server key**, the same value the homeserver is configured with. Go on when `capability:admin.setting.list` says it is set.
-   - `setting:chat.matrix.jwtIssuer` (`open-workspace`) and `setting:chat.matrix.jwtAudience` (`open-workspace-chat`): change them only to match a homeserver configured with other values.
+1. **Storage backend and optional Matrix homeserver**:
+   - `setting:chat.provider`: `auto` (default, uses built-in SQLite/PostgreSQL storage unless `setting:chat.matrix.url` is configured), `builtin` (always use the workspace database), `matrix` (require an external Matrix homeserver), or `none` (disable Chat for this organization; AT-20).
+   - `setting:chat.matrix.url`: optional address of a Matrix homeserver (Tuwunel) as the workspace's server reaches it on the private network; leave unset to use built-in Chat.
+   - `setting:chat.matrix.jwtKey`: the key of the homeserver's `[global.jwt]` section when using Matrix. It is a secret: the administrator types it into Admin › Apps › Chat › **Message server key**, the same value the homeserver is configured with. Go on when `capability:admin.setting.list` says it is set.
+   - `setting:chat.matrix.jwtIssuer` (`open-workspace`) and `setting:chat.matrix.jwtAudience` (`open-workspace-chat`): change them only to match a Matrix homeserver configured with other values.
    Then read `capability:chat.admin.overview.get` again.
 2. **Guests**: `setting:chat.guests.allowed` (turned off, every guest loses Chat at once; ask first), `setting:chat.guests.whoMayAdd` (nobody, a space's managers, or its members), `setting:chat.guests.domains` (the domains guests may come from; empty, any the organization admits), `setting:chat.guests.directMessages`, `setting:chat.guests.createSpaces` (off by default) and `setting:chat.guests.fileRole` (the most a guest gets on a file shared with a conversation; `viewer` by default).
 3. **History for whoever is added later**: `setting:chat.history.mode` (nothing, the last messages, or all), `setting:chat.history.count`, `setting:chat.history.maxCount` and `setting:chat.history.locked`; for guests `setting:chat.history.guestMode` (nothing by default), `setting:chat.history.guestCount`, `setting:chat.history.guestMaxCount` and `setting:chat.history.guestLocked`.
@@ -73,7 +74,7 @@ Configure how authors take back sent messages in Admin › Apps › Chat › **T
 
 | What you see | What it means, and what to do |
 | --- | --- |
-| Chat says it is not set up | `setting:chat.matrix.url` is not set |
+| Chat says it is not set up | `setting:chat.provider` is `none`, or `setting:chat.provider` is `matrix` without `setting:chat.matrix.url` and `setting:chat.matrix.jwtKey`, or `setting:chat.matrix.url` is set without `setting:chat.matrix.jwtKey` |
 | The overview says the server does not answer | The address is wrong or not reachable from the workspace's server, or the homeserver is down: the administrator who runs it checks |
 | People cannot sign in to Chat while the server answers | The key, the issuer or the audience differs from the homeserver's `[global.jwt]`: the administrator compares the two and types the key again |
 | A guest cannot be added | Guests are off, their domain is not in `setting:chat.guests.domains`, or `setting:chat.guests.whoMayAdd` leaves the person out |

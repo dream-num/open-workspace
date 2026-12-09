@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { addressList, draftsOf, type Draft } from "./drafts.ts";
+import { addressList, draftsOf, draftText, reopenDraftBody, type Draft } from "./drafts.ts";
 import { mailboxAnswers } from "./scope.ts";
 import { asksSomething, parseSearch, searchText } from "./search.ts";
 
@@ -63,4 +63,20 @@ test("a draft keeps the mailbox it was started from, and each mailbox shows only
   draftsOf(full, "ada").put({ ...draft, attachments: [{ name: "big.bin", type: "application/octet-stream", size: 3, content: "AAAA" }] });
   assert.deepEqual(drafts.get("support@openworkspace.test")?.attachments, []);
   assert.deepEqual(addressList("bob@openworkspace.test, <carol@example.com>; dave@example.com"), ["bob@openworkspace.test", "carol@example.com", "dave@example.com"]);
+});
+
+test("provider drafts keep editable Drive cards and preserve ordinary message text", () => {
+  const origin = "https://workspace.example";
+  const text = "Notes\nhttps://workspace.example/#/file/manual\n\nSee below.\n";
+  const cards = [{ file: "a/b", name: "Project brief" }, { file: "c", name: "Budget" }];
+  for (const body of ["", text]) {
+    const stored = draftText({ text: body, cards }, origin);
+    assert.deepEqual(reopenDraftBody(stored.replaceAll("\n", "\r\n"), origin), { text: body, cards, synced: true });
+    assert.equal(draftText(reopenDraftBody(stored, origin), origin), stored);
+  }
+  for (const plain of [text, "Notes\n\nKeep this\nhttps://other.example/#/file/a", "Notes\n\nInline link: https://workspace.example/#/file/a"]) {
+    assert.deepEqual(reopenDraftBody(plain, origin), { text: plain, synced: true });
+  }
+  const legacy: Draft = { send: "draft", mode: "new", from: "a@example.test", to: "", cc: "", bcc: "", subject: "", text, attachments: [], cards };
+  assert.deepEqual(reopenDraftBody(text, origin, legacy), { text, cards, synced: false });
 });

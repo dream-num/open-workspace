@@ -1,3 +1,5 @@
+import { cardLinksOf, mailCardLink } from "@open-workspace/mail-contracts";
+
 /*
  * A message being written, kept in the page per person and per mailbox (MAIL-023): a draft keeps the address it was
  * started from, and the mailbox in use shows only its own. The page keeps it for the browser's session, so that
@@ -30,6 +32,34 @@ export interface Draft {
   messages?: { id: string; subject: string }[];
   /** E4: workspace files put in as cards: only their title and link go out (MAIL-050). */
   cards?: { file: string; name: string; kind?: string }[];
+}
+
+/** Keep Drive cards in the provider's plain-text draft in the same form recipients receive. */
+export function draftText(draft: Pick<Draft, "text" | "cards">, origin: string): string {
+  if (!draft.cards?.length) return draft.text;
+  const links = draft.cards.map(card => `${card.name.replace(/[\r\n]+/g, " ")}\n${mailCardLink(origin, card.file)}`);
+  return [draft.text, ...links].join("\n\n") + "\n";
+}
+
+export function reopenDraftBody(text: string, origin: string, cached?: Draft): Pick<Draft, "text" | "cards" | "synced"> {
+  if (cached?.cards?.length) {
+    if (draftText(cached, origin) === text) return { text: cached.text, cards: cached.cards, synced: true };
+    // Older clients saved the body alone. A matching provider draft ID can still recover its local cards.
+    if (cached.text === text) return { text, cards: cached.cards, synced: false };
+  }
+  let body = text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+  const cards: NonNullable<Draft["cards"]> = [];
+  while (true) {
+    const start = body.lastIndexOf("\n\n");
+    if (start < 0) break;
+    const [name, link, ...rest] = body.slice(start + 2).split("\n");
+    if (!name || !link || rest.length) break;
+    const [card] = cardLinksOf(link, origin);
+    if (!card || link !== mailCardLink(origin, card.file)) break;
+    cards.push({ name, file: card.file });
+    body = body.slice(0, start);
+  }
+  return cards.length ? { text: body, cards: cards.reverse(), synced: true } : { text, synced: true };
 }
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;

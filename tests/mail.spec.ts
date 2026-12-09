@@ -506,8 +506,21 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     const cards = composer.getByRole("list", { name: "Drive files in this message" });
     await expect(cards).toContainText(plan);
     await expect(cards).toContainText(`${BOB} can't open this file.`);
-    await composer.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(ada.getByRole("status").filter({ hasText: "Message sent" })).toBeVisible();
+    await composer.locator('input[type="file"]').setInputFiles({ name: "agenda.txt", mimeType: "text/plain", buffer: Buffer.from("Draft attachment") });
+    await expect(composer.getByText("Draft saved")).toBeVisible();
+    await composer.getByRole("button", { name: "Save & close" }).click();
+    await expect(composer).toHaveCount(0);
+    // A different tab has no session draft to supply the Drive card.
+    const draftsTab = await browser.newPage({ storageState: await ada.context().storageState() });
+    try {
+      await visit(draftsTab, `#/mail/${encodeURIComponent(ALICE)}/drafts`);
+      await draftsTab.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
+      const reopened = draftsTab.getByRole("dialog", { name: "The plan" });
+      await expect(reopened.getByRole("list", { name: "Drive files in this message" })).toContainText(plan);
+      await expect(reopened.getByText("agenda.txt", { exact: true })).toBeVisible();
+      await reopened.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(draftsTab.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+    } finally { await draftsTab.close(); }
 
     // Grace may not open it: restricted, with nothing of it. Shared through Drive, it is the document, in a new tab.
     await visit(grace, "#/mail");
@@ -520,6 +533,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await expect(open).toHaveAttribute("data-kind", "doc");
     await expect(open).toHaveAttribute("target", "_blank");
     await expect(open).toHaveAttribute("href", new RegExp(`/#/file/${doc}$`));
+    await expect(grace.getByRole("button", { name: "Download agenda.txt" })).toBeVisible();
 
     // An Outlook .msg with no body but its compressed RTF, which carries HTML, opens in place with that HTML.
     const rtf = "{\\rtf1\\ansi\\ansicpg1252\\fromhtml1 {\\*\\htmltag64 <p>}Figures from {\\*\\htmltag0 <b>}Outlook RTF{\\*\\htmltag0 </b>}{\\*\\htmltag72 </p>}}";

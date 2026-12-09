@@ -10,10 +10,10 @@ import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/clie
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
+import { MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
-import type { Draft } from "./drafts";
+import { draftText, type Draft } from "./drafts";
 
 /*
  * The composer, after Gmail's (docs/ui/mail.md): 600px wide at the bottom right, a 40px title bar with Minimize and
@@ -82,7 +82,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const done = useRef(false);
   const finishing = useRef<{ keep: boolean; result: Promise<boolean> } | undefined>(undefined);
   const [closing, setClosing] = useState(false);
-  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.id);
+  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
   const save = () => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
@@ -92,7 +92,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       try {
         const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
         const answer = await mailApi.saveDraft({
-          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: now.text,
+          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: draftText(now, window.location.origin),
           attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
           ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
         });
@@ -121,7 +121,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     if (!keeps) return;
     const timer = window.setTimeout(() => { if (!finishing.current) void save(); }, SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [changed, keeps]);
+  }, [changed, draft.cards, keeps]);
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -277,8 +277,6 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       }
       return;
     }
-    // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
-    const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
     // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
     // waits for a save under way, so that the draft it names is the one in the Drafts.
     const kept = draft.mode === "draft" ? await save() : await saving.current;
@@ -286,7 +284,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     done.current = true;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
-      text: links.length ? `${draft.text.replace(/\s+$/, "")}\n\n${links.join("\n\n")}\n` : draft.text,
+      text: draftText(draft, window.location.origin),
       // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
       attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
       ...(draft.messages?.length ? { messages: draft.messages.map((entry) => entry.id) } : {}),

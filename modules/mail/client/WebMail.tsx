@@ -31,7 +31,7 @@ import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
 import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
 import { buildMailParagraphEvidenceTarget } from "./evidence-anchor";
-import { addressList, draftsOf, type Draft } from "./drafts";
+import { addressList, draftsOf, reopenDraftBody, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
@@ -983,9 +983,11 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (request !== openingDraft.current) return;
     void mailApi.draft(current.address, id).then(({ draft: kept }) => {
       if (request !== openingDraft.current) return;
-      const cached = drafts.get(current.address);
+      const local = drafts.get(current.address);
+      const cached = local?.id === kept.id ? local : undefined;
       setDraft({
-        send: cached?.id === kept.id ? cached.send : newSend(), mode: "draft", id: kept.id, synced: true, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
+        send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
+        ...reopenDraftBody(kept.text, window.location.origin, cached),
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
     }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });

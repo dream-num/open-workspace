@@ -1394,6 +1394,24 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(alteredByOtherHuman.assertion, "inferred", "Altering another person's stated evidence must downgrade to inferred");
     await okHttp(DECISION_CAPABILITIES.evidenceWithdraw, { evidenceId: alteredByOtherHuman.id }, salesLead);
 
+    // Round 2 nit #2: Re-targeting `optionId`/`optionVersion` on another person's `stated` fact must ALSO downgrade to `inferred`!
+    const retargetSourceFact = await okHttp<EvidenceItem>(DECISION_CAPABILITIES.evidenceAdd, {
+      decisionId: aclBypassDecision.id,
+      kind: "fact",
+      anchor: {
+        resource: { workspace: "default", type: "decisions.decision", id: aclBypassDecision.id },
+        anchor: { kind: "decision", decisionId: aclBypassDecision.id },
+      },
+      summary: "Unbound stated fact from sales lead",
+    }, salesLead);
+    const retargetedByManager = await okHttp<EvidenceItem>(DECISION_CAPABILITIES.evidenceUpdate, {
+      evidenceId: retargetSourceFact.id,
+      optionId: aclBypassDecision.options[0].id,
+      optionVersion: 1,
+    }, manager);
+    assert.equal(retargetedByManager.assertion, "inferred", "Re-targeting another person's stated evidence optionVersion must downgrade to inferred");
+    await okHttp(DECISION_CAPABILITIES.evidenceWithdraw, { evidenceId: retargetedByManager.id }, salesLead);
+
     // Withdraw via HTTP (`decisions.evidence.withdraw`) at T3 -> closes validTo without overwriting history!
     const t3 = advanceClock(60_000);
     const factV3Closed = await okHttp<EvidenceItem>(DECISION_CAPABILITIES.evidenceWithdraw, {
@@ -1638,6 +1656,140 @@ for (const engine of ["sqlite", "postgres"] as const) {
       optionVersion: 1,
     });
     assert.equal(stancesAfterWithdraw.some((e) => e.authorId === salesId && e.assertion === "stated"), false);
+
+    // Round 2 Fix #1: Delegated / MCP agent `setStance -> setStance -> withdrawStance` succeeds on its OWN delegated quick stance,
+    // while STILL being refused (403) when attempting to overwrite or withdraw a human `person_act` quick stance or stated position!
+    const delegatedAgentCtx: ExecutionContext = {
+      ...salesPersonCtx,
+      channel: "mcp",
+      delegation: {
+        grant: "grant-stance-1",
+        client: "agent-stance-bot",
+        name: "Stance Bot",
+      },
+    };
+    const otherDelegatedAgentCtx: ExecutionContext = {
+      ...salesPersonCtx,
+      channel: "mcp",
+      delegation: {
+        grant: "grant-stance-other",
+        client: "agent-other-bot",
+        name: "Other Bot",
+      },
+    };
+
+    advanceClock(1000);
+    const agentStance1 = await evidencePort.setStance(delegatedAgentCtx, {
+      decisionId: openDecision.id,
+      optionId: hotOpt.id,
+      optionVersion: 1,
+      stance: "agree",
+      anchor: {
+        resource: { workspace: "default", type: "decisions.decision", id: openDecision.id },
+        anchor: { kind: "decision", decisionId: openDecision.id, optionId: hotOpt.id, version: 1 },
+      },
+      sourcePlatform: "mcp",
+    });
+    assert.equal(agentStance1.provenance.wasGeneratedBy.kind, "outside_agent");
+    assert.equal(agentStance1.provenance.wasGeneratedBy.agentId, "agent-stance-bot");
+    assert.equal(agentStance1.provenance.wasGeneratedBy.delegationId, "grant-stance-1");
+
+    // A DIFFERENT delegated agent cannot overwrite or withdraw the first agent's delegated stance!
+    await assert.rejects(
+      () => evidencePort.setStance(otherDelegatedAgentCtx, {
+        decisionId: openDecision.id,
+        optionId: hotOpt.id,
+        optionVersion: 1,
+        stance: "disagree",
+        anchor: {
+          resource: { workspace: "default", type: "decisions.decision", id: openDecision.id },
+          anchor: { kind: "decision", decisionId: openDecision.id, optionId: hotOpt.id, version: 1 },
+        },
+      }),
+      /own delegated quick stance/i,
+    );
+    await assert.rejects(
+      () => evidencePort.withdrawStance(otherDelegatedAgentCtx, {
+        decisionId: openDecision.id,
+        optionId: hotOpt.id,
+        optionVersion: 1,
+      }),
+      /cannot withdraw stated or confirmed human evidence/i,
+    );
+
+    // Same delegated agent replaces and withdraws its own delegated quick stance cleanly!
+    advanceClock(1000);
+    const agentStance2 = await evidencePort.setStance(delegatedAgentCtx, {
+      decisionId: openDecision.id,
+      optionId: hotOpt.id,
+      optionVersion: 1,
+      stance: "agree_with_conditions",
+      conditions: ["SLA confirmed"],
+      anchor: {
+        resource: { workspace: "default", type: "decisions.decision", id: openDecision.id },
+        anchor: { kind: "decision", decisionId: openDecision.id, optionId: hotOpt.id, version: 1 },
+      },
+      sourcePlatform: "mcp",
+    });
+    assert.equal(agentStance2.stance, "agree_with_conditions");
+    await evidencePort.withdrawStance(delegatedAgentCtx, {
+      decisionId: openDecision.id,
+      optionId: hotOpt.id,
+      optionVersion: 1,
+    });
+    const afterAgentWithdraw = await evidencePort.listEvidence(salesPersonCtx, openDecision.id, {
+      kind: "position",
+      optionId: hotOpt.id,
+      optionVersion: 1,
+    });
+    assert.equal(afterAgentWithdraw.some((e) => e.id === agentStance2.id), false, "Delegated agent must be able to withdraw its own delegated quick stance");
+
+    // Now human sets a `person_act` quick stance -> delegated agent MUST be refused (403) overwriting OR withdrawing it,
+    // and STILL refused withdrawing a human `person_act` regular stated position (`adaRegularPos`)!
+    advanceClock(1000);
+    const humanStance = await evidencePort.setStance(salesPersonCtx, {
+      decisionId: openDecision.id,
+      optionId: hotOpt.id,
+      optionVersion: 1,
+      stance: "agree",
+      anchor: {
+        resource: { workspace: "default", type: "decisions.decision", id: openDecision.id },
+        anchor: { kind: "decision", decisionId: openDecision.id, optionId: hotOpt.id, version: 1 },
+      },
+      sourcePlatform: "workspace",
+    });
+    assert.equal(humanStance.provenance.wasGeneratedBy.kind, "person_act");
+    await assert.rejects(
+      () => evidencePort.setStance(delegatedAgentCtx, {
+        decisionId: openDecision.id,
+        optionId: hotOpt.id,
+        optionVersion: 1,
+        stance: "disagree",
+        anchor: {
+          resource: { workspace: "default", type: "decisions.decision", id: openDecision.id },
+          anchor: { kind: "decision", decisionId: openDecision.id, optionId: hotOpt.id, version: 1 },
+        },
+      }),
+      /cannot overwrite a human's own stated stance/i,
+    );
+    await assert.rejects(
+      () => evidencePort.withdrawStance(delegatedAgentCtx, {
+        decisionId: openDecision.id,
+        optionId: hotOpt.id,
+        optionVersion: 1,
+      }),
+      /cannot withdraw stated or confirmed human evidence/i,
+    );
+    await assert.rejects(
+      () => evidencePort.withdrawEvidence(delegatedAgentCtx, adaRegularPos.id, "Agent attempting withdraw of human stated position"),
+      /cannot withdraw stated or confirmed human evidence/i,
+    );
+    // Human withdraws their own stance cleanly
+    await evidencePort.withdrawStance(salesPersonCtx, {
+      decisionId: openDecision.id,
+      optionId: hotOpt.id,
+      optionVersion: 1,
+    });
 
     // Fix #13: Reopening a decided decision clears stale `adoptionLabel`s and `decision_recommendation_labels`!
     const reopenedDiscount = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionReopen, {

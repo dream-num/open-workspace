@@ -204,6 +204,31 @@ function isOutsideAgentContext(context: ExecutionContext): boolean {
   return false;
 }
 
+function callerAgentIdOf(context: ExecutionContext): string | undefined {
+  return (
+    context.actor.agent?.id
+    ?? context.delegation?.client
+    ?? (isOutsideAgentContext(context) ? `mcp:${context.actor.id}` : undefined)
+  );
+}
+
+/**
+ * Returns true ONLY when `row` is a quick stance originally created by this exact outside/delegated agent
+ * acting for `context.actor.id` (matching `agentId` and `delegationId` when present).
+ */
+function isOwnDelegatedQuickStance(context: ExecutionContext, row: StoredDecisionEvidence): boolean {
+  if (row.metadata?.quickStance !== true) return false;
+  if (row.authorId !== context.actor.id) return false;
+  const gen = row.provenance.wasGeneratedBy;
+  if (gen.kind !== "outside_agent") return false;
+  const callerAgentId = callerAgentIdOf(context);
+  if (gen.agentId && callerAgentId && gen.agentId !== callerAgentId) return false;
+  if (gen.delegationId) {
+    if (!context.delegation?.grant || gen.delegationId !== context.delegation.grant) return false;
+  }
+  return true;
+}
+
 function assertHumanReviewer(context: ExecutionContext, action: string): void {
   if (context.actor.kind === "system") return;
   if (isOutsideAgentContext(context) || context.channel === "automation") {
@@ -1333,7 +1358,11 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
       || input.conditions !== undefined
       || input.stance !== undefined
       || input.anchor !== undefined
-      || input.scope !== undefined;
+      || input.scope !== undefined
+      || input.optionId !== undefined
+      || input.optionVersion !== undefined
+      || input.outcomeStepKey !== undefined
+      || input.gradedOutcome !== undefined;
 
     let nextAssertion: EvidenceAssertion;
     if (isOutside) {
@@ -1581,7 +1610,12 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
     }
 
     const isSystem = context.actor.kind === "system";
-    if (!isSystem && isOutsideAgentContext(context) && (existing.assertion === "stated" || existing.assertion === "confirmed")) {
+    if (
+      !isSystem
+      && isOutsideAgentContext(context)
+      && (existing.assertion === "stated" || existing.assertion === "confirmed")
+      && !isOwnDelegatedQuickStance(context, existing)
+    ) {
       throw new WorkspaceError("forbidden", "An outside agent cannot withdraw stated or confirmed human evidence.");
     }
 
@@ -2118,7 +2152,9 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
 
       const at = now();
       const recordedAtIso = new Date(at).toISOString();
-      const isAgent = context.actor.kind === "agent" || Boolean(context.actor.agent) || Boolean(context.delegation);
+      const isSystem = context.actor.kind === "system";
+      const isAgent = !isSystem && isOutsideAgentContext(context);
+      const agentId = isAgent ? callerAgentIdOf(context) : undefined;
       const quote = normalizeAnchorQuote(input.quote) ?? anchorQuoteOf(input.anchor.anchor);
       const conditions = uniqueStrings(input.conditions);
       const nextId = randomUUID();
@@ -2142,6 +2178,23 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
             && !isWithdrawnRow(r, at)
             && r.assertion !== "rejected",
         );
+
+        // Guard against an outside/delegated agent overwriting a human's own `person_act` stance
+        // or another agent's delegated stance.
+        if (priorActive && isAgent) {
+          if (priorActive.provenance.wasGeneratedBy.kind === "person_act") {
+            throw new WorkspaceError(
+              "forbidden",
+              "An outside or delegated agent cannot overwrite a human's own stated stance.",
+            );
+          }
+          if (!isOwnDelegatedQuickStance(context, priorActive)) {
+            throw new WorkspaceError(
+              "forbidden",
+              "An outside or delegated agent can only replace its own delegated quick stance.",
+            );
+          }
+        }
 
         // E.4 / BP90: ONLY link this author's own superseded stance in `wasDerivedFrom`!
         // Keep `proposalEvidenceId` solely in metadata so independent people agreeing on the same proposal
@@ -2171,7 +2224,7 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
             wasGeneratedBy: {
               kind: isAgent ? "outside_agent" : "person_act",
               actorId: context.actor.id,
-              ...(isAgent ? { agentId: context.actor.agent?.id ?? context.delegation?.client ?? `agent:${context.actor.id}` } : {}),
+              ...(agentId ? { agentId } : {}),
               ...(context.delegation?.grant ? { delegationId: context.delegation.grant } : {}),
               ...(input.sourcePlatform ? { sourcePlatform: input.sourcePlatform } : {}),
             },

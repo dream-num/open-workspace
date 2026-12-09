@@ -35,6 +35,7 @@ import {
 import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { AI_FEEDBACK_PORT } from "@open-workspace/server-core/ai-feedback";
 import { AGENT_DELEGATIONS, appointmentPlace, HOST_ACTS } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS } from "@open-workspace/server-core/agents";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -52,8 +53,9 @@ import {
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
-import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { BITEMPORAL_KNOWLEDGE_PORT, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
@@ -61,6 +63,17 @@ import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { agentDecisionCapabilities, agentDecisionEvents } from "./agent-decision-capabilities.ts";
 import { registerAgentDecisionRoutes } from "./agent-decision-routes.ts";
 import { createAgentDecisionService } from "./agent-decision-service.ts";
+import { createDecisionBriefCapabilities, decisionBriefEvents } from "./brief-capabilities.ts";
+import { DECISION_BRIEFS_REPOSITORY, memoryDecisionBriefsRepository } from "./brief-repository.ts";
+import { registerBriefRoutes } from "./brief-routes.ts";
+import {
+  createDecisionBriefService,
+  DECISIONS_AI_FEATURE,
+  DECISIONS_BRIEF_USE,
+  DECISIONS_RATIONALE_USE,
+  type DecisionBriefService,
+} from "./brief-service.ts";
+import { createPrecedentService, type PrecedentService } from "./precedent-service.ts";
 import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
 import { DECISION_EVIDENCE_REPOSITORY, memoryDecisionEvidenceRepository } from "./evidence-repository.ts";
 import { createDecisionEvidenceService } from "./evidence-service.ts";
@@ -93,6 +106,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "Chosen option: {option}. Review or reopen during the review window.",
     "decisions.notify.stanceRequested": "Stance requested as consulted: {question}",
     "decisions.notify.stanceRequestedBody": "Share your stated stance on {option} (v{version}). Stances inform the decision and are not a vote.",
+    "decisions.notify.briefShared": "Decision brief shared with you: {question}",
+    "decisions.notify.briefSharedBody": "Compiled under your current access permissions ({count, plural, =0 {all sources readable} one {# restricted source omitted} other {# restricted sources omitted}}).",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
@@ -103,6 +118,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "所选方案：{option}。可在复核期内随时查看或重开。",
     "decisions.notify.stanceRequested": "请作为咨询对象表态：{question}",
     "decisions.notify.stanceRequestedBody": "请就“{option}”（v{version}）表明您的立场。表态仅供决策参考，不构成投票。",
+    "decisions.notify.briefShared": "向您共享了决策简报：{question}",
+    "decisions.notify.briefSharedBody": "已按您的实时权限重新生成（{count, plural, =0 {所有来源均可见} other {已省略 # 项受限来源}}）。",
   },
 };
 
@@ -338,12 +355,16 @@ export const decisions: ServerModule = {
     optional: [
       DECISION_EVIDENCE_REPOSITORY,
       DECISION_STANCES_REPOSITORY,
+      DECISION_BRIEFS_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
       NOTIFICATIONS,
       MEMBERSHIPS,
       PASSAGE_SOURCES,
       CAPABILITIES,
+      { ...MODELS, lookup: "on-use" },
+      { ...AI_FEEDBACK_PORT, lookup: "on-use" },
+      { ...BITEMPORAL_KNOWLEDGE_PORT, lookup: "on-use" },
       { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
       { ...PENDING_CHANGES_PORT, lookup: "on-use" },
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
@@ -354,7 +375,45 @@ export const decisions: ServerModule = {
       { ...AGENT_DELEGATIONS, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" },
     ],
-    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents],
+    models: [
+      {
+        id: DECISIONS_BRIEF_USE,
+        label: "Decision briefs",
+        kind: "chat",
+        description: "Compile one-page decision briefs with trade-offs, recommendation, counter-arguments, precedents, and sources under reader rights.",
+        sends: ["documents", "messages", "files"],
+        priority: "interactive",
+      },
+      {
+        id: DECISIONS_RATIONALE_USE,
+        label: "Decision rationale drafts",
+        kind: "chat",
+        description: "Draft one or two concise sentences of rationale from authorized options, evidence, and materials at the moment of deciding.",
+        sends: ["documents", "messages", "files"],
+        priority: "interactive",
+      },
+    ],
+    aiFeatures: translateFeatures(
+      [
+        {
+          id: DECISIONS_AI_FEATURE,
+          name: "Decision briefs & rationale",
+          description: "Generate one-page decision briefs and draft concise rationale from authorized decision context.",
+          uses: [DECISIONS_BRIEF_USE, DECISIONS_RATIONALE_USE],
+          runs: "asked",
+          proposed: true,
+        },
+      ],
+      {
+        "zh-CN": {
+          [DECISIONS_AI_FEATURE]: {
+            name: "决策简报与理由草拟",
+            description: "基于当前可见的决策上下文生成一页决策简报，并在决策时草拟简短决策理由。",
+          },
+        },
+      },
+    ),
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents, ...decisionBriefEvents],
     knowledge: {
       facts: [
         {
@@ -434,6 +493,9 @@ export const decisions: ServerModule = {
       now: server.now,
     });
 
+    let briefServiceRef: DecisionBriefService | undefined;
+    let precedentServiceRef: PrecedentService | undefined;
+
     const service = createDecisionsService({
       repository: decisionsRepository,
       events,
@@ -466,6 +528,60 @@ export const decisions: ServerModule = {
       onReopened: async (workspaceId, decisionId) => {
         await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
       },
+      onRecordDecidedRationale: () =>
+        briefServiceRef
+          ? (ctx, dec, input) => briefServiceRef!.recordDecidedRationaleInternal(ctx, dec, input)
+          : undefined,
+      onRecordDecidedConditions: () =>
+        precedentServiceRef
+          ? (ctx, dec, optId, optVer, conds, scope) =>
+              precedentServiceRef!.syncConditionsFromDecision(ctx, dec, optId, optVer, conds, scope)
+          : undefined,
+      searchPrecedentsOverride: () =>
+        precedentServiceRef
+          ? (ctx, input) => precedentServiceRef!.searchPrecedentsForPort(ctx, input)
+          : undefined,
+    });
+
+    const briefsRepository = services.find(DECISION_BRIEFS_REPOSITORY) ?? memoryDecisionBriefsRepository();
+    const precedentService = createPrecedentService({
+      decisionsRepository,
+      briefsRepository,
+      evidenceService,
+      events,
+      models: () => services.find(MODELS),
+      canReadDecision: service.canReadDecisionAsync,
+      canReadStoredMaterial: service.canReadStoredMaterial,
+      requireReadableDecision: service.requireReadableDecision,
+      requireEditableDecision: service.requireEditableDecision,
+      now: server.now,
+    });
+    precedentServiceRef = precedentService;
+
+    const briefService = createDecisionBriefService({
+      decisionsRepository,
+      briefsRepository,
+      precedentService,
+      evidenceService,
+      decisionsPort: () => service.decisionsPort,
+      events,
+      models: () => services.find(MODELS),
+      aiFeedback: () => services.find(AI_FEEDBACK_PORT),
+      bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
+      memberships: services.find(MEMBERSHIPS),
+      notifications,
+      canReadDecision: service.canReadDecisionAsync,
+      canReadStoredMaterial: service.canReadStoredMaterial,
+      requireReadableDecision: service.requireReadableDecision,
+      requireEditableDecision: service.requireEditableDecision,
+      now: server.now,
+    });
+    briefServiceRef = briefService;
+
+    registerBriefRoutes({
+      app: server.app,
+      allow: server.allow,
+      capabilities: getCapabilities,
     });
 
     const decisionPassageSource = createDecisionPassageSource({
@@ -1106,6 +1222,8 @@ export const decisions: ServerModule = {
         optionVersion?: number;
         rationale?: string;
         rationaleDraftedByAi?: boolean;
+        rationaleEditedByUser?: boolean;
+        rationaleOutputId?: string;
         conditions?: string[];
         scope?: DecisionScope;
       }>({
@@ -1129,6 +1247,8 @@ export const decisions: ServerModule = {
             optionVersion: { type: "integer", minimum: 1 },
             rationale: { type: "string", maxLength: 4000 },
             rationaleDraftedByAi: { type: "boolean" },
+            rationaleEditedByUser: { type: "boolean" },
+            rationaleOutputId: idProp,
             conditions: stringList,
             scope: { type: "string", enum: [...DECISION_SCOPES] },
           },
@@ -1289,6 +1409,11 @@ export const decisions: ServerModule = {
       })),
       ...createOutcomeLadderCapabilities(outcomeLadder),
       ...createDecisionStanceCapabilities(stanceService, memberAvailability),
+      ...createDecisionBriefCapabilities({
+        briefService,
+        precedentService,
+        memberAvailability,
+      }),
     ];
 
     return {

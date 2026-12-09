@@ -11,6 +11,7 @@
     "./operations": "./src/operations.ts",
     "./decisions-evidence": "./src/decisions-evidence.ts",
     "./decisions-stances": "./src/decisions-stances.ts",
+    "./decisions-briefs": "./src/decisions-briefs.ts",
     "./postgres/access": "./src/postgres/access.ts",
     "./postgres/accounts": "./src/postgres/accounts.ts",
     "./postgres/approvals": "./src/postgres/approvals.ts",

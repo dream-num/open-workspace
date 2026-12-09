@@ -95,6 +95,31 @@ export interface DecisionsServiceOptions {
     versions: readonly StoredDecisionOptionVersion[],
   ) => Promise<void>;
   onReopened?: (workspaceId: string, decisionId: string) => Promise<void>;
+  onRationaleRequiredCheck?: (context: ExecutionContext, decision: StoredDecision) => Promise<boolean>;
+  onRecordDecidedRationale?: () =>
+    | ((
+        context: ExecutionContext,
+        decision: StoredDecision,
+        input: {
+          rationaleText: string;
+          draftedByModel: boolean;
+          outputId?: string;
+          editedByUser: boolean;
+          validFromMs: number;
+        },
+      ) => Promise<unknown>)
+    | undefined;
+  onRecordDecidedConditions?: () =>
+    | ((
+        context: ExecutionContext,
+        decision: StoredDecision,
+        optionId: string | null,
+        optionVersion: number | null,
+        conditions: readonly string[],
+        scope: DecisionScope,
+      ) => Promise<unknown>)
+    | undefined;
+  searchPrecedentsOverride?: () => DecisionsPort["searchPrecedents"] | undefined;
 }
 
 export interface DecisionProposalView {
@@ -1853,6 +1878,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       optionVersion?: number;
       rationale?: string;
       rationaleDraftedByAi?: boolean;
+      rationaleEditedByUser?: boolean;
+      rationaleOutputId?: string;
       conditions?: string[];
       scope?: DecisionScope;
     },
@@ -1893,6 +1920,19 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       );
     }
 
+    // Z.5 (DEC-BP-031): Enforce rationaleRequired when configured on the decision or its type.
+    const typeConfig = stored.fields?.typeConfig as { rationaleRequired?: boolean } | undefined;
+    const decisionType = stored.fields?.decisionType as { rationaleRequired?: boolean } | undefined;
+    const rationaleRequired =
+      stored.fields?.rationaleRequired === true ||
+      typeConfig?.rationaleRequired === true ||
+      decisionType?.rationaleRequired === true ||
+      Boolean(await options.onRationaleRequiredCheck?.(context, stored));
+    const effectiveRationale = (input.rationale !== undefined ? input.rationale : (stored.rationale ?? "")).trim();
+    if (rationaleRequired && !effectiveRationale) {
+      throw new WorkspaceError("invalid_input", "Rationale is required for this decision type.");
+    }
+
     let chosenOptionVersion: number | null = null;
     if (input.optionId !== "none") {
       const opt = await repository.getOption(context.workspace, input.optionId);
@@ -1914,6 +1954,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       adoptionLabel: classifyRecommendationAdoption(rec.optionId, rec.optionVersion, input.optionId, chosenOptionVersion),
     }));
 
+    const draftedByModel = Boolean(input.rationaleDraftedByAi);
+    const editedByUser = Boolean(input.rationaleEditedByUser);
     const next: StoredDecision = {
       ...stored,
       state: "decided",
@@ -1923,7 +1965,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       decidedByKind: "person",
       decidedAt,
       rationale: input.rationale !== undefined ? input.rationale.trim() : stored.rationale,
-      rationaleDraftedByAi: Boolean(input.rationaleDraftedByAi),
+      // Requirement W.2: inline AI mark clears when a person edits the drafted rationale.
+      rationaleDraftedByAi: draftedByModel && !editedByUser,
       conditions: input.conditions ? uniqueStrings(input.conditions) : stored.conditions,
       scope: input.scope ?? stored.scope,
       recommendations: updatedRecommendations,
@@ -1961,6 +2004,21 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: next.id },
       );
     });
+
+    const recordRationaleHook = options.onRecordDecidedRationale?.();
+    if (effectiveRationale && recordRationaleHook) {
+      await recordRationaleHook(context, next, {
+        rationaleText: effectiveRationale,
+        draftedByModel,
+        ...(input.rationaleOutputId ? { outputId: input.rationaleOutputId } : {}),
+        editedByUser,
+        validFromMs: at,
+      });
+    }
+    const recordConditionsHook = options.onRecordDecidedConditions?.();
+    if (next.conditions.length > 0 && recordConditionsHook) {
+      await recordConditionsHook(context, next, input.optionId, chosenOptionVersion, next.conditions, next.scope);
+    }
 
     return hydrateDecision(context, next);
   }
@@ -2862,6 +2920,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     },
     listDecisions: (context, query) => listDecisions(context, query),
     async searchPrecedents(context, input): Promise<DecisionPrecedent[]> {
+      const override = options.searchPrecedentsOverride?.();
+      if (override) return override(context, input);
       if (context.actor.kind !== "system") assertMemberAccess(context);
       const raw = await repository.listDecisions(context.workspace, {
         typeId: input.typeId,
@@ -3038,6 +3098,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     passageSource,
     hydrateDecision,
     requireReadableDecision,
+    requireEditableDecision,
+    canReadDecisionAsync: async (context: ExecutionContext, d: StoredDecision) =>
+      canReadDecision(context, d) || (await resolveRightsRole(context, d)) !== null,
+    canReadStoredMaterial,
     registeredProviders: () => [...providers.values()],
   };
 }

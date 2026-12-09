@@ -288,3 +288,52 @@
   .dc-nav .dc-create { margin: 0; height: var(--ow-control-height-40); }
   .dc-detail-grid { grid-template-columns: 1fr; }
 }
+
+/* BP75: Decision detail tabs, Brief layout, Precedents & E.5 one-off warning chips */
+.dc-detail-tabs {
+  display: inline-flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px;
+  padding: 4px; border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-outline-variant);
+}
+.dc-detail-tab {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px !important;
+  border-radius: var(--ow-radius-pill); color: var(--ow-color-on-surface-variant) !important;
+  font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-13);
+}
+.dc-detail-tab-active {
+  background: var(--ow-color-primary-container) !important;
+  color: var(--ow-color-on-primary-container) !important;
+}
+.dc-brief-meta-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 8px 12px; padding: 10px 14px; border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-tonal);
+}
+.dc-brief-warning-banner {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border-radius: var(--ow-radius-12);
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container);
+  font-size: var(--ow-font-size-13);
+}
+.dc-one-off-chip {
+  background: var(--ow-color-warning-container) !important;
+  color: var(--ow-color-on-warning-container) !important;
+  border: 1px solid var(--ow-color-outline-variant);
+}
+.dc-one-off-caution {
+  margin: 0; font-size: var(--ow-font-size-12);
+  color: var(--ow-color-on-warning-container);
+  background: var(--ow-color-warning-container);
+  padding: 4px 10px; border-radius: var(--ow-radius-8);
+}
+.dc-table-wrap { overflow-x: auto; }
+.dc-table { width: 100%; border-collapse: collapse; font-size: var(--ow-font-size-13); }
+.dc-table th, .dc-table td {
+  text-align: start; vertical-align: top; padding: 10px 12px;
+  border-bottom: 1px solid var(--ow-color-outline-variant);
+}
+.dc-table th {
+  font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant);
+  background: var(--ow-color-surface-tonal);
+}
+.dc-compact-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 3px; }

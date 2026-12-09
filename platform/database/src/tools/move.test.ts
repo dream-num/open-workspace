@@ -49,6 +49,7 @@ import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
+import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
@@ -932,6 +933,38 @@ async function seeded() {
     workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
     attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
   });
+  // BP75 decision briefs, bitemporal rationale versions, and structured conditions (migrations 735-736).
+  const decisionBriefs = sqliteDecisionBriefs(database);
+  await decisionBriefs.putBrief({
+    id: "dbrief-move-1", workspaceId: "default", decisionId: "dec-move-1", version: 1,
+    generatedForUserId: "u-ada", generatedByKind: "model", modelUse: "decisions.brief", modelId: "gpt-4.1",
+    outputId: "out-brief-move-1", aiLabeled: true, knownAt: now + 8, templateKey: "default",
+    brief: {
+      question: "Approve Acme Q4 renewal discount?",
+      optionsAndTradeoffs: [],
+      citedPrecedents: [],
+      applicablePoliciesInForce: [],
+      sourcesWithKnownAtAndConflicts: [],
+      knowledgeConflicts: [],
+      unknowns: [],
+      contextCompletenessGaps: [],
+      partialOutsideWorkspace: false,
+      redactedMaterialCount: 0,
+      explicitConditions: [],
+    },
+    sourceAccessFingerprint: "fp-move-1", createdAt: now + 8, createdBy: "u-ada",
+  });
+  await decisionBriefs.insertRationaleVersion({
+    id: "drat-move-1", workspaceId: "default", decisionId: "dec-move-1", version: 1,
+    rationaleText: "Approved with full-year prepayment.", draftedByModel: true, outputId: "out-rat-move-1",
+    editedByUser: true, authorId: "u-ada", validFrom: now + 9, validTo: null, recordedAt: now + 9, supersededAt: null,
+  });
+  await decisionBriefs.putCondition({
+    id: "dcond-move-1", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    conditionText: "Full year paid in advance", watchable: true, watchStatus: "watching",
+    sourceEvidenceId: null, scope: "this_case_only", effectiveUntil: null, policyId: "pol-discount",
+    createdAt: now + 10, createdBy: "u-ada", supersededAt: null,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1502,6 +1535,9 @@ function expectedTables() {
     { table: "decision_stance_proposals", rows: 1 },
     { table: "decision_stances", rows: 1 },
     { table: "decision_stance_consulted_reminders", rows: 1 },
+    { table: "decision_briefs", rows: 1 },
+    { table: "decision_rationale_versions", rows: 1 },
+    { table: "decision_conditions", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -1739,6 +1775,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
   assert.deepEqual(await stancesMoved.listConsultedReminders("default", "dec-move-1"), await stancesBefore.listConsultedReminders("default", "dec-move-1"));
+  const [briefsBefore, briefsMoved] = [sqliteDecisionBriefs(source), postgresDecisionBriefs(target)];
+  assert.deepEqual(await briefsMoved.listBriefsForUser("default", "dec-move-1", "u-ada"), await briefsBefore.listBriefsForUser("default", "dec-move-1", "u-ada"));
+  assert.deepEqual(await briefsMoved.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listRationaleVersions("default", "dec-move-1", { includeSuperseded: true }));
+  assert.deepEqual(await briefsMoved.listConditions("default", "dec-move-1", { includeSuperseded: true }), await briefsBefore.listConditions("default", "dec-move-1", { includeSuperseded: true }));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

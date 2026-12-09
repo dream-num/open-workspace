@@ -271,6 +271,25 @@ Read on 2026-11-24 at 390×844 with a phone's user agent, light theme ([how](ref
 
 On that day Shared drives in the drawer led back to My Drive.
 
-## Searching inside files
+## Search
 
-Typing in the Drive header filters names. Pressing Enter opens workspace content search with the current folder or Drive selected. The 640px dialog uses a 44px search row and collapsible filters for source type, field, person and dates. Each result shows its passage and opens the cited location. The employee's named secretary can answer from those results while the links stay on screen. The desktop test searches for wording that appears only in the body of a document. [Browser scenario](../../tests/knowledge-opensearch.spec.ts) · [Google Drive search reference](https://support.google.com/drive/answer/2375114)
+Measured on drive.google.com, signed in, on 2026-12-09 at 1280×800 (DS1, [decision 0090](../decisions/0090-drive-search-query.md)). The query is [`platform/core/src/file-query.ts`](../../platform/core/src/file-query.ts); the page is [`SearchBox.tsx`](../../modules/drive/client/SearchBox.tsx), [`AdvancedSearch.tsx`](../../modules/drive/client/AdvancedSearch.tsx) and the search page of `Drive.tsx`. [Browser scenario](../../tests/drive-search.spec.ts) · [Google Drive search reference](https://support.google.com/drive/answer/2375114)
+
+| Part | Google Drive | Here |
+| --- | --- | --- |
+| Box | 646 to 834 × 48, radius 28; on the right "AI Overview search" (its sources) and "Advanced search" (sliders), 56 × 46 each; a Clear button while text is typed | The same box, with Clear and Advanced search (sliders, 40px round). No AI overview icon: content across the workspace is the button beside the results |
+| Card under the box, nothing typed | 834 wide: chips Type (85.9 × 32), People (98.9 × 32), Modified (112.1 × 32), radius 8, 8px apart; a divider; recent searches in 34px rows with a magnifier; Advanced search (137.7 × 40) at the left and "↵ All results" (122 × 40, greyed while empty) at the right | The same chips and footer; recent searches, the last 5 of this browser, in 52px rows with a history mark |
+| Card while typing | Up to 5 files, 52px rows: 16px type mark, the name with the matched words in bold, the owner under it in 12px grey, the date at the right; no sections. A year typed replaces the chips with "This year (2026)", a name with that person | The same rows and smart chips (a year, an owner's name); "No file names match. Press Enter to search inside files too." when none |
+| Enter | `/drive/search?q=…`; "Search results" with "Get a quick overview" beside it | `#/search?q=…`; "Search results" with "Search inside files across the workspace" (32px, tonal) beside it, which opens the workspace content search with Drive selected |
+| Chips on the results | Type (19 types), People (Owner, Creator, Shared by, Shared with a person; organization, external), Modified (Today, Last 7 days, Last 30 days, This year, Last year, Custom date range with After and Before), Source (Gmail, Meet), Location (Anywhere in Drive, My Drive, Shared with me, Starred, Trashed), Title only, To do (approvals, follow-ups, ownership transfers); 32px high, 8px apart | Type (the installed apps' kinds, Photos & images, Videos, Audio, Archives, Folders), People (Owned by me, Not owned by me, each owner), Modified (the same presets and a custom range), Location (Anywhere in Drive, My files, Shared with me, Shared drives, Starred, Trash), Title only, Labels when the organization has them, Clear filters |
+| List | Name, Date modified, Owner, Location; sort Most relevant or Date modified | The same columns and Most relevant, Name or Date modified; Location shows the folder, the shared drive, My files, Shared with me or Trash with its mark |
+| Advanced search | 722 × 672: Type, Owner (Anyone, Owned by me, Not owned by me, Specific person), Has the words, Item name, Location with In trash, Starred, Encrypted, Date modified (Any time, Today, Yesterday, Last 7, 30 or 90 days, Custom), Approvals and eSignatures, Shared to, Follow-ups; Reset and Search | Type, Owner (with each owner), Has the words, Item name, Location with In trash and Starred, Date modified with the same choices, Labels; Reset and Search |
+| Not offered | | Creator, Shared by and Shared with, and Shared to: the page does not hold who shared what. Source and To do: they need Mail, Meet and Approvals through ports of their own. Encrypted: the workspace has no client-side encrypted files. Each waits for a package |
+
+Words are found in names by the rules of their own language (G5) and inside Drive's files by `knowledge.search`, within what the person may read; a server without content search finds names only. Programs send the same line to `drive.file.search` as `q`.
+
+A card without a picture of its file, an uploaded Office original or PDF among them, names the file's type under its 64px mark ("XLSX file"), so it is told from an empty file of an editor by more than the colour of its mark.
+
+### Searching inside files across the workspace
+
+The button beside the results opens the workspace content search with Drive selected. The 640px dialog uses a 44px search row and collapsible filters for source type, field, person and dates. Each result shows its passage and opens the cited location. The employee's named secretary can answer from those results while the links stay on screen. The desktop test searches for wording that appears only in the body of a document. [Browser scenario](../../tests/knowledge-opensearch.spec.ts)

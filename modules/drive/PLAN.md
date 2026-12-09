@@ -67,6 +67,16 @@ Needs: G1; `platform/intl`'s text step.
 
 Proves: GAT-25 and GAT-26, in `server/search.test.ts` and, through HTTP and MCP on both databases, in `apps/api/src/drive-search.test.ts`; on the page in `tests/text.spec.ts`.
 
+## DS1: Search as the reference product's
+
+Needs: G5; `knowledge.search`.
+
+1. The query: one line of words and operators, read and written by `platform/core/src/file-query.ts`, with the type of an upload counted as the kind of the editor that opens it. Done
+2. `drive.file.search` filters by it, as `q` and as fields; days in the caller's time zone; cursors bound to the filters. Done in `server/search.ts`
+3. The page: the card under the box with chips, recent searches and suggested files; the results page at `#/search?q=` with Type, People, Modified, Location, Title only and Labels; Most relevant; the Location column; words found inside Drive's files; Advanced search; the type named on a card without a picture. Done in `client/SearchBox.tsx`, `client/AdvancedSearch.tsx`, `client/search.ts` and `client/Drive.tsx`
+
+Proves: DS1 in `platform/core/src/file-query.test.ts`, `server/search.test.ts`, through HTTP and MCP on both databases in `apps/api/src/drive-search.test.ts`, and on the page in `tests/drive-search.spec.ts`.
+
 ## K4: Resumable uploads
 
 Needs: N1, W11.

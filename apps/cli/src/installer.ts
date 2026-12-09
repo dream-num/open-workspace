@@ -55,6 +55,20 @@ export function complete(features: Feature[], chosen: Iterable<string>): Set<str
   return selected;
 }
 
+/** A choice without the named features and any features that require them. Core features cannot be removed. */
+export function withoutFeatures(features: Feature[], selected: Iterable<string>, omitted: string[], locale = "en-US"): Set<string> {
+  const words = installerMessages[installerLanguage(locale)];
+  const unknown = omitted.filter((id) => !features.some((feature) => feature.id === id));
+  if (unknown.length) throw new InstallerError(words.unknown(unknown, features.filter((feature) => !feature.planned).map((feature) => feature.id)));
+  const next = new Set(selected);
+  const leave = (gone: string) => {
+    if (features.find((feature) => feature.id === gone)?.core || !next.delete(gone)) return;
+    for (const feature of features) if (feature.requires.includes(gone)) leave(feature.id);
+  };
+  for (const id of omitted) leave(id);
+  return complete(features, next);
+}
+
 /** What the list proposes: every feature that is built. Planned ones are not offered. */
 export const proposed = (features: Feature[]) => complete(features, features.filter((feature) => !feature.planned).map((feature) => feature.id));
 
@@ -104,8 +118,8 @@ export async function chooseFeatures(features: Feature[], io: InstallerIo, local
 }
 
 export interface StartOptions {
-  /** `--data`, `--features`, `--yes`, `--answers`, `--port`, as the command was given them. */
-  data?: string; features?: string; yes?: boolean; answers?: string; port?: string;
+  /** `--data`, `--features`, `--without`, `--yes`, `--interactive`, `--answers`, `--port`, as the command was given them. */
+  data?: string; features?: string; without?: string; yes?: boolean; interactive?: boolean; answers?: string; port?: string;
   env: Record<string, string | undefined>;
   catalog: Feature[];
   modules: ServerEntry[];
@@ -147,10 +161,11 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   const locale = options.locale ?? (env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale);
   const words = installerMessages[installerLanguage(locale)];
   const answers: Answers = options.answers ? JSON.parse(await readFile(resolve(options.answers), "utf8")) as Answers : {};
-  const scripted = Boolean(options.answers || options.features || options.yes);
+  const scripted = Boolean(options.answers || options.features || options.without || options.yes);
+  const promptInteractive = Boolean(options.interactive && io.interactive && !scripted);
   let data = options.data ?? answers.data ?? env.WORKSPACE_DATA;
   const fallback = options.defaultData ?? join(homedir(), ".open-workspace");
-  if (!data && io.interactive && !scripted && !existsSync(join(fallback, INSTALLATION_FILE))) {
+  if (!data && promptInteractive && !existsSync(join(fallback, INSTALLATION_FILE))) {
     data = (await io.ask(words.data(fallback))).trim() || fallback;
   }
   data = resolve(data || fallback);
@@ -158,9 +173,14 @@ export async function prepareStart(options: StartOptions): Promise<{ data: strin
   let installation = existsSync(kept) ? JSON.parse(await readFile(kept, "utf8")) as Installation : undefined;
   const first = !installation;
   const given = options.features?.split(",").map((id) => id.trim()).filter(Boolean) ?? answers.features;
-  if (given || !installation) {
+  const omitted = options.without?.split(",").map((id) => id.trim()).filter(Boolean);
+  if (given && omitted?.length) {
+    throw new InstallerError("Choose either --features or --without, not both.");
+  }
+  if (given || omitted?.length || !installation) {
     const chosen = given ? named(catalog, given, locale)
-      : io.interactive && !scripted ? await chooseFeatures(catalog, io, locale)
+      : omitted?.length ? withoutFeatures(catalog, proposed(catalog), omitted, locale)
+      : promptInteractive ? await chooseFeatures(catalog, io, locale)
       : proposed(catalog);
     installation = { features: [...chosen].sort(), chosenAt: io.now() };
     await mkdir(data, { recursive: true });

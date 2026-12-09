@@ -43,12 +43,33 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("AT-20: without a message server Chat says it is not set up, and the files work as before", async ({ page }) => {
+test("AT-20: built-in Chat works out of the box, and disabling Chat shows not set up while files keep working", async ({ page, request }) => {
+  const setChatProvider = async (value: "auto" | "none") => {
+    const listed = await request.post("/workspace-api/capabilities/admin.setting.list", { data: { scope: "organization" } });
+    expect(listed.status()).toBe(200);
+    const items = await listed.json() as { key: string; own?: { version: number } }[];
+    const version = items.find((entry) => entry.key === "chat.provider")?.own?.version ?? 0;
+    const changed = await request.post("/workspace-api/capabilities/admin.setting.change", {
+      data: { key: "chat.provider", value, expectedVersion: version },
+    });
+    expect(changed.status()).toBe(200);
+  };
+
+  // Default server without Matrix has built-in Chat ready immediately.
   await openProduct(page, "Chat");
-  await expect(page.getByRole("heading", { name: "Chat isn't set up" })).toBeVisible();
-  await expect(page.getByText("An administrator sets one in Admin › Apps › Chat.")).toBeVisible();
-  await page.goto("/#/files");
-  await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
+  await expect(chatNav(page)).toBeVisible();
+
+  // Disabling Chat via chat.provider = "none" triggers AT-20 while Drive files keep working.
+  await setChatProvider("none");
+  try {
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Chat isn't set up" })).toBeVisible();
+    await expect(page.getByText("An administrator sets one in Admin › Apps › Chat.")).toBeVisible();
+    await page.goto("/#/files");
+    await expect(page.getByRole("navigation", { name: "Drive" })).toBeVisible();
+  } finally {
+    await setChatProvider("auto");
+  }
 });
 
 test("CHAT-014: quote in reply stays in the selected timeline and follows edits and removal", async () => {

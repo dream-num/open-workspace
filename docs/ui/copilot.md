@@ -263,3 +263,16 @@ The employee chooses a single directory member, a source, daily or Calendar-work
 The settings use the existing Agent page controls, with 10 px between fields and 4 px between a field and its label. The browser scenario checks the review at 1440 × 900 and 390 × 844 and attaches both views. [Daily report acceptance](../../tests/personal-daily-report.spec.ts) · [Existing Google Chat comparison](chat.md)
 
 The Agent page shows the organization's check interval and next check in the employee's working time zone inside its existing settings section. Admin uses its existing 40px inputs for an interval count and unit with an 8px gap. These controls use the same frequency and interval model as Calendar.
+
+## Redesigned side panel, Personal settings modal, and 2-tier composer
+
+The Copilot side panel uses the calm Option A layout across apps and desktop editors, replacing the inline mode quickbar and per-composer audio settings gear with a single-row header, a unified Personal settings modal, and a 2-tier composer card.
+
+| Part | Copilot | Notes |
+| --- | --- | --- |
+| Panel header | 56px single row with 24px live agent face, agent name, **New conversation**, **Conversations**, **Tools** overflow menu, **Personal settings**, **Expand** / **Dock to side**, and **Close** (34×34px icon buttons; 32×32px in desktop editors) | **Tools** lists **Gems**, **Research**, **Daily briefing** (when models are configured), **Connectors**, and **Open full Copilot** (`#/copilot`); `.cp-bp-quickbar` pills are removed |
+| Drag-to-resize & expand | Default 360px width with a 9px left-edge resize handle (`role="separator"`, 340–760px up to 72% viewport width, saved in session storage, double-click resets); **Expand** sets `data-panel-expanded="true"` (100vw with a centered 680px column) and `Escape` collapses back to docked without closing | In desktop editors (`>= 1024px`), the docked panel keeps its 8px side/bottom inset and 16px corners while narrowing the toolbar and canvas |
+| Personal settings modal | 860×600px two-column dialog (224px category nav; responsive horizontal tabs below 720px) opened from the header sliders button | Groups **You** (**My agent**, **Instructions & style**, **Skills**) and **Input & access** (**Voice & speech** including dictation preferences and **Read answers aloud**, and **Connected apps & security**) |
+| Context strip & 2-tier composer | Bottom-docked context chip (with status dot and `"Sees {app}"` fallback when no resource name is available) over a 20px-radius rounded card: auto-growing textarea above a 32px action bar with `+` (**Add to prompt** › **Skills**), 32×32px microphone (no inline `.ow-voice-settings` gear), and 32×32px round **Send** / **Stop** | Voice listening renders a compact capsule with a 5-bar waveform meter (3px bars in a 22px meter), elapsed timer, Cancel, Stop, and Send |
+
+Covered by [copilot.spec.ts](../../tests/copilot.spec.ts), [workspace-agent.spec.ts](../../tests/workspace-agent.spec.ts), and [place-memory.spec.ts](../../tests/place-memory.spec.ts).

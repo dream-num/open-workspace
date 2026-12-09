@@ -150,7 +150,7 @@ Restart the Office processes one machine at a time. Select **Refresh node report
 | `HOST`, `PORT` | Where the server listens: `127.0.0.1:3010` by default. A server reached from other machines listens on `0.0.0.0`, behind a proxy that holds the TLS certificate |
 | `UNIVER_LICENSE`, `UNIVER_LICENSE_KEY` | The deployment's own Univer license pair, both or neither. Without them the server uses the development license that comes with the repository ([decision 0007](../decisions/0007-development-license.md)) |
 | `WORKSPACE_APPLE_APPS`, `WORKSPACE_ANDROID_APPS` | The iOS and Android apps that open the workspace's links, as `TEAMID.bundle.id` and `package@SHA-256 fingerprint`, comma-separated. The server then answers the files Apple and Android read for them; without them it answers 404 |
-| `WORKSPACE_FEATURES` | Read by `pnpm install`, `pnpm features` and the image's build, not by the server: the features to install besides the core, comma-separated, or `all`. Without it a terminal asks, and without a terminal everything is installed |
+| `WORKSPACE_FEATURES` | Read by `pnpm install`, `pnpm features` and the image's build, not by the server: the features to install besides the core, comma-separated, or `all`. Without it every built feature is installed by default with no prompts |
 
 Each module's settings are variables too, `WORKSPACE_<MODULE>_<NAME>`, such as `WORKSPACE_FILES_MAX_UPLOAD_MEGABYTES`; Admin lists them all with their variables. A value that does not fit its setting stops the server with the reason, and a `WORKSPACE_` variable that no setting reads is reported when the server starts, with the name it was probably meant to be.
 
@@ -222,7 +222,7 @@ The image holds every feature; `docker build --build-arg WORKSPACE_FEATURES=offi
 
 Both examples open the port on the machine itself only. A workspace without accounts (`WORKSPACE_AUTH=local`) lets whoever reaches it in as its owner, so a server for other people sets up accounts first ([accounts.md](accounts.md)), sits behind a proxy with TLS, and has `WORKSPACE_URL` set to the address they open.
 
-To run Chat alongside this deployment, use the [private Chat Compose profile](../../tests/verification/chat/README.md#start-the-optional-container-service). It starts the released Tuwunel image on a separate internal network and stores its data in a dedicated volume.
+Chat works out of the box using the built-in stateless SQLite/PostgreSQL backend (`chat.provider = "auto"`). To replace built-in Chat with an optional Matrix homeserver (Tuwunel), use the [private Chat Compose profile](../../tests/verification/chat/README.md#start-the-optional-container-service) or configure `WORKSPACE_CHAT_MATRIX_URL` + `WORKSPACE_CHAT_MATRIX_JWT_KEY` (or **Admin › Apps › Chat**). It starts the released Tuwunel image on a separate internal network and stores its data in a dedicated volume.
 
 ### Meet media and recording
 

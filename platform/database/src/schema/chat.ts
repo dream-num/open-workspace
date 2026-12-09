@@ -6,6 +6,7 @@ import type {
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
+  ProviderEventType, StoredProviderEvent, StoredProviderMedia,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -581,6 +582,43 @@ const chatMessageRecall = `
   CREATE INDEX IF NOT EXISTS chat_notifications_message ON chat_notifications (workspace_id, message_id);
 `;
 
+// Built-in stateless Chat provider store: events and voice-recording metadata kept in the workspace database
+// (SQLite and PostgreSQL) so Chat works out of the box without Matrix/Tuwunel and scales horizontally across nodes.
+const chatBuiltinProvider = (big: string) => `
+  CREATE TABLE chat_provider_counters (
+    workspace_id TEXT PRIMARY KEY REFERENCES workspaces (id) ON DELETE CASCADE,
+    value ${big} NOT NULL
+  );
+  CREATE TABLE chat_provider_events (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    seq ${big} NOT NULL,
+    room_id TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    tx_key TEXT,
+    event_type TEXT NOT NULL,
+    sender TEXT,
+    target_event_id TEXT,
+    at ${big} NOT NULL,
+    payload TEXT NOT NULL,
+    search_text TEXT,
+    redacted_at ${big},
+    PRIMARY KEY (workspace_id, event_id)
+  );
+  CREATE UNIQUE INDEX chat_provider_events_seq ON chat_provider_events (workspace_id, seq);
+  CREATE UNIQUE INDEX chat_provider_events_tx ON chat_provider_events (workspace_id, tx_key) WHERE tx_key IS NOT NULL;
+  CREATE INDEX chat_provider_events_target ON chat_provider_events (workspace_id, room_id, target_event_id) WHERE target_event_id IS NOT NULL;
+  CREATE INDEX chat_provider_events_room_seq ON chat_provider_events (workspace_id, room_id, seq) WHERE redacted_at IS NULL AND search_text IS NOT NULL;
+  CREATE TABLE chat_provider_media (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    blob_key TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    size ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -603,13 +641,15 @@ export const chatMigrations: Migration[] = [
   { id: 390, name: "chat: polls, anonymous surveys, and daily stand-ups in a space", sqlite: spaceAsyncWork("INTEGER"), postgres: spaceAsyncWork("BIGINT") },
   { id: 525, name: "chat: per-conversation history setting and pending invitations queue (BP33)", sqlite: chatPoliciesBp33("INTEGER"), postgres: chatPoliciesBp33("BIGINT") },
   { id: 703, name: "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)", sqlite: chatMessageRecall, postgres: chatMessageRecall },
+  { id: 704, name: "chat: built-in stateless provider events and voice media metadata", sqlite: chatBuiltinProvider("INTEGER"), postgres: chatBuiltinProvider("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
 export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
-  "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations"] as const;
+  "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
+  "chat_provider_counters", "chat_provider_events", "chat_provider_media"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -723,6 +763,30 @@ const invitationRow = (row: Row): StoredChatInvitation => ({
   invitedBy: String(row.invited_by), role: row.role as StoredChatInvitation["role"],
   history: JSON.parse(String(row.history)) as HistoryGrant, state: row.state as StoredChatInvitation["state"],
   createdAt: Number(row.created_at), ...(row.responded_at !== null && row.responded_at !== undefined ? { respondedAt: Number(row.responded_at) } : {}),
+});
+
+const providerEventRow = (row: Row): StoredProviderEvent => ({
+  workspace: String(row.workspace_id),
+  seq: Number(row.seq),
+  room: String(row.room_id),
+  eventId: String(row.event_id),
+  ...(row.tx_key !== null && row.tx_key !== undefined ? { txKey: String(row.tx_key) } : {}),
+  type: row.event_type as ProviderEventType,
+  ...(row.sender !== null && row.sender !== undefined ? { sender: String(row.sender) } : {}),
+  ...(row.target_event_id !== null && row.target_event_id !== undefined ? { target: String(row.target_event_id) } : {}),
+  at: Number(row.at),
+  payload: JSON.parse(String(row.payload)) as Record<string, unknown>,
+  ...(row.search_text !== null && row.search_text !== undefined ? { searchText: String(row.search_text) } : {}),
+  ...(row.redacted_at !== null && row.redacted_at !== undefined ? { redactedAt: Number(row.redacted_at) } : {}),
+});
+
+const providerMediaRow = (row: Row): StoredProviderMedia => ({
+  workspace: String(row.workspace_id),
+  id: String(row.id),
+  blobKey: String(row.blob_key),
+  mediaType: String(row.media_type),
+  size: Number(row.size),
+  createdAt: Number(row.created_at),
 });
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -1688,5 +1752,69 @@ export const chatStatements: ChatStatements = {
     const [conversations] = yield q("SELECT COUNT(*) AS n FROM chat_conversations WHERE workspace_id = ? AND deleted_at IS NULL", workspace);
     const [messages] = yield q("SELECT COUNT(*) AS n FROM chat_messages WHERE workspace_id = ? AND notice IS NULL AND removed_at IS NULL", workspace);
     return { conversations: Number(conversations.n), messages: Number(messages.n) };
+  },
+  *nextProviderSeq(workspace) {
+    const [row] = yield q(`INSERT INTO chat_provider_counters (workspace_id, value) VALUES (?, 1)
+      ON CONFLICT (workspace_id) DO UPDATE SET value = chat_provider_counters.value + 1 RETURNING value`, workspace);
+    return Number(row.value);
+  },
+  *latestProviderSeq(workspace) {
+    const [row] = yield q("SELECT value FROM chat_provider_counters WHERE workspace_id = ?", workspace);
+    return row ? Number(row.value) : 0;
+  },
+  *providerEvent(workspace, eventId) {
+    const [row] = yield q("SELECT * FROM chat_provider_events WHERE workspace_id = ? AND event_id = ?", workspace, eventId);
+    return row && providerEventRow(row);
+  },
+  *providerEventByTx(workspace, txKey) {
+    const [row] = yield q("SELECT * FROM chat_provider_events WHERE workspace_id = ? AND tx_key = ?", workspace, txKey);
+    return row && providerEventRow(row);
+  },
+  *putProviderEvent(entry) {
+    yield q(`INSERT INTO chat_provider_events
+      (workspace_id, seq, room_id, event_id, tx_key, event_type, sender, target_event_id, at, payload, search_text, redacted_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    entry.workspace, entry.seq, entry.room, entry.eventId, entry.txKey, entry.type, entry.sender, entry.target, entry.at,
+    JSON.stringify(entry.payload), entry.searchText, entry.redactedAt);
+  },
+  *redactProviderEvent(workspace, room, eventId, at) {
+    yield q(`UPDATE chat_provider_events SET payload = '{}', search_text = NULL, redacted_at = ?
+      WHERE workspace_id = ? AND room_id = ? AND event_id = ? AND redacted_at IS NULL`, at, workspace, room, eventId);
+  },
+  *providerEventsByIds(workspace, room, eventIds) {
+    if (!eventIds.length) return [];
+    return (yield q(`SELECT * FROM chat_provider_events
+      WHERE workspace_id = ? AND room_id = ? AND redacted_at IS NULL AND event_id IN (${list(eventIds)})`,
+    workspace, room, ...eventIds)).map(providerEventRow);
+  },
+  *providerEdits(workspace, room, target) {
+    return (yield q(`SELECT event_id FROM chat_provider_events
+      WHERE workspace_id = ? AND room_id = ? AND target_event_id = ? AND event_type = 'edit' ORDER BY seq ASC`,
+    workspace, room, target)).map((row) => String(row.event_id));
+  },
+  *providerEventsAfter(workspace, afterSeq, limit) {
+    return (yield q(`SELECT * FROM chat_provider_events
+      WHERE workspace_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`, workspace, afterSeq, limit)).map(providerEventRow);
+  },
+  *searchProviderEvents(workspace, rooms, tokens, beforeSeq, limit) {
+    if (!rooms.length || !tokens.length) return [];
+    const likePattern = (token: string) => `%${token.replace(/[\\%_]/g, "\\$&")}%`;
+    const conditions = tokens.map(() => "search_text LIKE ? ESCAPE '\\'").join(" AND ");
+    const rows = yield q(`SELECT room_id, event_id, seq FROM chat_provider_events
+      WHERE workspace_id = ? AND room_id IN (${list(rooms)}) AND redacted_at IS NULL AND search_text IS NOT NULL
+        AND ${conditions}${beforeSeq !== undefined ? " AND seq < ?" : ""}
+      ORDER BY seq DESC LIMIT ?`,
+    workspace, ...rooms, ...tokens.map(likePattern), ...(beforeSeq !== undefined ? [beforeSeq] : []), limit);
+    return rows.map((row) => ({ room: String(row.room_id), eventId: String(row.event_id), seq: Number(row.seq) }));
+  },
+  *putProviderMedia(entry) {
+    yield q(`INSERT INTO chat_provider_media (workspace_id, id, blob_key, media_type, size, created_at)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, id) DO UPDATE SET blob_key = excluded.blob_key, media_type = excluded.media_type, size = excluded.size`,
+    entry.workspace, entry.id, entry.blobKey, entry.mediaType, entry.size, entry.createdAt);
+  },
+  *providerMedia(workspace, id) {
+    const [row] = yield q("SELECT * FROM chat_provider_media WHERE workspace_id = ? AND id = ?", workspace, id);
+    return row && providerMediaRow(row);
   },
 };

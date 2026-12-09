@@ -172,7 +172,7 @@ test("outside targets and people come through the port, never to a guest, and ar
   assert.equal(await refusal(setup.call("chat.recipient.search", { from: own.id, message: "missing" }, as("ada"))), "not_found");
 
   // Where the organization has no message server, the outside sections still answer, and Chat's own are left out.
-  const without = chatFor(homeserver.url, { "chat.matrix.url": "" }, { targets });
+  const without = chatFor(homeserver.url, { "chat.provider": "none", "chat.matrix.url": "" }, { targets });
   assert.deepEqual((await without.call<RecipientSearchResult>("chat.recipient.search", {}, as("ada"))).results.map((entry) => [entry.kind, entry.id ?? null]),
     [["me", "t-me"], ["target", "t-sales"], ["outsidePerson", "p-lin"]]);
 });

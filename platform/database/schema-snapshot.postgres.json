@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
   "lastMigrationId": 711,
-  "migrationCount": 291,
+  "migrationCount": 292,
   "migrations": {
     "1": {
       "name": "files",
@@ -1147,6 +1147,10 @@
       "name": "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)",
       "sha256": "afb8eaa53b930246c947f8b660a32dec6f2a4b4c2dd0f673231310f4e829db75"
     },
+    "704": {
+      "name": "chat: built-in stateless provider events and voice media metadata",
+      "sha256": "5a3770238e4f08ba69d62d328a480e8caef758cad09471f607af0c8ca099f61e"
+    },
     "705": {
       "name": "decisions_core",
       "sha256": "6f61ff951cdaddf8386c3c200d63daef5d487013461ac8857a53c6647e0c7a51"
@@ -1168,7 +1172,7 @@
       "sha256": "72922fdfccf3882862d4fdf10e4044daf778895fe77b4ecc62fcd19440a1ea56"
     }
   },
-  "migrationsHash": "1691c31ff4c3a77d89904490350c80534d3d458787cf9f790d49caa177af5c83",
+  "migrationsHash": "73999c7f060dd221be3f5d333474a367a78d5291406c7fc8e6eac5acc9e48f63",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -12531,6 +12535,231 @@
           "unique": false
         }
       },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_provider_counters": {
+      "columns": {
+        "value": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_provider_events": {
+      "columns": {
+        "at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "event_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "event_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "payload": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "redacted_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "room_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "search_text": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "sender": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "seq": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "target_event_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "tx_key": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_provider_events_room_seq": {
+          "definition": "CREATE INDEX chat_provider_events_room_seq ON public.chat_provider_events USING btree (workspace_id, room_id, seq) WHERE ((redacted_at IS NULL) AND (search_text IS NOT NULL))",
+          "unique": false
+        },
+        "chat_provider_events_seq": {
+          "definition": "CREATE UNIQUE INDEX chat_provider_events_seq ON public.chat_provider_events USING btree (workspace_id, seq)",
+          "unique": true
+        },
+        "chat_provider_events_target": {
+          "definition": "CREATE INDEX chat_provider_events_target ON public.chat_provider_events USING btree (workspace_id, room_id, target_event_id) WHERE (target_event_id IS NOT NULL)",
+          "unique": false
+        },
+        "chat_provider_events_tx": {
+          "definition": "CREATE UNIQUE INDEX chat_provider_events_tx ON public.chat_provider_events USING btree (workspace_id, tx_key) WHERE (tx_key IS NOT NULL)",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "event_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_provider_media": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "media_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
       "primaryKey": [
         "workspace_id",
         "id"

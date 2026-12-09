@@ -100,7 +100,7 @@ test("desktop Docs uses the measured Gemini panel and a narrow window keeps the 
   await page.setViewportSize({ width: 1868, height: 1041 });
   await page.goto(`/#/file/${doc.id}`);
   const side = await openPanel(page);
-  await expect(side).toHaveCSS("width", "412px");
+  await expect(side).toHaveCSS("width", "360px");
   await expect(side).toHaveCSS("border-radius", "16px");
   await expect(side).toHaveCSS("border-top-color", "rgb(224, 227, 231)");
   await expect(side).toHaveCSS("top", "60px");
@@ -110,21 +110,20 @@ test("desktop Docs uses the measured Gemini panel and a narrow window keeps the 
   await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
   const headerBox = (await page.locator(".editor-header").boundingBox())!;
   expect(Math.round(headerBox.width)).toBe(1868);
-  await expect(page.locator(".ow-toolbar-bar")).toHaveCSS("margin-right", "436px");
-  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
+  await expect(page.locator(".ow-toolbar-bar")).toHaveCSS("margin-right", "384px");
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "368px");
   await expect(side.getByRole("button", { name: "New conversation" })).toHaveCSS("width", "32px");
   await expect(side.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
   const form = side.locator(".cp-composer");
-  await expect(form).toHaveCSS("width", "378px");
-  await expect(form).toHaveCSS("height", "94px");
-  await expect(side.locator(".cp-chip").first()).toHaveCSS("width", "378px");
-  await expect(side.locator(".cp-chip").first()).toHaveCSS("height", "40px");
+  await expect(form).toHaveCSS("width", "326px");
+  await expect(form).toHaveCSS("height", "88px");
+  await expect(side.locator(".cp-chip").first()).toHaveCSS("width", "326px");
   await expect(composer(page)).toBeEnabled();
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(side).toHaveCSS("width", "390px");
   await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
-  await expect(side.getByRole("button", { name: "Close", exact: true })).toHaveCSS("width", "40px");
+  await expect(side.getByRole("button", { name: "Close", exact: true })).toHaveCSS("width", "34px");
   await side.getByRole("button", { name: "Close", exact: true }).click();
   await expect(side).toHaveCount(0);
 });
@@ -133,34 +132,34 @@ test("desktop Sheets and Slides use the same measured panel as Docs", async ({ p
   await page.setViewportSize({ width: 1440, height: 900 });
   await budget(request, page);
   const inSheet = await openPanel(page);
-  await expect(inSheet).toHaveCSS("width", "412px");
+  await expect(inSheet).toHaveCSS("width", "360px");
   await expect(inSheet).toHaveCSS("border-radius", "16px");
   await expect(inSheet).toHaveCSS("right", "8px");
   await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
   const sheetHeader = (await page.locator(".editor-header").boundingBox())!;
   expect(Math.round(sheetHeader.width)).toBe(1440);
-  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
-  await expect(inSheet.locator(".cp-composer")).toHaveCSS("width", "378px");
-  await expect(inSheet.locator(".cp-composer")).toHaveCSS("height", "94px");
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "368px");
+  await expect(inSheet.locator(".cp-composer")).toHaveCSS("width", "326px");
+  await expect(inSheet.locator(".cp-composer")).toHaveCSS("height", "88px");
   await inSheet.getByRole("button", { name: "Close", exact: true }).click();
   await expect(inSheet).toHaveCount(0);
 
   const deck = await tool(request, "office_document_create", { kind: "slide", name: "Quarterly review" });
   await page.goto(`/#/file/${deck.id}`);
   const inSlides = await openPanel(page);
-  await expect(inSlides).toHaveCSS("width", "412px");
+  await expect(inSlides).toHaveCSS("width", "360px");
   await expect(inSlides).toHaveCSS("border-radius", "16px");
   await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
   expect(Math.round((await page.locator(".editor-header").boundingBox())!.width)).toBe(1440);
   await expect(inSlides.getByRole("button", { name: "Send", exact: true })).toHaveCSS("height", "32px");
-  await expect(inSlides.locator(".cp-composer")).toHaveCSS("width", "378px");
+  await expect(inSlides.locator(".cp-composer")).toHaveCSS("width", "326px");
 
   const smart = await tool(request, "office_document_create", { kind: "smartdoc", name: "Project brief", text: "# Brief" });
   await page.goto(`/#/file/${smart.id}`);
-  await expect(inSlides).toHaveCSS("width", "412px");
+  await expect(inSlides).toHaveCSS("width", "360px");
   await expect(page.locator("#root")).toHaveCSS("margin-right", "0px");
   expect(Math.round((await page.locator(".editor-header").boundingBox())!.width)).toBe(1440);
-  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "420px");
+  await expect(page.locator(".univer-host")).toHaveCSS("margin-right", "368px");
 });
 
 test("from an app without a context provider the panel says Copilot does not see the app, and still answers (SAT-04)", async ({ page }) => {
@@ -606,17 +605,20 @@ test("a person changes their agent.md: their items take effect with their source
   await setForOrganization(request, "copilot.policy", "Never share anyone's salary.");
   await page.goto("/");
   const side = await openPanel(page);
-  await side.getByRole("button", { name: "Your agent.md" }).click();
-  await expect(side.getByRole("region", { name: "Your organization's policy" })).toContainText("Never share anyone's salary.");
-  await expect(side.getByLabel("Style")).toBeDisabled();
-  await expect(side.locator('[data-item="style"]')).toContainText("Locked by your organization: The house style is formal.");
-  await side.getByLabel("Name").fill("Mochi");
-  await side.getByLabel("Instructions").fill("Answer in short lists.");
-  await side.getByRole("button", { name: "Save" }).click();
-  await expect(side.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
-  await expect(side.locator('[data-item="name"]')).toContainText("Yours");
+  await side.getByRole("button", { name: "Personal settings" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "Personal settings" });
+  await settingsDialog.getByRole("tab", { name: "Instructions & style" }).click();
+  await expect(settingsDialog.getByRole("region", { name: "Your organization's policy" })).toContainText("Never share anyone's salary.");
+  await expect(settingsDialog.getByLabel("Style")).toBeDisabled();
+  await expect(settingsDialog.locator('[data-item="style"]')).toContainText("Locked by your organization: The house style is formal.");
+  await settingsDialog.getByLabel("Name").fill("Mochi");
+  await settingsDialog.getByLabel("Instructions").fill("Answer in short lists.");
+  await settingsDialog.getByRole("button", { name: "Save" }).click();
+  await expect(settingsDialog.getByRole("status").filter({ hasText: "Saved." })).toBeVisible();
+  await expect(settingsDialog.locator('[data-item="name"]')).toContainText("Yours");
 
-  await side.getByRole("button", { name: "Back" }).click();
+  await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await expect(settingsDialog).toHaveCount(0);
   await script([{ text: "- Hello" }]);
   await composer(page).fill("Hi");
   await composer(page).press("Enter");
@@ -691,15 +693,15 @@ test.describe("voice input in the composer (V2)", () => {
     await turnOff(ok(request), ["copilot.dictation"]);
     await expect(mic(page)).toHaveAttribute("aria-disabled", "true");
     await expect(mic(page)).toHaveAttribute("title", /Voice input in Copilot is turned off for your organization/);
-    await expect(side.locator(".cp-composer")).toHaveCSS("height", "94px");
+    await expect(side.locator(".cp-composer")).toHaveCSS("height", "88px");
     await speechModel(request);
     await mic(page).focus();
     await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
     await expect(mic(page)).toHaveAttribute("title", /^Start voice input \((Ctrl|⌘)\+Shift\+S\)$/);
-    // In the editors' card it stands at the start of the row under the field, where Gemini has its tools, Send at the end.
+    // In the 2-tier composer bar the microphone sits beside Send under the field.
     await expect(mic(page)).toHaveCSS("width", "32px");
-    await expect(side.locator(".cp-composer")).toHaveCSS("width", "378px");
-    await expect(side.locator(".cp-composer")).toHaveCSS("height", "94px");
+    await expect(side.locator(".cp-composer")).toHaveCSS("width", "326px");
+    await expect(side.locator(".cp-composer")).toHaveCSS("height", "88px");
     const [micBox, sendBox, fieldBox] = await Promise.all([mic(page).boundingBox(), side.getByRole("button", { name: "Send", exact: true }).boundingBox(), composer(page).boundingBox()]);
     expect(micBox!.y).toBeGreaterThanOrEqual(fieldBox!.y + fieldBox!.height);
     expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
@@ -747,9 +749,9 @@ test.describe("voice input in the composer (V2)", () => {
     await speechModel(request);
     await page.goto("/");
     const side = await openPanel(page);
-    // The shared layout: the microphone in the pill's row, before Send.
+    // The 2-tier composer bar: the microphone stands beside Send.
     await expect(mic(page)).toHaveAttribute("aria-disabled", "false");
-    await expect(mic(page)).toHaveCSS("width", "40px");
+    await expect(mic(page)).toHaveCSS("width", "32px");
     const [micBox, sendBox] = await Promise.all([mic(page).boundingBox(), side.getByRole("button", { name: "Send", exact: true }).boundingBox()]);
     expect(Math.round(micBox!.y)).toBe(Math.round(sendBox!.y));
     expect(micBox!.x).toBeLessThan(sendBox!.x);
@@ -1073,13 +1075,17 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     await stopButton(page).click();
     await expect(readButton(page)).toHaveAttribute("aria-pressed", "false");
 
-    // The person's choice, with their other voice choices: each new answer is read as it arrives.
-    await side.locator(".ow-voice-settings summary").click();
-    const always = side.getByRole("checkbox", { name: "Read answers aloud" });
+    // The person's choice, in Personal settings › Voice & speech: each new answer is read as it arrives.
+    await side.getByRole("button", { name: "Personal settings" }).click();
+    const settingsDialog = page.getByRole("dialog", { name: "Personal settings" });
+    await settingsDialog.getByRole("tab", { name: "Voice & speech" }).click();
+    const always = settingsDialog.getByRole("checkbox", { name: "Read answers aloud" });
     await expect(always).not.toBeChecked();
     await always.click();
     await expect(always).toBeChecked();
     await expect.poll(async () => (await capability(request, "copilot.speech.get")).body.readAloud).toBe(true);
+    await settingsDialog.getByRole("button", { name: "Close" }).click();
+    await expect(settingsDialog).toHaveCount(0);
     await script([{ text: "You're welcome." }]);
     await scriptFor("tts-1", [{ seconds: 20 }]);
     await ask(page, "Thanks.", 1);
@@ -1088,10 +1094,13 @@ test.describe("tidied transcripts and answers read aloud (V5)", () => {
     expect((await stubAsked()).filter((asked) => asked.path === "/v1/audio/speech").map((asked) => asked.input)).toEqual(["You have no files.", "You're welcome."]);
 
     // Turned off again: the reading ends, and the next answer is not read.
-    await side.locator(".ow-voice-settings summary").click();
+    await side.getByRole("button", { name: "Personal settings" }).click();
+    await settingsDialog.getByRole("tab", { name: "Voice & speech" }).click();
     await expect(always).toBeChecked();
     await always.click();
     await expect(always).not.toBeChecked();
+    await settingsDialog.getByRole("button", { name: "Close" }).click();
+    await expect(settingsDialog).toHaveCount(0);
     await expect(readButton(page, 1)).toHaveAttribute("aria-pressed", "false");
     await script([{ text: "Goodbye." }]);
     await ask(page, "Bye.", 2);
@@ -1139,4 +1148,61 @@ test("Copilot shows the time it read a request in, asks which day ambiguous word
     const now = (await capability(request, "localization.preferences.get")).body as { preferences: Record<string, { version: number }> };
     await capability(request, "localization.preferences.reset", { expectedVersions: { formatLocale: now.preferences.formatLocale.version, timeZone: now.preferences.timeZone.version } });
   }
+});
+
+test("Option A side panel: calm header Tools menu, resize/expand with Escape collapse, 2-tier composer + menu, unified Personal settings modal, and context chip text", async ({ page }) => {
+  await page.goto("/");
+  const side = await openPanel(page);
+
+  // Calm Option A panel: no quickbar mode pills and no inline audio settings gear in the composer.
+  await expect(side.locator(".cp-bp-quickbar")).toHaveCount(0);
+  await expect(side.locator(".cp-composer .ow-voice-mic")).toBeVisible();
+  await expect(side.locator(".cp-composer .ow-voice-settings")).toHaveCount(0);
+
+  // Context chip renders without empty resource name artifacts.
+  const contextChip = side.locator(".cp-context");
+  await expect(contextChip).toBeVisible();
+  await expect(contextChip).not.toContainText("Sees  and");
+
+  // Header Tools menu lists studio tools and the link to full Copilot.
+  const toolsButton = side.getByRole("button", { name: "Tools", exact: true });
+  await toolsButton.click();
+  const toolsMenu = side.getByRole("menu", { name: "Tools" });
+  await expect(toolsMenu).toBeVisible();
+  for (const label of ["Gems", "Research", "Daily briefing", "Connectors", "Open full Copilot"]) {
+    await expect(toolsMenu.getByRole("menuitem", { name: label, exact: true })).toBeVisible();
+  }
+  await toolsButton.click();
+  await expect(toolsMenu).toHaveCount(0);
+
+  // Docked panel exposes a vertical resize separator; Expand enters full-window mode and Escape collapses back to docked.
+  const resizer = side.locator(".side-panel-resizer");
+  await expect(resizer).toBeVisible();
+  await expect(resizer).toHaveAttribute("role", "separator");
+  await side.getByRole("button", { name: "Expand", exact: true }).click();
+  await expect(side).toHaveAttribute("data-panel-expanded", "true");
+  await expect(resizer).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(side).toBeVisible();
+  await expect(side).not.toHaveAttribute("data-panel-expanded", "true");
+  await expect(resizer).toBeVisible();
+
+  // Composer "+" menu offers @ Skills.
+  const addButton = side.getByRole("button", { name: "Add to prompt", exact: true });
+  await addButton.click();
+  const addMenu = side.getByRole("menu", { name: "Add to prompt" });
+  await expect(addMenu).toBeVisible();
+  await expect(addMenu.getByRole("menuitem", { name: "Skills", exact: true })).toBeVisible();
+  await addButton.click();
+  await expect(addMenu).toHaveCount(0);
+
+  // Unified Personal settings modal lists the expected categories.
+  await side.getByRole("button", { name: "Personal settings", exact: true }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "Personal settings" });
+  await expect(settingsDialog).toBeVisible();
+  for (const tabName of ["My agent", "Instructions & style", "Voice & speech", "Connected apps & security"]) {
+    await expect(settingsDialog.getByRole("tab", { name: tabName, exact: true })).toBeVisible();
+  }
+  await settingsDialog.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(settingsDialog).toHaveCount(0);
 });

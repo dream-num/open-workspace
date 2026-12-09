@@ -252,9 +252,9 @@ test("Calendar, Chat and native select/dialog controls behave consistently acros
   await detailsDialog.getByRole("button", { name: "Delete event" }).click();
   await expect(chip).toHaveCount(0);
 
-  // Chat renders cleanly without runtime errors on the local server.
+  // Chat renders cleanly without runtime errors on the local server (built-in Chat works out of the box).
   await page.goto("/#/chat");
-  await expect(page.getByRole("heading", { name: "Chat isn't set up" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Chat" })).toBeVisible();
 
   await errors.assertClean();
 });

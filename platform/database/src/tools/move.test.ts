@@ -823,6 +823,15 @@ async function seeded() {
       fields: ["text", "files"], createdBy: "u-ada", createdAt: now, changedAt: now }, destinations: [{ name: "Sales", recipient: { kind: "target", id: "sales" } }],
     pending: { message: "report", position: 13, task: "outbound-task" } });
   await chat.putStream("default", "checkpoint", now);
+  const providerSeq = await chat.nextProviderSeq("default");
+  await chat.putProviderEvent({
+    workspace: "default", seq: providerSeq, room: "builtin:studio", eventId: "$ow_move_1", txKey: "msg:builtin:studio:u-ada:tx-move",
+    type: "message", sender: "u-ada", at: now, payload: { message: { id: "report", text: "Moved built-in message", mentions: [], everyone: false, files: [] } },
+    searchText: "moved built-in message",
+  });
+  await chat.putProviderMedia({
+    workspace: "default", id: "voice-move-1", blobKey: "cv_voice-move-1", mediaType: "audio/wav", size: 128, createdAt: now,
+  });
   await chat.putSpaceMeeting({
     workspace: "default", id: "studio-sync", conversation: "studio", thread: "report", state: "scheduled",
     title: "Studio sync", durationMinutes: 30, askedBy: "u-ada", invitees: ["u-ada"], agenda: "• Review studio",
@@ -1280,6 +1289,9 @@ function expectedTables() {
     { table: "chat_surveys", rows: 1 }, { table: "chat_survey_receipts", rows: 1 }, { table: "chat_survey_responses", rows: 1 },
     { table: "chat_standups", rows: 1 }, { table: "chat_standup_rounds", rows: 1 }, { table: "chat_standup_prompts", rows: 1 },
     { table: "chat_invitations", rows: 1 },
+    { table: "chat_provider_counters", rows: 1 },
+    { table: "chat_provider_events", rows: 1 },
+    { table: "chat_provider_media", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },
@@ -1503,6 +1515,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await chatMoved.forwardOrigins("default", ["report"]), await chatBefore.forwardOrigins("default", ["report"]));
   assert.equal(await chatMoved.stream("default"), "checkpoint");
   assert.equal(await chatMoved.nextPosition("default"), 2);
+  assert.equal(await chatMoved.latestProviderSeq("default"), 1);
+  assert.deepEqual(await chatMoved.providerEvent("default", "$ow_move_1"), await chatBefore.providerEvent("default", "$ow_move_1"));
+  assert.deepEqual(await chatMoved.providerMedia("default", "voice-move-1"), await chatBefore.providerMedia("default", "voice-move-1"));
   assert.deepEqual(await postgresCopilot(target).runs("default", "s1", "u-ada"), await sqliteCopilot(source).runs("default", "s1", "u-ada"));
   assert.deepEqual(await postgresCopilot(target).sessions("default", "u-ada", 10), await sqliteCopilot(source).sessions("default", "u-ada", 10));
   assert.deepEqual(await postgresCopilot(target).placeMemories("default", "meeting_series", "moved-meeting"), await sqliteCopilot(source).placeMemories("default", "meeting_series", "moved-meeting"));

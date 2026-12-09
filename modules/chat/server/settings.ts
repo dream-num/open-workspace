@@ -23,9 +23,14 @@ const policyScopes = ["organization", "department", "group"] as const;
 const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effect"> & Partial<Pick<ConfigDefinition, "scopes" | "effect">>): ConfigDefinition =>
   ({ version: 1, scopes: [...organization], effect: "live", ...definition });
 
+export type ChatProviderMode = "auto" | "builtin" | "matrix" | "none";
+export type ActiveChatBackend = "builtin" | "matrix" | "none";
+
 export const chatSettings: ConfigDefinition[] = [
-  setting({ key: "chat.matrix.url", type: "url", label: "Message server",
-    description: "The address of the organization's Matrix homeserver (Tuwunel), reachable from the workspace server only. Without it the organization has no Chat. Each organization has a homeserver of its own." }),
+  setting({ key: "chat.provider", type: "enum", options: ["auto", "builtin", "matrix", "none"], default: "auto", label: "Chat storage backend",
+    description: "Where Chat keeps message content and voice recordings: auto (default) uses Matrix when chat.matrix.url is configured and otherwise uses the built-in workspace database (SQLite/PostgreSQL); builtin always uses the workspace database; matrix requires a Matrix homeserver (Tuwunel); none disables Chat for this organization (AT-20)." }),
+  setting({ key: "chat.matrix.url", type: "url", label: "Optional Matrix homeserver",
+    description: "Optional address of an organization's Matrix homeserver (Tuwunel), reachable from the workspace server only. Leave empty to use the built-in workspace Chat backend; when set together with chat.matrix.jwtKey, Matrix overrides built-in Chat for this organization." }),
   setting({ key: "chat.matrix.jwtKey", type: "secret", label: "Message server key",
     description: "The key the homeserver checks the workspace's logins with: its [global.jwt] key. People never sign in to the homeserver themselves." }),
   setting({ key: "chat.matrix.jwtIssuer", type: "string", default: "open-workspace", label: "Login issuer",
@@ -157,6 +162,12 @@ export function chatSettingsOf(reader: SettingsReader) {
   const value = async <T extends ConfigValue>(workspace: string, key: string) =>
     (await reader.value<T>(key, { organization: workspace })) ?? defaults.get(key) as T;
   const guestsAllowed = (workspace: string) => value<boolean>(workspace, "chat.guests.allowed");
+  async function backend(workspace: string): Promise<ActiveChatBackend> {
+    const mode = await value<ChatProviderMode>(workspace, "chat.provider");
+    if (mode === "none" || mode === "builtin" || mode === "matrix") return mode;
+    const url = await value<string>(workspace, "chat.matrix.url");
+    return url ? "matrix" : "builtin";
+  }
   async function credentials(workspace: string) {
     const url = await value<string>(workspace, "chat.matrix.url");
     if (!url) return undefined;
@@ -164,7 +175,7 @@ export function chatSettingsOf(reader: SettingsReader) {
     return jwtKey ? { url: url.replace(/\/+$/, ""), jwtKey } : undefined;
   }
   return {
-    value, guestsAllowed,
+    value, guestsAllowed, backend,
     async outsidePolicy(workspace: string, conversation: string) {
       const scope = await value<string>(workspace, forwardPolicySettings.scope);
       const destinations = await value<string[]>(workspace, forwardPolicySettings.destinations);
@@ -177,8 +188,14 @@ export function chatSettingsOf(reader: SettingsReader) {
       const maximum = await value<number>(workspace, forwardCopySettings.maxBytes);
       return maximum > 0 && size <= maximum && (targets.includes("*") || targets.includes(target));
     },
-    configured: async (workspace: string) => Boolean(await credentials(workspace)),
+    configured: async (workspace: string) => {
+      const active = await backend(workspace);
+      if (active === "builtin") return true;
+      if (active === "none") return false;
+      return Boolean(await credentials(workspace));
+    },
     async matrix(workspace: string): Promise<MatrixSettings | undefined> {
+      if ((await backend(workspace)) !== "matrix") return undefined;
       const connection = await credentials(workspace);
       if (!connection) return undefined;
       return { ...connection, issuer: await value<string>(workspace, "chat.matrix.jwtIssuer"), audience: await value<string>(workspace, "chat.matrix.jwtAudience") };

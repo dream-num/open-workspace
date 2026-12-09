@@ -25,7 +25,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   const status = await call("tools/call", { name: "workspace_status_get", arguments: {} });
   const modules = JSON.parse(status.result.content[0].text).modules;
   // Conversions are checked against Drive's settings, so Drive starts first.
-  // Chat, without a message server here, can only say so (AT-20).
+  // Chat runs out of the box with its built-in stateless workspace database backend.
   // Localization starts first: the organization module reads people's time zones from it (PE1).
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
@@ -169,8 +169,28 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "flowsfixture_chat_message_list", "flowsfixture_chat_message_send", "flowsfixture_mail_deliver", "flowsfixture_mail_read",
     "flowsfixture_table_access_set", "flowsfixture_table_column_remove", "flowsfixture_table_create", "flowsfixture_table_read", "flowsfixture_table_row_add",
     "flowsfixture_todo_create", "flowsfixture_todo_list",
-    // Chat without a message server offers the tool that says so (AT-20) and the search for where to send (BR1).
-    "chat_recipient_search", "chat_status_get", "chat_flowmessage_preview",
+    // Built-in Chat works out of the box on SQLite and PostgreSQL without Matrix/Tuwunel, exposing its full MCP toolset.
+    "chat_agent_appoint", "chat_agent_ask", "chat_agent_feedback", "chat_agent_get", "chat_agent_home",
+    "chat_agent_mode_set", "chat_agent_sources", "chat_agent_stop", "chat_agent_update", "chat_call_start",
+    "chat_conversation_browse", "chat_conversation_create", "chat_conversation_delete", "chat_conversation_get",
+    "chat_conversation_history_set", "chat_conversation_join", "chat_conversation_leave", "chat_conversation_list",
+    "chat_conversation_self", "chat_conversation_update", "chat_digest_get", "chat_digest_subscribe",
+    "chat_faq_list", "chat_faq_update", "chat_file_check", "chat_file_grant", "chat_file_list",
+    "chat_flag_list", "chat_flag_resolve", "chat_flowmessage_preview", "chat_forward_preview",
+    "chat_forwardrule_create", "chat_forwardrule_customize", "chat_forwardrule_list", "chat_forwardrule_members",
+    "chat_forwardrule_pause", "chat_forwardrule_preview", "chat_forwardrule_remove", "chat_forwardrule_resume",
+    "chat_inactive_decide", "chat_inactive_list", "chat_inactive_scan", "chat_invitation_list", "chat_invitation_respond",
+    "chat_join_request", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
+    "chat_meeting_propose", "chat_meeting_vote", "chat_member_add", "chat_member_list", "chat_member_remove",
+    "chat_member_update", "chat_mention_list", "chat_message_edit", "chat_message_forward", "chat_message_get",
+    "chat_message_list", "chat_message_locate", "chat_message_pin", "chat_message_remove", "chat_message_search",
+    "chat_message_send", "chat_message_unpin", "chat_notification_get", "chat_notification_list", "chat_pin_list",
+    "chat_poll_close", "chat_poll_create", "chat_poll_get", "chat_poll_list", "chat_poll_remind", "chat_poll_vote",
+    "chat_preference_update", "chat_reaction_add", "chat_reaction_remove", "chat_read_mark", "chat_recipient_search",
+    "chat_standup_compile", "chat_standup_get", "chat_standup_run", "chat_standup_set", "chat_standup_submit",
+    "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
+    "chat_survey_list", "chat_thread_follow", "chat_thread_list", "chat_thread_resolve", "chat_todos_board",
+    "chat_todos_preferences_set", "chat_unread_get", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",

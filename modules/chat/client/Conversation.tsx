@@ -1,5 +1,5 @@
 import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
-import { openedPartnerPlace } from "@open-workspace/client-core/account";
+import { openedPartnerPlace, useFeatureSuite } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@open-workspace/client-core/decision-evidence-menu";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -208,8 +209,14 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     subscribeDecisionEvidencePicker,
     hasDecisionEvidencePicker,
   );
+  const decisionsCoreEnabled = useFeatureSuite(FEATURE_SUITES.decisionsCore);
+  const decisionsGovernanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
+    if (!decisionsGovernanceEnabled) {
+      setStanceTargets(new Map());
+      return;
+    }
     try {
       const res = await fetch(
         `${API}/decisions/stance-proposals?sourceKind=chat_message&sourcePrefix=${encodeURIComponent(`${id}:`)}`,
@@ -243,7 +250,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     } catch {
       // Decisions module may be unavailable; ordinary messages show nothing new.
     }
-  }, [id]);
+  }, [id, decisionsGovernanceEnabled]);
   useEffect(() => {
     setStanceTargets(new Map());
     void loadStanceProposals();
@@ -767,24 +774,28 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         showToast(t("chat.addedToTasks"));
       }, (failure) => setError(errorText(failure))),
     } : {}),
-    makeDecision: (entry) => {
-      const params = new URLSearchParams();
-      params.set("new", "1");
-      params.set("sourceKind", "chat_thread");
-      params.set("conversationId", id);
-      params.set("messageId", entry.id);
-      if (entry.thread) params.set("threadId", entry.thread);
-      const snippet = (entry.text ?? "").trim().replace(/\s+/g, " ");
-      params.set("title", snippet ? snippet.slice(0, 140) : name);
-      if (snippet) params.set("question", snippet.slice(0, 240));
-      const participantIds = [...new Set([
-        ...(view?.people.map((person) => person.id) ?? []),
-        ...(entry.sender.kind === "person" ? [entry.sender.id] : []),
-      ])].filter(Boolean);
-      if (participantIds.length) params.set("participants", participantIds.join(","));
-      location.hash = `#/decisions?${params.toString()}`;
-    },
-    proposeForDecision: (entry) => setProposing(entry),
+    ...(decisionsCoreEnabled
+      ? {
+          makeDecision: (entry: ChatMessage) => {
+            const params = new URLSearchParams();
+            params.set("new", "1");
+            params.set("sourceKind", "chat_thread");
+            params.set("conversationId", id);
+            params.set("messageId", entry.id);
+            if (entry.thread) params.set("threadId", entry.thread);
+            const snippet = (entry.text ?? "").trim().replace(/\s+/g, " ");
+            params.set("title", snippet ? snippet.slice(0, 140) : name);
+            if (snippet) params.set("question", snippet.slice(0, 240));
+            const participantIds = [...new Set([
+              ...(view?.people.map((person) => person.id) ?? []),
+              ...(entry.sender.kind === "person" ? [entry.sender.id] : []),
+            ])].filter(Boolean);
+            if (participantIds.length) params.set("participants", participantIds.join(","));
+            location.hash = `#/decisions?${params.toString()}`;
+          },
+        }
+      : {}),
+    ...(decisionsGovernanceEnabled ? { proposeForDecision: (entry: ChatMessage) => setProposing(entry) } : {}),
     ...(evidencePickerReady
       ? {
           useAsEvidence: (entry: ChatMessage) => {

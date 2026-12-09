@@ -3,8 +3,9 @@ import { frequencies, parseRepeatInterval, repeatIntervalLabel, type Frequency }
 import { routes } from "@open-workspace/core/api";
 import type { ConfigLayer, ConfigValue, EffectiveSetting, GroupExceptionOrder, ServiceDisplay, SettingTranslation, StoredSettingState } from "@open-workspace/core/configuration";
 import { departmentCapabilities, type Department } from "@open-workspace/core/departments";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { administers, type Group } from "@open-workspace/core/organization";
-import { refreshSession, sessionScope, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { isSuiteEnabled, refreshSession, sessionScope, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import { adminPages, adminSections, useDelegatedAdminScopes } from "@open-workspace/client-core/admin";
 import { adminPrivilegeIds } from "@open-workspace/core/admin-roles";
 import { aiopsCapabilities, type SettingExplanation } from "@open-workspace/core/aiops";
@@ -555,8 +556,8 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const deployment = Boolean(principal?.scopes.includes("admin"));
   const modelsConfigured = Boolean(who?.modelsConfigured);
   const contributedPages = useMemo(
-    () => adminPages().filter((entry) => (deployment || !entry.deployment) && (!entry.requiresModel || modelsConfigured)),
-    [deployment, modelsConfigured],
+    () => adminPages().filter((entry) => (deployment || !entry.deployment) && (!entry.requiresModel || modelsConfigured) && (!entry.requiresSuite || isSuiteEnabled(who, entry.requiresSuite))),
+    [deployment, modelsConfigured, who],
   );
   const pages = useMemo(() => entries(contributedPages, modules.map((id) => ({ module: id, name: displayByModule.get(id)?.name ?? (id ? id[0].toUpperCase() + id.slice(1) : "") }))), [modules, contributedPages, displayByModule]);
   const words = query.trim().toLowerCase();
@@ -587,6 +588,9 @@ function OrganizationConsole({ app, route }: AppPageProps) {
   const contributed = pageId ? contributedPages.find((entry) => entry.id === pageId) : undefined;
   const hiddenByNoModel = pageId && !contributed
     ? adminPages().find((entry) => entry.id === pageId && entry.requiresModel && !modelsConfigured && (deployment || !entry.deployment))
+    : undefined;
+  const hiddenBySuite = pageId && !contributed && !hiddenByNoModel
+    ? adminPages().find((entry) => entry.id === pageId && entry.requiresSuite && !isSuiteEnabled(who, entry.requiresSuite) && (deployment || !entry.deployment))
     : undefined;
   const here = (entry: { id: string; href: string }) => !words && (entry.href === `#${routePath.replace(/\/$/, "")}` || (Boolean(pageId) && entry.id === pageId));
   const name = (entry: (typeof pages)[number]) => entry.href.startsWith("#/admin/p/") ? entryName(entry) : moduleName(entry.href.split("/")[2]);
@@ -642,6 +646,11 @@ function OrganizationConsole({ app, route }: AppPageProps) {
           <h1>{entryName({ id: hiddenByNoModel.id, name: hiddenByNoModel.name, messages: hiddenByNoModel.messages })}</h1>
           <p className="ad-message" role="status">{t("admin.noModelPage.body")}</p>
           <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("admin.noModelPage.action")}</a></p>
+        </section>
+      : hiddenBySuite ? <section className="ad-section" data-testid="admin-disabled-suite-page">
+          <h1>{entryName({ id: hiddenBySuite.id, name: hiddenBySuite.name, messages: hiddenBySuite.messages })}</h1>
+          <p className="ad-message" role="status">{t("admin.disabledSuitePage.body", { suite: hiddenBySuite.requiresSuite ?? "" })}</p>
+          <p><a className="ad-button primary" href="#/admin/p/workspace.featureSuites">{t("admin.disabledSuitePage.action")}</a></p>
         </section>
       : pageId === overview.id ? <Overview/>
       : page ? <Planned entry={page}/>
@@ -785,7 +794,9 @@ function GroupPolicy({ groupId, workspace }: { groupId: string; workspace?: stri
 
 function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { identity?: string; workspace?: string }) {
   const t = useT();
+  const who = useSession();
   const modelsConfigured = useModelsConfigured();
+  const governanceEnabled = isSuiteEnabled(who, FEATURE_SUITES.decisionsGovernance);
   const grants = useDelegatedAdminScopes(identity, route);
   const scopes = grants?.scopes ?? [];
   const roleAssignments = grants?.roleAssignments ?? [];
@@ -843,9 +854,9 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
 
   const canOpenRoles = (privileges.has("adminscopes.manage") || privileges.has(adminPrivilegeIds.adminRolesManage)) && Boolean(rolesPage);
   const canOpenOrgRoles = privileges.has(adminPrivilegeIds.organizationRolesManage) && Boolean(orgRolesPage);
-  const canOpenDecisionRights = privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) && Boolean(decisionRightsPage);
-  const canOpenDecisionsApps = orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage) && Boolean(decisionsAppsPage);
-  const canOpenDecisionsReporting = (
+  const canOpenDecisionRights = governanceEnabled && privileges.has(adminPrivilegeIds.authorizationDecisionRightsManage) && Boolean(decisionRightsPage);
+  const canOpenDecisionsApps = governanceEnabled && orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage) && Boolean(decisionsAppsPage);
+  const canOpenDecisionsReporting = governanceEnabled && (
     orgWidePrivileges.has(adminPrivilegeIds.adminDecisionsManage)
     || orgWidePrivileges.has(adminPrivilegeIds.adminReportsRead)
   ) && Boolean(decisionsReportingPage);

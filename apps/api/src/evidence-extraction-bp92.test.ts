@@ -276,6 +276,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const grace = await app.person("grace", "member", "default", 3_600_000);
     await app.database.accounts.addAdministrator("ada@example.com", h.getClock());
     await app.database.accounts.claimAdministrator("ada@example.com", "ada");
+    // BP93: Enable `ai.extraction` (default OFF) before testing BP92 forward-only evidence extraction.
+    await okHttp("admin.featureSuites.set", { suiteId: "ai.extraction", enabled: true }, ada);
 
     // Configure JMAP mail binding for Ada.
     const adaMailbox = "alice@openworkspace.test";

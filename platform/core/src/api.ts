@@ -1,5 +1,6 @@
 import type { SignInOwed } from "./accounts.ts";
 import type { ExtensionManifest } from "./extensions.ts";
+import type { FeatureSuiteId } from "./feature-suites.ts";
 /*
  * What the page and the workspace server say to each other, written once and used by both: the page through
  * platform/client-core/src/server.ts, the server from server/. Only types and plain constants live here, in syntax Node
@@ -272,6 +273,8 @@ export interface Session {
   servicesOff?: string[];
   /** Enabled deployment extensions for the signed-in organization. */
   extensions?: ExtensionManifest[];
+  /** Effective visible Feature Suites for the signed-in organization (BP93). */
+  enabledSuites?: FeatureSuiteId[];
   /** Whether the signed-in organization has at least one enabled AI model connection with an enabled model (BP70 / Part P.3). */
   modelsConfigured?: boolean;
 }

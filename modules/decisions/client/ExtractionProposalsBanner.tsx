@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useModelsConfigured } from "@open-workspace/client-core/account";
+import { useFeatureSuite, useModelsConfigured } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import {
@@ -11,6 +11,7 @@ import {
   X,
 } from "@open-workspace/client-core/ui/icons";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { decisionsApi, type ExtractionInboxItemView } from "./api";
 
 /*
@@ -34,6 +35,7 @@ export function ExtractionProposalsBanner({
 }: ExtractionProposalsBannerProps) {
   const t = useT();
   const modelsConfigured = useModelsConfigured();
+  const extractionSuiteEnabled = useFeatureSuite(FEATURE_SUITES.aiExtraction);
   const [items, setItems] = useState<ExtractionInboxItemView[]>([]);
   const [serverModelsConfigured, setServerModelsConfigured] = useState(true);
   const [resolvedMap, setResolvedMap] = useState<Record<string, "confirmed" | "rejected">>({});
@@ -43,7 +45,7 @@ export function ExtractionProposalsBanner({
   const [error, setError] = useState("");
 
   const loadInbox = useCallback(async () => {
-    if (!modelsConfigured) {
+    if (!modelsConfigured || !extractionSuiteEnabled) {
       setItems([]);
       setLoaded(true);
       return;
@@ -62,7 +64,7 @@ export function ExtractionProposalsBanner({
     } finally {
       setLoaded(true);
     }
-  }, [decision.id, modelsConfigured]);
+  }, [decision.id, modelsConfigured, extractionSuiteEnabled]);
 
   useEffect(() => {
     setResolvedMap({});
@@ -71,8 +73,8 @@ export function ExtractionProposalsBanner({
     void loadInbox();
   }, [loadInbox]);
 
-  // P.3 strict model-free rule: NEVER render any extraction UI when no model is configured.
-  if (!modelsConfigured || !serverModelsConfigured) return null;
+  // P.3 strict model-free rule & BP93 suite gate: NEVER render any extraction UI unless ai.extraction is active with a model.
+  if (!modelsConfigured || !extractionSuiteEnabled || !serverModelsConfigured) return null;
   if (!loaded) return null;
 
   const pendingCount = items.filter((entry) => {

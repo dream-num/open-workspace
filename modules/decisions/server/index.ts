@@ -59,6 +59,7 @@ import {
 } from "@open-workspace/server-core/evidence-extraction";
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
+import { FEATURE_SUITES } from "@open-workspace/server-core/feature-suites";
 import { BITEMPORAL_KNOWLEDGE_PORT, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { LEARNING_GOVERNANCE } from "@open-workspace/server-core/learning";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -397,6 +398,7 @@ export const decisions: ServerModule = {
       MEMBERSHIPS,
       PASSAGE_SOURCES,
       CAPABILITIES,
+      FEATURE_SUITES,
       SERVER_SKILLS,
       { ...MODELS, lookup: "on-use" },
       { ...AI_FEEDBACK_PORT, lookup: "on-use" },
@@ -799,6 +801,7 @@ export const decisions: ServerModule = {
       decisionRights: () => services.find(DECISION_RIGHTS_PORT),
       pendingChanges: () => services.find(PENDING_CHANGES_PORT),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      featureSuites: () => services.find(FEATURE_SUITES),
       notifications,
       audit: services.find(AUDIT_LOG),
       hydrateDecision: service.hydrateDecision,
@@ -949,6 +952,7 @@ export const decisions: ServerModule = {
       allow: server.allow,
       service: stanceService,
       capabilities: () => services.find(CAPABILITIES),
+      featureSuites: () => services.find(FEATURE_SUITES),
     });
 
     const define = <Input,>(

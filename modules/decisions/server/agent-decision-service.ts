@@ -10,6 +10,8 @@ import {
   type DecisionState,
 } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { suiteDisabledReason } from "@open-workspace/core/feature-suites";
+import type { FeatureSuitesService } from "@open-workspace/server-core/feature-suites";
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AuditRepository } from "@open-workspace/server-core/audit";
 import type {
@@ -144,6 +146,7 @@ export interface AgentDecisionServiceOptions {
   decisionRights: () => DecisionRightsPort | undefined;
   pendingChanges: () => PendingChangesPort | undefined;
   adminPrivileges: () => AdminPrivilegeService | undefined;
+  featureSuites?: () => FeatureSuitesService | undefined;
   notifications?: Notifications;
   audit?: AuditRepository;
   hydrateDecision: (context: ExecutionContext, stored: StoredDecision) => Promise<DecisionRecord>;
@@ -932,6 +935,10 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     }
 
     // 5c. agentDecision === "without_review" (privileged opt-in, bounded, atomic daily cap!)
+    const suites = options.featureSuites?.();
+    if (suites && !(await suites.isEnabled(context.workspace, "decisions.governance"))) {
+      throw new WorkspaceError("not_enabled", suiteDisabledReason("decisions.governance"));
+    }
     const limits = effectiveRights.agentWithoutReviewLimits;
     const dailyCap = limits?.dailyCap;
     if (!limits || typeof dailyCap !== "number" || !Number.isInteger(dailyCap) || dailyCap < 1) {

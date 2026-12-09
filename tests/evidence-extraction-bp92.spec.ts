@@ -117,7 +117,9 @@ test("BP92: batched ExtractionProposalsBanner expands basis + confidence and sal
     await expect(page.getByTestId("decision-evidence-panel")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("extraction-proposals-banner")).toHaveCount(0);
 
-    // 4. Configure model connection + `knowledge.evidence_extract` use + `knowledge.evidenceExtraction` feature
+    // 4. Enable `ai.extraction` & `decisions.governance` suites (BP93 default OFF), then configure model connection + `knowledge.evidence_extract` use + `knowledge.evidenceExtraction` feature
+    await call("admin.featureSuites.set", { suiteId: "ai.extraction", enabled: true });
+    await call("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
     const { id: connection } = await call<{ id: string }>("models.connection.create", {
       name: "Private BP92 E2E Model",
       private: true,

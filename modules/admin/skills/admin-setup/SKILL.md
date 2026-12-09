@@ -29,6 +29,11 @@ Open Workspace {{version}}. Use this when a workspace was just installed, or whe
 3. **Take one off the list** without doing it: `capability:admin.setup.step.dismiss`. Nothing it would have set changes. `capability:admin.setup.step.reopen` puts a step left for later or dismissed back as to do.
 4. **Tell the administrator** what is left and what each waiting step keeps absent, from `meanwhile`.
 
+## Feature suites
+
+- `capability:admin.featureSuites.list`: inspects the 8 workspace Feature Suites (`workspace.core`, `automation.flows`, `decisions.core`, `decisions.governance`, `policies`, `ai.assistant`, `ai.operations`, `ai.extraction`), their ON/OFF state, dependency tree, and effective visibility (AI suites stay hidden when no model is configured).
+- `capability:admin.featureSuites.set`: enables or disables a Feature Suite for the organization (with `{ suiteId, enabled }`), enforcing lock and dependency rules (`decisions.core` cascades off `decisions.governance` and `ai.extraction`; enabling `decisions.governance` or `ai.extraction` enables `decisions.core`). Ask the administrator before changing workspace Feature Suites.
+
 ## Outside the workspace
 
 - Nothing for this list itself. A step may need something outside, such as a model provider's key: its own runbook says what.

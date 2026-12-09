@@ -46,6 +46,7 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
 .md-field { display: grid; gap: 6px; margin-bottom: 14px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); }
 .md-field input, .md-field select { width: 100%; height: var(--ow-control-height-40); padding-inline: 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
   color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); }
+.md-standards-textarea { width: 100%; min-height: 96px; padding: 10px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); font: 400 var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-mono); color: var(--ow-color-on-surface); background-color: var(--ow-color-surface); resize: vertical; box-sizing: border-box; }
 .md-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0 12px; }
 .md-check { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .md-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; margin: 0 0 14px; padding: 0; border: 0; }

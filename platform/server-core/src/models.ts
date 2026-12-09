@@ -590,6 +590,11 @@ export interface ModelService {
    */
   available(use: string, context: ExecutionContext, execution?: "durable-task"): Promise<Availability>;
   /**
+   * Whether at least one admitted model for `use` under the caller's policy and overrides satisfies `need`
+   * (for example `"images-in"` for multimodal vision attachments). Makes no provider calls and never throws.
+   */
+  supports?(use: string, need: ModelNeed, context: ExecutionContext): Promise<boolean>;
+  /**
    * Whether the workspace has at least one enabled model connection with an enabled model configured
    * (Decision 0054; BP70 / Part P.3 and BP69 X.7). Makes no provider calls and never throws when nothing is configured.
    */

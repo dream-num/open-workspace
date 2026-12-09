@@ -35,7 +35,7 @@ const zero = (): Usage => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, t
 
 /** What pi knows of the model: only the use. Which model serves it is the models module's business. */
 const descriptor = (use: string) => ({
-  id: use, name: use, api: "open-workspace-models", provider: "open-workspace", baseUrl: "", reasoning: false, input: ["text"],
+  id: use, name: use, api: "open-workspace-models", provider: "open-workspace", baseUrl: "", reasoning: false, input: ["text", "image"],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128_000, maxTokens: 8_192,
 }) as Model<Api>;
 
@@ -363,7 +363,7 @@ export function piProvider(models: Pick<ModelService, "generate">): AgentProvide
         }
       });
       const answer = () => texts.join("\n\n");
-      const done: AgentRun["done"] = agent.prompt(task.prompt).then(() => {
+      const done: AgentRun["done"] = (task.images?.length ? agent.prompt(task.prompt, task.images) : agent.prompt(task.prompt)).then(() => {
         const last = [...agent.state.messages].reverse().find((entry) => entry.role === "assistant") as AssistantMessage | undefined;
         if (aborted || last?.stopReason === "aborted") return { answer: answer(), state: "cancelled" as const };
         if (incompleteSource) return { answer: "", state: "failed" as const, error: incompleteSource };

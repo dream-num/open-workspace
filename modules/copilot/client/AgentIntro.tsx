@@ -4,19 +4,18 @@ import { faceState, useAgent } from "./agent-store";
 import { conversationStore, running } from "./store";
 
 /*
- * The agent where the person talks to it (WSA-001, WAT-01): its face and "Mochi · Ada's agent" above the greeting, and,
- * in the panel's header, a small face whose state follows the run the conversation is in (decision 0061).
+ * The agent where the person talks to it (WSA-001, WAT-01): its living face and "Mochi · Ada's agent" above the
+ * greeting, and, in the panel's header, a small face whose state follows the run the conversation is in (decision 0061).
  */
 
-export function AgentIntro({ onSettings }: { onSettings?: () => void }) {
+export function AgentIntro() {
   const t = useT();
   const { agent } = useAgent();
   if (!agent) return null;
   return <div className="cp-agent-intro">
-    <AgentFaceView face={agent.face} seed={agent.id} size={64} mood="happy" label={agent.label} still={agent.state === "suspended"}/>
+    <AgentFaceView face={agent.face} seed={agent.id} size={48} mood="happy" label={agent.label} still={agent.state === "suspended"}/>
     <p className="cp-agent-label">{agent.label}</p>
-    {agent.state === "suspended" ? <p className="cp-error" role="alert">{t("copilot.agent.suspended")}</p> : <p className="cp-help">{t("copilot.agent.introShort", { name: agent.name })}</p>}
-    {onSettings && <button type="button" className="secondary" onClick={onSettings}>{t("copilot.agent.customize")}</button>}
+    {agent.state === "suspended" && <p className="cp-error" role="alert">{t("copilot.agent.suspended")}</p>}
   </div>;
 }
 

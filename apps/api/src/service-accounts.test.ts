@@ -14,6 +14,7 @@ const everyone = new Set(["admin_brand_get", "admin_brand_color_check"]);
 const memberNonAdmin = new Set([
   ...everyone,
   "admin_me",
+  "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
   "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",
   "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
 ]);

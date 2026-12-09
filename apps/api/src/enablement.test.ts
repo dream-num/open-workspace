@@ -86,11 +86,12 @@ test("administration is not offered to apps over MCP until the organization open
 
   // By default an administering app does not even see administration over MCP, and cannot call it there.
   // What Admin offers everyone, apps included, is not administration: reading the organization's brand (U4),
-  // a member's own effective admin standing (SR-I.2), a member's own personal Takeout (BP37), and member
-  // self-service file-based export imports (BP53).
+  // a member's own effective admin standing (SR-I.2), a member's own personal Takeout (BP37), member
+  // self-service file-based export imports (BP53), and member product feedback (BP82).
   const forEveryone = [
     "admin_brand_get", "admin_brand_color_check", "admin_me",
     "admin_export_personal_sources", "admin_export_personal_create", "admin_export_personal_list", "admin_export_personal_get", "admin_export_personal_cancel",
+    "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
   ];
   const before = (await toolNames(mcp, adas.headers));

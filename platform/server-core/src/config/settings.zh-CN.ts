@@ -98,6 +98,14 @@ export default {
     label: "PostgreSQL 地址",
     description: "PostgreSQL 数据库的地址，其中包含密码。",
   },
+  "workspace.feedbackIssueToken": {
+    label: "产品反馈 Webhook 令牌",
+    description: "向 WORKSPACE_FEEDBACK_ISSUE_URL 同步产品反馈时可选附带的 Bearer 令牌。绝不会写入日志或返回给客户端。",
+  },
+  "workspace.feedbackIssueUrl": {
+    label: "产品反馈 Webhook 地址",
+    description: "可选的 HTTP 或 HTTPS Webhook 地址，用于接收脱敏后的产品反馈摘要。即使未设置，所有反馈仍会保存在本地数据库中。",
+  },
   "workspace.drainSeconds": {
     label: "排空时间",
     description: "进程被要求停止时，让正在处理的请求和任务完成的时长（秒），之后把剩余任务交还给其他 worker。",

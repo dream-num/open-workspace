@@ -1,0 +1,117 @@
+/* Admin › Reporting › Product feedback (BP82; RD.3) */
+
+.ad-fb-page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.ad-fb-grid {
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.15fr);
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .ad-fb-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.ad-fb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ad-fb-item {
+  width: 100%;
+  text-align: start;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: var(--ow-radius-16, 16px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+  cursor: pointer;
+  font: inherit;
+}
+
+.ad-fb-item:hover {
+  background: var(--ow-color-surface-container-low);
+}
+
+.ad-fb-item.selected {
+  border-color: var(--ow-color-primary);
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+}
+
+.ad-fb-item.selected .ad-fb-meta {
+  color: var(--ow-color-on-primary-container);
+  opacity: 0.85;
+}
+
+.ad-fb-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ad-fb-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ad-fb-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--ow-radius-pill, 9999px);
+  background: var(--ow-color-secondary-container);
+  color: var(--ow-color-on-secondary-container);
+  font-size: var(--ow-font-size-12, 12px);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.ad-fb-meta {
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.ad-fb-detail {
+  padding: 20px;
+  border-radius: var(--ow-radius-16, 16px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ad-fb-detail h2 {
+  margin: 0;
+  font-size: var(--ow-font-size-18, 18px);
+}
+
+.ad-fb-detail p {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.ad-fb-screenshot {
+  width: 100%;
+  height: auto;
+  border-radius: var(--ow-radius-12, 12px);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface);
+}

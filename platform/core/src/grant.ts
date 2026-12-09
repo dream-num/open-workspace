@@ -231,6 +231,7 @@ const resourceKindFlags = {
   "admin.incident": true, // Correlated operational incidents, secretary diagnosis, remediation actions, and runbook effectiveness tracking (Part O).
   "admin.patrol": true, // Daily operational patrol runs, health checks, and predictive resource warnings (Part O).
   "admin.emergencystop": true, // Organization-wide emergency stop state pausing proactive agent wakes and automatic remediations (Part O).
+  "admin.feedback": true, // Member-submitted product feedback issue with optional edited screenshot (BP82, RD.3).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.

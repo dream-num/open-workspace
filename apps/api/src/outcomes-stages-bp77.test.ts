@@ -6,8 +6,7 @@ import { fileURLToPath } from "node:url";
 import { after, before, test, type TestContext } from "node:test";
 import { API, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
-import type { DecisionRecord, EvidenceItem } from "@open-workspace/core/decisions";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { DECISION_CAPABILITIES, type DecisionRecord, type EvidenceItem } from "@open-workspace/core/decisions";
 import {
   AUTOMATION_OUTCOME_CAPABILITIES,
   AUTOMATION_STAGE_CAPABILITIES,
@@ -26,8 +25,6 @@ import {
   type ProcessStageTimingRecord,
 } from "@open-workspace/core/outcomes-stages";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { DECISION_EVIDENCE_PORT, type DecisionEvidencePort } from "@open-workspace/server-core/decisions";
-import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
 import { accountsServer, turnOnWithDefaults, type Headers } from "./testing.ts";
 
@@ -94,81 +91,6 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   if (pg) context.after(() => pg.stop());
 
-  const evidenceCalls: {
-    decisionId: string;
-    stepKey: string;
-    gradedOutcome: string;
-    summary?: string;
-    validFrom?: string;
-    validTo?: string;
-    wasGeneratedBy?: { kind: string; actorId?: string; agentId?: string };
-  }[] = [];
-
-  const evidenceProbe: ServerModule = {
-    manifest: {
-      id: "bp77evidenceprobe",
-      version: "0.1.0",
-      platform: PLATFORM_API,
-      testing: true,
-      requires: [],
-      optional: [],
-      provides: [DECISION_EVIDENCE_PORT],
-    },
-    start(_host, services) {
-      const portImpl: DecisionEvidencePort = {
-        async addEvidence() {
-          throw new Error("not used in bp77 probe");
-        },
-        async confirmEvidence() {
-          throw new Error("not used in bp77 probe");
-        },
-        async withdrawEvidence() {
-          throw new Error("not used in bp77 probe");
-        },
-        async listEvidence() {
-          return [];
-        },
-        async setStance() {
-          throw new Error("not used in bp77 probe");
-        },
-        async withdrawStance() {},
-        async recordOutcomeEvidence(ctx, input): Promise<EvidenceItem> {
-          if (input.stepKey === "forbidden_evidence_probe") {
-            throw new WorkspaceError("forbidden", "Evidence probe denied for sentinel step.");
-          }
-          evidenceCalls.push({
-            decisionId: input.decisionId,
-            stepKey: input.stepKey,
-            gradedOutcome: input.gradedOutcome,
-            ...(input.summary ? { summary: input.summary } : {}),
-            ...(input.validFrom ? { validFrom: input.validFrom } : {}),
-            ...(input.validTo ? { validTo: input.validTo } : {}),
-            wasGeneratedBy: input.provenance.wasGeneratedBy,
-          });
-          const id = `ev-${randomUUID().slice(0, 8)}`;
-          return {
-            id,
-            workspaceId: ctx.workspace,
-            decisionId: input.decisionId,
-            kind: "outcome_step",
-            anchor: input.anchor,
-            provenance: input.provenance,
-            authorId: ctx.actor.id,
-            authorKind: "person",
-            assertion: "stated",
-            summary: input.summary ?? input.stepKey,
-            validFrom: input.validFrom ?? new Date().toISOString(),
-            ...(input.validTo ? { validTo: input.validTo } : {}),
-            recordedAt: new Date().toISOString(),
-            ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
-          };
-        },
-      };
-      services.provide(DECISION_EVIDENCE_PORT, portImpl);
-      return {};
-    },
-  };
-
   const harness = await accountsServer(
     context,
     {
@@ -177,7 +99,7 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
       WORKSPACE_WORKER_INTERVAL: "50",
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     },
-    [...installed, evidenceProbe],
+    installed,
   );
 
   const callHttp = (id: string, input: object = {}, headers: Headers = {}) => harness.capability(id, input, headers);
@@ -212,12 +134,12 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
     return names;
   };
 
-  return { harness, callHttp, okHttp, callMcp, okMcp, listMcpTools, evidenceCalls };
+  return { harness, callHttp, okHttp, callMcp, okMcp, listMcpTools };
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
   test(`BP77 full suite on ${engine.toUpperCase()} (HTTP + MCP): P.3 model-free, Y.2 stages/attribution/S.1, Y.3 graded outcomes/unknown isolation, Y.9 highest-weight business labels, Z.17 E.6 bitemporal outcome ladder`, async (t) => {
-    const { harness, callHttp, okHttp, okMcp, listMcpTools, evidenceCalls } = await setupServer(t, engine);
+    const { harness, callHttp, okHttp, okMcp, listMcpTools } = await setupServer(t, engine);
 
     const ada = await harness.person("ada", "owner", "default");
     await harness.database.accounts.addAdministrator("ada@example.com", Date.now());
@@ -554,7 +476,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const signingDay = "2026-11-03T14:00:00.000Z";
     const withdrawalDay = "2026-11-10T16:30:00.000Z"; // 7 days later!
 
-    const evidenceCountBefore = evidenceCalls.length;
+    const evBefore = await okHttp<{ items: EvidenceItem[] }>(
+      DECISION_CAPABILITIES.evidenceList,
+      { decisionId: discountDecision.id, kind: "outcome_step" },
+      ada,
+    );
     await okHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
       decisionId: discountDecision.id,
       stepKey: "approved",
@@ -562,8 +488,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       validFrom: day1,
       externalRecord: { label: "Approval #AP-77", systemName: "Open Workspace Approvals" },
     }, ada);
-    assert.ok(evidenceCalls.length > evidenceCountBefore, "DECISION_EVIDENCE_PORT.recordOutcomeEvidence must be invoked when registered");
-    assert.equal(evidenceCalls[evidenceCalls.length - 1]?.stepKey, "approved");
+    const evAfterApproved = await okHttp<{ items: EvidenceItem[] }>(
+      DECISION_CAPABILITIES.evidenceList,
+      { decisionId: discountDecision.id, kind: "outcome_step" },
+      ada,
+    );
+    assert.ok(evAfterApproved.items.length > evBefore.items.length, "Live DECISION_EVIDENCE_PORT.recordOutcomeEvidence must persist outcome_step evidence");
+    assert.ok(
+      evAfterApproved.items.some((e) => e.outcomeStepKey === "approved" && e.gradedOutcome === "stored"),
+      "Live BP89 evidence store must contain the recorded approved outcome step",
+    );
 
     await okHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
       decisionId: discountDecision.id,
@@ -884,14 +818,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // --- Finding #12: MCP step records actorKind="agent" & provenance wasGeneratedBy.kind="outside_agent" ---
     assert.equal(signedMcp.step.actorKind, "agent", "MCP-recorded outcome step must have actorKind='agent'");
-    const signedEvidence = evidenceCalls.find((c) => c.decisionId === discountDecision.id && c.stepKey === "contract_signed");
-    assert.equal(signedEvidence?.wasGeneratedBy?.kind, "outside_agent", "MCP step provenance must be outside_agent");
+    const liveOutcomeEvidence = await okHttp<{ items: EvidenceItem[] }>(
+      DECISION_CAPABILITIES.evidenceList,
+      { decisionId: discountDecision.id, kind: "outcome_step", includeSuperseded: true },
+      ada,
+    );
+    const signedEvidence = liveOutcomeEvidence.items.find(
+      (item) => item.decisionId === discountDecision.id && item.outcomeStepKey === "contract_signed",
+    );
+    assert.equal(signedEvidence?.provenance.wasGeneratedBy.kind, "outside_agent", "MCP step provenance must be outside_agent in live BP89");
 
     // --- Finding #5 (withdrawal evidence non-zero-width): validTo MUST be omitted on withdrawal evidence ---
-    const withdrawEvidence = evidenceCalls.find(
-      (c) => c.decisionId === discountDecision.id && c.stepKey === "accepted_by_customer" && c.gradedOutcome === "unknown",
+    const withdrawEvidence = liveOutcomeEvidence.items.find(
+      (item) => item.decisionId === discountDecision.id && item.outcomeStepKey === "accepted_by_customer" && item.gradedOutcome === "unknown",
     );
-    assert.ok(withdrawEvidence?.validFrom, "Withdrawal evidence must carry validFrom");
+    assert.ok(withdrawEvidence?.validFrom, "Withdrawal evidence must carry validFrom in live BP89");
     assert.equal(withdrawEvidence?.validTo, undefined, "Withdrawal evidence must omit validTo (never zero-width validFrom===validTo)");
 
     // --- Finding #7: Double-withdrawal on already-withdrawn step MUST fail with 409 conflict (never duplicate!) ---
@@ -1021,13 +962,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(adaSharedLadder.steps.find((s) => s.stepKey === "approved")?.sourceAnchor?.resource.id, privateAdaDoc.id);
     assert.equal(graceSharedLadder.steps.find((s) => s.stepKey === "approved")?.sourceAnchor, undefined, "Unreadable sourceAnchor must be masked on read");
 
-    // Evidence port WorkspaceError propagation (sentinel `forbidden_evidence_probe` throws 403)!
-    const evidenceErr = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
-      decisionId: sharedWithGrace.id,
-      stepKey: "forbidden_evidence_probe",
-      gradedOutcome: "accepted",
-    }, ada);
-    assert.equal(evidenceErr.status, 403, "WorkspaceError from DECISION_EVIDENCE_PORT must propagate instead of being swallowed");
+    // Live BP89 evidence privacy mirrors ladder masking: Grace sees the outcome step evidence redacted!
+    const graceSharedEvidence = await okHttp<{ entries: { item: EvidenceItem; redacted: boolean }[] }>(
+      DECISION_CAPABILITIES.evidenceList,
+      { decisionId: sharedWithGrace.id, kind: "outcome_step" },
+      grace,
+    );
+    assert.equal(
+      graceSharedEvidence.entries.some((e) => e.item.outcomeStepKey === "approved" && e.redacted === true),
+      true,
+      "Live BP89 must also redact outcome_step evidence whose sourceAnchor Grace cannot read",
+    );
 
     // --- Finding #2 & #6: Write/read authorization, AIOps incident gating & redaction, duplicate `input.id` 409 ---
     // Unprivileged member `bob` cannot record or read org-wide stages or outcomes!

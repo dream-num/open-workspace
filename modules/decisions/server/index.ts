@@ -513,6 +513,7 @@ export const decisions: ServerModule = {
       events: services.get(EVENTS),
       authorization: services.find(AUTHORIZATION),
       capabilities: () => services.find(CAPABILITIES),
+      decisionRights: getDecisionRights,
       evidencePort: () => evidenceService.evidencePort,
       now: server.now,
     });

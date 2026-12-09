@@ -389,18 +389,24 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
           continue;
         }
-        const resolvedDecider = await isResolvedRightsDecider(context, d);
-        if (!canReadDecision(context, d) && !resolvedDecider) {
+        const rightsRole = await resolveRightsRole(context, d);
+        if (!canReadDecision(context, d) && !rightsRole) {
           placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
           continue;
         }
-        if (canManageGovernance(context, d) || resolvedDecider) {
+        if (canManageGovernance(context, d) || rightsRole === "decider") {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
             boundary: { id, role: "manager", actions: { read: true, comment: true, edit: true } },
           });
-        } else if (d.consultedIds.includes(context.actor.id)) {
+        } else if (rightsRole === "driver") {
+          placements.set(id, {
+            owner: d.ownerId,
+            parents: [],
+            boundary: { id, role: "editor", actions: { read: true, comment: true, edit: true } },
+          });
+        } else if (d.consultedIds.includes(context.actor.id) || rightsRole === "consulted") {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
@@ -495,10 +501,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     "lastReopenedBy",
   ] as const;
 
-  async function isResolvedRightsDecider(context: ExecutionContext, d: StoredDecision): Promise<boolean> {
-    if (isDelegatedParticipant(context.actor.id, d)) return true;
+  async function resolveRightsRole(
+    context: ExecutionContext,
+    d: StoredDecision,
+  ): Promise<"decider" | "driver" | "consulted" | "informed" | null> {
+    if (isDelegatedParticipant(context.actor.id, d)) return "decider";
     const port = options.decisionRights?.();
-    if (!port) return false;
+    if (!port) return null;
     const rawAmount = d.fields?.amount;
     const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
     const currency = typeof d.fields?.currency === "string" && d.fields.currency.trim() ? d.fields.currency.trim() : undefined;
@@ -519,9 +528,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         ...(safeFields ? { fields: safeFields } : {}),
         requesterUserId: context.actor.id,
       });
-      return resolved.matchedRuleIds.length > 0 && resolved.deciders.some((p) => p.userId === context.actor.id);
+      if (resolved.matchedRuleIds.length === 0) return null;
+      const uid = context.actor.id;
+      if (resolved.deciders.some((p) => p.userId === uid)) return "decider";
+      if (resolved.drivers.some((p) => p.userId === uid)) return "driver";
+      if (resolved.consulted.some((p) => p.userId === uid)) return "consulted";
+      if (resolved.informed.some((p) => p.userId === uid)) return "informed";
+      return null;
     } catch (err) {
-      if (err instanceof WorkspaceError && err.code === "invalid_input") return false;
+      if (err instanceof WorkspaceError && err.code === "invalid_input") return null;
       throw err;
     }
   }
@@ -888,7 +903,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   async function requireReadableDecision(context: ExecutionContext, decisionId: string): Promise<StoredDecision> {
     const stored = await repository.getDecision(context.workspace, decisionId);
-    if (!stored || (!canReadDecision(context, stored) && !(await isResolvedRightsDecider(context, stored)))) {
+    if (!stored || (!canReadDecision(context, stored) && (await resolveRightsRole(context, stored)) === null)) {
       throw new WorkspaceError("not_found", "Decision not found.");
     }
     if (authorization && context.actor.kind !== "system") {
@@ -899,7 +914,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   async function requireEditableDecision(context: ExecutionContext, decisionId: string): Promise<StoredDecision> {
     const stored = await requireReadableDecision(context, decisionId);
-    if (!canEditDecision(context, stored)) {
+    const dynamicRole = canEditDecision(context, stored) ? null : await resolveRightsRole(context, stored);
+    const dynamicCanEdit = dynamicRole === "decider" || dynamicRole === "driver" || dynamicRole === "consulted";
+    if (!canEditDecision(context, stored) && !dynamicCanEdit) {
       throw new WorkspaceError("forbidden", "You do not have permission to edit this decision.");
     }
     if (authorization && context.actor.kind !== "system") {
@@ -1167,20 +1184,20 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       });
       if (batch.length === 0) break;
       for (const d of batch) {
-        let resolvedDecider: boolean | undefined;
-        const checkResolvedDecider = async (): Promise<boolean> => {
-          if (resolvedDecider === undefined) {
-            resolvedDecider = await isResolvedRightsDecider(context, d);
+        let cachedRole: "decider" | "driver" | "consulted" | "informed" | null | undefined;
+        const checkRightsRole = async () => {
+          if (cachedRole === undefined) {
+            cachedRole = await resolveRightsRole(context, d);
           }
-          return resolvedDecider;
+          return cachedRole;
         };
-        if (!canReadDecision(context, d) && !(await checkResolvedDecider())) continue;
+        if (!canReadDecision(context, d) && (await checkRightsRole()) === null) continue;
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
-        if (query.role === "decider" && !d.deciderIds.includes(uid) && !(await checkResolvedDecider())) continue;
+        if (query.role === "decider" && !d.deciderIds.includes(uid) && (await checkRightsRole()) !== "decider") continue;
         if (query.role === "owner" && d.ownerId !== uid) continue;
-        if (query.role === "consulted" && !d.consultedIds.includes(uid)) continue;
-        if (query.role === "informed" && !d.informedIds.includes(uid)) continue;
+        if (query.role === "consulted" && !d.consultedIds.includes(uid) && (await checkRightsRole()) !== "consulted") continue;
+        if (query.role === "informed" && !d.informedIds.includes(uid) && (await checkRightsRole()) !== "informed") continue;
         if (needle) {
           const hay = `${d.question} ${d.rationale ?? ""} ${d.typeId ?? ""}`.toLowerCase();
           if (!hay.includes(needle)) continue;

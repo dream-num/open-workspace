@@ -16,7 +16,7 @@ import {
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import type { DecisionEvidencePort } from "@open-workspace/server-core/decisions";
+import type { DecisionEvidencePort, DecisionRightsPort } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { DecisionsRepository, StoredDecision } from "./repository.ts";
 import { DECISION_RESOURCE } from "./service.ts";
@@ -74,6 +74,7 @@ export interface OutcomeLadderServiceOptions {
   events: Events;
   authorization?: Authorization;
   capabilities?: () => CapabilityRegistry | undefined;
+  decisionRights?: () => DecisionRightsPort | undefined;
   evidencePort?: () => DecisionEvidencePort | undefined;
   now?: () => number;
 }
@@ -214,7 +215,7 @@ function decisionFallbackAnchor(workspace: string, decision: StoredDecision): Pi
 }
 
 export function createOutcomeLadderService(options: OutcomeLadderServiceOptions) {
-  const { decisionsRepository, ladderRepository, events, authorization, capabilities, evidencePort } = options;
+  const { decisionsRepository, ladderRepository, events, authorization, capabilities, decisionRights, evidencePort } = options;
   const now = options.now ?? Date.now;
 
   /**
@@ -303,6 +304,40 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     }
   }
 
+  async function resolveDynamicRights(
+    context: ExecutionContext,
+    decision: StoredDecision,
+  ): Promise<{ canRead: boolean; canEdit: boolean }> {
+    if (!decision.typeId) return { canRead: false, canEdit: false };
+    const rights = decisionRights?.();
+    if (!rights) return { canRead: false, canEdit: false };
+    try {
+      const rawAmount = decision.fields?.amount;
+      const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+      const currency = typeof decision.fields?.currency === "string" && decision.fields.currency.trim() ? decision.fields.currency.trim() : undefined;
+      const resolved = await rights.whoDecides(context, {
+        decisionTypeId: decision.typeId,
+        departmentId: decision.departmentId,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
+        sensitivityLabelId: decision.sensitivityLabelId ?? undefined,
+        reversibility: decision.reversibility,
+        fields: decision.fields ?? undefined,
+        requesterUserId: context.actor.id,
+      });
+      if (resolved.matchedRuleIds.length === 0) return { canRead: false, canEdit: false };
+      const uid = context.actor.id;
+      const isDecider = resolved.callerMayDecide || resolved.deciders.some((p) => p.userId === uid);
+      const isDriver = resolved.drivers.some((p) => p.userId === uid);
+      const isConsulted = resolved.consulted.some((p) => p.userId === uid);
+      const isInformed = resolved.informed.some((p) => p.userId === uid);
+      const canEdit = isDecider || isDriver || isConsulted;
+      return { canRead: canEdit || isInformed, canEdit };
+    } catch {
+      return { canRead: false, canEdit: false };
+    }
+  }
+
   async function requireDecision(
     context: ExecutionContext,
     decisionId: string,
@@ -312,10 +347,18 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     const id = decisionId?.trim();
     if (!id) throw new WorkspaceError("invalid_input", "decisionId is required.");
     const decision = await decisionsRepository.getDecision(context.workspace, id);
-    if (!decision || !canReadDecision(context, decision)) {
+    if (!decision) {
       throw new WorkspaceError("not_found", `Decision ${id} was not found.`);
     }
-    if (mode === "edit" && !canEditDecision(context, decision)) {
+    const staticRead = canReadDecision(context, decision);
+    const staticEdit = canEditDecision(context, decision);
+    const dynamic = !staticRead || (mode === "edit" && !staticEdit)
+      ? await resolveDynamicRights(context, decision)
+      : { canRead: false, canEdit: false };
+    if (!staticRead && !dynamic.canRead) {
+      throw new WorkspaceError("not_found", `Decision ${id} was not found.`);
+    }
+    if (mode === "edit" && !staticEdit && !dynamic.canEdit) {
       throw new WorkspaceError("forbidden", "You do not have permission to update outcome steps on this decision.");
     }
     return decision;

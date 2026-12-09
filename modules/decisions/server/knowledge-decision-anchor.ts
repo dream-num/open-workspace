@@ -77,9 +77,14 @@ async function isDecisionReadableLive(
     const rights = deps.decisionRights?.();
     if (rights) {
       try {
+        const rawAmount = decision.fields?.amount;
+        const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+        const currency = typeof decision.fields?.currency === "string" && decision.fields.currency.trim() ? decision.fields.currency.trim() : undefined;
         const resolved = await rights.whoDecides(context, {
           decisionTypeId: decision.typeId,
           departmentId: decision.departmentId,
+          ...(amount !== undefined ? { amount } : {}),
+          ...(currency ? { currency } : {}),
           sensitivityLabelId: decision.sensitivityLabelId ?? undefined,
           reversibility: decision.reversibility,
           fields: decision.fields ?? undefined,

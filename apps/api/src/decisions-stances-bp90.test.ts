@@ -8,20 +8,18 @@ import { routes, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import { chatPlatformCapabilities } from "@open-workspace/core/chat-platform-installations";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { DecisionOption, DecisionRecord, EvidenceItem } from "@open-workspace/core/decisions";
+import {
+  AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
+  DECISION_CAPABILITIES,
+  type DecisionOption,
+  type DecisionRecord,
+  type EvidenceItem,
+} from "@open-workspace/core/decisions";
 import type { EventEnvelope } from "@open-workspace/core/event";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { AGENT_DELEGATIONS, withAppointment, type AgentDelegations } from "@open-workspace/server-core/agent-delegations";
 import { AGENT_ACCOUNTS, type AgentAccounts } from "@open-workspace/server-core/agents";
 import { CAPABILITIES, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
-import {
-  DECISION_EVIDENCE_PORT,
-  DECISION_RIGHTS_PORT,
-  type DecisionEvidencePort,
-  type DecisionRightsPort,
-  type DecisionRightsQuery,
-  type SetDecisionStanceInput,
-} from "@open-workspace/server-core/decisions";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
@@ -1352,103 +1350,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 }
 
-test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_PORT (BP89) and resolves deciders/consulted via DECISION_RIGHTS_PORT (BP74)", { timeout: 60_000 }, async (t) => {
-  const mirroredSets: Array<{ ctx: ExecutionContext; input: SetDecisionStanceInput }> = [];
-  const mirroredWithdraws: Array<{ decisionId: string; optionId: string; optionVersion?: number }> = [];
-  const observedRightsQueries: DecisionRightsQuery[] = [];
-  let dynamicConsultedId = "";
-  let dynamicDeciderId = "";
-  let dynamicDriverId = "";
-
-  const fakeEvidencePort: DecisionEvidencePort = {
-    async addEvidence() {
-      throw new Error("not used");
-    },
-    async confirmEvidence() {
-      throw new Error("not used");
-    },
-    async withdrawEvidence() {
-      throw new Error("not used");
-    },
-    async listEvidence() {
-      return [];
-    },
-    async setStance(ctx, input) {
-      mirroredSets.push({ ctx, input });
-      const iso = new Date().toISOString();
-      const item: EvidenceItem = {
-        id: `ev-${mirroredSets.length}`,
-        workspaceId: "default",
-        decisionId: input.decisionId,
-        kind: "position",
-        stance: input.stance,
-        optionId: input.optionId,
-        optionVersion: input.optionVersion,
-        anchor: input.anchor,
-        authorId: ctx.actor.id,
-        authorKind: ctx.delegation || ctx.actor.kind === "agent" || ctx.actor.agent ? "agent" : "person",
-        validFrom: iso,
-        recordedAt: iso,
-        assertion: "stated",
-        provenance: {
-          wasAttributedTo: ctx.actor.id,
-          wasGeneratedBy: { kind: "person_act", actorId: ctx.actor.id },
-          wasDerivedFrom: [],
-          generatedAtTime: iso,
-          assertion: "stated",
-        },
-      };
-      return item;
-    },
-    async withdrawStance(_ctx, input) {
-      mirroredWithdraws.push(input);
-    },
-    async recordOutcomeEvidence() {
-      throw new Error("not used");
-    },
-  };
-
-  const fakeRightsPort: DecisionRightsPort = {
-    async whoDecides(_ctx, query) {
-      observedRightsQueries.push(query);
-      return {
-        decisionTypeId: query.decisionTypeId,
-        matchedRuleIds: ["rule-discount"],
-        deciders: [{ userId: dynamicDeciderId, name: "VP Commercial", sourceRuleId: "rule-discount" }],
-        consulted: [{ userId: dynamicConsultedId, name: "Dynamic Finance Reviewer", sourceRuleId: "rule-discount" }],
-        informed: [],
-        drivers: dynamicDriverId ? [{ userId: dynamicDriverId, name: "Deal Driver", sourceRuleId: "rule-discount" }] : [],
-        agentDecision: "with_review",
-        callerMayDecide: false,
-        explanation: "VP Commercial decides discounts > 10%; Finance is consulted.",
-      };
-    },
-    async canUserDecide() {
-      return false;
-    },
-    async agentDecisionMode() {
-      return { mode: "with_review" };
-    },
-  };
-
-  const portsProvider: ServerModule = {
-    manifest: {
-      id: "bp90portsprobe",
-      version: "1.0.0",
-      platform: PLATFORM_API,
-      testing: true,
-      requires: [],
-      provides: [DECISION_EVIDENCE_PORT, DECISION_RIGHTS_PORT],
-    },
-    start(_ctx, services) {
-      services.provide(DECISION_EVIDENCE_PORT, fakeEvidencePort);
-      services.provide(DECISION_RIGHTS_PORT, fakeRightsPort);
-      return {};
-    },
-  };
-
-  const ws = await accountsServer(t, { WORKSPACE_TESTING: "1" }, [...installed, portsProvider]);
+test("BP90 live cross-track integration: mirrors stances to DECISION_EVIDENCE_PORT (BP89) and resolves deciders/consulted via DECISION_RIGHTS_PORT (BP74)", { timeout: 60_000 }, async (t) => {
+  const ws = await accountsServer(t, { WORKSPACE_TESTING: "1" }, installed);
   const ada = await ws.person("ada", "owner");
+  await ws.database.accounts.addAdministrator("ada@example.com", Date.now());
+  await ws.database.accounts.claimAdministrator("ada@example.com", "ada");
   const vp = await ws.person("vp-commercial", "member");
   const dynFin = await ws.person("dyn-finance", "member");
   const dynDriver = await ws.person("dyn-driver", "member");
@@ -1456,9 +1362,27 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
   const vpSession = (await ws.call("GET", "/workspace-api/session", undefined, vp)).body as Session;
   const finSession = (await ws.call("GET", "/workspace-api/session", undefined, dynFin)).body as Session;
   const driverSession = (await ws.call("GET", "/workspace-api/session", undefined, dynDriver)).body as Session;
-  dynamicDeciderId = vpSession.principal!.user.id;
-  dynamicConsultedId = finSession.principal!.user.id;
-  dynamicDriverId = driverSession.principal!.user.id;
+  const dynamicDeciderId = vpSession.principal!.user.id;
+  const dynamicDeciderName = vpSession.principal!.user.name;
+  const dynamicConsultedId = finSession.principal!.user.id;
+  const dynamicDriverId = driverSession.principal!.user.id;
+
+  // Create a live BP74 decision-rights rule triggered by amount >= 10,000 USD!
+  const ruleRes = await ws.capability(
+    AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.upsert,
+    {
+      decisionTypeId: "discount-exception",
+      name: "Discount exception >= $10k",
+      priority: 10,
+      condition: { minAmount: 10000, currency: "USD" },
+      deciders: [{ kind: "user", id: dynamicDeciderId }],
+      consulted: [{ kind: "user", id: dynamicConsultedId }],
+      driver: { kind: "user", id: dynamicDriverId },
+      agentDecision: "with_review",
+    },
+    ada,
+  );
+  assert.equal(ruleRes.status, 200, JSON.stringify(ruleRes.body));
 
   const decRes = await ws.capability(
     "decisions.decision.create",
@@ -1480,7 +1404,7 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
   assert.equal(optRes.status, 200);
   const option = (optRes.body as { option: DecisionOption }).option;
 
-  // Propose -> DECISION_RIGHTS_PORT receives forwarded amount & currency, supplies VP Commercial, notifies Dynamic Finance Reviewer!
+  // Propose -> live DECISION_RIGHTS_PORT receives forwarded amount & currency, supplies VP Commercial, notifies Dynamic Finance Reviewer!
   const docRes = await ws.capability("office.document.create", { name: "Discount Memo", kind: "doc" }, ada);
   assert.equal(docRes.status, 200);
   const doc = docRes.body as { id: string };
@@ -1508,12 +1432,8 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
   );
   assert.equal(propRes.status, 200, JSON.stringify(propRes.body));
   const propBody = propRes.body as { proposal: { id: string; remindedConsultedIds?: string[] }; deciderNotice: string };
-  assert.equal(propBody.deciderNotice, "Stances inform the decision; VP Commercial decides");
+  assert.equal(propBody.deciderNotice, `Stances inform the decision; ${dynamicDeciderName} decides`);
   assert.deepEqual(propBody.proposal.remindedConsultedIds, [dynamicConsultedId]);
-  assert.ok(
-    observedRightsQueries.some((q) => q.amount === 25000 && q.currency === "USD"),
-    "whoDecides must receive forwarded amount & currency from decision.fields",
-  );
 
   // Dynamically resolved driver can read & set stance (Finding #11: resolved.drivers included)
   const driverSet = await ws.capability(
@@ -1521,9 +1441,9 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
     { decisionId: decision.id, optionId: option.id, optionVersion: 1, stance: "agree" },
     dynDriver,
   );
-  assert.equal(driverSet.status, 200, "Resolved driver from DECISION_RIGHTS_PORT must be allowed to set a stance");
+  assert.equal(driverSet.status, 200, "Resolved driver from live DECISION_RIGHTS_PORT must be allowed to set a stance");
 
-  // Delegated agent for dynFin sets stance -> mirrors to DECISION_EVIDENCE_PORT preserving delegation provenance
+  // Delegated agent for dynFin sets stance -> mirrors live into BP89 DECISION_EVIDENCE_PORT preserving delegation provenance
   // and NEVER passing `sp-<uuid>` as `proposalEvidenceId`!
   const dynFinAgent = (await ws.app("DynFin Agent", dynFin, "read write")).headers;
   const setRes = await ws.capability(
@@ -1538,20 +1458,43 @@ test("BP90 optional on-use integration: mirrors stances to DECISION_EVIDENCE_POR
     dynFinAgent,
   );
   assert.equal(setRes.status, 200, JSON.stringify(setRes.body));
-  const mirroredFin = mirroredSets.at(-1)!;
-  assert.equal(mirroredFin.input.decisionId, decision.id);
-  assert.equal(mirroredFin.input.stance, "agree_with_conditions");
-  assert.deepEqual(mirroredFin.input.conditions, ["requires annual upfront invoice"]);
-  assert.equal(mirroredFin.input.proposalEvidenceId, undefined, "Never pass foreign sp-<uuid> as BP89 proposalEvidenceId");
-  assert.ok(mirroredFin.ctx.delegation, "Agent delegation provenance must be preserved when mirroring to DECISION_EVIDENCE_PORT");
 
-  // Withdraw -> mirrors cleanly to DECISION_EVIDENCE_PORT.withdrawStance!
+  const evListBeforeWithdraw = await ws.capability(
+    DECISION_CAPABILITIES.evidenceList,
+    { decisionId: decision.id, kind: "position" },
+    ada,
+  );
+  assert.equal(evListBeforeWithdraw.status, 200, JSON.stringify(evListBeforeWithdraw.body));
+  const evItemsBefore = (evListBeforeWithdraw.body as { items: EvidenceItem[]; summary: { independentCount: number } });
+  assert.equal(evItemsBefore.summary.independentCount, 2, "Driver and Finance stances must count as 2 independent stances in live BP89");
+  const mirroredFin = evItemsBefore.items.find((item) => item.authorId === dynamicConsultedId);
+  assert.ok(mirroredFin, "Delegated agent stance must mirror live into BP89 decisions.evidence.list");
+  assert.equal(mirroredFin.decisionId, decision.id);
+  assert.equal(mirroredFin.stance, "agree_with_conditions");
+  assert.deepEqual(mirroredFin.conditions, ["requires annual upfront invoice"]);
+  assert.equal(mirroredFin.metadata?.proposalEvidenceId, undefined, "Never pass foreign sp-<uuid> as BP89 proposalEvidenceId");
+  assert.equal(mirroredFin.provenance.wasGeneratedBy.kind, "outside_agent", "Agent provenance must be preserved in live BP89");
+  assert.ok(mirroredFin.provenance.wasGeneratedBy.delegationId, "Agent delegationId must be preserved in live BP89");
+
+  // Withdraw -> mirrors cleanly to live DECISION_EVIDENCE_PORT.withdrawStance!
   const withdrawRes = await ws.capability(
     "decisions.stance.withdraw",
     { decisionId: decision.id, optionId: option.id, optionVersion: 1 },
     dynFin,
   );
   assert.equal(withdrawRes.status, 200);
-  assert.equal(mirroredWithdraws.length, 1);
-  assert.equal(mirroredWithdraws[0]!.decisionId, decision.id);
+
+  const evListAfterWithdraw = await ws.capability(
+    DECISION_CAPABILITIES.evidenceList,
+    { decisionId: decision.id, kind: "position" },
+    ada,
+  );
+  assert.equal(evListAfterWithdraw.status, 200, JSON.stringify(evListAfterWithdraw.body));
+  const evItemsAfter = (evListAfterWithdraw.body as { items: EvidenceItem[]; summary: { independentCount: number } });
+  assert.equal(
+    evItemsAfter.items.some((item) => item.authorId === dynamicConsultedId),
+    false,
+    "Withdrawn stance must no longer appear active in live BP89 decisions.evidence.list",
+  );
+  assert.equal(evItemsAfter.summary.independentCount, 1, "Only driver's active stance remains after finance withdrawal");
 });

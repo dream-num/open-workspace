@@ -617,9 +617,14 @@ export function createDecisionEvidenceService(options: DecisionEvidenceServiceOp
     const rights = options.decisionRights?.();
     if (!rights) return { canRead: false, canEdit: false };
     try {
+      const rawAmount = d.fields?.amount;
+      const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+      const currency = typeof d.fields?.currency === "string" && d.fields.currency.trim() ? d.fields.currency.trim() : undefined;
       const resolved = await rights.whoDecides(context, {
         decisionTypeId: d.typeId,
         departmentId: d.departmentId,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
         sensitivityLabelId: d.sensitivityLabelId ?? undefined,
         reversibility: d.reversibility,
         fields: d.fields ?? undefined,

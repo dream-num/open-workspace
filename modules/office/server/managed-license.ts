@@ -11,8 +11,8 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import { collaborationGet, type CollaborationNodes } from "./cluster.ts";
 
 export const officeLicenseSetting: ConfigDefinition = {
-  key: "exchange.clusterLicense", version: 1, type: "secret", scopes: ["installation"], effect: "restart",
-  label: "Office server license", description: "The sealed Univer credential pair for this deployment, set by its administrators under Office import and export.",
+  key: "exchange.clusterLicense", version: 1, type: "secret", scopes: ["installation"], effect: "live",
+  label: "Office server license", description: "The sealed Univer credential pair for this deployment, set by its administrators under Office import and export and applied live without downtime.",
 };
 const installation = { installation: "office-server" };
 const modes = ["one", "several", "refused"] as const;
@@ -73,14 +73,20 @@ const status: CapabilityDefinition = { ...base, id: "exchange.license.status",
 };
 const configure: CapabilityDefinition = { ...base, id: "exchange.license.configure", kind: "command", effect: "write", idempotent: false,
   acts: [{ act: "change", resource: "workspace.cluster" }],
-  description: "A signed-in deployment administrator verifies and stages a Univer multi-node license pair for Office servers on their next restart. Each explicit host credential takes priority.",
+  description: "A signed-in deployment administrator verifies and applies a Univer multi-node license pair live across Office servers without downtime. Explicit host credentials still take priority; a node that started with single-node pub/sub refused still needs one restart to attach the bus.",
   input: { type: "object", required: ["license", "licenseKey", "expectedVersion"], additionalProperties: false,
     properties: { license: { type: "string", minLength: 1, maxLength: 65536 }, licenseKey: { type: "string", minLength: 1, maxLength: 65536 }, expectedVersion: { type: "integer", minimum: 0 } } },
-  output: { type: "object", required: ["revision", "nodesLimit"], additionalProperties: false, properties: { revision: { type: "integer" }, nodesLimit: { type: ["integer", "null"] } } },
+  output: { type: "object", required: ["revision", "nodesLimit"], additionalProperties: false, properties: {
+    revision: { type: "integer" },
+    nodesLimit: { type: ["integer", "null"] },
+    applied: { type: "boolean", description: "True when the responding Office process applied the new license live without restarting." },
+    restartRequired: { type: "boolean", description: "True when a restart is still needed on this process to enable shared multi-node pub/sub." },
+  } },
 };
 
 export function managedOfficeLicense(options: { configuration: ConfigurationService; node?: Config["node"]; roles: readonly ClusterRole[]; registry?: CapabilityRegistry;
-  running(): NodeLicense; check(pair: LicensePair): Promise<number | null> }): Capability[] {
+  running(): NodeLicense; check(pair: LicensePair): Promise<number | null>;
+  apply?(pair: LicensePair, revision: number): Promise<{ applied: boolean; restartRequired: boolean }> }): Capability[] {
   const { configuration, node } = options;
   return [{
     definition: status,
@@ -111,7 +117,8 @@ export function managedOfficeLicense(options: { configuration: ConfigurationServ
       const saved = await configuration.change(officeLicenseSetting.key, "installation", installation, {
         expectedVersion, actor: context.actor.id, value: JSON.stringify({ ...pair, revision: expectedVersion + 1 }),
       }, context);
-      return { revision: saved.version, nodesLimit };
+      const live = options.apply ? await options.apply(pair, saved.version) : undefined;
+      return { revision: saved.version, nodesLimit, ...(live ? { applied: live.applied, restartRequired: live.restartRequired } : {}) };
     },
   }];
 }

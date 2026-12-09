@@ -71,7 +71,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Office li
   assert.equal(JSON.stringify(browser.body).includes(host.licenseKey), false);
 });
 
-test("an issued multi-node license saved through Admin is picked up by a second Office process", {
+test("an issued multi-node license saved through Admin hot-reloads live without downtime across running Office processes", {
   skip: !process.env.UNIVER_LICENSE && !process.env.UNIVER_LICENSE_KEY ? "supply a deployment multi-node license pair to qualify live SDK acceptance" : false,
 }, async t => {
   const pg = await startTestPostgres();
@@ -84,18 +84,38 @@ test("an issued multi-node license saved through Admin is picked up by a second 
   const admin = await before.person("zoe", "admin");
   await before.database.accounts.addAdministrator("zoe@example.com", Date.now());
   await before.database.accounts.claimAdministrator("zoe@example.com", "zoe");
-  const staged = await before.capability("exchange.license.configure", { license: process.env.UNIVER_LICENSE, licenseKey: process.env.UNIVER_LICENSE_KEY, expectedVersion: 0 }, admin);
-  assert.equal(staged.status, 200, "the actual Univer SDK accepts the operator's multi-node pair");
   const read = async (server: typeof before) => {
     const result = await server.capability("exchange.license.status", {}, admin);
     assert.equal(result.status, 200);
     return result.body.machines[0].running;
   };
-  assert.equal((await read(before)).revision, 0);
-  const after = await accountsServer(t, variables, undefined, { bus: bus.connect() });
-  assert.deepEqual(await read(after), { mode: "several", source: "admin", revision: 1, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
-  const browserAfter = await after.call("GET", "/workspace-api/office/license", undefined, admin);
-  assert.equal(browserAfter.status, 200);
-  assert.deepEqual(browserAfter.body, { license: process.env.UNIVER_LICENSE?.trim(), source: "admin" });
-  assert.equal(JSON.stringify(browserAfter.body).includes(process.env.UNIVER_LICENSE_KEY!.trim()), false);
+  // First-time upgrade from single-node refused mode applies live immediately (and flags restartRequired=true to attach pub/sub).
+  const staged = await before.capability("exchange.license.configure", { license: process.env.UNIVER_LICENSE, licenseKey: process.env.UNIVER_LICENSE_KEY, expectedVersion: 0 }, admin);
+  assert.equal(staged.status, 200, "the actual Univer SDK accepts the operator's multi-node pair");
+  assert.equal(staged.body.applied, true);
+  assert.equal(staged.body.restartRequired, true);
+  assert.deepEqual(await read(before), { mode: "refused", source: "admin", revision: 1, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
+  // Browser license route serves the updated token immediately without restarting.
+  const browserLive = await before.call("GET", "/workspace-api/office/license", undefined, admin);
+  assert.equal(browserLive.status, 200);
+  assert.deepEqual(browserLive.body, { license: process.env.UNIVER_LICENSE?.trim(), source: "admin" });
+  assert.equal(JSON.stringify(browserLive.body).includes(process.env.UNIVER_LICENSE_KEY!.trim()), false);
+
+  // Two processes booted with the multi-node license share the bus (`several`) and hot-reload subsequent updates with zero downtime.
+  const first = await accountsServer(t, variables, undefined, { bus: bus.connect() });
+  const second = await accountsServer(t, variables, undefined, { bus: bus.connect() });
+  assert.deepEqual(await read(first), { mode: "several", source: "admin", revision: 1, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
+  assert.deepEqual(await read(second), { mode: "several", source: "admin", revision: 1, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
+
+  const rotated = await first.capability("exchange.license.configure", { license: process.env.UNIVER_LICENSE, licenseKey: process.env.UNIVER_LICENSE_KEY, expectedVersion: 1 }, admin);
+  assert.equal(rotated.status, 200);
+  assert.equal(rotated.body.applied, true);
+  assert.equal(rotated.body.restartRequired, false);
+  assert.equal((await read(first)).revision, 2);
+  // Wait briefly for the bus notification to hot-reload the second running process without restarting it.
+  const deadline = Date.now() + 5_000;
+  while ((await read(second)).revision < 2 && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 25));
+  }
+  assert.deepEqual(await read(second), { mode: "several", source: "admin", revision: 2, nodesStatus: "normal", nodesLimit: staged.body.nodesLimit, licenseStatus: "valid" });
 });

@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { createContext, useContext, useRef, type ReactNode } from "react";
 import { AccountMenu } from "../AccountMenu";
 import type { AppManifest } from "../apps";
 import { useBrand } from "../brand";
@@ -8,6 +8,12 @@ import { AppPanels } from "../panels";
 import { AppDisplayName, AppsLauncher, appPath, ProductIcon } from "../shell";
 import { Search, X } from "../ui/icons";
 import { shellBarFrame } from "../frames/own";
+
+/**
+ * When an account settings page is wrapped in `AccountShell`, the shell renders the single full-width `ProductBar`
+ * above the left navigation column and sets this context to `true` so the page's own `ProductBar` does not duplicate it.
+ */
+export const InsideAccountShell = createContext(false);
 
 /**
  * The bar across the top of an app's page, as Google's products have it: the product's mark and name, which lead to
@@ -28,12 +34,14 @@ export function ProductBar({ app, search, brand, navigation, drawer }: {
   /** The page's own navigation, drawn in the middle of the bar where a product has its search, and under it on a phone. */
   navigation?: ReactNode;
 }) {
+  const insideAccountShell = useContext(InsideAccountShell);
   const t = useT();
   const locale = useLocale();
   const other = interfaceLocales().find((choice) => choice !== locale);
   const field = useRef<HTMLInputElement>(null);
   // A page of the organization's own falls back to the organization's brand, and then shows its logo once, here.
   const organization = useBrand();
+  if (insideAccountShell) return null;
   const logo = brand ? brand.logo ?? organization?.logo?.url : undefined;
   const Bar = shellBarFrame();
   return <Bar drawer={drawer} variant={brand ? "branded" : undefined}

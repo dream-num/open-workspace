@@ -9,16 +9,31 @@ import {
 } from "@open-workspace/core/accounts";
 import type { User } from "@open-workspace/core/api";
 import { answerInvitation, refreshSession, signOut, switchWorkspace, useSession } from "./account";
+import { groupAccountApps, useAccountApps } from "./account-apps";
 import { Avatar } from "./AccountMenu";
-import { appName, apps, turnedOff } from "./apps";
+import type { AppManifest } from "./apps";
 import { AVATAR_ACCEPT, cropAndEncodeAvatar, fetchSelfProfile, type ProfileState } from "./avatar";
 import { callCapability } from "./capabilities";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { forgetCards } from "./people/directory";
-import { appPath, errorText } from "./shell";
+import { AppDisplayName, appPath, errorText } from "./shell";
 import { filesPlace } from "./storage";
-import { Building, Check, ImagePlus, Lock, LogOut, MailPlus, Monitor, Pencil, Smartphone, Sparkles, Trash2, X } from "./ui/icons";
+import {
+  Building,
+  Check,
+  ChevronRight,
+  ImagePlus,
+  Lock,
+  LogOut,
+  MailPlus,
+  Monitor,
+  Pencil,
+  Smartphone,
+  Sparkles,
+  Trash2,
+  X,
+} from "./ui/icons";
 
 const compactButtonStyle: CSSProperties = {
   width: "auto",
@@ -51,17 +66,24 @@ const lockBadgeStyle: CSSProperties = {
   fontSize: "var(--ow-font-size-12)",
 };
 
+function AccountAppIcon({ app, size = 20 }: { app: AppManifest; size?: number }) {
+  if (app.Mark) {
+    return <span className="account-app-mark" style={{ width: size, height: size }} aria-hidden><app.Mark size={size}/></span>;
+  }
+  const Icon = app.icon;
+  return <Icon size={size}/>;
+}
+
 /**
- * What the account menu shows once it is opened (AccountMenu.tsx): with accounts, the person who signed in, inline
- * self-service profile editing (raster avatar upload/removal and display name subject to organization policy), the
- * organization they work in and the others they belong to, the invitations waiting for them, the pages modules add
- * for the person's own settings (My agents, with the apps that have access to their account, among them), and where
- * they sign out. A workspace of one's own has one person and no accounts; it says so instead.
+ * What the account menu shows once it is opened (AccountMenu.tsx): a compact identity card, a top quick-action strip
+ * (Edit profile, Personal setup, Settings), inline self-service profile editing, grouped preference and AI/agent cards
+ * with trailing chevrons, organization switching and invitations, and a clean footer action bar for signing out.
  * It loads with the first opening, so that the script every visit starts with stays small.
  */
 export default function AccountPanel() {
   const t = useT();
   const who = useSession();
+  const accountApps = useAccountApps();
   const nameFieldId = useId();
   const bioFieldId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -218,31 +240,53 @@ export default function AccountPanel() {
   const form = useFormFactor();
   const fixed = formFactorChoice() !== "auto";
   const switcher = form === "mobile"
-    ? <button type="button" className="account-row" onClick={() => setFormFactor("desktop")}><Monitor size={24}/>{t("workspace.desktopVersion")}</button>
-    : fixed && <button type="button" className="account-row" onClick={() => setFormFactor("auto")}><Smartphone size={24}/>{t("workspace.mobileVersion")}</button>;
+    ? <button type="button" className="account-footer-action" onClick={() => setFormFactor("desktop")}><Monitor size={18}/>{t("workspace.desktopVersion")}</button>
+    : fixed && <button type="button" className="account-footer-action" onClick={() => setFormFactor("auto")}><Smartphone size={18}/>{t("workspace.mobileVersion")}</button>;
+
+  // Promote Settings into the top quick-action strip alongside Edit profile and Personal setup when available.
+  const quickSettings = withAccounts && current ? accountApps.find((app) => app.id === "settings") : undefined;
+  const excludedIds = quickSettings ? new Set<string>([quickSettings.id]) : undefined;
+  const groups = groupAccountApps(accountApps, excludedIds);
 
   return (
     <div className="account-panel">
-      <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={24}/></button>
       <div className="account-person">
-        <Avatar user={previewUser} name={profile?.name ?? name} size={56}/>
-        <div>
-          <strong>{profile?.name ?? name}</strong><span>{user.email ?? t(filesPlace().name)}</span>
-          {withAccounts && current && <span className="account-organization"><Building size={16}/>{current.name}</span>}
+        <Avatar user={previewUser} name={profile?.name ?? name} size={52}/>
+        <div className="account-person-meta">
+          <div className="account-person-head">
+            <strong>{profile?.name ?? name}</strong>
+            {withAccounts && <span className="account-pill">{t("workspace.account.signedIn")}</span>}
+          </div>
+          <span>{user.email ?? t(filesPlace().name)}</span>
+          {withAccounts && current && <span className="account-organization"><Building size={14}/>{current.name}</span>}
         </div>
+        <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={20}/></button>
       </div>
 
       {withAccounts && current && !editing && (
-        <button
-          type="button"
-          className="account-row"
-          onClick={(event) => {
-            event.stopPropagation();
-            setEditing(true);
-          }}
-        >
-          <Pencil size={24}/>{t("workspace.profile.edit")}
-        </button>
+        <div className="account-quick" role="group" aria-label={t("workspace.account.quickActions")}>
+          <button
+            type="button"
+            className="account-quick-tile"
+            onClick={(event) => {
+              event.stopPropagation();
+              setEditing(true);
+            }}
+          >
+            <Pencil size={20}/>
+            <span>{t("workspace.profile.edit")}</span>
+          </button>
+          <a className="account-quick-tile" href="#/onboarding">
+            <Sparkles size={20}/>
+            <span>{t("workspace.onboarding.menuEntry")}</span>
+          </a>
+          {quickSettings && (
+            <a className="account-quick-tile" href={appPath(quickSettings)}>
+              <AccountAppIcon app={quickSettings} size={20}/>
+              <span><AppDisplayName app={quickSettings}/></span>
+            </a>
+          )}
+        </div>
       )}
 
       {withAccounts && current && editing && (
@@ -421,29 +465,50 @@ export default function AccountPanel() {
 
       {withAccounts && others.length > 0 && <div className="account-group" role="group" aria-label={t("workspace.organizations")}>
         <h3>{t("workspace.switchOrganization")}</h3>
-        {current && <span className="account-row current" aria-current="true"><Check size={24}/>{current.name}</span>}
+        {current && <span className="account-row current" aria-current="true"><Check size={20}/><span className="account-row-label">{current.name}</span></span>}
         {others.map((workspace) => <button key={workspace.id} type="button" className="account-row" onClick={() => attempt(switchWorkspace(workspace.id))}>
-          <Building size={24}/>{workspace.name}
+          <Building size={20}/><span className="account-row-label">{workspace.name}</span>
         </button>)}
       </div>}
+
       {invitations.map((invitation) => <div key={invitation.id} className="account-invitation" role="group" aria-label={t("workspace.invitationTo", { name: invitation.workspaceName })}>
-        <MailPlus size={24}/>
+        <MailPlus size={22}/>
         <p>{t("workspace.invitedBy", { name: invitation.invitedByName, organization: invitation.workspaceName })}</p>
         <div>
           <button type="button" className="account-text" onClick={() => attempt(answerInvitation(invitation, false))}>{t("workspace.decline")}</button>
           <button type="button" className="account-text primary" onClick={() => attempt(answerInvitation(invitation, true))}>{t("workspace.join")}</button>
         </div>
       </div>)}
+
       {failure && <p className="account-note" role="alert">{failure}</p>}
-      {withAccounts && current && (
-        <a className="account-row" href="#/onboarding"><Sparkles size={24}/>{t("workspace.onboarding.menuEntry")}</a>
+
+      {groups.map((group) => (
+        <div key={group.id} className="account-section">
+          <h3 className="account-section-label">{t(`workspace.account.section.${group.id}`)}</h3>
+          <div className="account-card" role="group" aria-label={t(`workspace.account.section.${group.id}`)}>
+            {group.apps.map((app) => (
+              <a className="account-row" key={app.id} href={appPath(app)}>
+                <AccountAppIcon app={app} size={20}/>
+                <span className="account-row-label"><AppDisplayName app={app}/></span>
+                <ChevronRight size={16} className="account-chevron ow-mirror"/>
+              </a>
+            ))}
+          </div>
+        </div>
+      ))}
+
+      {!withAccounts && <p className="account-note">{t("workspace.thisWorkspaceHasNoAccountsEveryone")}</p>}
+
+      {(withAccounts || switcher) && (
+        <div className="account-footer">
+          {switcher || <span/>}
+          {withAccounts && (
+            <button type="button" className="account-footer-action destructive" onClick={() => void signOut()}>
+              <LogOut size={18}/>{t("workspace.signOut")}
+            </button>
+          )}
+        </div>
       )}
-      {current && apps().filter((app) => app.account?.(current) && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured))).map((app) =>
-        <a className="account-row" key={app.id} href={appPath(app)}><app.icon size={24}/>{appName(app)}</a>)}
-      {withAccounts
-        ? <button type="button" className="account-row" onClick={() => void signOut()}><LogOut size={24}/>{t("workspace.signOut")}</button>
-        : <p className="account-note">{t("workspace.thisWorkspaceHasNoAccountsEveryone")}</p>}
-      {switcher}
     </div>
   );
 }

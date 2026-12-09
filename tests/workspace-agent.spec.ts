@@ -86,8 +86,9 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(face.locator(".cp-face-still")).toHaveCount(0);
   await expect(listed.locator(".cp-agent-label").filter({ hasText: agent.label })).toBeVisible();
 
-  await listed.getByRole("button", { name: "Name and face" }).click();
-  const identity = listed.getByRole("form", { name: "Your agent" });
+  await listed.getByRole("button", { name: "Personal settings" }).click();
+  const settingsDialog = page.getByRole("dialog", { name: "Personal settings" });
+  const identity = settingsDialog.getByRole("form", { name: "Your agent" });
   await identity.getByRole("textbox", { name: "Name" }).fill("Mochi");
   await identity.getByRole("combobox", { name: "Persona" }).selectOption("calm");
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
@@ -103,11 +104,13 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await expect(preview).toHaveAttribute("data-shape", agent.firstFace.shape);
   await identity.getByRole("combobox", { name: "Shape" }).selectOption("ghost");
   // Nothing can be uploaded: faces come from the set.
-  await expect(listed.locator('input[type="file"]')).toHaveCount(0);
+  await expect(settingsDialog.locator('input[type="file"]')).toHaveCount(0);
   await expect(identity.getByText("Faces come from the workspace's set of shapes. Pictures cannot be uploaded.")).toBeVisible();
   await identity.getByRole("button", { name: "Save" }).click();
   await expect(identity.getByRole("status")).toHaveText("Saved.");
   await expect(identity.getByRole("heading", { name: /^Mochi · .+'s agent$/ })).toBeVisible();
+  await settingsDialog.getByRole("button", { name: "Close" }).click();
+  await expect(settingsDialog).toHaveCount(0);
   const entry = page.getByRole("button", { name: "Ask Mochi", exact: true });
   await expect(entry.locator(".cp-face")).toHaveAttribute("data-shape", "ghost");
   await expect(entry.locator("canvas")).toBeVisible();
@@ -121,7 +124,6 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await chat.close();
 
   // Back in the conversation, it answers as Mochi; its face thinks while the model is asked, and is done after.
-  await listed.getByRole("button", { name: "Back" }).click();
   await expect(listed.locator(".cp-agent-label").filter({ hasText: /^Mochi · .+'s agent$/ })).toBeVisible();
   await script([{ text: "I am Mochi, and I work for you.", delayMs: 400 }]);
   await listed.getByRole("textbox", { name: "Ask Mochi", exact: true }).fill("Who are you?");

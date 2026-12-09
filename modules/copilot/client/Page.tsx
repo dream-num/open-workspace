@@ -4,7 +4,7 @@ import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { useT } from "@open-workspace/client-core/i18n";
 import { UnifiedSearch } from "@open-workspace/client-core/knowledge";
-import { Plus } from "@open-workspace/client-core/ui/icons";
+import { Plus, SlidersHorizontal } from "@open-workspace/client-core/ui/icons";
 import { AgentSettings } from "./Agent";
 import { BackgroundWork } from "./BackgroundWork";
 import { BriefingPanel } from "./BriefingPanel";
@@ -14,6 +14,7 @@ import { DeckCreator } from "./DeckCreator";
 import { GemsPanel } from "./GemsPanel";
 import { History } from "./History";
 import { ImageStudio } from "./ImageStudio";
+import { PersonalSettingsModal, type PersonalSettingsTab } from "./PersonalSettingsModal";
 import { Profile } from "./Profile";
 import { ResearchPanel } from "./ResearchPanel";
 import { Skills } from "./Skills";
@@ -48,6 +49,7 @@ export default function Page({ app, route }: AppPageProps) {
   const initial = routeTab(route);
   const [tab, setTab] = useState<Tab>(initial.tab);
   const [mode, setMode] = useState<MainMode>("chat");
+  const [settingsTab, setSettingsTab] = useState<PersonalSettingsTab>();
   const pendingTab = useRef<Tab | undefined>(undefined);
   useEffect(() => {
     if (pendingTab.current) {
@@ -108,7 +110,18 @@ export default function Page({ app, route }: AppPageProps) {
         {tab === "search" ? <UnifiedSearch/> : tab === "notebooks" ? (
           <Suspense fallback={null}><Notebooks initialId={initial.notebookId}/></Suspense>
         ) : <>
-          <h1 className="cp-page-title">{title}</h1>
+          <div className="cp-page-head">
+            <h1 className="cp-page-title">{title}</h1>
+            <button
+              type="button"
+              className="cp-icon"
+              aria-label={t("copilot.settings.title")}
+              title={t("copilot.settings.title")}
+              onClick={() => setSettingsTab("agent")}
+            >
+              <SlidersHorizontal size={20} aria-hidden/>
+            </button>
+          </div>
           <WorkspaceAppsCard/>
           <div className="cp-bp-modes" role="tablist" aria-label={t("copilot.bp29.modes.label")}>
             {modes.map((entry) => <button key={entry.id} type="button" role="tab" aria-selected={mode === entry.id} className="cp-bp-mode-tab" onClick={() => setMode(entry.id)}>
@@ -128,5 +141,6 @@ export default function Page({ app, route }: AppPageProps) {
         </>}
       </main>
     </div>
+    <PersonalSettingsModal open={settingsTab} onClose={() => setSettingsTab(undefined)}/>
   </div>;
 }

@@ -1,28 +1,43 @@
 .ow-voice { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; color: var(--ow-color-on-surface); }
-.ow-voice button { display: inline-grid; place-items: center; width: 40px; height: var(--ow-control-height-40); flex: none; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ow-voice button:hover:not(:disabled):not([aria-disabled=true]) { background: var(--ow-color-primary-hover); }
+.ow-voice:has(.ow-voice-meter) { padding: 4px 6px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-24); background: var(--ow-color-surface-container-low); box-shadow: var(--ow-elevation-control); }
+:root[data-theme="dark"] .ow-voice:has(.ow-voice-meter) { background: var(--ow-color-surface-tonal); border-color: var(--ow-color-divider-soft); }
+.ow-voice button { display: inline-grid; place-items: center; width: 36px; height: var(--ow-control-height-36); flex: none; padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-voice button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ow-voice button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
-.ow-voice button:disabled, .ow-voice button[aria-disabled=true] { color: var(--ow-color-on-surface-muted); cursor: default; }
+.ow-voice button:disabled, .ow-voice button[aria-disabled="true"] { color: var(--ow-color-on-surface-muted); cursor: default; opacity: 0.55; }
 .ow-voice .ow-voice-mic { touch-action: none; }
-.ow-voice-mic[aria-pressed=true] { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
+.ow-voice .ow-voice-mic[aria-pressed="true"] { color: var(--ow-color-on-primary-container); background: var(--ow-color-primary-container); }
+.ow-voice .ow-voice-mic[aria-pressed="true"]:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary-container) 88%, var(--ow-color-primary)); }
 .ow-voice .ow-voice-send { color: var(--ow-color-on-primary); background: var(--ow-color-primary); }
-.ow-voice .ow-voice-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); }
-.ow-voice-time { font-variant-numeric: tabular-nums; }
-.ow-voice-words { flex: 1; min-width: 3em; overflow-wrap: anywhere; }
-.ow-voice-meter { display: flex; align-items: center; height: var(--ow-control-height-22); }
-.ow-voice-meter i { display: block; width: 5px; height: 100%; border-radius: var(--ow-radius-4); background: var(--ow-color-primary); }
-.ow-voice-status { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ow-voice .ow-voice-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); color: var(--ow-color-on-primary); }
+.ow-voice .ow-voice-send:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); opacity: 1; }
+.ow-voice-time { padding-inline: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18); font-weight: var(--ow-font-weight-medium); font-variant-numeric: tabular-nums; }
+.ow-voice-words { flex: 1; min-width: 3em; padding-inline: 4px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); overflow-wrap: anywhere; }
+.ow-voice-words:empty { display: none; }
+.ow-voice-meter { display: inline-flex; align-items: center; gap: 3px; height: var(--ow-control-height-22); padding-inline: 4px; }
+.ow-voice-meter i { display: block; width: 3px; height: 100%; border-radius: var(--ow-radius-full); background: var(--ow-color-primary); transform-origin: center;
+  transition: transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-voice-status { flex-basis: 100%; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.ow-voice:has(.ow-voice-meter) .ow-voice-status { padding-inline: 10px; padding-bottom: 2px; }
 .ow-voice-status:empty { display: none; }
 
 .ow-voice-settings { position: relative; }
-.ow-voice-settings summary { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-.ow-voice-settings summary:hover { background: var(--ow-color-state-hover-variant); }
+.ow-voice-settings summary { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-32); border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); cursor: pointer; list-style: none;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-voice-settings summary:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .ow-voice-settings summary:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ow-voice-settings summary::-webkit-details-marker { display: none; }
-.ow-voice-settings > div { position: absolute; z-index: 1; display: grid; gap: 8px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); }
+.ow-voice-settings > div { position: absolute; z-index: 20; display: grid; gap: 10px; min-width: 220px; padding: 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
 :root[data-theme="dark"] .ow-voice-settings > div { background: var(--ow-color-surface-tonal); border-color: var(--ow-color-divider-soft); }
-.ow-voice-settings label { display: grid; gap: 3px; }
+.ow-voice-settings label { display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); }
+.ow-voice-settings input, .ow-voice-settings select { width: 100%; box-sizing: border-box; height: var(--ow-control-height-32); padding-block: 0; padding-inline: 10px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+:root[data-theme="dark"] .ow-voice-settings input, :root[data-theme="dark"] .ow-voice-settings select { background: var(--ow-color-surface-container-low); border-color: var(--ow-color-outline-variant); }
+.ow-voice-settings input:focus-visible, .ow-voice-settings select:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 1px; border-color: var(--ow-color-primary); }
+.ow-voice-settings input:disabled, .ow-voice-settings select:disabled { opacity: 0.5; cursor: default; }
 .ow-voice .ow-voice-settings .ow-voice-install { width: auto; height: var(--ow-control-height-32); padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); color: var(--ow-color-primary); font: inherit; font-weight: var(--ow-font-weight-medium); white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
-  .ow-voice button, .ow-voice-settings summary { transition: none; }
+  .ow-voice button, .ow-voice-meter i, .ow-voice-settings summary, .ow-voice-settings input, .ow-voice-settings select { transition: none; }
 }

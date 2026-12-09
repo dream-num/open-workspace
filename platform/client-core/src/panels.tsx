@@ -1,4 +1,4 @@
-import { Component, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Component, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { administers } from "@open-workspace/core/organization";
 import { useSession } from "./account";
 import { appName, apps, panelLabel, StaticIdentity, turnedOff, type AppManifest } from "./apps";
@@ -148,28 +148,140 @@ export function PanelButtons() {
   })}</>;
 }
 
+const PANEL_WIDTH_KEY = "ow:side-panel-width";
+const PANEL_MIN_WIDTH = 340;
+const PANEL_MAX_WIDTH = 760;
+
+function clampPanelWidth(px: number): number {
+  const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, Math.round(window.innerWidth * 0.72)));
+  return Math.min(max, Math.max(PANEL_MIN_WIDTH, Math.round(px)));
+}
+
+function readSavedPanelWidth(): number | undefined {
+  try {
+    const raw = sessionStorage.getItem(PANEL_WIDTH_KEY);
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed > 0 ? clampPanelWidth(parsed) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The open panel, on the right of the page. */
 export function PanelHost() {
   const t = useT();
   const current = useOpenPanel();
   const app = usePanelApps().find((entry) => entry.id === current);
+  const [width, setWidth] = useState<number | undefined>(() => readSavedPanelWidth());
+  const [expanded, setExpanded] = useState(false);
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number; rtl: boolean } | undefined>(undefined);
+  const toggleExpand = useCallback(() => setExpanded((value) => !value), []);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [current, app?.id]);
+
   useEffect(() => {
     document.body.classList.toggle("panel-open", Boolean(app));
     return () => document.body.classList.remove("panel-open");
   }, [app]);
+
+  useEffect(() => {
+    document.body.classList.toggle("panel-expanded", Boolean(app && expanded));
+    return () => document.body.classList.remove("panel-expanded");
+  }, [app, expanded]);
+
+  useEffect(() => {
+    if (app && !expanded && width !== undefined) {
+      document.documentElement.style.setProperty("--side-panel-width", `${width}px`);
+      return () => { document.documentElement.style.removeProperty("--side-panel-width"); };
+    }
+    document.documentElement.style.removeProperty("--side-panel-width");
+  }, [app, expanded, width]);
+
+  useEffect(() => {
+    if (!app || expanded) {
+      dragRef.current = undefined;
+      document.body.classList.remove("side-panel-resizing");
+    }
+    return () => {
+      dragRef.current = undefined;
+      document.body.classList.remove("side-panel-resizing");
+    };
+  }, [app, expanded]);
+
   useEffect(() => {
     if (!app) return;
     // Escape already handled by an inner widget (such as voice input or a popover) or while an IME composes closes nothing.
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) closePanel(); };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !composing(event)) {
+        if (expanded) setExpanded(false);
+        else closePanel();
+      }
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [app]);
+  }, [app, expanded]);
+
   if (!app) return null;
+
+  const endResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    dragRef.current = undefined;
+    document.body.classList.remove("side-panel-resizing");
+  };
+
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const startWidth = event.currentTarget.parentElement?.getBoundingClientRect().width ?? width ?? 360;
+    dragRef.current = {
+      pointerId: event.pointerId,
+      startX: event.clientX,
+      startWidth,
+      rtl: document.documentElement.dir === "rtl",
+    };
+    document.body.classList.add("side-panel-resizing");
+  };
+
+  const onResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const delta = drag.rtl ? event.clientX - drag.startX : drag.startX - event.clientX;
+    const next = clampPanelWidth(drag.startWidth + delta);
+    setWidth(next);
+    try { sessionStorage.setItem(PANEL_WIDTH_KEY, String(next)); } catch {}
+  };
+
+  const onResizeDoubleClick = () => {
+    setWidth(undefined);
+    document.documentElement.style.removeProperty("--side-panel-width");
+    try { sessionStorage.removeItem(PANEL_WIDTH_KEY); } catch {}
+  };
+
   const { Panel, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
-  return <Identity>{identity => <aside className="side-panel" aria-label={identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app)} data-panel={app.id}>
+  return <Identity>{identity => <aside className="side-panel" aria-label={identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app)} data-panel={app.id} data-panel-expanded={expanded ? "true" : undefined}>
+    {!expanded && <div
+      className="side-panel-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={t("workspace.panelResize")}
+      onPointerDown={onResizePointerDown}
+      onPointerMove={onResizePointerMove}
+      onPointerUp={endResize}
+      onPointerCancel={endResize}
+      onLostPointerCapture={endResize}
+      onDoubleClick={onResizeDoubleClick}
+    />}
     <PanelErrorBoundary key={app.id} onClose={closePanel} errorLabel={t("workspace.panelLoadFailed")} retryLabel={t("workspace.tryAgain")} closeLabel={t("workspace.close")}>
       <Suspense fallback={<div className="side-panel-loading" role="status"/>}>
-        <Panel app={app} close={closePanel}/>
+        <Panel app={app} close={closePanel} expanded={expanded} toggleExpand={toggleExpand}/>
       </Suspense>
     </PanelErrorBoundary>
   </aside>}</Identity>;

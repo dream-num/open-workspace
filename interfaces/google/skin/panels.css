@@ -10,6 +10,12 @@ body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px)
 .side-panel { position: fixed; z-index: 40; top: 0; inset-inline-end: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; width: var(--side-panel-width);
   border-inline-start: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.side-panel-resizer { position: absolute; inset-block: 0; inset-inline-start: -4px; width: 9px; cursor: col-resize; z-index: 5; touch-action: none; }
+.side-panel-resizer::after { content: ""; position: absolute; inset-block: 0; inset-inline-start: 4px; width: 2px; background: transparent;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.side-panel-resizer:hover::after, body.side-panel-resizing .side-panel-resizer::after { background: var(--ow-color-primary); }
+body.side-panel-resizing { user-select: none; cursor: col-resize; }
+body.side-panel-resizing #root, body.side-panel-resizing .side-panel { transition: none; }
 .side-panel-loading { flex: 1; }
 .side-panel-error { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; flex: 1; padding: 24px; text-align: center; color: var(--ow-color-on-surface-variant); }
 .side-panel-error p { margin: 0; }
@@ -20,16 +26,20 @@ body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px)
   /* In a desktop editor the header spans the full window above the side panel (Google Docs, Sheets, Slides).
    * Only the toolbar and document area below the header narrow beside the panel. */
   body.panel-open:has(.editor-shell:not(.editor-mobile)) #root { margin-inline-end: 0; }
-  body.panel-open:has(.editor-shell:not(.editor-mobile)) .side-panel { top: var(--ow-control-height-60); border-top: 1px solid var(--ow-color-outline-variant); }
-  body.panel-open:has(.editor-shell.menus-hidden:not(.editor-mobile)) .side-panel { top: 0; border-top: 0; }
+  body.panel-open:not(.panel-expanded):has(.editor-shell:not(.editor-mobile)) .side-panel { top: var(--ow-control-height-60); border-top: 1px solid var(--ow-color-outline-variant); }
+  body.panel-open:not(.panel-expanded):has(.editor-shell.menus-hidden:not(.editor-mobile)) .side-panel { top: 0; border-top: 0; }
   body.panel-open .editor-shell:not(.editor-mobile):not(:fullscreen) > .ow-toolbar-bar { margin-inline-end: calc(var(--side-panel-offset, var(--side-panel-width)) + 16px); }
   body.panel-open .editor-shell:not(.editor-mobile):not(:fullscreen) > :is(.univer-host, .editor-error, .editor-freshness, .editor-draft, .editor-message) { margin-inline-end: var(--side-panel-offset, var(--side-panel-width)); }
   body.panel-open .editor-shell:not(.editor-mobile):not(:fullscreen) > .editor-lost { inset-inline-end: var(--side-panel-offset, var(--side-panel-width)); }
 }
+.side-panel[data-panel-expanded="true"] { inset: 0; width: 100vw; border: 0; border-radius: var(--ow-radius-0); z-index: 45; }
+body.panel-expanded #root { margin-inline-end: 0; }
 @media (max-width: 599px) {
   /* On a phone the panel takes the screen, as Gemini's does in the Workspace apps. */
   :root { --side-panel-width: 100vw; }
   body.panel-open #root { margin-inline-end: 0; }
+  .side-panel { width: 100vw; }
+  .side-panel-resizer { display: none; }
 }
 
 /* Part K.5 Shared Attention Detail Panel & bottom-centre snackbar with Undo. */
@@ -75,5 +85,5 @@ body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px)
 .at-snackbar-undo { border: 0; background: transparent; color: var(--ow-color-inverse-primary); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); padding: 6px 10px; border-radius: var(--ow-radius-xs); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .at-snackbar-undo:hover { background: var(--ow-color-inverse-hover); }
 @media (prefers-reduced-motion: reduce) {
-  .panel-button, .at-drawer, .at-drawer-close, .at-btn, .at-snackbar, .at-snackbar-undo { transition: none; animation: none; }
+  .panel-button, .side-panel-resizer::after, .at-drawer, .at-drawer-close, .at-btn, .at-snackbar, .at-snackbar-undo { transition: none; animation: none; }
 }

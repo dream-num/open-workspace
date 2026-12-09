@@ -8,6 +8,7 @@ import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
 import { registerResourceLinks, resetResourceLinks } from "./resource-links";
 import type { BrandSource } from "./brand";
+import { callCapability } from "./capabilities";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
 import { translate, translateText, type Locale } from "./i18n";
@@ -249,6 +250,8 @@ export interface AppManifest {
   brand?: BrandSource;
   /** The home app also answers every address that no app claims. One app is the home app. */
   home?: boolean;
+  /** Whether this app may be chosen as a workspace start page in Admin › Account › Start page and Settings › General (HOME-003). */
+  startPage?: boolean;
   /**
    * What the app adds where a file's address opens nothing for this person, because the file is gone or was not shared
    * with them: Drive offers to ask for access there (AGP-033). Shown on a workspace server only; the first app in the
@@ -310,6 +313,10 @@ export function publicPageFor(route: string) {
 export const turnedOff = (app: AppManifest, off: readonly string[] | undefined) => Boolean(off?.includes(app.service ?? app.id));
 export const appById = (id: string) => installed.find((app) => app.id === id);
 export const homeApp = () => installed.find((app) => app.home)!;
+/** Installed, built, enabled apps declaring `startPage: true` (`HOME-003`), in launcher order. */
+export function startPageApps(off?: readonly string[]): AppManifest[] {
+  return installed.filter((app) => app.startPage === true && app.state !== "planned" && !turnedOff(app, off));
+}
 export const unavailableFileOf = () => installed.find((app) => app.unavailableFile && app.state !== "planned")?.unavailableFile;
 
 /** Personal onboarding steps registered by enabled installed apps (e.g., Copilot's agent & work/skills steps). */
@@ -330,10 +337,24 @@ export function personalOnboardingSteps(servicesOff?: readonly string[]): {
 /** How long the page waits for an app to say where a person starts, before it shows where they start otherwise. */
 const LANDING_WAIT = 3000;
 /**
- * The address an app says a person starts on (`AppManifest.landing`), when one of the apps their organization has says
- * so in time. An app that fails or takes too long has no say: nobody waits on it to see their workspace.
+ * The address a person starts on when arriving at the workspace root (`""` or `#/`):
+ * 1. Consults the workspace start page policy capability (HOME-001 to HOME-004).
+ * 2. Falls back to `AppManifest.landing` (such as Company home) if the server does not answer in time.
+ * An app or call that fails or takes too long has no say: nobody waits on it to see their workspace.
  */
 export async function landingAddress(off: readonly string[] | undefined): Promise<string | undefined> {
+  const latePolicy = new Promise<undefined>((resolve) => { setTimeout(() => resolve(undefined), LANDING_WAIT); });
+  const resolved = await Promise.race([
+    callCapability<{ startPage?: string; address?: string }>("workspace.startpage.get", {}).catch(() => undefined),
+    latePolicy,
+  ]);
+  if (resolved?.address) {
+    if (resolved.address === "#/" || resolved.address === "") return undefined;
+    const targetId = resolved.address.replace(/^#\/?/, "").split("/")[0];
+    const targetApp = appById(targetId);
+    if (targetApp && targetApp.state !== "planned" && !turnedOff(targetApp, off)) return resolved.address;
+    return undefined;
+  }
   for (const app of installed) {
     if (!app.landing || app.state === "planned" || turnedOff(app, off)) continue;
     const late = new Promise<undefined>((resolve) => { setTimeout(() => resolve(undefined), LANDING_WAIT); });

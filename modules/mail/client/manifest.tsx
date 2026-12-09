@@ -29,5 +29,6 @@ export const mail: AppManifest = {
   color: "#d93025",
   icon: Mail,
   description: "Email for your organization: conversations, labels and search.",
+  startPage: true,
   Page: lazy(() => import("./WebMail")),
 };

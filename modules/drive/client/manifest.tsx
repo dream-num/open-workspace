@@ -68,6 +68,7 @@ export const drive: AppManifest = {
   Page: Drive,
   home: true,
   resourceLinks: [driveResourceLinks],
+  startPage: true,
   // Where a file's address opens nothing for this person, Drive offers to ask whoever may share it (AGP-033).
   unavailableFile: lazy(() => import("./AskForAccess")),
   title(route, files, t) {

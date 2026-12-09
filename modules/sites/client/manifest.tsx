@@ -36,6 +36,7 @@ export const sites: AppManifest = {
   name: "Sites",
   color: "#5e35b1",
   icon: AppWindow,
+  startPage: true,
   Page: lazy(() => import("./Sites")),
   publicPage: { path: "public-sites", Page: lazy(() => import("./PublicSite")) },
   title: (route, _files, t) => route.startsWith("/sites/preview/") ? t("sites.previewTitle") : undefined,

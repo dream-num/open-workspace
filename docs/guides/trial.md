@@ -67,7 +67,7 @@ By default the repository's development license works on `localhost` and `127.0.
 openworkspace license set --data ./workspace-data --file ./license-univer.zip
 ```
 
-The command writes `<data>/license.json` with mode `0600` and never echoes its contents. Signed-in browsers receive the active browser license token from the server at runtime (never `licenseKey`), so editors on your `192.168.x.x` LAN address run licensed without rebuilding the web bundle.
+The command writes `<data>/license.json` with mode `0600` and never echoes its contents. You can also upload the same `.zip` archive in **Admin › Apps › Office import and export** for zero-downtime hot reload, or run `pnpm license:set ./license-univer.zip` (`pnpm license:status` / `pnpm license:clear`) in a source checkout. Signed-in browsers receive the active browser license token from the server at runtime (never `licenseKey`), so editors on your `192.168.x.x` LAN address run licensed without rebuilding the web bundle.
 
 ## 2. Open the host firewall for HTTPS and Meet media
 

@@ -253,12 +253,14 @@ export default function AccountPanel() {
       <div className="account-person">
         <Avatar user={previewUser} name={profile?.name ?? name} size={52}/>
         <div className="account-person-meta">
-          <div className="account-person-head">
-            <strong>{profile?.name ?? name}</strong>
-            {withAccounts && <span className="account-pill">{t("workspace.account.signedIn")}</span>}
-          </div>
+          <strong>{profile?.name ?? name}</strong>
           <span>{user.email ?? t(filesPlace().name)}</span>
-          {withAccounts && current && <span className="account-organization"><Building size={14}/>{current.name}</span>}
+          {withAccounts && (
+            <div className="account-person-head">
+              {current && <span className="account-organization"><Building size={14}/>{current.name}</span>}
+              <span className="account-pill">{t("workspace.account.signedIn")}</span>
+            </div>
+          )}
         </div>
         <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={20}/></button>
       </div>

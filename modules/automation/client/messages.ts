@@ -1000,6 +1000,7 @@ export default {
   "flows.stages.heading": "Stage times & outside outcomes",
   "flows.stages.lead": "Separated stage durations across model processing, outside calls, and human waiting, plus graded outside outcomes with unknown isolated from pass/fail.",
   "flows.stages.loading": "Loading stage timings and graded outcomes…",
+  "flows.stages.suppressed": "Organization stage metrics are hidden because fewer than {count} active members are in scope (privacy threshold).",
   "flows.stages.empty": "No separated stage timings recorded yet.",
   "flows.stages.barLabel": "Separated stage time breakdown",
   "flows.stages.class.model_processing": "Model",

@@ -23,7 +23,7 @@ import { externalRecordSchema, type ExternalRecordReference } from "./resource.t
  * server, worker, database, and CLI packages with zero Node-only or domain-module imports.
  */
 
-export { GRADED_OUTCOME_STATES, isGradedOutcomeState, type GradedOutcomeState };
+export { GRADED_OUTCOME_STATES, isGradedOutcomeState, type GradedOutcomeState, type OutcomeStepDefinition };
 
 // ---------------------------------------------------------------------------
 // 1. Part Y.2: Separated Stage Time Classes & Failure Classes

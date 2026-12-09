@@ -29,6 +29,39 @@ const STANDARD_STEP_KEYS = new Set([
   "paid",
 ]);
 
+const KNOWN_ANCHOR_KINDS = new Set([
+  "decision",
+  "outsideRecord",
+  "message",
+  "mailPart",
+  "paragraph",
+  "cell",
+  "file",
+]);
+
+interface HistorySnapshot {
+  recordedAt: string;
+  stepKey: string;
+  label: string;
+  status: string;
+}
+
+function extractSnapshots(history: DecisionOutcomeStepView[]): HistorySnapshot[] {
+  const seen = new Set<string>();
+  const list: HistorySnapshot[] = [];
+  for (const row of history) {
+    if (!row.recordedAt || seen.has(row.recordedAt)) continue;
+    seen.add(row.recordedAt);
+    list.push({
+      recordedAt: row.recordedAt,
+      stepKey: row.stepKey,
+      label: row.label,
+      status: row.status,
+    });
+  }
+  return list;
+}
+
 function formatTimestamp(iso: string | undefined, locale: string): string {
   if (!iso) return "";
   const ms = Date.parse(iso);
@@ -46,12 +79,14 @@ function formatDurationMs(ms: number): string {
 export interface OutcomeLadderPanelProps {
   decisionId: string;
   locale: string;
+  canEdit?: boolean;
   onUpdated?: () => Promise<void>;
 }
 
-export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLadderPanelProps) {
+export function OutcomeLadderPanel({ decisionId, locale, canEdit = true, onUpdated }: OutcomeLadderPanelProps) {
   const t = useT();
   const [ladder, setLadder] = useState<DecisionOutcomeLadderResult>();
+  const [liveSnapshots, setLiveSnapshots] = useState<HistorySnapshot[]>([]);
   const [stageSummary, setStageSummary] = useState<ProcessStageSummary>();
   const [outcomeSummary, setOutcomeSummary] = useState<GradedOutcomeSummary>();
   const [loading, setLoading] = useState(true);
@@ -95,6 +130,9 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
         decisionsApi.decisionOutcomeSummary(decisionId).catch(() => undefined),
       ]);
       setLadder(ladderRes);
+      if (!opts?.knownAt && !opts?.asOf) {
+        setLiveSnapshots(extractSnapshots(ladderRes.history));
+      }
       setStageSummary(stagesRes);
       setOutcomeSummary(outcomesRes);
       const nextPending = ladderRes.steps.find((s) => s.status === "pending");
@@ -119,23 +157,26 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
     return step.label;
   }, [t]);
 
-  // Distinct recordedAt snapshots from bitemporal history for one-click "As known at" inspection.
+  // Preserve full live snapshots while inspecting historical knownAt points so users can jump freely across history.
   const historySnapshots = useMemo(() => {
-    if (!ladder) return [];
-    const seen = new Set<string>();
-    const list: { recordedAt: string; stepKey: string; label: string; status: string }[] = [];
-    for (const row of ladder.history) {
-      if (!row.recordedAt || seen.has(row.recordedAt)) continue;
-      seen.add(row.recordedAt);
-      list.push({
-        recordedAt: row.recordedAt,
-        stepKey: row.stepKey,
-        label: row.label,
-        status: row.status,
-      });
+    if (liveSnapshots.length > 0) return liveSnapshots;
+    return ladder ? extractSnapshots(ladder.history) : [];
+  }, [liveSnapshots, ladder]);
+
+  const formatSourceBadge = useCallback((step: DecisionOutcomeStepView): string | undefined => {
+    if (step.externalRecord?.systemName) return step.externalRecord.systemName;
+    if (step.externalRecord?.label) return step.externalRecord.label;
+    if (step.sourceAnchor) {
+      const kind = step.sourceAnchor.anchor.kind;
+      return KNOWN_ANCHOR_KINDS.has(kind)
+        ? t(`decisions.outcome.anchorKind.${kind}`)
+        : t("decisions.outcome.anchorKind.other");
     }
-    return list;
-  }, [ladder]);
+    if (step.actorKind) {
+      return t(`decisions.outcome.actorKind.${step.actorKind}`);
+    }
+    return undefined;
+  }, [t]);
 
   const stageByClass = useMemo(() => {
     const map = new Map<StageTimeClass, number>();
@@ -232,15 +273,17 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
           <h2 style={{ margin: 0 }}>{t("decisions.outcome.heading")}</h2>
           <p className="dc-muted" style={{ margin: "2px 0 0" }}>{t("decisions.outcome.lead")}</p>
         </div>
-        <button
-          type="button"
-          className="dc-secondary dc-btn-inline"
-          data-testid="outcome-record-toggle"
-          onClick={() => setShowRecordForm((prev) => !prev)}
-        >
-          <Plus size={16} aria-hidden />
-          <span>{t("decisions.outcome.recordStep")}</span>
-        </button>
+        {canEdit && (
+          <button
+            type="button"
+            className="dc-secondary dc-btn-inline"
+            data-testid="outcome-record-toggle"
+            onClick={() => setShowRecordForm((prev) => !prev)}
+          >
+            <Plus size={16} aria-hidden />
+            <span>{t("decisions.outcome.recordStep")}</span>
+          </button>
+        )}
       </div>
 
       {notice && <p className="dc-status" role="status">{notice}</p>}
@@ -337,7 +380,7 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
       )}
 
       {/* Manual Record Step inline form */}
-      {showRecordForm && (
+      {canEdit && showRecordForm && (
         <form className="dc-inline-form" data-testid="outcome-record-form" onSubmit={(e) => void handleRecordStep(e)}>
           <div className="dc-row">
             <label className="dc-field" style={{ flex: "1 1 200px" }}>
@@ -476,10 +519,7 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
       ) : ladder ? (
         <ol className="dc-stepper" data-testid="outcome-ladder-stepper">
           {ladder.steps.map((step, index) => {
-            const sourceText = step.externalRecord?.systemName
-              ?? step.externalRecord?.label
-              ?? (step.sourceAnchor ? step.sourceAnchor.anchor.kind : undefined)
-              ?? step.actorKind;
+            const sourceText = formatSourceBadge(step);
             return (
               <li
                 key={step.stepKey}
@@ -521,7 +561,7 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
                         </span>
                       )}
                     </div>
-                    {!isHistoricalView && step.status === "reached" && (
+                    {canEdit && !isHistoricalView && step.status === "reached" && (
                       <button
                         type="button"
                         className="dc-secondary dc-btn-inline"
@@ -554,7 +594,7 @@ export function OutcomeLadderPanel({ decisionId, locale, onUpdated }: OutcomeLad
                     <p className="dc-muted" style={{ margin: 0 }}>{step.reason}</p>
                   )}
 
-                  {withdrawingKey === step.stepKey && !isHistoricalView && (
+                  {canEdit && withdrawingKey === step.stepKey && !isHistoricalView && (
                     <form
                       className="dc-inline-form"
                       data-testid={`outcome-withdraw-form-${step.stepKey}`}

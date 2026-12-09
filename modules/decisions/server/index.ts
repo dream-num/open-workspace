@@ -370,10 +370,12 @@ export const decisions: ServerModule = {
       decisionsRepository: services.get(DECISIONS_REPOSITORY),
       ladderRepository: outcomeLadderFromCrossSystem(services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY)),
       events: services.get(EVENTS),
+      authorization: services.find(AUTHORIZATION),
+      capabilities: () => services.find(CAPABILITIES),
       evidencePort: () => services.find(DECISION_EVIDENCE_PORT),
       now: server.now,
     });
-    registerOutcomeLadderRoutes(server, outcomeLadder);
+    registerOutcomeLadderRoutes(server, () => services.find(CAPABILITIES));
 
     const define = <Input,>(
       definition: CapabilityDefinition,

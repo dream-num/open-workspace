@@ -1,4 +1,5 @@
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
   DecisionOutcomeStepRecord,
   FailureClass,
@@ -360,6 +361,19 @@ function stepValues(r: DecisionOutcomeStepRecord): unknown[] {
 const marks = (n: number) => Array(n).fill("?").join(", ");
 const ph = (n: number) => Array.from({ length: n }, (_, i) => `$${i + 1}`).join(", ");
 
+function isUniqueConstraintError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const e = error as { code?: unknown; errcode?: unknown; message?: unknown };
+  if (e.code === "23505" || e.code === "ERR_SQLITE_ERROR" && typeof e.message === "string" && /UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(e.message)) {
+    return true;
+  }
+  if (typeof e.code === "string" && /SQLITE_CONSTRAINT/i.test(e.code)) return true;
+  if (typeof e.message === "string" && /duplicate key value violates unique constraint|UNIQUE constraint failed|PRIMARY KEY constraint failed/i.test(e.message)) {
+    return true;
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------------------
 // SQLite Repository
 // ---------------------------------------------------------------------------
@@ -371,27 +385,14 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
       id, workspace_id, correlation_id, decision_id, flow_run_id, step_key,
       stage_time_class, failure_class, duration_ms, started_at, ended_at,
       connection_id, model_use, task_id, metadata_json
-    ) VALUES (${marks(15)})
-    ON CONFLICT (workspace_id, id) DO UPDATE SET
-      correlation_id = excluded.correlation_id, decision_id = excluded.decision_id,
-      flow_run_id = excluded.flow_run_id, step_key = excluded.step_key,
-      stage_time_class = excluded.stage_time_class, failure_class = excluded.failure_class,
-      duration_ms = excluded.duration_ms, started_at = excluded.started_at, ended_at = excluded.ended_at,
-      connection_id = excluded.connection_id, model_use = excluded.model_use,
-      task_id = excluded.task_id, metadata_json = excluded.metadata_json`);
+    ) VALUES (${marks(15)})`);
   const getStageTiming = sql("SELECT * FROM process_stage_timings WHERE workspace_id = ? AND id = ?");
 
   const putGradedOutcome = sql(`INSERT INTO outside_graded_outcomes (
       id, workspace_id, correlation_id, decision_id, connection_id, operation_id,
       confirmation_method, graded_outcome, receipt_json, external_record_json,
       valid_from, recorded_at, superseded_at, ai_output_id, task_id
-    ) VALUES (${marks(15)})
-    ON CONFLICT (workspace_id, id) DO UPDATE SET
-      decision_id = excluded.decision_id, confirmation_method = excluded.confirmation_method,
-      graded_outcome = excluded.graded_outcome, receipt_json = excluded.receipt_json,
-      external_record_json = excluded.external_record_json, valid_from = excluded.valid_from,
-      recorded_at = excluded.recorded_at, superseded_at = excluded.superseded_at,
-      ai_output_id = excluded.ai_output_id, task_id = excluded.task_id`);
+    ) VALUES (${marks(15)})`);
   const getGradedOutcome = sql("SELECT * FROM outside_graded_outcomes WHERE workspace_id = ? AND id = ?");
   const supersedeGradedOutcomes = sql(`UPDATE outside_graded_outcomes
     SET superseded_at = ?
@@ -401,15 +402,7 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
       id, workspace_id, decision_id, step_key, step_order, label, graded_outcome, status,
       source_anchor_json, external_record_json, evidence_id, valid_from, valid_to,
       recorded_at, superseded_at, actor_id, actor_kind, reason, metadata_json
-    ) VALUES (${marks(19)})
-    ON CONFLICT (workspace_id, id) DO UPDATE SET
-      step_order = excluded.step_order, label = excluded.label,
-      graded_outcome = excluded.graded_outcome, status = excluded.status,
-      source_anchor_json = excluded.source_anchor_json, external_record_json = excluded.external_record_json,
-      evidence_id = excluded.evidence_id, valid_from = excluded.valid_from, valid_to = excluded.valid_to,
-      recorded_at = excluded.recorded_at, superseded_at = excluded.superseded_at,
-      actor_id = excluded.actor_id, actor_kind = excluded.actor_kind,
-      reason = excluded.reason, metadata_json = excluded.metadata_json`);
+    ) VALUES (${marks(19)})`);
   const getOutcomeStep = sql("SELECT * FROM decision_outcome_steps WHERE workspace_id = ? AND id = ?");
   const supersedeOutcomeStep = sql(`UPDATE decision_outcome_steps
     SET superseded_at = ?
@@ -417,7 +410,14 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
 
   return sqliteRepoOf<CrossSystemOutcomesRepository>(database, {
     putStageTiming(record) {
-      putStageTiming.run(...stageValues(record));
+      try {
+        putStageTiming.run(...stageValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Stage timing "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getStageTiming(workspaceId, id) {
       const row = getStageTiming.get(workspaceId, id) as StageTimingRow | undefined;
@@ -443,7 +443,14 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
     },
 
     putGradedOutcome(record) {
-      putGradedOutcome.run(...outcomeValues(record));
+      try {
+        putGradedOutcome.run(...outcomeValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Graded outcome "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getGradedOutcome(workspaceId, id) {
       const row = getGradedOutcome.get(workspaceId, id) as GradedOutcomeRow | undefined;
@@ -480,7 +487,14 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
     },
 
     putOutcomeStep(record) {
-      putOutcomeStep.run(...stepValues(record));
+      try {
+        putOutcomeStep.run(...stepValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Outcome step "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getOutcomeStep(workspaceId, id) {
       const row = getOutcomeStep.get(workspaceId, id) as OutcomeStepRow | undefined;
@@ -519,18 +533,18 @@ export function sqliteCrossSystemOutcomes(database: SqliteDatabase): CrossSystem
 export function postgresCrossSystemOutcomes(database: PostgresDatabase): CrossSystemOutcomesRepository {
   return pgRepoOf<CrossSystemOutcomesRepository>(database, {
     putStageTiming: async (on, record) => {
-      await on.query(`INSERT INTO process_stage_timings (
-          id, workspace_id, correlation_id, decision_id, flow_run_id, step_key,
-          stage_time_class, failure_class, duration_ms, started_at, ended_at,
-          connection_id, model_use, task_id, metadata_json
-        ) VALUES (${ph(15)})
-        ON CONFLICT (workspace_id, id) DO UPDATE SET
-          correlation_id = excluded.correlation_id, decision_id = excluded.decision_id,
-          flow_run_id = excluded.flow_run_id, step_key = excluded.step_key,
-          stage_time_class = excluded.stage_time_class, failure_class = excluded.failure_class,
-          duration_ms = excluded.duration_ms, started_at = excluded.started_at, ended_at = excluded.ended_at,
-          connection_id = excluded.connection_id, model_use = excluded.model_use,
-          task_id = excluded.task_id, metadata_json = excluded.metadata_json`, stageValues(record));
+      try {
+        await on.query(`INSERT INTO process_stage_timings (
+            id, workspace_id, correlation_id, decision_id, flow_run_id, step_key,
+            stage_time_class, failure_class, duration_ms, started_at, ended_at,
+            connection_id, model_use, task_id, metadata_json
+          ) VALUES (${ph(15)})`, stageValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Stage timing "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getStageTiming: async (on, workspaceId, id) => {
       const row = (await on.query<StageTimingRow>(
@@ -559,17 +573,18 @@ export function postgresCrossSystemOutcomes(database: PostgresDatabase): CrossSy
     },
 
     putGradedOutcome: async (on, record) => {
-      await on.query(`INSERT INTO outside_graded_outcomes (
-          id, workspace_id, correlation_id, decision_id, connection_id, operation_id,
-          confirmation_method, graded_outcome, receipt_json, external_record_json,
-          valid_from, recorded_at, superseded_at, ai_output_id, task_id
-        ) VALUES (${ph(15)})
-        ON CONFLICT (workspace_id, id) DO UPDATE SET
-          decision_id = excluded.decision_id, confirmation_method = excluded.confirmation_method,
-          graded_outcome = excluded.graded_outcome, receipt_json = excluded.receipt_json,
-          external_record_json = excluded.external_record_json, valid_from = excluded.valid_from,
-          recorded_at = excluded.recorded_at, superseded_at = excluded.superseded_at,
-          ai_output_id = excluded.ai_output_id, task_id = excluded.task_id`, outcomeValues(record));
+      try {
+        await on.query(`INSERT INTO outside_graded_outcomes (
+            id, workspace_id, correlation_id, decision_id, connection_id, operation_id,
+            confirmation_method, graded_outcome, receipt_json, external_record_json,
+            valid_from, recorded_at, superseded_at, ai_output_id, task_id
+          ) VALUES (${ph(15)})`, outcomeValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Graded outcome "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getGradedOutcome: async (on, workspaceId, id) => {
       const row = (await on.query<GradedOutcomeRow>(
@@ -608,19 +623,18 @@ export function postgresCrossSystemOutcomes(database: PostgresDatabase): CrossSy
     },
 
     putOutcomeStep: async (on, record) => {
-      await on.query(`INSERT INTO decision_outcome_steps (
-          id, workspace_id, decision_id, step_key, step_order, label, graded_outcome, status,
-          source_anchor_json, external_record_json, evidence_id, valid_from, valid_to,
-          recorded_at, superseded_at, actor_id, actor_kind, reason, metadata_json
-        ) VALUES (${ph(19)})
-        ON CONFLICT (workspace_id, id) DO UPDATE SET
-          step_order = excluded.step_order, label = excluded.label,
-          graded_outcome = excluded.graded_outcome, status = excluded.status,
-          source_anchor_json = excluded.source_anchor_json, external_record_json = excluded.external_record_json,
-          evidence_id = excluded.evidence_id, valid_from = excluded.valid_from, valid_to = excluded.valid_to,
-          recorded_at = excluded.recorded_at, superseded_at = excluded.superseded_at,
-          actor_id = excluded.actor_id, actor_kind = excluded.actor_kind,
-          reason = excluded.reason, metadata_json = excluded.metadata_json`, stepValues(record));
+      try {
+        await on.query(`INSERT INTO decision_outcome_steps (
+            id, workspace_id, decision_id, step_key, step_order, label, graded_outcome, status,
+            source_anchor_json, external_record_json, evidence_id, valid_from, valid_to,
+            recorded_at, superseded_at, actor_id, actor_kind, reason, metadata_json
+          ) VALUES (${ph(19)})`, stepValues(record));
+      } catch (err) {
+        if (isUniqueConstraintError(err)) {
+          throw new WorkspaceError("conflict", `Outcome step "${record.id}" already exists and cannot be overwritten.`);
+        }
+        throw err;
+      }
     },
     getOutcomeStep: async (on, workspaceId, id) => {
       const row = (await on.query<OutcomeStepRow>(

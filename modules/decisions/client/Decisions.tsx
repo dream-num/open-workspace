@@ -714,6 +714,7 @@ function DecisionDetailView({
   onBack(): void;
 }) {
   const t = useT();
+  const session = useSession();
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -957,6 +958,13 @@ function DecisionDetailView({
           <OutcomeLadderPanel
             decisionId={decision.id}
             locale={locale}
+            canEdit={Boolean(
+              session?.principal?.user.id && (
+                decision.ownerId === session.principal.user.id
+                || decision.deciderIds.includes(session.principal.user.id)
+                || decision.consultedIds.includes(session.principal.user.id)
+              ),
+            )}
             onUpdated={reload}
           />
 

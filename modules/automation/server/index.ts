@@ -13,7 +13,7 @@ import { DATA_NODES_PORT, FILE_FRESHNESS_PORT, FILE_LABELS } from "@open-workspa
 import { OUTSIDE_CONNECTIONS_PORT } from "@open-workspace/server-core/outside-connections";
 import { AIOPS_AUTOMATION_HEALTH_PORT, AIOPS_SIGNAL_INGESTION_PORT } from "@open-workspace/server-core/aiops";
 import { APPROVAL_FLOW_PORT } from "@open-workspace/server-core/approvals";
-import { DECISION_SOURCE_PORT } from "@open-workspace/server-core/decisions";
+import { DECISION_SOURCE_PORT, DECISIONS_PORT } from "@open-workspace/server-core/decisions";
 import {
   CROSS_SYSTEM_OUTCOMES_REPOSITORY,
   OUTCOME_LABELS_PORT,
@@ -292,7 +292,7 @@ const capability = <Input,>(definition: CapabilityDefinition, run: (input: Input
 
 export const automationModule = (transport?: OutsideTransport): ServerModule => ({
   manifest: {
-    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
+    id: "automation", version: "0.4.0", platform: PLATFORM_API, provides: [FLOW_TASK_REVIEWERS, ORGANIZATION_GOALS, FORWARD_RULE_FLOWS, MENTIONABLE, MENTION_TASKS, MENTION_TASK_RECORD, DATA_NODES_PORT, FILE_FRESHNESS_PORT, APPROVAL_FLOW_PORT, AIOPS_AUTOMATION_HEALTH_PORT, OUTSIDE_CONNECTIONS_PORT, STAGE_METRICS_PORT], requires: [AUTOMATION_REPOSITORY, EVENTS, TASKS, CAPABILITIES], optional: [ORGANIZATION_SENDERS, SERVER_SKILLS, DOCUMENTS, FILE_LABELS, HANDOVERS, CONFIGURATION, SECRETS, AUDIT_LOG, MEMBERSHIPS, { ...ORGANIZATION_ROLES, lookup: "on-use" }, { ...ADMIN_PRIVILEGES, lookup: "on-use" }, TIME, MODELS, SERVICE_ACCOUNTS, FLOW_AGENTS, SKILLS, REGION_POLICY, CHAT_ANNOUNCEMENTS, CHAT_POSTS, AGENT_RUNS, TASK_CREDENTIALS, AUTHORIZATION, IDENTITY, NOTIFICATIONS, LOCALIZATION, REQUESTS, { ...DECISION_SOURCE_PORT, lookup: "on-use" }, { ...DECISIONS_PORT, lookup: "on-use" }, CROSS_SYSTEM_OUTCOMES_REPOSITORY, { ...AIOPS_SIGNAL_INGESTION_PORT, lookup: "on-use" }, { ...OUTCOME_LABELS_PORT, lookup: "on-use" }, { ...MINIMUM_GROUP_SIZE, lookup: "on-use" }],
     events: [...Object.values(flowEvents), ...Object.values(connectionEvents), ...Object.values(connectorEvents), ...Object.values(dataSyncEvents), ...Object.values(incomingWebhookEvents), ...Object.values(durableEvents), ...Object.values(tableEvents), ...Object.values(judgmentEvents), ...stageMetricsEvents, ...gradedOutcomesEvents, mentionChanged], configuration: translateSettings(automationSettings, { "zh-CN": settingsZhCN }),
     // Where flows ask a model (F2): each use is the models module's to resolve, and an administrator's to turn off.
     models: automationModelUses,
@@ -735,8 +735,11 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
     });
     const stageMetrics = createStageMetricsService({
       repository: services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY),
+      automationRepository: repository,
       events,
       aiopsSignals: () => services.find(AIOPS_SIGNAL_INGESTION_PORT),
+      adminPrivileges,
+      decisions: () => services.find(DECISIONS_PORT),
       minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
       memberships: services.find(MEMBERSHIPS),
       now,
@@ -745,6 +748,10 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       repository: services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY),
       automationRepository: repository,
       events,
+      adminPrivileges,
+      decisions: () => services.find(DECISIONS_PORT),
+      minimumGroupSize: () => services.find(MINIMUM_GROUP_SIZE),
+      memberships: services.find(MEMBERSHIPS),
       outcomeLabels: () => services.find(OUTCOME_LABELS_PORT),
       now,
     });

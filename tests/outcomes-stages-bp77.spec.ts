@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./support/accounts";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
 
 /*
  * BP77 — Separated Stage Times & Failure Classes (Y.2), Graded Outcomes & Isolated Unknown (Y.3),
@@ -11,7 +12,8 @@ import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./supp
  * - Recording an `unknown` step shows a separated `Unknown` pill without distorting confirmed completion rate.
  * - Withdrawing `"Accepted by customer"` marks it `"Withdrawn"` and displays the withdrawal in the review callout.
  * - Bitemporal `"As known at"` time-travel inspector steps back to signing time and shows `"Accepted by customer"`
- *   STILL as `"Reached"` / `"Accepted"` while `"Live view"` returns to `"Withdrawn"`.
+ *   STILL as `"Reached"` / `"Accepted"` while preserving all live snapshot chips and returning to `"Withdrawn"` on Live view.
+ * - Read-only `informed` viewer (`grace`) sees the Outcome Ladder with mutating controls hidden (`canEdit: false`).
  * - Separated 6-class stage-time stacked breakdown bar (`Model`, `Outside call`, `Waiting: person`,
  *   `Waiting: approval`, `Waiting: system`, `Queued`), clean LLMOps AI error rate (excluding non-AI failures),
  *   and separated `Unknown` graded-outcome pill render in BOTH Decision detail and `Admin › Apps › Flows`.
@@ -19,29 +21,72 @@ import { api, call, closeAccounts, prepareAccounts, visit, workIn } from "./supp
 
 let accounts: Page[];
 test.beforeAll(async ({ browser }) => {
-  accounts = await prepareAccounts(browser, "Ada Lovelace");
+  test.setTimeout(60_000);
+  // 4 OIDC members (hedy + ada + grace + katherine); the test adds a 5th own-account member via invite link
+  // so the org has >= 5 active members for Part S.1 minimumGroupSize (5).
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
 });
 test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time travel, plus separated 6-class Stage Times & isolated Unknown pill (model-free)", async () => {
-  const [hedy, ada] = accounts;
+test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time travel, read-only viewer guard, plus separated 6-class Stage Times & isolated Unknown pill (model-free)", async ({ browser }) => {
+  const [hedy, ada, grace, katherine] = accounts;
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
   await ada.setViewportSize({ width: 1440, height: 900 });
+  await grace.setViewportSize({ width: 1440, height: 900 });
   await workIn(hedy, "default");
   await workIn(ada, "default");
+  await workIn(grace, "default");
+  await workIn(katherine, "default");
+
+  // Ensure the organization has >= 5 active members so org-wide Admin › Apps › Flows passes Part S.1 (min 5).
+  const invited = await call<{ link: string }>(hedy, "organization.invitation.create", {
+    email: `bp77.m5.${stamp}@example.com`,
+    role: "member",
+    link: true,
+  });
+  const joinToken = invited.link.split("#/join/")[1];
+  expect(joinToken).toBeTruthy();
+  const member5Ctx = await browser.newContext();
+  try {
+    const createRes = await member5Ctx.request.post(api("account/create"), {
+      headers: { origin: PAGE },
+      data: {
+        token: joinToken,
+        name: "Member Five",
+        password: `${randomBytes(12).toString("base64url")} copper kettle`,
+      },
+    });
+    expect(createRes.ok(), await createRes.text()).toBe(true);
+  } finally {
+    await member5Ctx.close();
+  }
+
+  // Set S.1 minimumGroupSize to 5 (default is 10) so our 5-member org displays org-wide Flows stage metrics cleanly.
+  const privSettings = await call<{ key: string; stored?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" });
+  const minGroupVersion = privSettings.find((e) => e.key === "organization.privacy.minimumGroupSize")?.stored?.version ?? 0;
+  await call(hedy, "admin.setting.change", {
+    key: "organization.privacy.minimumGroupSize",
+    value: 5,
+    expectedVersion: minGroupVersion,
+  });
 
   const session = (await (await ada.request.get(api("session"))).json()) as {
     modelsConfigured?: boolean;
   };
+  const graceSession = (await (await grace.request.get(api("session"))).json()) as {
+    principal: { user: { id: string } };
+  };
+  const graceId = graceSession.principal.user.id;
   expect(session.modelsConfigured).toBe(false);
 
-  // 1. Create a customer-discount decision and open its detail view
+  // 1. Create a customer-discount decision with Grace as read-only informed viewer, and open detail view as Ada
   const decision = await call<{ id: string }>(ada, "decisions.decision.create", {
     question: `Approve 15% renewal discount for Apex Bio ${stamp}?`,
     typeId: "customer-discount",
+    informedIds: [graceId],
   });
   await visit(ada, `#/decisions/${encodeURIComponent(decision.id)}`);
 
@@ -113,7 +158,7 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   });
   await expect(ladderPanel.getByTestId("outcome-step-contract_signed")).toHaveAttribute("data-status", "reached");
 
-  // Record `paid` as `unknown` -> must show separated Unknown pill and keep confirmed completion at 100%
+  // Record `paid` as `unknown` (no system name -> shows localized actorKind badge "Person")
   await recordStepViaUi({
     stepKey: "paid",
     graded: "unknown",
@@ -121,6 +166,7 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
     reason: "Settlement webhook not received yet",
   });
   await expect(ladderPanel.getByTestId("outcome-step-paid")).toHaveAttribute("data-status", "unknown");
+  await expect(ladderPanel.getByTestId("outcome-step-paid")).toContainText("Person");
   await expect(ladderPanel.getByTestId("outcome-ladder-unknown-pill")).toContainText("Unknown: 1");
   await expect(ladderPanel.getByTestId("outcome-ladder-summary")).toContainText("100% confirmed completion");
 
@@ -148,7 +194,11 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   await expect(withdrawalsBox).toContainText("Accepted by customer");
   await expect(withdrawalsBox).toContainText("Customer cancelled discount acceptance");
 
-  // 4. Bitemporal "As known at" inspector: jump back to signing day -> STILL shows Reached / Accepted!
+  const liveChipCount = await ladderPanel.locator('[data-testid^="outcome-snapshot-chip-"]').count();
+  expect(liveChipCount).toBeGreaterThanOrEqual(5);
+
+  // 4. Bitemporal "As known at" inspector: jump back to signing day -> STILL shows Reached / Accepted
+  //    AND keeps all live snapshot chips stable (Finding #13)!
   await ladderPanel.getByTestId("outcome-known-at-input").fill(signingKnownAt!);
   await ladderPanel.getByTestId("outcome-as-of-input").fill("2026-11-03T15:00:00.000Z");
   await ladderPanel.getByTestId("outcome-known-at-apply").click();
@@ -156,11 +206,20 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   await expect(ladderPanel.getByTestId("outcome-historical-banner")).toBeVisible();
   await expect(ladderPanel.getByTestId("outcome-step-accepted_by_customer")).toHaveAttribute("data-status", "reached");
   await expect(ladderPanel.getByTestId("outcome-step-graded-accepted_by_customer")).toHaveText("Accepted");
+  await expect(ladderPanel.locator('[data-testid^="outcome-snapshot-chip-"]')).toHaveCount(liveChipCount);
 
   // Return to Live view -> shows Withdrawn again!
   await ladderPanel.getByTestId("outcome-known-at-reset").click();
   await expect(ladderPanel.getByTestId("outcome-historical-banner")).toBeHidden();
   await expect(ladderPanel.getByTestId("outcome-step-accepted_by_customer")).toHaveAttribute("data-status", "withdrawn");
+
+  // 4b. Read-only `informed` viewer (Grace) sees the Outcome Ladder WITHOUT Record/Withdraw buttons (Finding #15)
+  await visit(grace, `#/decisions/${encodeURIComponent(decision.id)}`);
+  const graceLadder = grace.getByTestId("outcome-ladder-panel");
+  await expect(graceLadder).toBeVisible();
+  await expect(graceLadder.getByTestId("outcome-step-accepted_by_customer")).toHaveAttribute("data-status", "withdrawn");
+  await expect(graceLadder.getByTestId("outcome-record-toggle")).toHaveCount(0);
+  await expect(graceLadder.locator('[data-testid^="outcome-withdraw-btn-"]')).toHaveCount(0);
 
   // 5. Seed separated 6-class stage timings + graded outcomes with isolated `unknown`
   const corrId = `corr-e2e-${stamp}`;

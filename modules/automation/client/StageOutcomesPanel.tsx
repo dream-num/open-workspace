@@ -86,7 +86,11 @@ export function StageOutcomesPanel() {
       ) : (
         <>
           {/* Separated 6-class Stage-Time Stacked Bar (Y.2) */}
-          {!stageSummary || stageSummary.totalStages === 0 ? (
+          {stageSummary?.suppressed ? (
+            <p className="ad-message" data-testid="flows-stage-suppressed">
+              {t("flows.stages.suppressed", { count: stageSummary.minimumGroupSize ?? 5 })}
+            </p>
+          ) : !stageSummary || stageSummary.totalStages === 0 ? (
             <p className="ad-message">{t("flows.stages.empty")}</p>
           ) : (
             <div className="fl-stages-section" data-testid="flows-stage-breakdown">

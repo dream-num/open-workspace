@@ -1,45 +1,42 @@
 import { randomUUID } from "node:crypto";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import type { ExecutionContext } from "@open-workspace/core/context";
-import type { OutcomeStepDefinition, OutcomeStepState } from "@open-workspace/core/decisions";
-import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
+import type { OutcomeStepState } from "@open-workspace/core/decisions";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
   defaultOutcomeLadderForType,
-  GRADED_OUTCOME_STATES,
   isGradedOutcomeState,
   OUTCOMES_STAGES_EVENTS,
   type DecisionOutcomeLadderResult,
   type DecisionOutcomeStepRecord,
   type DecisionOutcomeStepView,
   type GradedOutcomeState,
+  type OutcomeStepDefinition,
 } from "@open-workspace/core/outcomes-stages";
-import type { ExternalRecordReference } from "@open-workspace/core/resource";
+import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { DecisionEvidencePort } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
-import type { OutcomeLadderRepository } from "./outcome-ladder-repository.ts";
 import type { DecisionsRepository, StoredDecision } from "./repository.ts";
+import { DECISION_RESOURCE } from "./service.ts";
+import type { OutcomeLadderRepository } from "./outcome-ladder-repository.ts";
 
 /*
- * Part Z.17 E.6 (BP77; DEC-BP-106, DEC-AT-101, DEC-AT-107):
- * Bitemporal Decision Outcome Ladder Service.
+ * Z.17 E.6 Bitemporal Decision Outcome Ladder Service (BP77).
  *
- * - Each decision type has an ordered outcome ladder (default for customer discount:
- *   `approved` -> `quote_sent` -> `accepted_by_customer` -> `contract_signed` -> `paid`;
- *   customizable per decision type or via decision fields).
- * - Recording a step appends a source-backed bitemporal row (`validFrom`, `recordedAt`),
- *   optionally invoking `DECISION_EVIDENCE_PORT.recordOutcomeEvidence` (`on-use`) so provenance-backed
- *   `outcome_step` evidence items are attached automatically when the evidence port is present.
- * - Withdrawing / reversing a step NEVER overwrites prior history:
- *   - Original row is only stamped `supersededAt = withdrawRecordedAt` (preserving its exact `recordedAt`,
- *     `validFrom`, `validTo = NULL`, `status`, and `gradedOutcome` for `"what did we know on day X?"`).
- *   - If `withdrawValidAt > prev.validFrom`, an ended-validity span `[prev.validFrom, withdrawValidAt)` is
- *     appended at `recordedAt = withdrawRecordedAt`.
- *   - A reversal record (`status = "withdrawn"`, `validFrom = withdrawValidAt`, `recordedAt = withdrawRecordedAt`)
- *     is appended so current view (`asOf: now, knownAt: now`) shows `"withdrawn"`, while `knownAt: signingDay`
- *     still returns `"reached"` / `"accepted"`, and review views display the withdrawal clearly.
- * - Unconfirmed (`unknown`) steps remain `unknown` and are strictly excluded from completion rates and learning.
- * - Works 100% with zero AI models configured (Part P.3).
+ * Key invariants:
+ * - Each decision type declares ordered outcome steps (default customer discount:
+ *   approved -> quote_sent -> accepted_by_customer -> contract_signed -> paid; customizable).
+ * - Append-only bitemporal history: withdrawals & updates NEVER overwrite prior recorded rows;
+ *   only `supersededAt` is stamped atomically on the prior active row, so "what did we know on the day of
+ *   signing?" (`knownAt`) still returns `"accepted"`, while the live view (`asOf: now, knownAt: now`)
+ *   shows `"withdrawn"` and exposes the withdrawal for review (`DEC-AT-107`).
+ * - Unconfirmed (`unknown`) steps are strictly excluded from completion rate and learning signals.
+ * - Strict participant-only visibility (Z.1 / KNO-003): no blanket admin bypass, no stale `createdBy` bypass.
+ * - Fail-closed `sourceAnchor` read validation on write and live masking on read.
+ * - Optional `on-use` integration with `DECISION_EVIDENCE_PORT.recordOutcomeEvidence` (BP89).
+ * - Works 100% with zero AI model configured (Part P.3).
  */
 
 export interface RecordOutcomeStepInput {
@@ -75,6 +72,8 @@ export interface OutcomeLadderServiceOptions {
   decisionsRepository: DecisionsRepository;
   ladderRepository: OutcomeLadderRepository;
   events: Events;
+  authorization?: Authorization;
+  capabilities?: () => CapabilityRegistry | undefined;
   evidencePort?: () => DecisionEvidencePort | undefined;
   now?: () => number;
 }
@@ -85,46 +84,83 @@ function parseTimeMs(raw: number | string | undefined, fallback: number): number
   if (typeof raw === "string") {
     const trimmed = raw.trim();
     if (!trimmed) return fallback;
-    const numeric = Number(trimmed);
-    if (Number.isFinite(numeric) && /^\d+$/.test(trimmed)) return Math.max(0, Math.round(numeric));
-    const parsed = Date.parse(trimmed);
-    if (Number.isFinite(parsed)) return Math.max(0, Math.round(parsed));
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms)) return Math.max(0, Math.round(ms));
   }
-  throw new WorkspaceError("invalid_input", `Invalid timestamp: ${String(raw)}`);
+  throw new WorkspaceError("invalid_input", `Invalid timestamp value: ${String(raw)}`);
 }
 
 function assertMemberAccess(context: ExecutionContext): void {
   if (context.role === "guest") {
-    throw new WorkspaceError("forbidden", "Guests cannot access workspace decision outcome ladders.");
+    throw new WorkspaceError("forbidden", "Guests cannot access decision outcome ladders.");
   }
   if (context.actor.kind === "service") {
     throw new WorkspaceError("forbidden", "Service accounts cannot access member decision outcome ladders.");
   }
 }
 
+/** Z.1 & KNO-003: Strict participant-only visibility; no blanket admin or stale `createdBy` bypass. */
 function canReadDecision(context: ExecutionContext, decision: StoredDecision): boolean {
+  if (decision.workspaceId !== context.workspace) return false;
   if (context.actor.kind === "system") return true;
-  if (administers(context.role)) return true;
   const uid = context.actor.id;
   return (
     decision.ownerId === uid
-    || decision.createdBy === uid
     || decision.deciderIds.includes(uid)
     || decision.consultedIds.includes(uid)
     || decision.informedIds.includes(uid)
   );
 }
 
+/** Z.1: Only owner, deciders, and consulted participants may advance or withdraw outcome ladder steps. */
 function canEditDecision(context: ExecutionContext, decision: StoredDecision): boolean {
+  if (decision.workspaceId !== context.workspace) return false;
   if (context.actor.kind === "system") return true;
-  if (administers(context.role)) return true;
   const uid = context.actor.id;
   return (
     decision.ownerId === uid
-    || decision.createdBy === uid
     || decision.deciderIds.includes(uid)
     || decision.consultedIds.includes(uid)
   );
+}
+
+function normalizeAnchorResourceType(type: string): string {
+  return type === "file" ? "drive.file" : type;
+}
+
+function isAgentAct(context: ExecutionContext): boolean {
+  if (context.actor.kind === "system") return false;
+  if (context.delegation) return true;
+  if (context.actor.kind === "agent") return true;
+  if (context.actor.agent) return true;
+  if (context.channel === "mcp") return true;
+  return false;
+}
+
+function actorKindOf(context: ExecutionContext): "person" | "agent" | "system" {
+  if (context.actor.kind === "system") return "system";
+  if (isAgentAct(context)) return "agent";
+  return "person";
+}
+
+function provenanceGeneratedBy(context: ExecutionContext): {
+  kind: "person_act" | "extraction_run" | "outside_agent";
+  actorId: string;
+  agentId?: string;
+} {
+  if (context.actor.kind === "system") {
+    return { kind: "extraction_run", actorId: context.actor.id };
+  }
+  if (isAgentAct(context)) {
+    const agentId = context.actor.agent?.id
+      ?? (context.actor.kind === "agent" ? context.actor.id : context.delegation?.client);
+    return {
+      kind: "outside_agent",
+      actorId: context.actor.id,
+      ...(agentId ? { agentId } : {}),
+    };
+  }
+  return { kind: "person_act", actorId: context.actor.id };
 }
 
 function resolveTemplateForDecision(decision: StoredDecision): OutcomeStepDefinition[] {
@@ -146,7 +182,7 @@ function resolveTemplateForDecision(decision: StoredDecision): OutcomeStepDefini
   return [...defaultOutcomeLadderForType(decision.typeId)];
 }
 
-function toView(record: DecisionOutcomeStepRecord): DecisionOutcomeStepView {
+function toView(record: DecisionOutcomeStepRecord, includeSourceAnchor = true): DecisionOutcomeStepView {
   return {
     id: record.id,
     decisionId: record.decisionId,
@@ -155,7 +191,7 @@ function toView(record: DecisionOutcomeStepRecord): DecisionOutcomeStepView {
     label: record.label,
     gradedOutcome: record.gradedOutcome,
     status: record.status,
-    ...(record.sourceAnchor ? { sourceAnchor: record.sourceAnchor } : {}),
+    ...(includeSourceAnchor && record.sourceAnchor ? { sourceAnchor: record.sourceAnchor } : {}),
     ...(record.externalRecord ? { externalRecord: record.externalRecord } : {}),
     ...(record.evidenceId ? { evidenceId: record.evidenceId } : {}),
     validFrom: new Date(record.validFrom).toISOString(),
@@ -171,21 +207,101 @@ function toView(record: DecisionOutcomeStepRecord): DecisionOutcomeStepView {
 
 function decisionFallbackAnchor(workspace: string, decision: StoredDecision): PinnedAnchor {
   return {
-    resource: { workspace, type: "decisions.decision", id: decision.id },
+    resource: { workspace, type: DECISION_RESOURCE, id: decision.id },
     anchor: { kind: "decision", decisionId: decision.id, version: decision.version },
     revision: String(decision.version),
   };
 }
 
-function actorKindOf(context: ExecutionContext): "person" | "agent" | "system" {
-  if (context.actor.kind === "system") return "system";
-  if (context.actor.agent || context.delegation) return "agent";
-  return "person";
-}
-
 export function createOutcomeLadderService(options: OutcomeLadderServiceOptions) {
-  const { decisionsRepository, ladderRepository, events, evidencePort } = options;
+  const { decisionsRepository, ladderRepository, events, authorization, capabilities, evidencePort } = options;
   const now = options.now ?? Date.now;
+
+  /**
+   * Fail-closed live read verification for `PinnedAnchor.resource` (mirrors `decisions/service.ts:532-605`).
+   * Enforces workspace equality and live caller read permission before attaching or displaying an anchor.
+   */
+  async function canReadAnchorResource(
+    context: ExecutionContext,
+    anchor: PinnedAnchor,
+  ): Promise<boolean> {
+    const res = anchor?.resource;
+    if (!res || !res.type?.trim() || !res.id?.trim()) return false;
+    if (res.workspace !== context.workspace) return false;
+    if (context.actor.kind === "system") return true;
+
+    const normalizedType = normalizeAnchorResourceType(res.type.trim());
+    const ref: ResourceRef = { workspace: context.workspace, type: normalizedType, id: res.id.trim() };
+
+    if (normalizedType === "drive.file" || normalizedType === "drive.folder" || normalizedType === "drive.drive") {
+      if (!authorization) return false;
+      try {
+        await authorization.check(context, ref, "read");
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    if (normalizedType === DECISION_RESOURCE) {
+      const target = await decisionsRepository.getDecision(context.workspace, ref.id);
+      return Boolean(target && canReadDecision(context, target));
+    }
+
+    const registry = capabilities?.();
+    if (!registry) return false;
+
+    const verifyViaCapability = async (capId: string, args: Record<string, unknown>): Promise<boolean> => {
+      try {
+        await registry.execute(capId, args, context);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    switch (normalizedType) {
+      case "approvals.request":
+        return verifyViaCapability("approvals.request.get", { id: ref.id });
+      case "minutes.summary":
+        return verifyViaCapability("minutes.summary.get", { summary: ref.id });
+      case "chat.conversation":
+        return verifyViaCapability("chat.conversation.get", { conversation: ref.id });
+      case "meet.meeting": {
+        if (await verifyViaCapability("meet.meeting.get", { meeting: ref.id })) return true;
+        return verifyViaCapability("rtc.call.get", { call: ref.id });
+      }
+      case "rtc.call":
+        return verifyViaCapability("rtc.call.get", { call: ref.id });
+      case "forms.form":
+        return verifyViaCapability("forms.form.get", { id: ref.id });
+      case "sites.site":
+      case "sites.project":
+        return verifyViaCapability("sites.project.get", { site: ref.id });
+      case "calendar.event":
+        return verifyViaCapability("calendar.event.get", { event: ref.id });
+      case "todos.todo":
+      case "todos.item":
+        return verifyViaCapability("todos.item.get", { item: ref.id });
+      default:
+        // Fail closed for unrecognized or cross-boundary workspace resource references.
+        return false;
+    }
+  }
+
+  async function requireReadableAnchor(
+    context: ExecutionContext,
+    anchor: PinnedAnchor | undefined,
+  ): Promise<void> {
+    if (!anchor) return;
+    if (anchor.resource.workspace !== context.workspace) {
+      throw new WorkspaceError("forbidden", "sourceAnchor must belong to the active workspace.");
+    }
+    const readable = await canReadAnchorResource(context, anchor);
+    if (!readable) {
+      throw new WorkspaceError("forbidden", "You do not have read access to the referenced sourceAnchor resource.");
+    }
+  }
 
   async function requireDecision(
     context: ExecutionContext,
@@ -205,8 +321,13 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     return decision;
   }
 
+  /**
+   * Re-fetches and atomically updates the decision projection so concurrent edits to the decision
+   * record are never clobbered by stale snapshots.
+   */
   async function syncDecisionOutcomeProjection(
-    decision: StoredDecision,
+    workspace: string,
+    decisionId: string,
     stepKey: string,
     label: string,
     status: "pending" | "in_progress" | "completed" | "failed" | "unknown",
@@ -216,23 +337,42 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     externalRecord?: ExternalRecordReference,
     note?: string,
   ): Promise<void> {
-    const nextState: OutcomeStepState = {
-      stepKey,
-      label,
-      status,
-      gradedOutcome,
-      recordedAt: new Date(recordedAtMs).toISOString(),
-      ...(evidenceId ? { evidenceId } : {}),
-      ...(externalRecord ? { externalRecord } : {}),
-      ...(note ? { note } : {}),
-    };
-    const nextSteps = [...decision.outcomeSteps.filter((s) => s.stepKey !== stepKey), nextState];
-    await decisionsRepository.putDecision({
-      ...decision,
-      outcomeSteps: nextSteps,
-      version: decision.version + 1,
-      updatedAt: recordedAtMs,
+    await decisionsRepository.atomically(async (store) => {
+      const fresh = await store.getDecision(workspace, decisionId);
+      if (!fresh) return;
+      const nextState: OutcomeStepState = {
+        stepKey,
+        label,
+        status,
+        gradedOutcome,
+        recordedAt: new Date(recordedAtMs).toISOString(),
+        ...(evidenceId ? { evidenceId } : {}),
+        ...(externalRecord ? { externalRecord } : {}),
+        ...(note ? { note } : {}),
+      };
+      const nextSteps = [...fresh.outcomeSteps.filter((s) => s.stepKey !== stepKey), nextState];
+      await store.putDecision({
+        ...fresh,
+        outcomeSteps: nextSteps,
+        version: fresh.version + 1,
+        updatedAt: Math.max(fresh.updatedAt, recordedAtMs),
+      });
     });
+  }
+
+  async function maskStepView(
+    context: ExecutionContext,
+    record: DecisionOutcomeStepRecord,
+    cache: Map<string, boolean>,
+  ): Promise<DecisionOutcomeStepView> {
+    if (!record.sourceAnchor) return toView(record, true);
+    const cacheKey = `${record.sourceAnchor.resource.workspace}:${record.sourceAnchor.resource.type}:${record.sourceAnchor.resource.id}`;
+    let allowed = cache.get(cacheKey);
+    if (allowed === undefined) {
+      allowed = await canReadAnchorResource(context, record.sourceAnchor);
+      cache.set(cacheKey, allowed);
+    }
+    return toView(record, allowed);
   }
 
   async function listSteps(
@@ -255,20 +395,20 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     const template = resolveTemplateForDecision(decision);
     const activeByKey = new Map<string, DecisionOutcomeStepRecord>();
     for (const row of activeAtPoint) {
-      // Latest matching row for this stepKey wins if multiple spans touch asOfMs.
       const prev = activeByKey.get(row.stepKey);
       if (!prev || row.validFrom > prev.validFrom || (row.validFrom === prev.validFrom && row.recordedAt >= prev.recordedAt)) {
         activeByKey.set(row.stepKey, row);
       }
     }
 
+    const anchorCache = new Map<string, boolean>();
     const templateKeys = new Set(template.map((t) => t.key));
     const orderedViews: DecisionOutcomeStepView[] = [];
 
     for (const def of template) {
       const matched = activeByKey.get(def.key);
       if (matched) {
-        orderedViews.push(toView(matched));
+        orderedViews.push(await maskStepView(context, matched, anchorCache));
       } else {
         orderedViews.push({
           decisionId: decision.id,
@@ -282,17 +422,21 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     }
 
     // Append any custom steps recorded beyond the declared template.
-    const extraKeys = [...activeByKey.keys()].filter((k) => !templateKeys.has(k));
-    extraKeys
+    const extraRows = [...activeByKey.keys()]
+      .filter((k) => !templateKeys.has(k))
       .map((k) => activeByKey.get(k)!)
-      .sort((a, b) => a.stepOrder - b.stepOrder || a.validFrom - b.validFrom)
-      .forEach((row) => orderedViews.push(toView(row)));
+      .sort((a, b) => a.stepOrder - b.stepOrder || a.validFrom - b.validFrom);
+    for (const row of extraRows) {
+      orderedViews.push(await maskStepView(context, row, anchorCache));
+    }
 
-    const withdrawals = historyAtKnown
-      .filter((r) => r.status === "withdrawn")
-      .map(toView);
-
-    const history = historyAtKnown.map(toView);
+    const withdrawals: DecisionOutcomeStepView[] = [];
+    const history: DecisionOutcomeStepView[] = [];
+    for (const row of historyAtKnown) {
+      const view = await maskStepView(context, row, anchorCache);
+      history.push(view);
+      if (row.status === "withdrawn") withdrawals.push(view);
+    }
 
     let reachedCount = 0;
     let confirmedBusinessCount = 0;
@@ -354,29 +498,27 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     const stepKey = input.stepKey?.trim();
     if (!stepKey) throw new WorkspaceError("invalid_input", "stepKey is required.");
 
+    await requireReadableAnchor(context, input.sourceAnchor);
+
     const template = resolveTemplateForDecision(decision);
-    const def = template.find((t) => t.key === stepKey);
-    const label = input.label?.trim() || def?.label || stepKey;
-    const stepOrder = input.stepOrder ?? def?.order ?? (template.length + 1);
-    const gradedOutcome: GradedOutcomeState = input.gradedOutcome ?? def?.expectedGrade ?? "stored";
+    const matchedDef = template.find((t) => t.key === stepKey);
+    const stepOrder = input.stepOrder ?? matchedDef?.order ?? (template.length + 1);
+    const label = input.label?.trim() || matchedDef?.label || stepKey;
+    const gradedOutcome: GradedOutcomeState = input.gradedOutcome ?? matchedDef?.expectedGrade ?? "accepted";
     if (!isGradedOutcomeState(gradedOutcome)) {
-      throw new WorkspaceError("invalid_input", `gradedOutcome must be one of: ${GRADED_OUTCOME_STATES.join(", ")}.`);
+      throw new WorkspaceError("invalid_input", `Invalid gradedOutcome: ${String(gradedOutcome)}`);
     }
 
-    const existingAll = await ladderRepository.listOutcomeSteps(context.workspace, decision.id, {
-      stepKey,
-      includeSuperseded: true,
-    });
-    const maxRecorded = existingAll.reduce((max, r) => Math.max(max, r.recordedAt), 0);
-    const recordedAt = Math.max(now(), maxRecorded + 1);
-    const validFrom = parseTimeMs(input.validFrom, recordedAt);
     const status = gradedOutcome === "unknown" ? "unknown" : "reached";
+    const preliminaryValidFrom = input.validFrom !== undefined ? parseTimeMs(input.validFrom, now()) : undefined;
 
     // Optional integration with DECISION_EVIDENCE_PORT (on-use, Z.17 E.6 / BP89).
+    // Propagate WorkspaceError (forbidden, invalid_input, not_found, conflict) instead of swallowing!
     let evidenceId: string | undefined;
     const evidence = evidencePort?.();
     if (evidence) {
       const anchor = input.sourceAnchor ?? decisionFallbackAnchor(context.workspace, decision);
+      const evidenceTs = now();
       try {
         const createdEvidence = await evidence.recordOutcomeEvidence(context, {
           decisionId: decision.id,
@@ -385,55 +527,61 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
           anchor,
           provenance: {
             wasAttributedTo: context.actor.id,
-            wasGeneratedBy: {
-              kind: context.actor.agent ? "outside_agent" : "person_act",
-              actorId: context.actor.id,
-              ...(context.actor.agent ? { agentId: context.actor.agent.id } : {}),
-            },
+            wasGeneratedBy: provenanceGeneratedBy(context),
             wasDerivedFrom: [],
-            generatedAtTime: new Date(recordedAt).toISOString(),
+            generatedAtTime: new Date(evidenceTs).toISOString(),
             assertion: "stated",
           },
-          validFrom: new Date(validFrom).toISOString(),
+          validFrom: new Date(preliminaryValidFrom ?? evidenceTs).toISOString(),
           summary: input.reason?.trim() || label,
           ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
           ...(input.metadata ? { metadata: input.metadata } : {}),
         });
         evidenceId = createdEvidence.id;
-      } catch {
-        // Keep outcome ladder resilient even if evidence port rejects synthetic anchor in standalone test.
+      } catch (err) {
+        if (isWorkspaceError(err)) throw err;
+        throw new WorkspaceError("unavailable", "Failed to record decision outcome evidence.");
       }
     }
 
-    const newRow: DecisionOutcomeStepRecord = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      decisionId: decision.id,
-      stepKey,
-      stepOrder,
-      label,
-      gradedOutcome,
-      status,
-      ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : {}),
-      ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
-      ...(evidenceId ? { evidenceId } : {}),
-      validFrom,
-      recordedAt,
-      actorId: context.actor.id,
-      actorKind: actorKindOf(context),
-      ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
-      ...(input.metadata ? { metadata: input.metadata } : {}),
-    };
-
-    await ladderRepository.atomically(async (store) => {
-      const activeExisting = await store.listOutcomeSteps(context.workspace, decision.id, {
+    // All active-row selection, monotonic recordedAt computation, superseding CAS check, and inserts
+    // execute atomically inside the transaction to prevent TOCTOU races!
+    const committedRow = await ladderRepository.atomically(async (store) => {
+      const existingAll = await store.listOutcomeSteps(context.workspace, decision.id, {
         stepKey,
-        includeSuperseded: false,
+        includeSuperseded: true,
       });
-      const openPrior = activeExisting.filter((r) => r.validTo === undefined);
+      const maxRecorded = existingAll.reduce((max, r) => Math.max(max, r.recordedAt), 0);
+      const recordedAt = Math.max(now(), maxRecorded + 1);
+      const validFrom = preliminaryValidFrom ?? recordedAt;
+
+      const newRow: DecisionOutcomeStepRecord = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId: decision.id,
+        stepKey,
+        stepOrder,
+        label,
+        gradedOutcome,
+        status,
+        ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : {}),
+        ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
+        ...(evidenceId ? { evidenceId } : {}),
+        validFrom,
+        recordedAt,
+        actorId: context.actor.id,
+        actorKind: actorKindOf(context),
+        ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+        ...(input.metadata ? { metadata: input.metadata } : {}),
+      };
+
+      const openPrior = existingAll.filter((r) => r.supersededAt === undefined && r.validTo === undefined);
       for (const prev of openPrior) {
         // Bitemporal append-only: NEVER overwrite prev's validFrom/validTo/status; stamp supersededAt only.
-        await store.supersedeOutcomeStep(context.workspace, prev.id, recordedAt);
+        const superseded = await store.supersedeOutcomeStep(context.workspace, prev.id, recordedAt);
+        if (!superseded) {
+          throw new WorkspaceError("conflict", `Outcome step "${stepKey}" changed concurrently; please retry.`);
+        }
         if (validFrom > prev.validFrom) {
           await store.putOutcomeStep({
             ...prev,
@@ -450,15 +598,17 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
         }
       }
       await store.putOutcomeStep(newRow);
+      return newRow;
     });
 
     await syncDecisionOutcomeProjection(
-      decision,
+      context.workspace,
+      decision.id,
       stepKey,
       label,
       status === "unknown" ? "unknown" : "completed",
       gradedOutcome,
-      recordedAt,
+      committedRow.recordedAt,
       evidenceId,
       input.externalRecord,
       input.reason?.trim(),
@@ -466,19 +616,19 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
 
     await events.publish(context, OUTCOMES_STAGES_EVENTS.outcomeStepRecorded, {
       decisionId: decision.id,
-      stepId: newRow.id,
+      stepId: committedRow.id,
       stepKey,
       stepOrder,
       label,
       gradedOutcome,
       status,
-      validFrom: new Date(validFrom).toISOString(),
-      recordedAt: new Date(recordedAt).toISOString(),
+      validFrom: new Date(committedRow.validFrom).toISOString(),
+      recordedAt: new Date(committedRow.recordedAt).toISOString(),
       ...(evidenceId ? { evidenceId } : {}),
     }, { subject: decision.id });
 
     const ladder = await listSteps(context, { decisionId: decision.id });
-    return { step: toView(newRow), ladder };
+    return { step: toView(committedRow, true), ladder };
   }
 
   async function withdrawStep(
@@ -489,26 +639,36 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     const stepKey = input.stepKey?.trim();
     if (!stepKey) throw new WorkspaceError("invalid_input", "stepKey is required.");
 
-    const existingAll = await ladderRepository.listOutcomeSteps(context.workspace, decision.id, {
+    await requireReadableAnchor(context, input.sourceAnchor);
+
+    // Pre-check current step state before emitting external evidence so invalid/double withdrawals fail fast.
+    const preRows = await ladderRepository.listOutcomeSteps(context.workspace, decision.id, {
       stepKey,
       includeSuperseded: true,
     });
-    const activeRows = existingAll.filter((r) => r.supersededAt === undefined && r.validTo === undefined);
-    const prev = activeRows[activeRows.length - 1];
-    if (!prev) {
+    const preActive = preRows.filter((r) => r.supersededAt === undefined && r.validTo === undefined);
+    const preLatest = preActive[preActive.length - 1];
+    if (!preLatest) {
       throw new WorkspaceError("not_found", `No active outcome step "${stepKey}" exists on decision ${decision.id} to withdraw.`);
     }
+    if (preLatest.status === "withdrawn") {
+      throw new WorkspaceError("conflict", `Outcome step "${stepKey}" on decision ${decision.id} is already withdrawn.`);
+    }
 
-    const maxRecorded = existingAll.reduce((max, r) => Math.max(max, r.recordedAt), 0);
-    const recordedAt = Math.max(now(), maxRecorded + 1);
-    const withdrawValidAt = parseTimeMs(input.validFrom, recordedAt);
     const reason = input.reason?.trim() || "Outcome step withdrawn";
+    const preliminaryWithdrawValidAt = input.validFrom !== undefined ? parseTimeMs(input.validFrom, now()) : undefined;
+    const inheritedAnchor = !input.sourceAnchor && preLatest.sourceAnchor
+      && (await canReadAnchorResource(context, preLatest.sourceAnchor))
+      ? preLatest.sourceAnchor
+      : undefined;
 
     let evidenceId: string | undefined;
     const evidence = evidencePort?.();
     if (evidence) {
-      const anchor = input.sourceAnchor ?? prev.sourceAnchor ?? decisionFallbackAnchor(context.workspace, decision);
+      const anchor = input.sourceAnchor ?? inheritedAnchor ?? decisionFallbackAnchor(context.workspace, decision);
+      const evidenceTs = now();
       try {
+        // Open reversal evidence starting at withdrawValidAt — omit validTo (never zero-width validFrom === validTo).
         const createdEvidence = await evidence.recordOutcomeEvidence(context, {
           decisionId: decision.id,
           stepKey,
@@ -516,91 +676,109 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
           anchor,
           provenance: {
             wasAttributedTo: context.actor.id,
-            wasGeneratedBy: {
-              kind: context.actor.agent ? "outside_agent" : "person_act",
-              actorId: context.actor.id,
-              ...(context.actor.agent ? { agentId: context.actor.agent.id } : {}),
-            },
-            wasDerivedFrom: prev.evidenceId ? [prev.evidenceId] : [],
-            generatedAtTime: new Date(recordedAt).toISOString(),
+            wasGeneratedBy: provenanceGeneratedBy(context),
+            wasDerivedFrom: preLatest.evidenceId ? [preLatest.evidenceId] : [],
+            generatedAtTime: new Date(evidenceTs).toISOString(),
             assertion: "stated",
           },
-          validFrom: new Date(withdrawValidAt).toISOString(),
-          validTo: new Date(withdrawValidAt).toISOString(),
+          validFrom: new Date(preliminaryWithdrawValidAt ?? evidenceTs).toISOString(),
           summary: reason,
           ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
           metadata: {
             ...(input.metadata ?? {}),
             withdrawal: true,
-            priorStepId: prev.id,
-            priorGradedOutcome: prev.gradedOutcome,
+            priorStepId: preLatest.id,
+            priorGradedOutcome: preLatest.gradedOutcome,
           },
         });
         evidenceId = createdEvidence.id;
-      } catch {
-        // Keep withdrawal resilient when evidence port declines synthetic anchors.
+      } catch (err) {
+        if (isWorkspaceError(err)) throw err;
+        throw new WorkspaceError("unavailable", "Failed to record decision outcome withdrawal evidence.");
       }
     }
 
-    const withdrawalRow: DecisionOutcomeStepRecord = {
-      id: randomUUID(),
-      workspaceId: context.workspace,
-      decisionId: decision.id,
-      stepKey: prev.stepKey,
-      stepOrder: prev.stepOrder,
-      label: prev.label,
-      gradedOutcome: "unknown",
-      status: "withdrawn",
-      ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : prev.sourceAnchor ? { sourceAnchor: prev.sourceAnchor } : {}),
-      ...(input.externalRecord ? { externalRecord: input.externalRecord } : prev.externalRecord ? { externalRecord: prev.externalRecord } : {}),
-      ...(evidenceId ? { evidenceId } : {}),
-      validFrom: withdrawValidAt,
-      recordedAt,
-      actorId: context.actor.id,
-      actorKind: actorKindOf(context),
-      reason,
-      metadata: {
-        ...(input.metadata ?? {}),
-        withdrawal: true,
-        priorStepId: prev.id,
-        priorGradedOutcome: prev.gradedOutcome,
-        priorValidFrom: new Date(prev.validFrom).toISOString(),
-        endedValidityAt: new Date(withdrawValidAt).toISOString(),
-      },
-    };
+    // Re-read active step, reject already-withdrawn, compute monotonic recordedAt, check CAS boolean, and append inside atomically!
+    const { withdrawalRow, prevRow, withdrawValidAt } = await ladderRepository.atomically(async (store) => {
+      const existingAll = await store.listOutcomeSteps(context.workspace, decision.id, {
+        stepKey,
+        includeSuperseded: true,
+      });
+      const activeRows = existingAll.filter((r) => r.supersededAt === undefined && r.validTo === undefined);
+      const prev = activeRows[activeRows.length - 1];
+      if (!prev) {
+        throw new WorkspaceError("not_found", `No active outcome step "${stepKey}" exists on decision ${decision.id} to withdraw.`);
+      }
+      if (prev.status === "withdrawn") {
+        throw new WorkspaceError("conflict", `Outcome step "${stepKey}" on decision ${decision.id} is already withdrawn.`);
+      }
 
-    await ladderRepository.atomically(async (store) => {
-      // Bitemporal append-only withdrawal:
+      const maxRecorded = existingAll.reduce((max, r) => Math.max(max, r.recordedAt), 0);
+      const recordedAt = Math.max(now(), maxRecorded + 1);
+      const validAt = preliminaryWithdrawValidAt ?? recordedAt;
+
+      const wRow: DecisionOutcomeStepRecord = {
+        id: randomUUID(),
+        workspaceId: context.workspace,
+        decisionId: decision.id,
+        stepKey: prev.stepKey,
+        stepOrder: prev.stepOrder,
+        label: prev.label,
+        gradedOutcome: "unknown",
+        status: "withdrawn",
+        ...(input.sourceAnchor ? { sourceAnchor: input.sourceAnchor } : inheritedAnchor ? { sourceAnchor: inheritedAnchor } : {}),
+        ...(input.externalRecord ? { externalRecord: input.externalRecord } : prev.externalRecord ? { externalRecord: prev.externalRecord } : {}),
+        ...(evidenceId ? { evidenceId } : {}),
+        validFrom: validAt,
+        recordedAt,
+        actorId: context.actor.id,
+        actorKind: actorKindOf(context),
+        reason,
+        metadata: {
+          ...(input.metadata ?? {}),
+          withdrawal: true,
+          priorStepId: prev.id,
+          priorGradedOutcome: prev.gradedOutcome,
+          priorValidFrom: new Date(prev.validFrom).toISOString(),
+          endedValidityAt: new Date(validAt).toISOString(),
+        },
+      };
+
       // 1. Mark prior active row superseded ONLY at `recordedAt`, leaving its original valid interval intact for `knownAt < recordedAt`.
-      await store.supersedeOutcomeStep(context.workspace, prev.id, recordedAt);
-      // 2. If withdrawal takes effect after `prev.validFrom`, append a closed-validity historical span `[prev.validFrom, withdrawValidAt)` recorded at `recordedAt`.
-      if (withdrawValidAt > prev.validFrom) {
+      const superseded = await store.supersedeOutcomeStep(context.workspace, prev.id, recordedAt);
+      if (!superseded) {
+        throw new WorkspaceError("conflict", `Outcome step "${stepKey}" changed concurrently during withdrawal; please retry.`);
+      }
+      // 2. If withdrawal takes effect after `prev.validFrom`, append a closed-validity historical span `[prev.validFrom, validAt)` recorded at `recordedAt`.
+      if (validAt > prev.validFrom) {
         await store.putOutcomeStep({
           ...prev,
           id: randomUUID(),
-          validTo: withdrawValidAt,
+          validTo: validAt,
           recordedAt,
           supersededAt: undefined,
           metadata: {
             ...(prev.metadata ?? {}),
-            closedByWithdrawalId: withdrawalRow.id,
+            closedByWithdrawalId: wRow.id,
             priorStepId: prev.id,
           },
         });
       }
-      // 3. Append the active reversal record starting at `withdrawValidAt`.
-      await store.putOutcomeStep(withdrawalRow);
+      // 3. Append the active reversal record starting at `validAt`.
+      await store.putOutcomeStep(wRow);
+      return { withdrawalRow: wRow, prevRow: prev, withdrawValidAt: validAt };
     });
 
     await syncDecisionOutcomeProjection(
-      decision,
-      prev.stepKey,
-      prev.label,
+      context.workspace,
+      decision.id,
+      prevRow.stepKey,
+      prevRow.label,
       "unknown",
       "unknown",
-      recordedAt,
+      withdrawalRow.recordedAt,
       evidenceId,
-      input.externalRecord ?? prev.externalRecord,
+      input.externalRecord ?? prevRow.externalRecord,
       `Withdrawn: ${reason}`,
     );
 
@@ -608,18 +786,19 @@ export function createOutcomeLadderService(options: OutcomeLadderServiceOptions)
     await events.publish(context, OUTCOMES_STAGES_EVENTS.outcomeStepWithdrawn, {
       decisionId: decision.id,
       withdrawalId: withdrawalRow.id,
-      priorStepId: prev.id,
-      stepKey: prev.stepKey,
-      label: prev.label,
+      priorStepId: prevRow.id,
+      stepKey: prevRow.stepKey,
+      label: prevRow.label,
       endedValidTo,
-      recordedAt: new Date(recordedAt).toISOString(),
+      recordedAt: new Date(withdrawalRow.recordedAt).toISOString(),
       reason,
       ...(evidenceId ? { evidenceId } : {}),
     }, { subject: decision.id });
 
     const ladder = await listSteps(context, { decisionId: decision.id });
+    const maskedWithdrawal = await maskStepView(context, withdrawalRow, new Map());
     return {
-      withdrawal: toView(withdrawalRow),
+      withdrawal: maskedWithdrawal,
       endedValidTo,
       ladder,
     };

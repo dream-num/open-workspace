@@ -1,4 +1,5 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type {
   AttributedBusinessOutcomeLabel,
   DecisionOutcomeStepRecord,
@@ -148,6 +149,8 @@ export interface StageMetricsPort {
       decisionId?: string;
       connectionId?: string;
       operationId?: string;
+      processId?: string;
+      departmentId?: string;
       sinceMs?: number;
       untilMs?: number;
     },
@@ -174,7 +177,11 @@ export function memoryCrossSystemOutcomes(): CrossSystemOutcomesRepository {
 
   const store: CrossSystemOutcomesStore = {
     async putStageTiming(record) {
-      stages.set(key(record.workspaceId, record.id), clone(record));
+      const k = key(record.workspaceId, record.id);
+      if (stages.has(k)) {
+        throw new WorkspaceError("conflict", `Stage timing "${record.id}" already exists and cannot be overwritten.`);
+      }
+      stages.set(k, clone(record));
     },
     async getStageTiming(workspaceId, id) {
       const found = stages.get(key(workspaceId, id));
@@ -201,7 +208,11 @@ export function memoryCrossSystemOutcomes(): CrossSystemOutcomesRepository {
     },
 
     async putGradedOutcome(record) {
-      outcomes.set(key(record.workspaceId, record.id), clone(record));
+      const k = key(record.workspaceId, record.id);
+      if (outcomes.has(k)) {
+        throw new WorkspaceError("conflict", `Graded outcome "${record.id}" already exists and cannot be overwritten.`);
+      }
+      outcomes.set(k, clone(record));
     },
     async getGradedOutcome(workspaceId, id) {
       const found = outcomes.get(key(workspaceId, id));
@@ -245,7 +256,11 @@ export function memoryCrossSystemOutcomes(): CrossSystemOutcomesRepository {
     },
 
     async putOutcomeStep(record) {
-      steps.set(key(record.workspaceId, record.id), clone(record));
+      const k = key(record.workspaceId, record.id);
+      if (steps.has(k)) {
+        throw new WorkspaceError("conflict", `Outcome step "${record.id}" already exists and cannot be overwritten.`);
+      }
+      steps.set(k, clone(record));
     },
     async getOutcomeStep(workspaceId, id) {
       const found = steps.get(key(workspaceId, id));

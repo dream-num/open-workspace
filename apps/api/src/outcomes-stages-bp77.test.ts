@@ -7,6 +7,7 @@ import { after, before, test, type TestContext } from "node:test";
 import { API, type Session } from "@open-workspace/core/api";
 import { toolName, type CatalogEntry } from "@open-workspace/core/capability";
 import type { DecisionRecord, EvidenceItem } from "@open-workspace/core/decisions";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   AUTOMATION_OUTCOME_CAPABILITIES,
   AUTOMATION_STAGE_CAPABILITIES,
@@ -100,6 +101,7 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
     summary?: string;
     validFrom?: string;
     validTo?: string;
+    wasGeneratedBy?: { kind: string; actorId?: string; agentId?: string };
   }[] = [];
 
   const evidenceProbe: ServerModule = {
@@ -131,6 +133,9 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
         },
         async withdrawStance() {},
         async recordOutcomeEvidence(ctx, input): Promise<EvidenceItem> {
+          if (input.stepKey === "forbidden_evidence_probe") {
+            throw new WorkspaceError("forbidden", "Evidence probe denied for sentinel step.");
+          }
           evidenceCalls.push({
             decisionId: input.decisionId,
             stepKey: input.stepKey,
@@ -138,6 +143,7 @@ async function setupServer(context: TestContext, engine: "sqlite" | "postgres") 
             ...(input.summary ? { summary: input.summary } : {}),
             ...(input.validFrom ? { validFrom: input.validFrom } : {}),
             ...(input.validTo ? { validTo: input.validTo } : {}),
+            wasGeneratedBy: input.provenance.wasGeneratedBy,
           });
           const id = `ev-${randomUUID().slice(0, 8)}`;
           return {
@@ -871,5 +877,525 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeGraded), "automation.outcome.graded must be published");
     assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepRecorded), "decisions.outcome.stepRecorded must be published");
     assert.ok(eventTypes.has(OUTCOMES_STAGES_EVENTS.outcomeStepWithdrawn), "decisions.outcome.stepWithdrawn must be published");
+
+    // =========================================================================
+    // 7. Adversarial Security, S.1 Privacy, Bitemporal Races & Hardening Regressions
+    // =========================================================================
+
+    // --- Finding #12: MCP step records actorKind="agent" & provenance wasGeneratedBy.kind="outside_agent" ---
+    assert.equal(signedMcp.step.actorKind, "agent", "MCP-recorded outcome step must have actorKind='agent'");
+    const signedEvidence = evidenceCalls.find((c) => c.decisionId === discountDecision.id && c.stepKey === "contract_signed");
+    assert.equal(signedEvidence?.wasGeneratedBy?.kind, "outside_agent", "MCP step provenance must be outside_agent");
+
+    // --- Finding #5 (withdrawal evidence non-zero-width): validTo MUST be omitted on withdrawal evidence ---
+    const withdrawEvidence = evidenceCalls.find(
+      (c) => c.decisionId === discountDecision.id && c.stepKey === "accepted_by_customer" && c.gradedOutcome === "unknown",
+    );
+    assert.ok(withdrawEvidence?.validFrom, "Withdrawal evidence must carry validFrom");
+    assert.equal(withdrawEvidence?.validTo, undefined, "Withdrawal evidence must omit validTo (never zero-width validFrom===validTo)");
+
+    // --- Finding #7: Double-withdrawal on already-withdrawn step MUST fail with 409 conflict (never duplicate!) ---
+    const secondWithdraw = await callHttp(DECISION_OUTCOME_CAPABILITIES.withdrawStep, {
+      decisionId: discountDecision.id,
+      stepKey: "accepted_by_customer",
+      reason: "Duplicate withdrawal attempt",
+    }, ada);
+    assert.equal(secondWithdraw.status, 409, `Double withdrawal must fail with 409 conflict (got ${secondWithdraw.status}): ${JSON.stringify(secondWithdraw.body)}`);
+    const afterDoubleWithdraw = await okHttp<DecisionOutcomeLadderResult>(
+      DECISION_OUTCOME_CAPABILITIES.list,
+      { decisionId: discountDecision.id },
+      ada,
+    );
+    assert.equal(afterDoubleWithdraw.withdrawals.length, 1, "Double withdrawal must never duplicate withdrawals");
+
+    // --- Finding #4: REST routes dispatch through CapabilityRegistry (AJV schema + audited: true) ---
+    const restBadPayload = await harness.call(
+      "POST",
+      `${API}/decisions/${encodeURIComponent(discountDecision.id)}/outcomes/steps`,
+      { stepKey: "approved", unknownInjectedProp: true },
+      ada,
+    );
+    assert.equal(restBadPayload.status, 400, "REST outcome step route must enforce AJV additionalProperties=false via CapabilityRegistry");
+    const restAuditRecords = await harness.database.work.audit.list({
+      workspace: "default",
+      capability: DECISION_OUTCOME_CAPABILITIES.recordStep,
+      limit: 20,
+    });
+    assert.ok(restAuditRecords.length >= 1, "REST decisions.outcome.recordStep must write audit records via CapabilityRegistry pipeline");
+
+    // --- Finding #1: No blanket admin bypass AND no stale `createdBy` bypass on Outcome Ladders ---
+    const bobPrivate = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Private team staffing decision (no admin participant)",
+      typeId: "customer_discount",
+      deciderIds: [bobId],
+      informedIds: [carolId],
+    }, bob);
+
+    // Org owner/admin `ada` is NOT a participant -> MUST get 404 on list, recordStep, withdrawStep, AND REST route!
+    const adaReadPrivate = await callHttp(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, ada);
+    assert.equal(adaReadPrivate.status, 404, "Org admin who is not a participant must NOT read private outcome ladder");
+    const adaRestPrivate = await harness.call("GET", `${API}/decisions/${encodeURIComponent(bobPrivate.id)}/outcomes`, undefined, ada);
+    assert.equal(adaRestPrivate.status, 404, "REST route must also refuse non-participant org admin");
+    const adaRecordPrivate = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: bobPrivate.id,
+      stepKey: "approved",
+      gradedOutcome: "accepted",
+    }, ada);
+    assert.equal(adaRecordPrivate.status, 404, "Non-participant org admin must NOT write private outcome ladder");
+
+    // Read-only `informed` participant `carol` CAN read, CANNOT write or withdraw!
+    const carolReadPrivate = await okHttp<DecisionOutcomeLadderResult>(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, carol);
+    assert.equal(carolReadPrivate.decisionId, bobPrivate.id);
+    const carolWritePrivate = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: bobPrivate.id,
+      stepKey: "approved",
+      gradedOutcome: "accepted",
+    }, carol);
+    assert.equal(carolWritePrivate.status, 403, "Read-only informed viewer must NOT record outcome steps");
+
+    // Transfer ownership away from creator `bob` to `grace`, removing `bob` from all live participant lists
+    // while `bob` remains in `createdBy` -> stale `createdBy` MUST get 404!
+    const storedBobPrivate = await harness.database.decisions.getDecision("default", bobPrivate.id);
+    assert.ok(storedBobPrivate);
+    await harness.database.decisions.putDecision({
+      ...storedBobPrivate,
+      ownerId: graceId,
+      deciderIds: [graceId],
+      consultedIds: [],
+      informedIds: [carolId],
+      version: storedBobPrivate.version + 1,
+    });
+    const staleCreatorRead = await callHttp(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, bob);
+    assert.equal(staleCreatorRead.status, 404, "Stale createdBy user removed from decision participants must NOT access outcome ladder");
+    const newOwnerRead = await okHttp<DecisionOutcomeLadderResult>(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, grace);
+    assert.equal(newOwnerRead.decisionId, bobPrivate.id);
+
+    // --- Finding #5: `sourceAnchor` fail-closed write check, live read masking, and evidencePort error propagation ---
+    const privateAdaDoc = await okHttp<{ id: string }>("office.document.create", {
+      kind: "doc",
+      name: "BP77 Private Pricing Doc",
+    }, ada);
+    const sharedWithGrace = await okHttp<DecisionRecord>("decisions.decision.create", {
+      question: "Shared pricing review with private source doc",
+      typeId: "customer_discount",
+      deciderIds: [adaId],
+      consultedIds: [graceId],
+    }, ada);
+
+    // Grace tries to attach Ada's private Drive doc as sourceAnchor -> 403!
+    const graceAttachUnreadable = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: sharedWithGrace.id,
+      stepKey: "approved",
+      gradedOutcome: "accepted",
+      sourceAnchor: {
+        resource: { workspace: "default", type: "drive.file", id: privateAdaDoc.id },
+        anchor: { kind: "file" },
+      },
+    }, grace);
+    assert.equal(graceAttachUnreadable.status, 403, "Unreadable sourceAnchor must be rejected fail-closed");
+
+    // Cross-workspace sourceAnchor -> 403!
+    const crossWsAnchor = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: sharedWithGrace.id,
+      stepKey: "approved",
+      gradedOutcome: "accepted",
+      sourceAnchor: {
+        resource: { workspace: "other-org", type: "drive.file", id: privateAdaDoc.id },
+        anchor: { kind: "file" },
+      },
+    }, ada);
+    assert.equal(crossWsAnchor.status, 403, "Cross-workspace sourceAnchor must be rejected");
+
+    // Ada attaches her private Drive doc -> Ada sees sourceAnchor, Grace sees it masked (`undefined`)!
+    await okHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: sharedWithGrace.id,
+      stepKey: "approved",
+      gradedOutcome: "accepted",
+      sourceAnchor: {
+        resource: { workspace: "default", type: "drive.file", id: privateAdaDoc.id },
+        anchor: { kind: "file" },
+      },
+    }, ada);
+    const adaSharedLadder = await okHttp<DecisionOutcomeLadderResult>(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: sharedWithGrace.id }, ada);
+    const graceSharedLadder = await okHttp<DecisionOutcomeLadderResult>(DECISION_OUTCOME_CAPABILITIES.list, { decisionId: sharedWithGrace.id }, grace);
+    assert.equal(adaSharedLadder.steps.find((s) => s.stepKey === "approved")?.sourceAnchor?.resource.id, privateAdaDoc.id);
+    assert.equal(graceSharedLadder.steps.find((s) => s.stepKey === "approved")?.sourceAnchor, undefined, "Unreadable sourceAnchor must be masked on read");
+
+    // Evidence port WorkspaceError propagation (sentinel `forbidden_evidence_probe` throws 403)!
+    const evidenceErr = await callHttp(DECISION_OUTCOME_CAPABILITIES.recordStep, {
+      decisionId: sharedWithGrace.id,
+      stepKey: "forbidden_evidence_probe",
+      gradedOutcome: "accepted",
+    }, ada);
+    assert.equal(evidenceErr.status, 403, "WorkspaceError from DECISION_EVIDENCE_PORT must propagate instead of being swallowed");
+
+    // --- Finding #2 & #6: Write/read authorization, AIOps incident gating & redaction, duplicate `input.id` 409 ---
+    // Unprivileged member `bob` cannot record or read org-wide stages or outcomes!
+    assert.equal((await callHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "unauth-stage",
+      stepKey: "step",
+      stageTimeClass: "outside_call",
+      durationMs: 100,
+    }, bob)).status, 403, "Unprivileged member must NOT record org-wide stage timings");
+    assert.equal((await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      correlationId: "unauth-outcome",
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "completed_in_business_terms",
+    }, bob)).status, 403, "Unprivileged member must NOT fabricate org-wide graded outcomes");
+    assert.equal((await callHttp(AUTOMATION_STAGE_CAPABILITIES.summary, {}, bob)).status, 403, "Unprivileged member must NOT read org-wide stage summary");
+    assert.equal((await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.list, {}, bob)).status, 403, "Unprivileged member must NOT list org-wide outcomes");
+    assert.equal((await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.summary, {}, bob)).status, 403, "Unprivileged member must NOT summarize org-wide outcomes");
+    assert.equal((await callHttp(MODELS_OUTCOME_LABEL_CAPABILITIES.list, {}, bob)).status, 403, "Non-admin must NOT list attributed business outcome labels");
+    assert.equal((await callHttp(MODELS_OUTCOME_LABEL_CAPABILITIES.attribute, { outcomeId: paidConfirm.outcome.id }, bob)).status, 403, "Non-admin must NOT invoke models.learning.outcomes.attribute");
+
+    // Non-participant admin `ada` cannot inspect stages/outcomes scoped to `bobPrivate` (now owned by `grace`)!
+    assert.equal((await callHttp(AUTOMATION_STAGE_CAPABILITIES.summary, { decisionId: bobPrivate.id }, ada)).status, 404);
+    assert.equal((await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.list, { decisionId: bobPrivate.id }, ada)).status, 404);
+
+    // Unprivileged decision owner `grace` recording `outside_error` on her OWN decision:
+    // - succeeds (200),
+    // - does NOT create a new AIOps incident (incident count stays unchanged!),
+    // - receives NO `aiopsIncidentId`!
+    const incidentsBeforeGrace = (await okHttp<unknown[]>("admin.incident.list", {}, ada)).length;
+    const graceOwnStage = await okHttp<{ stage: ProcessStageTimingRecord; aiopsIncidentId?: string }>(
+      AUTOMATION_STAGE_CAPABILITIES.record,
+      {
+        correlationId: `corr-grace-own-${randomUUID().slice(0, 8)}`,
+        decisionId: bobPrivate.id,
+        stepKey: "grace-outside-step",
+        stageTimeClass: "outside_call",
+        failureClass: "outside_error",
+        durationMs: 300,
+      },
+      grace,
+    );
+    const incidentsAfterGrace = (await okHttp<unknown[]>("admin.incident.list", {}, ada)).length;
+    assert.equal(incidentsAfterGrace, incidentsBeforeGrace, "Unprivileged decision editor must NOT create P1 AIOps incidents");
+    assert.equal(graceOwnStage.aiopsIncidentId, undefined, "Unprivileged caller must never receive aiopsIncidentId");
+
+    // Admin `ada` records an `outside_error` on `sharedWithGrace` -> creates/correlates an AIOps incident,
+    // visible to `ada` in decision summary, but STRIPPED (`[]`) for non-AIOps participant `grace`!
+    const adaSharedOutside = await okHttp<{ aiopsIncidentId?: string }>(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: `corr-shared-aiops-${randomUUID().slice(0, 8)}`,
+      decisionId: sharedWithGrace.id,
+      stepKey: "erp-shared-fail",
+      stageTimeClass: "outside_call",
+      failureClass: "outside_error",
+      durationMs: 500,
+      httpStatus: 503,
+    }, ada);
+    assert.ok(adaSharedOutside.aiopsIncidentId);
+    const adaSharedSummary = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { decisionId: sharedWithGrace.id }, ada);
+    const graceSharedSummary = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { decisionId: sharedWithGrace.id }, grace);
+    assert.ok(adaSharedSummary.aiOpsRouting.incidentIds.includes(adaSharedOutside.aiopsIncidentId));
+    assert.deepEqual(graceSharedSummary.aiOpsRouting.incidentIds, [], "Non-AIOps participant must have aiOpsRouting.incidentIds redacted");
+
+    // Duplicate `input.id` MUST fail with 409 conflict (no silent overwrite via ON CONFLICT DO UPDATE)!
+    const fixedStageId = `fixed-stage-${randomUUID().slice(0, 8)}`;
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      id: fixedStageId,
+      correlationId: `corr-dup-stage-${randomUUID().slice(0, 8)}`,
+      stepKey: "orig-step",
+      stageTimeClass: "model_processing",
+      durationMs: 123,
+    }, ada);
+    const dupStageRes = await callHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      id: fixedStageId,
+      correlationId: `corr-dup-stage-${randomUUID().slice(0, 8)}`,
+      stepKey: "overwritten-step",
+      stageTimeClass: "queued",
+      durationMs: 999,
+    }, ada);
+    assert.equal(dupStageRes.status, 409, "Duplicate stage input.id must fail with 409 conflict");
+
+    const fixedOutcomeId = `fixed-outcome-${randomUUID().slice(0, 8)}`;
+    await okHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      id: fixedOutcomeId,
+      correlationId: `corr-dup-out-${randomUUID().slice(0, 8)}`,
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "accepted",
+    }, ada);
+    const dupOutcomeRes = await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      id: fixedOutcomeId,
+      correlationId: `corr-dup-out-${randomUUID().slice(0, 8)}`,
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "completed_in_business_terms",
+    }, ada);
+    assert.equal(dupOutcomeRes.status, 409, "Duplicate outcome input.id must fail with 409 conflict");
+
+    // Non-admin decision owner `grace` CANNOT supersede an existing org-wide outcome by reusing its correlationId!
+    const hijackOutcome = await callHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      correlationId: weeksLaterCorr,
+      decisionId: bobPrivate.id,
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "unknown",
+    }, grace);
+    assert.equal(hijackOutcome.status, 403, "Non-admin decision editor must NOT supersede another process's genuine outcome");
+
+    // --- Finding #10: `aiAttempts` MUST NOT be diluted by non-AI stage carrying `modelUse` ---
+    const dilutionCorr = `corr-no-dilution-${randomUUID().slice(0, 8)}`;
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: dilutionCorr,
+      stepKey: "human-review-tagged",
+      stageTimeClass: "waiting_for_person",
+      durationMs: 12000,
+      modelUse: "copilot.chat",
+    }, ada);
+    const dilutionSum = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { correlationId: dilutionCorr }, ada);
+    assert.equal(dilutionSum.llmOpsQuality.aiAttempts, 0, "waiting_for_person with modelUse tag must NOT dilute aiAttempts");
+
+    // --- Finding #9: `automation.outcomes.summary` scoped per `processId` & `departmentId` ---
+    const procACorr = `corr-proc-a-${randomUUID().slice(0, 8)}`;
+    const procBCorr = `corr-proc-b-${randomUUID().slice(0, 8)}`;
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: procACorr,
+      stepKey: "proc-a-step",
+      stageTimeClass: "outside_call",
+      durationMs: 200,
+      processId: "proc-alpha",
+      departmentId: bigDept.id,
+    }, ada);
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: procBCorr,
+      stepKey: "proc-b-step",
+      stageTimeClass: "outside_call",
+      durationMs: 200,
+      processId: "proc-beta",
+      departmentId: bigDept.id,
+    }, ada);
+    await okHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      correlationId: procACorr,
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "completed_in_business_terms",
+    }, ada);
+    await okHttp(AUTOMATION_OUTCOME_CAPABILITIES.record, {
+      correlationId: procBCorr,
+      connectionId: connCreated.id,
+      operationId: "invoices.settle",
+      gradedOutcome: "unknown",
+    }, ada);
+    const procASum = await okHttp<GradedOutcomeSummary>(AUTOMATION_OUTCOME_CAPABILITIES.summary, { processId: "proc-alpha" }, ada);
+    assert.equal(procASum.totalOutcomes, 1, "processId filter must return ONLY proc-alpha outcomes");
+    assert.equal(procASum.byGrade.completed_in_business_terms, 1);
+    assert.equal(procASum.unknownCount, 0);
+    const smallDeptOutcomeSum = await okHttp<GradedOutcomeSummary>(AUTOMATION_OUTCOME_CAPABILITIES.summary, { departmentId: smallDept.id }, ada);
+    assert.equal(smallDeptOutcomeSum.totalOutcomes, 0, "Small department outcome summary must be S.1 suppressed");
+
+    // --- Finding #3: ALL Part S.1 minimum group size & complementary suppression bypasses closed ---
+    // 3a. Combined-filter narrowing exclusively to smallDept (2 members < 5) -> suppressed!
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: `corr-small-narrow-${randomUUID().slice(0, 8)}`,
+      stepKey: "narrow-step",
+      stageTimeClass: "model_processing",
+      durationMs: 500,
+      modelUse: "bp77.narrow.small.only",
+      departmentId: smallDept.id,
+    }, ada);
+    const narrowSmallSum = await okHttp<ProcessStageSummary>(
+      AUTOMATION_STAGE_CAPABILITIES.summary,
+      { modelUse: "bp77.narrow.small.only" },
+      ada,
+    );
+    assert.equal(narrowSmallSum.suppressed, true, "Combined filter narrowing exclusively to <5 department must be suppressed");
+    assert.equal(narrowSmallSum.totalStages, 0);
+
+    // 3b. Org-wide `< minGroupSize` (3 active members < 5) -> top-level summary suppressed!
+    await harness.organization("org-tiny-s1", "Tiny Org S1");
+    const t1 = await harness.person("tiny1", "owner", "org-tiny-s1");
+    await harness.person("tiny2", "member", "org-tiny-s1");
+    await harness.person("tiny3", "member", "org-tiny-s1");
+    await okHttp("admin.setting.change", { key: "organization.privacy.minimumGroupSize", value: 5, expectedVersion: 0 }, t1);
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "tiny-corr",
+      stepKey: "tiny-step",
+      stageTimeClass: "model_processing",
+      durationMs: 250,
+    }, t1);
+    const tinyOrgSum = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, {}, t1);
+    assert.equal(tinyOrgSum.suppressed, true, "Org with <5 active members must suppress top-level stage summary");
+    assert.equal(tinyOrgSum.totalStages, 0);
+
+    // 3c. Total-minus-single-department subtraction (org-sub: big 5 + small 2 = 7):
+    // Org total is safe (>=5), BOTH `groupByDepartment` AND single-department `departmentId: big` MUST be suppressed!
+    await harness.organization("org-sub-s1", "Subtraction Org S1");
+    const subOwner = await harness.person("sub1", "owner", "org-sub-s1");
+    await okHttp("admin.setting.change", { key: "organization.privacy.minimumGroupSize", value: 5, expectedVersion: 0 }, subOwner);
+    const subMemberIds: string[] = [await getUserId(subOwner)];
+    for (let i = 2; i <= 7; i += 1) {
+      const h = await harness.person(`sub${i}`, "member", "org-sub-s1");
+      subMemberIds.push(await getUserId(h));
+    }
+    const subBigDept = await okHttp<{ id: string }>("organization.department.create", { name: "SubBig" }, subOwner);
+    const subSmallDept = await okHttp<{ id: string }>("organization.department.create", { name: "SubSmall" }, subOwner);
+    for (const uid of subMemberIds.slice(0, 5)) {
+      await okHttp("organization.member.departments.set", { userId: uid, primaryDepartmentId: subBigDept.id }, subOwner);
+    }
+    for (const uid of subMemberIds.slice(5, 7)) {
+      await okHttp("organization.member.departments.set", { userId: uid, primaryDepartmentId: subSmallDept.id }, subOwner);
+    }
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "sub-corr",
+      stepKey: "sub-big-step",
+      stageTimeClass: "model_processing",
+      durationMs: 400,
+      departmentId: subBigDept.id,
+    }, subOwner);
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "sub-corr",
+      stepKey: "sub-small-step",
+      stageTimeClass: "model_processing",
+      durationMs: 600,
+      departmentId: subSmallDept.id,
+    }, subOwner);
+    const subOrgTotal = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { groupByDepartment: true }, subOwner);
+    assert.notEqual(subOrgTotal.suppressed, true, "Org total of 7 active members must remain visible");
+    assert.equal(subOrgTotal.byDepartment?.find((d) => d.departmentId === subBigDept.id)?.suppressed, true, "Complementary suppression must suppress SubBig (7-5=2<5)");
+    assert.equal(subOrgTotal.byDepartment?.find((d) => d.departmentId === subSmallDept.id)?.suppressed, true);
+    const subSingleBig = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { departmentId: subBigDept.id }, subOwner);
+    assert.equal(subSingleBig.suppressed, true, "Single-department query for SubBig must ALSO be complementarily suppressed");
+
+    // 3d. Parent-minus-child subtraction (org-tree: parent = childBig(5) + childSmall(2), plus otherBig(5) = 12):
+    // `parent` & `otherBig` stay visible; `childSmall` AND `childBig` are BOTH suppressed!
+    await harness.organization("org-tree-s1", "Tree Org S1");
+    const treeOwner = await harness.person("tree1", "owner", "org-tree-s1");
+    await okHttp("admin.setting.change", { key: "organization.privacy.minimumGroupSize", value: 5, expectedVersion: 0 }, treeOwner);
+    const treeMemberIds: string[] = [await getUserId(treeOwner)];
+    for (let i = 2; i <= 12; i += 1) {
+      const h = await harness.person(`tree${i}`, "member", "org-tree-s1");
+      treeMemberIds.push(await getUserId(h));
+    }
+    const parentDept = await okHttp<{ id: string }>("organization.department.create", { name: "DivisionA" }, treeOwner);
+    const childBig = await okHttp<{ id: string }>("organization.department.create", { name: "ChildBig", parentId: parentDept.id }, treeOwner);
+    const childSmall = await okHttp<{ id: string }>("organization.department.create", { name: "ChildSmall", parentId: parentDept.id }, treeOwner);
+    const otherBig = await okHttp<{ id: string }>("organization.department.create", { name: "DivisionB" }, treeOwner);
+    for (const uid of treeMemberIds.slice(0, 5)) {
+      await okHttp("organization.member.departments.set", { userId: uid, primaryDepartmentId: childBig.id }, treeOwner);
+    }
+    for (const uid of treeMemberIds.slice(5, 7)) {
+      await okHttp("organization.member.departments.set", { userId: uid, primaryDepartmentId: childSmall.id }, treeOwner);
+    }
+    for (const uid of treeMemberIds.slice(7, 12)) {
+      await okHttp("organization.member.departments.set", { userId: uid, primaryDepartmentId: otherBig.id }, treeOwner);
+    }
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "tree-corr",
+      stepKey: "tree-cb",
+      stageTimeClass: "model_processing",
+      durationMs: 300,
+      departmentId: childBig.id,
+    }, treeOwner);
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "tree-corr",
+      stepKey: "tree-cs",
+      stageTimeClass: "model_processing",
+      durationMs: 300,
+      departmentId: childSmall.id,
+    }, treeOwner);
+    await okHttp(AUTOMATION_STAGE_CAPABILITIES.record, {
+      correlationId: "tree-corr",
+      stepKey: "tree-ob",
+      stageTimeClass: "model_processing",
+      durationMs: 300,
+      departmentId: otherBig.id,
+    }, treeOwner);
+    const treeSum = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { groupByDepartment: true }, treeOwner);
+    assert.equal(treeSum.byDepartment?.find((d) => d.departmentId === parentDept.id)?.suppressed, false);
+    assert.equal(treeSum.byDepartment?.find((d) => d.departmentId === otherBig.id)?.suppressed, false);
+    assert.equal(treeSum.byDepartment?.find((d) => d.departmentId === childSmall.id)?.suppressed, true);
+    assert.equal(treeSum.byDepartment?.find((d) => d.departmentId === childBig.id)?.suppressed, true, "Parent-minus-child suppression must suppress ChildBig");
+    const singleChildBig = await okHttp<ProcessStageSummary>(AUTOMATION_STAGE_CAPABILITIES.summary, { departmentId: childBig.id }, treeOwner);
+    assert.equal(singleChildBig.suppressed, true, "Single-department query for ChildBig must also be suppressed");
+
+    // --- Finding #11: Block spoofable label:/label_weight:/weight_score: prefixes in models.learning.capture.record ---
+    const spoofLabel = await callHttp("models.learning.capture.record", {
+      kind: "ai_outcome",
+      app: "automation",
+      outcome: "accepted",
+      objectTypes: ["label:completed_in_business_terms"],
+    }, bob);
+    assert.equal(spoofLabel.status, 400, "Spoofed label: prefix in models.learning.capture.record must be rejected");
+    const spoofWeight = await callHttp("models.learning.capture.record", {
+      kind: "ai_outcome",
+      app: "automation",
+      outcome: "accepted",
+      objectTypes: ["weight_score:100"],
+    }, bob);
+    assert.equal(spoofWeight.status, 400, "Spoofed weight_score: prefix in models.learning.capture.record must be rejected");
+
+    // --- Finding #8: True idempotency, departmentId population, primaryUserId opt-out & structureCapture=false ---
+    // 8a. Repeated calls to `models.learning.outcomes.attribute` MUST reuse exact same captureIds (zero duplicates)!
+    const reAttr1 = await okHttp<{ attributed: boolean; label: AttributedBusinessOutcomeLabel }>(
+      MODELS_OUTCOME_LABEL_CAPABILITIES.attribute,
+      { outcomeId: paidConfirm.outcome.id },
+      ada,
+    );
+    const reAttr2 = await okHttp<{ attributed: boolean; label: AttributedBusinessOutcomeLabel }>(
+      MODELS_OUTCOME_LABEL_CAPABILITIES.attribute,
+      { outcomeId: paidConfirm.outcome.id },
+      ada,
+    );
+    assert.deepEqual(reAttr1.label.captureIds, label.captureIds, "Re-attributing same outcome must be idempotent");
+    assert.deepEqual(reAttr2.label.captureIds, label.captureIds, "Repeated attribution must never create duplicate captures");
+
+    // Verify `departmentId` was populated on Ada's attributed capture (Ada belongs to bigDept)!
+    const autoCaptures = await harness.database.learning.listCaptures("default", { app: "automation", limit: 200 });
+    const paidCap = autoCaptures.find((c) => c.id === label.captureIds[0]);
+    assert.equal(paidCap?.departmentId, bigDept.id, "Attributed business-outcome capture must populate contributor departmentId");
+
+    // 8b. Primary contributor (`grace`) opts out -> Ada recording `completed_in_business_terms` on Grace's AI output
+    // MUST refuse attribution (`contributor_opted_out`) and write ZERO captures!
+    await okHttp("models.learning.optout.set", { structureOptOut: true }, grace);
+    const optOutCorr = `corr-grace-optout-${randomUUID().slice(0, 8)}`;
+    await harness.database.aiFeedback.putOutput({
+      workspace: "default",
+      outputId: `ai-out-grace-${randomUUID().slice(0, 8)}`,
+      outputKind: "copilot_answer",
+      app: "copilot",
+      useId: "copilot.chat",
+      modelId: "gpt-4.1",
+      knowledgeSources: [],
+      correlationId: optOutCorr,
+      recipientUserId: graceId,
+      outputTextRedacted: "Grace draft output",
+      createdAt: Date.now() - 86_400_000,
+    });
+    const optOutRec = await okHttp<{ outcome: OutsideGradedOutcomeRecord; labelAttribution?: { attributed: boolean; reason?: string } }>(
+      AUTOMATION_OUTCOME_CAPABILITIES.record,
+      {
+        correlationId: optOutCorr,
+        connectionId: connCreated.id,
+        operationId: "invoices.settle",
+        gradedOutcome: "completed_in_business_terms",
+      },
+      ada,
+    );
+    assert.equal(optOutRec.labelAttribution?.attributed, false, "Opted-out contributor's AI output must NOT be attributed for learning");
+    assert.equal(optOutRec.labelAttribution?.reason, "contributor_opted_out");
+
+    // 8c. Disabling `structureCapture: false` on `automation` policy blocks attribution cleanly!
+    await okHttp("models.learning.policy.set", {
+      scopeType: "organization",
+      app: "automation",
+      structureCapture: false,
+      contentCapture: false,
+    }, ada);
+    const disabledCorr = `corr-policy-off-${randomUUID().slice(0, 8)}`;
+    const policyOffRec = await okHttp<{ labelAttribution?: { attributed: boolean; reason?: string } }>(
+      AUTOMATION_OUTCOME_CAPABILITIES.record,
+      {
+        correlationId: disabledCorr,
+        connectionId: connCreated.id,
+        operationId: "invoices.settle",
+        gradedOutcome: "completed_in_business_terms",
+      },
+      ada,
+    );
+    assert.equal(policyOffRec.labelAttribution?.attributed, false);
+    assert.equal(policyOffRec.labelAttribution?.reason, "capture_disabled_by_policy");
   });
 }

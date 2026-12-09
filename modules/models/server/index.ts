@@ -317,6 +317,8 @@ export const models: ServerModule = {
       processOpsRepository: processOpsRepo,
       learningRepository: learningRepo,
       capturePort: learning.capturePort,
+      adminPrivileges: services.find(ADMIN_PRIVILEGES),
+      memberships: services.find(MEMBERSHIPS),
       aiFeedback: () => services.find(AI_FEEDBACK_PORT),
       ...(now ? { now } : {}),
     });

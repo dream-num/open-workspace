@@ -1445,6 +1445,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireMemberPerson(context);
       if (input.kind === "cited_qa" || input.kind === "org_style") await requireLearningAdmin(context);
+      // Finding #11: Reject caller-spoofed system-of-record business-outcome label prefixes.
+      const reservedPrefixes = ["label:", "label_weight:", "weight_score:", "graded_outcome:", "outcome:"];
+      if ((input.objectTypes ?? []).some((tag) => reservedPrefixes.some((p) => tag.trim().toLowerCase().startsWith(p)))) {
+        throw invalid("Reserved system-of-record outcome label prefixes (label:, label_weight:, weight_score:, graded_outcome:, outcome:) cannot be supplied via models.learning.capture.record.");
+      }
       return recordCaptureInternal(context, input.kind, input);
     }, memberAvailability),
 

@@ -3,6 +3,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { administers } from "@open-workspace/core/organization";
 import {
   AUTOMATION_STAGE_CAPABILITIES,
   FAILURE_CLASSES,
@@ -22,8 +23,10 @@ import {
   type StageClassBreakdown,
   type StageTimeClass,
 } from "@open-workspace/core/outcomes-stages";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { AiopsSignalIngestionPort } from "@open-workspace/server-core/aiops";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { DecisionsPort } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
@@ -36,6 +39,7 @@ import {
   smallGroupMessage,
   type MinimumGroupSizeService,
 } from "@open-workspace/server-core/privacy";
+import type { AutomationRepository } from "./repository.ts";
 
 /*
  * Part Y.2 (BP77; XSY-BP-002, XSY-BP-AT-01, XSY-BP-AT-03):
@@ -48,10 +52,14 @@ import {
  *   `model_output_invalid`, `outside_error`, `refused_by_policy`, `declined_by_person`,
  *   `expired_waiting`, `unknown`.
  * - Enforces strict attribution separation:
- *   - LLMOps counts ONLY `model_output_invalid` against AI quality error rate.
- *   - `outside_error` routes/correlates immediately into AIOps incidents (`AIOPS_SIGNAL_INGESTION_PORT`).
+ *   - LLMOps counts ONLY `model_processing` / `model_output_invalid` against AI quality error rate.
+ *   - `outside_error` routes/correlates into AIOps incidents ONLY for authorized ops/system callers,
+ *     and `aiopsIncidentId` / `incidentIds` are revealed ONLY to callers holding AIOps incident access.
  *   - `waiting_for_person` and `waiting_for_approval` feed attention & decision lead-time breakdowns cleanly.
- * - Enforces Part S.1 minimum group size suppression whenever grouped or filtered by department.
+ * - Enforces full Part S.1 minimum group size + complementary + parent-minus-child suppression across
+ *   org-wide, department-filtered, combined-filter, and department-grouped summaries.
+ * - Enforces strict authorization: org-wide reads/writes require ops/admin privilege; decision-scoped
+ *   reads/writes require live participant/editor access on that decision.
  * - Operates 100% unconditionally without any AI model configured (Part P.3).
  */
 
@@ -127,8 +135,11 @@ export interface StageSummaryInput {
 
 export interface StageMetricsServiceOptions {
   repository?: CrossSystemOutcomesRepository;
+  automationRepository?: AutomationRepository;
   events: Events;
   aiopsSignals?: () => AiopsSignalIngestionPort | undefined;
+  adminPrivileges?: () => AdminPrivilegeService | undefined;
+  decisions?: () => DecisionsPort | undefined;
   minimumGroupSize?: () => MinimumGroupSizeService | undefined;
   memberships?: Memberships;
   now?: () => number;
@@ -150,7 +161,7 @@ function assertNonGuest(context: ExecutionContext): void {
   }
 }
 
-function departmentSubtreeIds(
+export function departmentSubtreeIds(
   departments: readonly { id: string; parentId: string | null }[],
   rootId: string,
 ): Set<string> {
@@ -166,6 +177,128 @@ function departmentSubtreeIds(
     }
   }
   return result;
+}
+
+/**
+ * Evaluates full Part S.1 minimum group size + complementary + parent-minus-child suppression
+ * across ALL organization departments (mirroring `modules/models/server/learning.ts:1722-1763`).
+ */
+export async function evaluateDepartmentPrivacy(
+  memberships: Memberships | undefined,
+  workspaceId: string,
+  minGroupSize: number,
+): Promise<{
+  hasOrgMembers: boolean;
+  orgPool: Set<string>;
+  departments: { id: string; parentId: string | null; name: string; displayPath: string }[];
+  usersByDept: Map<string, Set<string>>;
+  suppressedDeptIds: Set<string>;
+}> {
+  if (!memberships) {
+    return {
+      hasOrgMembers: false,
+      orgPool: new Set(),
+      departments: [],
+      usersByDept: new Map(),
+      suppressedDeptIds: new Set(),
+    };
+  }
+
+  const hasOrgMembers = Boolean(memberships.listMembersForReview || memberships.memberIds);
+  const allMembers = memberships.listMembersForReview
+    ? await memberships.listMembersForReview(workspaceId).catch(() => [])
+    : [];
+  const activeMembers = allMembers.filter((m) => m.state === "active" && m.role !== "guest");
+  const orgPool = new Set<string>(
+    activeMembers.length > 0
+      ? activeMembers.map((m) => m.userId)
+      : ((await memberships.memberIds?.(workspaceId).catch(() => [])) ?? []),
+  );
+
+  const departments = memberships.listDepartments
+    ? await memberships.listDepartments(workspaceId).catch(() => [])
+    : [];
+  const profiles = memberships.memberProfiles
+    ? await memberships.memberProfiles(workspaceId).catch(() => new Map())
+    : new Map();
+
+  const usersByDept = new Map<string, Set<string>>();
+  for (const dept of departments) {
+    const deptUsers = new Set<string>();
+    if (memberships.departmentMemberUserIds) {
+      const ids = await memberships.departmentMemberUserIds(workspaceId, dept.id, true).catch(() => []);
+      for (const uid of ids) {
+        if (!hasOrgMembers || orgPool.size === 0 || orgPool.has(uid)) deptUsers.add(uid);
+      }
+    } else if (profiles.size > 0) {
+      const subtree = departmentSubtreeIds(departments, dept.id);
+      for (const [uid, profile] of profiles) {
+        if (profile.primaryDepartmentId && subtree.has(profile.primaryDepartmentId)) {
+          deptUsers.add(uid);
+          orgPool.add(uid);
+        }
+      }
+    }
+    usersByDept.set(dept.id, deptUsers);
+  }
+
+  // Run org-level complementary suppression over ALL organization departments.
+  type MaskRow = { departmentId: string; headcount: number; suppressed: boolean };
+  const rawEntries = departments.map((dept) => {
+    const userIds = usersByDept.get(dept.id) ?? new Set<string>();
+    const suppressed = userIds.size < minGroupSize;
+    return {
+      row: { departmentId: dept.id, headcount: userIds.size, suppressed } as MaskRow,
+      userIds,
+      suppress: (): MaskRow => ({ departmentId: dept.id, headcount: 0, suppressed: true }),
+    };
+  });
+
+  const evaluated = applyComplementarySuppression(orgPool, minGroupSize, rawEntries);
+  const suppressedDeptIds = new Set(evaluated.filter((r) => r.suppressed).map((r) => r.departmentId));
+
+  // Prevent parent-minus-child subtraction attacks:
+  // If a parent department P is unsuppressed, the union of its visible child departments' users must NOT
+  // leave a non-empty remainder `(P \ visibleChildren)` smaller than `minGroupSize`.
+  const childrenByParent = new Map<string, { id: string; parentId: string | null }[]>();
+  for (const dept of departments) {
+    if (!dept.parentId) continue;
+    const list = childrenByParent.get(dept.parentId) ?? [];
+    list.push(dept);
+    childrenByParent.set(dept.parentId, list);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const parent of departments) {
+      if (suppressedDeptIds.has(parent.id)) continue;
+      const children = childrenByParent.get(parent.id);
+      if (!children || children.length === 0) continue;
+      const parentUsers = usersByDept.get(parent.id) ?? new Set<string>();
+      const visibleChildren = children.filter((c) => !suppressedDeptIds.has(c.id));
+      if (visibleChildren.length === 0) continue;
+
+      const visibleChildUsers = new Set<string>();
+      for (const child of visibleChildren) {
+        for (const uid of usersByDept.get(child.id) ?? []) visibleChildUsers.add(uid);
+      }
+      let remainder = 0;
+      for (const uid of parentUsers) {
+        if (!visibleChildUsers.has(uid)) remainder += 1;
+      }
+      if (remainder > 0 && remainder < minGroupSize) {
+        // Suppress the smallest visible child of this parent so `parent - visibleChildren` cannot isolate the small group.
+        visibleChildren.sort(
+          (a, b) => (usersByDept.get(a.id)?.size ?? 0) - (usersByDept.get(b.id)?.size ?? 0) || a.id.localeCompare(b.id),
+        );
+        suppressedDeptIds.add(visibleChildren[0]!.id);
+        changed = true;
+      }
+    }
+  }
+
+  return { hasOrgMembers, orgPool, departments, usersByDept, suppressedDeptIds };
 }
 
 function computeStageMetrics(workspaceId: string, rows: readonly ProcessStageTimingRecord[]): ProcessStageSummary {
@@ -194,9 +327,9 @@ function computeStageMetrics(workspaceId: string, rows: readonly ProcessStageTim
     if (row.stageTimeClass === "waiting_for_person") waitingForPersonMs += row.durationMs;
     if (row.stageTimeClass === "waiting_for_approval") waitingForApprovalMs += row.durationMs;
 
-    const isAiStep = row.stageTimeClass === "model_processing"
-      || Boolean(row.modelUse)
-      || isLlmOpsFailureClass(row.failureClass);
+    // Count AI attempts strictly on `model_processing` stages or AI-attributable failure classes
+    // (never dilute with non-AI waiting/outside stages that merely carry a `modelUse` tag).
+    const isAiStep = row.stageTimeClass === "model_processing" || isLlmOpsFailureClass(row.failureClass);
     if (isAiStep) aiAttempts += 1;
 
     if (row.failureClass) {
@@ -265,8 +398,71 @@ function computeStageMetrics(workspaceId: string, rows: readonly ProcessStageTim
 
 export function createStageMetricsService(options: StageMetricsServiceOptions) {
   const repository = options.repository ?? memoryCrossSystemOutcomes();
-  const { events, aiopsSignals, minimumGroupSize, memberships } = options;
+  const { automationRepository, events, aiopsSignals, adminPrivileges, decisions, minimumGroupSize, memberships } = options;
   const now = options.now ?? Date.now;
+
+  async function hasOrgPrivilege(context: ExecutionContext, privileges: readonly string[]): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    const svc = adminPrivileges?.();
+    if (svc) {
+      if (await svc.isUnrestrictedAdmin(context)) return true;
+      const scope = await svc.scopeForPrivileges(context, [...privileges]);
+      return scope?.mode === "organization";
+    }
+    return administers(context.role) || context.scopes.includes("admin");
+  }
+
+  const canManageStages = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["automation.flows.manage", "automation.connections.manage"]);
+
+  const canReadOrgStages = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["automation.flows.manage", "automation.connections.manage", "models.process.manage"]);
+
+  const canTriggerAiopsSignal = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["admin.incidents.manage", "automation.connections.manage", "automation.flows.manage"]);
+
+  const canViewAiopsIncidents = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["admin.incidents.manage", "ops.aiops.view"]);
+
+  async function requireDecisionAccess(
+    context: ExecutionContext,
+    decisionId: string,
+    mode: "read" | "edit",
+  ): Promise<void> {
+    const port = decisions?.();
+    if (!port) {
+      throw new WorkspaceError("forbidden", "Decision access verification is unavailable.");
+    }
+    const decision = await port.getDecision(context, decisionId);
+    if (!decision) {
+      throw new WorkspaceError("not_found", `Decision ${decisionId} was not found.`);
+    }
+    if (mode === "edit" && context.actor.kind !== "system") {
+      const uid = context.actor.id;
+      const canEdit = decision.ownerId === uid
+        || decision.deciderIds.includes(uid)
+        || decision.consultedIds.includes(uid);
+      if (!canEdit) {
+        throw new WorkspaceError("forbidden", "You do not have permission to record stage timings on this decision.");
+      }
+    }
+  }
+
+  async function assertCanUseConnection(context: ExecutionContext, connectionId: string | undefined): Promise<void> {
+    if (!connectionId || !automationRepository || context.actor.kind === "system") return;
+    const conn = await automationRepository.connection(context.workspace, connectionId).catch(() => undefined);
+    if (!conn) return;
+    if (conn.users.everyone) return;
+    if (conn.users.people.includes(context.actor.id)) return;
+    if (conn.users.groups.length > 0 && memberships?.groupsOf) {
+      const userGroups = await memberships.groupsOf(context.workspace, context.actor.id).catch((): string[] => []);
+      if (conn.users.groups.some((g) => userGroups.includes(g))) return;
+    }
+    throw new WorkspaceError("forbidden", `You are not permitted to record metrics for connection "${connectionId}".`);
+  }
 
   async function recordStage(
     context: ExecutionContext,
@@ -288,6 +484,21 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       throw new WorkspaceError("invalid_input", `failureClass must be one of: ${FAILURE_CLASSES.join(", ")}.`);
     }
 
+    const decisionId = input.decisionId?.trim() || undefined;
+    const connectionId = input.connectionId?.trim() || undefined;
+    const isOpsAdmin = await canManageStages(context);
+
+    if (!isOpsAdmin) {
+      if (!decisionId) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Recording workspace-wide stage timings requires administrator or automation management privileges.",
+        );
+      }
+      await requireDecisionAccess(context, decisionId, "edit");
+      await assertCanUseConnection(context, connectionId);
+    }
+
     const currentMs = now();
     const endedAt = parseTimestampMs(input.endedAt, currentMs);
     let startedAt: number;
@@ -305,61 +516,64 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       durationMs = Math.max(0, endedAt - startedAt);
     }
 
+    const recordId = input.id?.trim() || randomUUID();
+    if (input.id?.trim()) {
+      const existing = await repository.getStageTiming(context.workspace, recordId);
+      if (existing) {
+        throw new WorkspaceError("conflict", `Stage timing "${recordId}" already exists and cannot be overwritten.`);
+      }
+    }
+
     const attributionOwner = input.failureClass ? failureAttributionOwner(input.failureClass) : undefined;
     let aiopsIncidentId: string | undefined;
 
-    // Clean Y.2 failure attribution routing: `outside_error` routes to AIOps incidents seam, never LLMOps!
-    if (input.failureClass === "outside_error") {
+    // Clean Y.2 failure attribution routing: `outside_error` routes to AIOps incidents ONLY for
+    // authorized ops/admin/system callers so unprivileged users cannot flood P1 operational incidents.
+    if (input.failureClass === "outside_error" && (await canTriggerAiopsSignal(context))) {
       const ingestion = aiopsSignals?.();
       if (ingestion) {
-        const connLabel = input.connectionId?.trim() || stepKey;
+        const connLabel = connectionId || stepKey;
         const statusPart = input.httpStatus !== undefined ? ` (HTTP ${input.httpStatus})` : "";
         try {
           const correlated = await ingestion.correlateSystemSignal(context.workspace, {
             kind: "outside_error",
             component: "outside.connection",
-            title: `Outside connection error on ${connLabel}${statusPart}`,
+            title: `Outside system call failure on ${connLabel}${statusPart}`,
             summary: input.errorMessage?.trim()
-              || `Outside call step "${stepKey}" failed with outside_error${statusPart} (correlation ${correlationId}).`,
-            source: "automation.stages",
+              || `Process step "${stepKey}" (correlation ${correlationId}) encountered outside_error on ${connLabel}${statusPart}.`,
             severity: "p1",
-            correlationKey: input.connectionId?.trim()
-              ? `outside.connection:${input.connectionId.trim()}`
-              : `outside.connection:${stepKey}`,
-            occurredAt: endedAt,
+            source: "automation",
             details: {
               correlationId,
               stepKey,
-              stageTimeClass: input.stageTimeClass,
-              failureClass: input.failureClass,
-              ...(input.connectionId ? { connectionId: input.connectionId } : {}),
-              ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+              ...(connectionId ? { connectionId } : {}),
+              ...(decisionId ? { decisionId } : {}),
               ...(input.flowRunId ? { flowRunId: input.flowRunId } : {}),
               ...(input.httpStatus !== undefined ? { httpStatus: input.httpStatus } : {}),
+              failureClass: input.failureClass,
             },
           });
-          aiopsIncidentId = correlated.incidentId;
+          aiopsIncidentId = correlated?.incidentId;
         } catch {
-          // AIOps correlation is best-effort when AIOps is not configured; never lose stage timing persistence.
+          // Never fail recording stage telemetry if AIOps incident service is unavailable.
         }
       }
     }
 
     const metadata: Record<string, unknown> = {
       ...(input.metadata ?? {}),
-      ...(input.processId?.trim() ? { processId: input.processId.trim() } : {}),
-      ...(input.departmentId?.trim() ? { departmentId: input.departmentId.trim() } : {}),
-      ...(input.errorMessage?.trim() ? { errorMessage: input.errorMessage.trim().slice(0, 1000) } : {}),
+      ...(input.processId ? { processId: input.processId } : {}),
+      ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+      ...(input.errorMessage ? { errorMessage: input.errorMessage } : {}),
       ...(input.httpStatus !== undefined ? { httpStatus: input.httpStatus } : {}),
       ...(aiopsIncidentId ? { aiopsIncidentId } : {}),
-      ...(context.actor.kind === "person" ? { actorId: context.actor.id } : {}),
     };
 
     const record: ProcessStageTimingRecord = {
-      id: input.id?.trim() || randomUUID(),
+      id: recordId,
       workspaceId: context.workspace,
       correlationId,
-      ...(input.decisionId?.trim() ? { decisionId: input.decisionId.trim() } : {}),
+      ...(decisionId ? { decisionId } : {}),
       ...(input.flowRunId?.trim() ? { flowRunId: input.flowRunId.trim() } : {}),
       stepKey,
       stageTimeClass: input.stageTimeClass,
@@ -367,13 +581,16 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       durationMs,
       startedAt,
       endedAt,
-      ...(input.connectionId?.trim() ? { connectionId: input.connectionId.trim() } : {}),
+      ...(connectionId ? { connectionId } : {}),
       ...(input.modelUse?.trim() ? { modelUse: input.modelUse.trim() } : {}),
       ...(input.taskId?.trim() ? { taskId: input.taskId.trim() } : {}),
       ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     };
 
     await repository.putStageTiming(record);
+
+    const maySeeIncident = aiopsIncidentId !== undefined && (await canViewAiopsIncidents(context));
+
     await events.publish(context, OUTCOMES_STAGES_EVENTS.stageRecorded, {
       id: record.id,
       correlationId: record.correlationId,
@@ -389,64 +606,22 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       ...(record.connectionId ? { connectionId: record.connectionId } : {}),
       ...(record.modelUse ? { modelUse: record.modelUse } : {}),
       ...(record.taskId ? { taskId: record.taskId } : {}),
-      ...(aiopsIncidentId ? { aiopsIncidentId } : {}),
+      ...(maySeeIncident ? { aiopsIncidentId } : {}),
     }, { subject: record.id });
 
+    // Never expose internal `aiopsIncidentId` in stage metadata or response to callers lacking AIOps access.
+    const safeStage: ProcessStageTimingRecord = !maySeeIncident && record.metadata?.aiopsIncidentId
+      ? {
+          ...record,
+          metadata: Object.fromEntries(Object.entries(record.metadata).filter(([k]) => k !== "aiopsIncidentId")),
+        }
+      : record;
+
     return {
-      stage: record,
+      stage: safeStage,
       ...(attributionOwner ? { attributionOwner } : {}),
-      ...(aiopsIncidentId ? { aiopsIncidentId } : {}),
+      ...(maySeeIncident ? { aiopsIncidentId } : {}),
     };
-  }
-
-  async function computeDepartmentUsers(
-    workspaceId: string,
-    rows: readonly ProcessStageTimingRecord[],
-  ): Promise<{
-    departments: { id: string; parentId: string | null; name: string; displayPath: string }[];
-    orgPool: Set<string>;
-    usersByDept: Map<string, Set<string>>;
-  }> {
-    const [departments, profiles, memberIds] = await Promise.all([
-      memberships?.listDepartments ? memberships.listDepartments(workspaceId).catch(() => []) : Promise.resolve([]),
-      memberships?.memberProfiles ? memberships.memberProfiles(workspaceId).catch(() => new Map()) : Promise.resolve(new Map()),
-      memberships?.memberIds ? memberships.memberIds(workspaceId).catch(() => []) : Promise.resolve([]),
-    ]);
-
-    const orgPool = new Set<string>(memberIds);
-    const usersByDept = new Map<string, Set<string>>();
-
-    for (const dept of departments) {
-      const deptUsers = new Set<string>();
-      if (memberships?.departmentMemberUserIds) {
-        const ids = await memberships.departmentMemberUserIds(workspaceId, dept.id, true).catch(() => []);
-        for (const uid of ids) {
-          if (orgPool.size === 0 || orgPool.has(uid)) deptUsers.add(uid);
-        }
-      } else if (profiles.size > 0) {
-        const subtree = departmentSubtreeIds(departments, dept.id);
-        for (const [uid, profile] of profiles) {
-          if (profile.primaryDepartmentId && subtree.has(profile.primaryDepartmentId)) {
-            deptUsers.add(uid);
-            orgPool.add(uid);
-          }
-        }
-      }
-      usersByDept.set(dept.id, deptUsers);
-    }
-
-    for (const row of rows) {
-      const deptId = typeof row.metadata?.departmentId === "string" ? row.metadata.departmentId : undefined;
-      const actorId = typeof row.metadata?.actorId === "string" ? row.metadata.actorId : undefined;
-      if (actorId) orgPool.add(actorId);
-      if (!deptId) continue;
-      if (!usersByDept.has(deptId)) usersByDept.set(deptId, new Set());
-      if (actorId && !departments.some((d) => d.id === deptId)) {
-        usersByDept.get(deptId)!.add(actorId);
-      }
-    }
-
-    return { departments, orgPool, usersByDept };
   }
 
   async function summarizeStages(
@@ -454,9 +629,30 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
     input: StageSummaryInput = {},
   ): Promise<ProcessStageSummary> {
     assertNonGuest(context);
+    const decisionId = input.decisionId?.trim() || undefined;
+    const departmentId = input.departmentId?.trim() || undefined;
+
+    if (decisionId) {
+      // Participant-only decision read access (no blanket admin bypass).
+      await requireDecisionAccess(context, decisionId, "read");
+    } else if (!(await canReadOrgStages(context))) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Reading workspace-wide stage timing summaries requires administrator, automation, or process-operations privileges.",
+      );
+    }
+
+    const mayViewIncidents = await canViewAiopsIncidents(context);
+    const stripIncidents = (summary: ProcessStageSummary): ProcessStageSummary => {
+      if (!mayViewIncidents) {
+        summary.aiOpsRouting = { ...summary.aiOpsRouting, incidentIds: [] };
+      }
+      return summary;
+    };
+
     const rawRows = await repository.listStageTimings(context.workspace, {
       ...(input.correlationId ? { correlationId: input.correlationId } : {}),
-      ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+      ...(decisionId ? { decisionId } : {}),
       ...(input.flowRunId ? { flowRunId: input.flowRunId } : {}),
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
       ...(input.modelUse ? { modelUse: input.modelUse } : {}),
@@ -470,67 +666,137 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       rows = rows.filter((r) => r.metadata?.processId === input.processId);
     }
 
-    // S.1 minimum group size check when filtered by a single departmentId
-    if (input.departmentId) {
+    // Full Part S.1 minimum group size + complementary + parent-minus-child suppression
+    // on all non-decision-scoped (org/department/process) summaries.
+    if (!decisionId) {
       const minGroupSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
-      const { departments, usersByDept } = await computeDepartmentUsers(context.workspace, rows);
-      const subtree = departments.length > 0
-        ? departmentSubtreeIds(departments, input.departmentId)
-        : new Set([input.departmentId]);
-      rows = rows.filter((r) => {
-        const d = typeof r.metadata?.departmentId === "string" ? r.metadata.departmentId : undefined;
-        return d !== undefined && subtree.has(d);
+      const privacy = await evaluateDepartmentPrivacy(memberships, context.workspace, minGroupSize);
+
+      const suppressedSummary = (headcount: number): ProcessStageSummary => stripIncidents({
+        ...computeStageMetrics(context.workspace, []),
+        suppressed: true,
+        headcount,
+        minimumGroupSize: minGroupSize,
+        message: smallGroupMessage(minGroupSize),
       });
-      const headcount = usersByDept.get(input.departmentId)?.size ?? 0;
-      if (headcount < minGroupSize) {
-        const empty = computeStageMetrics(context.workspace, []);
-        return {
-          ...empty,
-          suppressed: true,
-          headcount,
-          minimumGroupSize: minGroupSize,
-          message: smallGroupMessage(minGroupSize),
-        };
-      }
-    }
 
-    const summary = computeStageMetrics(context.workspace, rows);
-
-    if (input.groupByDepartment) {
-      const minGroupSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
-      const { departments, orgPool, usersByDept } = await computeDepartmentUsers(context.workspace, rows);
-      const deptNameById = new Map(departments.map((d) => [d.id, d.displayPath || d.name]));
-      const rowsByDept = new Map<string, ProcessStageTimingRecord[]>();
-      for (const row of rows) {
-        const deptId = typeof row.metadata?.departmentId === "string" ? row.metadata.departmentId : undefined;
-        if (!deptId) continue;
-        const list = rowsByDept.get(deptId) ?? [];
-        list.push(row);
-        rowsByDept.set(deptId, list);
-      }
-
-      const rawEntries = [...rowsByDept.entries()].map(([deptId, deptRows]) => {
-        const userSet = usersByDept.get(deptId) ?? new Set<string>();
-        const headcount = userSet.size;
-        const deptName = deptNameById.get(deptId);
-        const suppressed = headcount < minGroupSize;
-        const m = computeStageMetrics(context.workspace, deptRows);
-        const makeSuppressed = (): DepartmentStageSummary => ({
-          departmentId: deptId,
-          ...(deptName ? { departmentName: deptName } : {}),
-          suppressed: true,
-          headcount,
-          minimumGroupSize: minGroupSize,
-          message: smallGroupMessage(minGroupSize),
-          totalStages: null,
-          totalDurationMs: null,
-          aiErrorRate: null,
-          humanWaitingMs: null,
+      // 1. Single-department query: check department existence, primary threshold, AND complementary/parent-minus-child suppression!
+      if (departmentId) {
+        if (memberships?.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
+          throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist or is archived.`);
+        }
+        const headcount = privacy.usersByDept.get(departmentId)?.size ?? 0;
+        if (headcount < minGroupSize || privacy.suppressedDeptIds.has(departmentId)) {
+          return suppressedSummary(headcount);
+        }
+        const subtree = privacy.departments.length > 0
+          ? departmentSubtreeIds(privacy.departments, departmentId)
+          : new Set([departmentId]);
+        rows = rows.filter((r) => {
+          const d = typeof r.metadata?.departmentId === "string" ? r.metadata.departmentId : undefined;
+          return d !== undefined && subtree.has(d);
         });
-        const row: DepartmentStageSummary = suppressed
-          ? makeSuppressed()
-          : {
-              departmentId: deptId,
+      } else if (privacy.hasOrgMembers && privacy.orgPool.size < minGroupSize) {
+        // 2. Top-level org-wide suppression when active org headcount < minimumGroupSize!
+        return suppressedSummary(privacy.orgPool.size);
+      }
+
+      // 3. Combined-filter cohort suppression:
+      //    If combined filters (processId, modelUse, sinceMs..untilMs, correlationId, flowRunId, etc.) narrow
+      //    matching rows exclusively to suppressed department(s) or fewer than `minGroupSize` represented people,
+      //    suppress the aggregate so differential filters cannot reconstruct small departments or individuals!
+      if (rows.length > 0 && privacy.departments.length > 0) {
+        const representedDepts = new Set<string>();
+        let allHaveDept = true;
+        const representedActors = new Set<string>();
+        let allHaveActor = true;
+
+        for (const r of rows) {
+          const d = typeof r.metadata?.departmentId === "string" ? r.metadata.departmentId : undefined;
+          if (d) representedDepts.add(d);
+          else allHaveDept = false;
+          const a = typeof r.metadata?.actorId === "string" ? r.metadata.actorId : undefined;
+          if (a) representedActors.add(a);
+          else allHaveActor = false;
+        }
+
+        if (allHaveActor && representedActors.size > 0 && representedActors.size < minGroupSize) {
+          return suppressedSummary(representedActors.size);
+        }
+        if (allHaveDept && representedDepts.size > 0) {
+          const unionUsers = new Set<string>();
+          for (const d of representedDepts) {
+            for (const uid of privacy.usersByDept.get(d) ?? []) unionUsers.add(uid);
+          }
+          let remainder = 0;
+          for (const uid of privacy.orgPool) {
+            if (!unionUsers.has(uid)) remainder += 1;
+          }
+          // Suppress when the matched department union is directly below `minGroupSize`, OR when subtracting
+          // it from the org pool would isolate a non-empty remainder smaller than `minGroupSize`!
+          if (unionUsers.size < minGroupSize || (remainder > 0 && remainder < minGroupSize)) {
+            return suppressedSummary(unionUsers.size);
+          }
+        }
+      }
+
+      const summary = computeStageMetrics(context.workspace, rows);
+      summary.minimumGroupSize = minGroupSize;
+      if (departmentId) {
+        summary.headcount = privacy.usersByDept.get(departmentId)?.size ?? 0;
+      } else if (privacy.hasOrgMembers) {
+        summary.headcount = privacy.orgPool.size;
+      }
+
+      if (input.groupByDepartment) {
+        const deptNameById = new Map(privacy.departments.map((d) => [d.id, d.displayPath || d.name]));
+        const rowsByDept = new Map<string, ProcessStageTimingRecord[]>();
+        for (const row of rows) {
+          const d = typeof row.metadata?.departmentId === "string" ? row.metadata.departmentId : undefined;
+          if (!d) continue;
+          const list = rowsByDept.get(d) ?? [];
+          list.push(row);
+          rowsByDept.set(d, list);
+        }
+
+        // Include ALL organization departments (plus any ad-hoc departmentId appearing on rows)
+        // so complementary suppression reflects the true full org department partition.
+        const allDeptIds = new Set<string>(privacy.departments.map((d) => d.id));
+        for (const d of rowsByDept.keys()) allDeptIds.add(d);
+
+        const byDepartment: DepartmentStageSummary[] = [];
+        for (const d of allDeptIds) {
+          const subtree = privacy.departments.length > 0
+            ? departmentSubtreeIds(privacy.departments, d)
+            : new Set([d]);
+          const deptRows: ProcessStageTimingRecord[] = [];
+          for (const subId of subtree) {
+            const subRows = rowsByDept.get(subId);
+            if (subRows) deptRows.push(...subRows);
+          }
+
+          const userSet = privacy.usersByDept.get(d) ?? new Set<string>();
+          const headcount = userSet.size;
+          const deptName = deptNameById.get(d);
+          const isSuppressed = headcount < minGroupSize || privacy.suppressedDeptIds.has(d);
+
+          if (isSuppressed) {
+            byDepartment.push({
+              departmentId: d,
+              ...(deptName ? { departmentName: deptName } : {}),
+              suppressed: true,
+              headcount,
+              minimumGroupSize: minGroupSize,
+              message: smallGroupMessage(minGroupSize),
+              totalStages: null,
+              totalDurationMs: null,
+              aiErrorRate: null,
+              humanWaitingMs: null,
+            });
+          } else {
+            const m = computeStageMetrics(context.workspace, deptRows);
+            byDepartment.push({
+              departmentId: d,
               ...(deptName ? { departmentName: deptName } : {}),
               suppressed: false,
               headcount,
@@ -539,20 +805,16 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
               totalDurationMs: m.totalDurationMs,
               aiErrorRate: m.llmOpsQuality.aiErrorRate,
               humanWaitingMs: m.humanWaiting.totalHumanWaitingMs,
-            };
-        return {
-          row,
-          userIds: userSet,
-          suppress: makeSuppressed,
-        };
-      });
+            });
+          }
+        }
+        summary.byDepartment = byDepartment;
+      }
 
-      const byDepartment = applyComplementarySuppression(orgPool, minGroupSize, rawEntries);
-      summary.minimumGroupSize = minGroupSize;
-      summary.byDepartment = byDepartment;
+      return stripIncidents(summary);
     }
 
-    return summary;
+    return stripIncidents(computeStageMetrics(context.workspace, rows));
   }
 
   const stageSummarySchema: JsonSchema = {
@@ -687,7 +949,7 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       channels: [...allChannels],
       requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "automation.run" }],
-      description: "Records a process, flow, or decision step timing classified into one of the 6 Y.2 stage-time classes and optional 6 failure classes, routing outside_error signals to AIOps incidents without inflating LLMOps AI error rates, and publishes automation.stage.recorded.",
+      description: "Records a process, flow, or decision step timing classified into one of the 6 Y.2 stage-time classes and optional 6 failure classes, routing outside_error signals to AIOps incidents for authorized callers without inflating LLMOps AI error rates, and publishes automation.stage.recorded.",
       input: {
         type: "object",
         additionalProperties: false,
@@ -737,7 +999,7 @@ export function createStageMetricsService(options: StageMetricsServiceOptions) {
       channels: [...allChannels],
       requires: { scopes: ["read"] },
       acts: [{ act: "read", resource: "automation.run" }],
-      description: "Returns separated Y.2 stage-time and failure-class breakdowns per correlation, decision, flow run, process, or department (enforcing Part S.1 minimum group size when department-grouped), with LLMOps error rate strictly counting only model_output_invalid.",
+      description: "Returns separated Y.2 stage-time and failure-class breakdowns per correlation, decision, flow run, process, or department (enforcing Part S.1 minimum group size and complementary suppression), with LLMOps error rate strictly counting only model_processing / model_output_invalid.",
       input: {
         type: "object",
         additionalProperties: false,

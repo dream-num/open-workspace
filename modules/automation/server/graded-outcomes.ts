@@ -3,6 +3,7 @@ import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capa
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { EventDefinition } from "@open-workspace/core/event";
+import { administers } from "@open-workspace/core/organization";
 import {
   AUTOMATION_OUTCOME_CAPABILITIES,
   classifyHttpResponseGrade,
@@ -19,14 +20,19 @@ import {
   type OutsideGradedOutcomeRecord,
 } from "@open-workspace/core/outcomes-stages";
 import { externalRecordSchema, type ExternalRecordReference } from "@open-workspace/core/resource";
+import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { DecisionsPort } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
   memoryCrossSystemOutcomes,
   type CrossSystemOutcomesRepository,
   type OutcomeLabelsPort,
 } from "@open-workspace/server-core/outcomes-stages";
+import { getMinimumGroupSize, type MinimumGroupSizeService } from "@open-workspace/server-core/privacy";
 import type { AutomationRepository } from "./repository.ts";
+import { departmentSubtreeIds, evaluateDepartmentPrivacy } from "./stage-metrics.ts";
 
 /*
  * Part Y.3 (BP77; XSY-BP-003, XSY-BP-AT-02, XSY-BP-AT-07):
@@ -36,6 +42,8 @@ import type { AutomationRepository } from "./repository.ts";
  *   (`http_2xx`, `webhook_receipt`, `poll_status`, `erp_business_event`, etc.).
  * - Tracks progression (`sent` -> `accepted` -> `stored` -> `completed_in_business_terms`, or `unknown`
  *   when confirmation never arrives / times out / cannot be verified) via append-only supersession.
+ * - Strict authorization: org-wide writes/reads require admin/automation/process-ops privileges;
+ *   decision-scoped writes/reads require live participant/editor access on that decision and connection permission.
  * - Strict `unknown` isolation:
  *   - Displayed separately (`unknownCount` / `unknownRate`).
  *   - NEVER counted as success and NEVER counted as failure in success/failure rates.
@@ -113,6 +121,8 @@ export interface SummarizeGradedOutcomesInput {
   decisionId?: string;
   connectionId?: string;
   operationId?: string;
+  processId?: string;
+  departmentId?: string;
   sinceMs?: number;
   untilMs?: number;
 }
@@ -121,6 +131,10 @@ export interface GradedOutcomesServiceOptions {
   repository?: CrossSystemOutcomesRepository;
   automationRepository?: AutomationRepository;
   events: Events;
+  adminPrivileges?: () => AdminPrivilegeService | undefined;
+  decisions?: () => DecisionsPort | undefined;
+  minimumGroupSize?: () => MinimumGroupSizeService | undefined;
+  memberships?: Memberships;
   outcomeLabels?: () => OutcomeLabelsPort | undefined;
   now?: () => number;
 }
@@ -141,10 +155,84 @@ function assertNonGuest(context: ExecutionContext): void {
   }
 }
 
+function emptyOutcomeSummary(workspaceId: string): GradedOutcomeSummary {
+  return {
+    workspaceId,
+    totalOutcomes: 0,
+    byGrade: { sent: 0, accepted: 0, stored: 0, completed_in_business_terms: 0, unknown: 0 },
+    succeededCount: 0,
+    inFlightCount: 0,
+    failedCount: 0,
+    unknownCount: 0,
+    unknownRate: 0,
+    knownOutcomesCount: 0,
+    successRate: null,
+    businessCompletionRate: null,
+    excludedFromLearningCount: 0,
+  };
+}
+
 export function createGradedOutcomesService(options: GradedOutcomesServiceOptions) {
   const repository = options.repository ?? memoryCrossSystemOutcomes();
-  const { automationRepository, events, outcomeLabels } = options;
+  const { automationRepository, events, adminPrivileges, decisions, minimumGroupSize, memberships, outcomeLabels } = options;
   const now = options.now ?? Date.now;
+
+  async function hasOrgPrivilege(context: ExecutionContext, privileges: readonly string[]): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+    const svc = adminPrivileges?.();
+    if (svc) {
+      if (await svc.isUnrestrictedAdmin(context)) return true;
+      const scope = await svc.scopeForPrivileges(context, [...privileges]);
+      return scope?.mode === "organization";
+    }
+    return administers(context.role) || context.scopes.includes("admin");
+  }
+
+  const canManageOutcomes = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["automation.connections.manage", "automation.flows.manage"]);
+
+  const canReadOrgOutcomes = (context: ExecutionContext) =>
+    hasOrgPrivilege(context, ["automation.connections.manage", "automation.flows.manage", "models.process.manage"]);
+
+  async function requireDecisionAccess(
+    context: ExecutionContext,
+    decisionId: string,
+    mode: "read" | "edit",
+  ): Promise<void> {
+    const port = decisions?.();
+    if (!port) {
+      throw new WorkspaceError("forbidden", "Decision access verification is unavailable.");
+    }
+    const decision = await port.getDecision(context, decisionId);
+    if (!decision) {
+      throw new WorkspaceError("not_found", `Decision ${decisionId} was not found.`);
+    }
+    if (mode === "edit" && context.actor.kind !== "system") {
+      const uid = context.actor.id;
+      const canEdit = decision.ownerId === uid
+        || decision.deciderIds.includes(uid)
+        || decision.consultedIds.includes(uid);
+      if (!canEdit) {
+        throw new WorkspaceError("forbidden", "You do not have permission to record outside outcomes on this decision.");
+      }
+    }
+  }
+
+  async function assertCanUseConnection(context: ExecutionContext, connectionId: string): Promise<void> {
+    if (!automationRepository || context.actor.kind === "system") return;
+    const conn = await automationRepository.connection(context.workspace, connectionId).catch(() => undefined);
+    if (!conn) return;
+    if (conn.users.everyone) return;
+    if (conn.users.people.includes(context.actor.id)) return;
+    if (conn.users.groups.length > 0 && memberships?.groupsOf) {
+      const userGroups = await memberships.groupsOf(context.workspace, context.actor.id).catch((): string[] => []);
+      if (conn.users.groups.some((g) => userGroups.includes(g))) return;
+    }
+    throw new WorkspaceError("forbidden", `You are not permitted to record outcomes for connection "${connectionId}".`);
+  }
 
   async function resolveConfirmationMethod(
     workspaceId: string,
@@ -173,9 +261,22 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
     const correlationId = input.correlationId?.trim();
     const connectionId = input.connectionId?.trim();
     const operationId = input.operationId?.trim();
+    const decisionId = input.decisionId?.trim() || undefined;
     if (!correlationId) throw new WorkspaceError("invalid_input", "correlationId is required.");
     if (!connectionId) throw new WorkspaceError("invalid_input", "connectionId is required.");
     if (!operationId) throw new WorkspaceError("invalid_input", "operationId is required.");
+
+    const isOpsAdmin = await canManageOutcomes(context);
+    if (!isOpsAdmin) {
+      if (!decisionId) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Recording workspace-wide outside outcomes requires administrator or automation connection management privileges.",
+        );
+      }
+      await requireDecisionAccess(context, decisionId, "edit");
+      await assertCanUseConnection(context, connectionId);
+    }
 
     const confirmationMethod = await resolveConfirmationMethod(
       context.workspace,
@@ -199,12 +300,13 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
 
     const recordedAt = now();
     const validFrom = parseTimestampMs(input.validFrom, recordedAt);
+    const recordId = input.id?.trim() || randomUUID();
 
     const record: OutsideGradedOutcomeRecord = {
-      id: input.id?.trim() || randomUUID(),
+      id: recordId,
       workspaceId: context.workspace,
       correlationId,
-      ...(input.decisionId?.trim() ? { decisionId: input.decisionId.trim() } : {}),
+      ...(decisionId ? { decisionId } : {}),
       connectionId,
       operationId,
       confirmationMethod,
@@ -218,6 +320,28 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
     };
 
     await repository.atomically(async (store) => {
+      if (input.id?.trim()) {
+        const existing = await store.getGradedOutcome(context.workspace, recordId);
+        if (existing) {
+          throw new WorkspaceError("conflict", `Graded outcome "${recordId}" already exists and cannot be overwritten.`);
+        }
+      }
+      if (!isOpsAdmin) {
+        const activeOnKey = await store.listGradedOutcomes(context.workspace, {
+          correlationId,
+          connectionId,
+          operationId,
+          includeSuperseded: false,
+          limit: 50,
+        });
+        const foreign = activeOnKey.find((row) => row.decisionId !== decisionId);
+        if (foreign) {
+          throw new WorkspaceError(
+            "forbidden",
+            "Cannot supersede an existing outside outcome belonging to another process or decision.",
+          );
+        }
+      }
       await store.supersedeGradedOutcomes(
         context.workspace,
         { correlationId, connectionId, operationId },
@@ -269,9 +393,19 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
     input: ListGradedOutcomesInput = {},
   ): Promise<{ outcomes: OutsideGradedOutcomeRecord[] }> {
     assertNonGuest(context);
+    const decisionId = input.decisionId?.trim() || undefined;
+    if (decisionId) {
+      await requireDecisionAccess(context, decisionId, "read");
+    } else if (!(await canReadOrgOutcomes(context))) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Listing workspace-wide outside outcomes requires administrator, automation, or process-operations privileges.",
+      );
+    }
+
     const outcomes = await repository.listGradedOutcomes(context.workspace, {
       ...(input.correlationId ? { correlationId: input.correlationId } : {}),
-      ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+      ...(decisionId ? { decisionId } : {}),
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
       ...(input.operationId ? { operationId: input.operationId } : {}),
       ...(input.gradedOutcome ? { gradedOutcome: input.gradedOutcome } : {}),
@@ -288,9 +422,43 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
     input: SummarizeGradedOutcomesInput = {},
   ): Promise<GradedOutcomeSummary> {
     assertNonGuest(context);
-    const active = await repository.listGradedOutcomes(context.workspace, {
+    const decisionId = input.decisionId?.trim() || undefined;
+    const processId = input.processId?.trim() || undefined;
+    const departmentId = input.departmentId?.trim() || undefined;
+
+    if (decisionId) {
+      await requireDecisionAccess(context, decisionId, "read");
+    } else if (!(await canReadOrgOutcomes(context))) {
+      throw new WorkspaceError(
+        "forbidden",
+        "Summarizing workspace-wide outside outcomes requires administrator, automation, or process-operations privileges.",
+      );
+    }
+
+    // Enforce S.1 minimum group size & complementary suppression when scoped to a department without decisionId.
+    let deptSubtree: Set<string> | undefined;
+    if (!decisionId && (departmentId || processId)) {
+      const minGroupSize = await getMinimumGroupSize(minimumGroupSize?.(), context.workspace);
+      const privacy = await evaluateDepartmentPrivacy(memberships, context.workspace, minGroupSize);
+      if (departmentId) {
+        if (memberships?.departmentExists && !(await memberships.departmentExists(context.workspace, departmentId))) {
+          throw new WorkspaceError("not_found", `Department "${departmentId}" does not exist or is archived.`);
+        }
+        const headcount = privacy.usersByDept.get(departmentId)?.size ?? 0;
+        if (headcount < minGroupSize || privacy.suppressedDeptIds.has(departmentId)) {
+          return emptyOutcomeSummary(context.workspace);
+        }
+        deptSubtree = privacy.departments.length > 0
+          ? departmentSubtreeIds(privacy.departments, departmentId)
+          : new Set([departmentId]);
+      } else if (privacy.hasOrgMembers && privacy.orgPool.size < minGroupSize) {
+        return emptyOutcomeSummary(context.workspace);
+      }
+    }
+
+    let active = await repository.listGradedOutcomes(context.workspace, {
       ...(input.correlationId ? { correlationId: input.correlationId } : {}),
-      ...(input.decisionId ? { decisionId: input.decisionId } : {}),
+      ...(decisionId ? { decisionId } : {}),
       ...(input.connectionId ? { connectionId: input.connectionId } : {}),
       ...(input.operationId ? { operationId: input.operationId } : {}),
       ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
@@ -298,6 +466,25 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
       includeSuperseded: false,
       limit: 5000,
     });
+
+    // Finding #9: Scope graded outcomes strictly to the process & department's correlation/decision scope!
+    if (processId || deptSubtree) {
+      const matchingStages = await repository.listStageTimings(context.workspace, {
+        ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
+        ...(input.untilMs !== undefined ? { untilMs: input.untilMs } : {}),
+        limit: 5000,
+      });
+      const allowedCorrelations = new Set<string>();
+      for (const st of matchingStages) {
+        if (processId && st.metadata?.processId !== processId) continue;
+        if (deptSubtree) {
+          const stDept = typeof st.metadata?.departmentId === "string" ? st.metadata.departmentId : undefined;
+          if (!stDept || !deptSubtree.has(stDept)) continue;
+        }
+        allowedCorrelations.add(st.correlationId);
+      }
+      active = active.filter((item) => allowedCorrelations.has(item.correlationId));
+    }
 
     const byGrade: Record<GradedOutcomeState, number> = {
       sent: 0,
@@ -505,6 +692,8 @@ export function createGradedOutcomesService(options: GradedOutcomesServiceOption
           decisionId: { type: "string", minLength: 1, maxLength: 200 },
           connectionId: { type: "string", minLength: 1, maxLength: 200 },
           operationId: { type: "string", minLength: 1, maxLength: 200 },
+          processId: { type: "string", minLength: 1, maxLength: 200 },
+          departmentId: { type: "string", minLength: 1, maxLength: 200 },
           sinceMs: nonNegInt,
           untilMs: nonNegInt,
         },

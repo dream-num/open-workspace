@@ -1085,6 +1085,7 @@ export default {
   "flows.stages.heading": "分阶段耗时与外部结果",
   "flows.stages.lead": "将模型处理、外部调用与人工等待耗时分离统计，并对外部写入结果进行分级确认，将“未知”结果与成功/失败严格隔离。",
   "flows.stages.loading": "正在加载分阶段耗时与分级结果…",
+  "flows.stages.suppressed": "当前范围内的活跃成员少于 {count} 人，组织级分阶段耗时指标已按隐私阈值隐藏。",
   "flows.stages.empty": "尚未记录分阶段耗时。",
   "flows.stages.barLabel": "分阶段耗时分布图",
   "flows.stages.class.model_processing": "模型处理",

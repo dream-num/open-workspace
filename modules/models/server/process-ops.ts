@@ -2737,7 +2737,10 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
               processId: proc.slug,
               ...(input.departmentId ? { departmentId: input.departmentId } : {}),
             }).catch(() => undefined),
-            metricsPort.summarizeGradedOutcomes(context, {}).catch(() => undefined),
+            metricsPort.summarizeGradedOutcomes(context, {
+              processId: proc.slug,
+              ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+            }).catch(() => undefined),
           ])
         : [undefined, undefined];
 

@@ -1,14 +1,14 @@
 import { documentRoute } from "@open-workspace/core/navigation";
-import { PanelButtons } from "./panels";
-import { ArrowLeft, ChevronRight, File, FolderClosed, FolderKanban, Grip, HardDrive } from "./ui/icons";
+import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
+import { ArrowLeft, ChevronRight, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
-import { appFor, appIdentityName, appName, apps, turnedOff, type AppManifest } from "./apps";
+import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
 import { useBrand, type BrandLink } from "./brand";
-import { useT } from "./i18n";
+import { useLocale, useT } from "./i18n";
 import { composing, embedded, limited, limitedInput, NAME_LENGTH, UserText } from "./text";
 import { ancestry, can, isContainer, isTrashed, type WorkspaceFile } from "./model";
 import { arrangeNavigation, navigationGroups, type NavigationEntry } from "./navigation";
@@ -131,7 +131,12 @@ export function AppsLauncher({ current }: { current: string }) {
 
 function LauncherApps({ current }: { current: string }) {
   const t = useT();
+  const locale = useLocale();
   const who = useSession();
+  const panelApps = usePanelApps();
+  const openPanelId = useOpenPanel();
+  usePinnedPanels();
+  const menuPanels = panelApps.filter((app) => app.sidePanel?.defaultPinned === false || Boolean(app.sidePanel?.route));
   const principal = who?.principal;
   const fullAdmin = principal?.scopes.includes("admin") || administers(principal?.workspace?.role);
   const organization = principal?.workspace;
@@ -172,7 +177,32 @@ function LauncherApps({ current }: { current: string }) {
     return ofLinks
       ? <div key={index} className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{group.map(tile)}</div>
       : <div key={index} className="apps-card">{group.map(tile)}</div>;
-  })}</>;
+  })}
+  {menuPanels.length > 0 && <div className="apps-panels" role="group" aria-label={t("workspace.apps.quickTools")}>
+    {menuPanels.map((app) => {
+      const panel = app.sidePanel!;
+      const Icon = panel.icon;
+      const label = panelLabel(app, locale);
+      const pinned = isPanelPinned(app);
+      const pinTitle = t(pinned ? "workspace.apps.unpinPanel" : "workspace.apps.pinPanel", { name: label });
+      return <div key={app.id} className="apps-panel-row" data-panel-menu-item={app.id}>
+        <button type="button" className="apps-panel-open" aria-pressed={openPanelId === app.id}
+          onClick={() => togglePanel(app.id)}>
+          <Icon size={20}/>
+          <span>{label}</span>
+        </button>
+        <div className="apps-panel-actions">
+          {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+            <ExternalLink size={16}/>
+          </a>}
+          <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
+            data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
+            {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
+          </button>
+        </div>
+      </div>;
+    })}
+  </div>}</>;
 }
 
 /** An entry of the launcher: an app this person is offered, or a link their organization added. */

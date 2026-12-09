@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createTimeService } from "@open-workspace/intl/time";
-import { daysOf, editableRepeat, layOut, monthDays, onDate, placeOf, repeatChoices, routeOf, step, type Placed } from "./layout.ts";
+import {
+  anchoredPopoverPosition, daysOf, editableRepeat, layOut, monthDays, movedTimedRange,
+  normalizedDateRange, normalizedMinuteRange, onDate, placeOf, repeatChoices, routeOf, snapMinutes, step,
+  type Placed,
+} from "./layout.ts";
 
 const time = createTimeService();
 const inNewYork = (at: string) => time.toLocal(at, "America/New_York");
@@ -10,19 +14,53 @@ const timed = (id: string, start: string, end: string): Placed => ({ id, start, 
 
 test("an address names a view and a date; anything else is the week of today", () => {
   assert.deepEqual(placeOf("/calendar/month/2026-11-20", "2026-01-01"), { view: "month", date: "2026-11-20" });
+  assert.deepEqual(placeOf("/calendar/year/2026-11-20", "2026-01-01"), { view: "year", date: "2026-11-20" });
+  assert.deepEqual(placeOf("/calendar/schedule/2026-11-20", "2026-01-01"), { view: "schedule", date: "2026-11-20" });
+  assert.deepEqual(placeOf("/calendar/fourDays/2026-11-20", "2026-01-01"), { view: "fourDays", date: "2026-11-20" });
   assert.deepEqual(placeOf("/calendar", "2026-11-24"), { view: "week", date: "2026-11-24" });
-  assert.deepEqual(placeOf("/calendar/year/nonsense", "2026-11-24"), { view: "week", date: "2026-11-24" });
+  assert.deepEqual(placeOf("/calendar/unknown/nonsense", "2026-11-24"), { view: "week", date: "2026-11-24" });
   assert.equal(routeOf({ view: "day", date: "2026-11-20" }), "#/calendar/day/2026-11-20");
 });
 
-test("a week starts on the region's first day, and a month shows its whole weeks", () => {
+test("a week starts on the region's first day, and all 6 views compute days and steps", () => {
   assert.deepEqual(daysOf({ view: "week", date: "2026-11-25" }, 7), ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]);
+  assert.deepEqual(daysOf({ view: "week", date: "2026-11-25" }, 7, false), ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"]);
   assert.equal(daysOf({ view: "week", date: "2026-11-25" }, 1)[0], "2026-11-23");
+  assert.deepEqual(daysOf({ view: "fourDays", date: "2026-11-25" }, 7), ["2026-11-25", "2026-11-26", "2026-11-27", "2026-11-28"]);
+  assert.deepEqual(daysOf({ view: "year", date: "2026-11-25" }, 7), ["2026-01-01", "2026-12-31"]);
+  assert.equal(daysOf({ view: "schedule", date: "2026-11-25" }, 7).length, 90);
   const november = monthDays("2026-11-20", 7);
   assert.deepEqual([november.length, november[0], november.at(-1)], [35, "2026-11-01", "2026-12-05"]);
   assert.deepEqual([monthDays("2026-08-10", 7).length, monthDays("2026-08-10", 7)[0]], [42, "2026-07-26"]);
-  assert.deepEqual([step({ view: "month", date: "2026-12-31" }, 1), step({ view: "month", date: "2026-01-15" }, -1), step({ view: "week", date: "2026-11-20" }, -1)],
-    ["2027-01-01", "2025-12-01", "2026-11-13"]);
+  assert.deepEqual([
+    step({ view: "month", date: "2026-12-31" }, 1),
+    step({ view: "month", date: "2026-01-15" }, -1),
+    step({ view: "week", date: "2026-11-20" }, -1),
+    step({ view: "fourDays", date: "2026-11-20" }, 1),
+    step({ view: "year", date: "2024-02-29" }, 1),
+  ], ["2027-01-01", "2025-12-01", "2026-11-13", "2026-11-24", "2025-02-28"]);
+});
+
+test("drag-to-select helpers snap 15-minute slots, normalize ranges, move events, and anchor popovers", () => {
+  assert.equal(snapMinutes(48 * 9.5, 48), 570);
+  assert.equal(snapMinutes(48 * 9.76, 48), 585);
+  assert.deepEqual(normalizedMinuteRange(600, 720), { start: 600, end: 720 });
+  assert.deepEqual(normalizedMinuteRange(720, 600), { start: 600, end: 720 });
+  assert.deepEqual(normalizedMinuteRange(600, 600, 30), { start: 600, end: 630 });
+  assert.deepEqual(normalizedDateRange("2026-12-17", "2026-12-15"), { start: "2026-12-15", end: "2026-12-17" });
+  assert.deepEqual(
+    movedTimedRange("2026-11-20T10:00:00", "2026-11-20T11:00:00", 1, 90, 30, "UTC"),
+    { start: "2026-11-21T11:30:00", end: "2026-11-21T13:00:00", timeZone: "UTC" },
+  );
+  // Popover prefers right when space fits, flips left when near right edge, and clamps vertically.
+  assert.deepEqual(
+    anchoredPopoverPosition({ left: 300, top: 200, right: 420, bottom: 300, width: 120, height: 100 }, 448, 480, { width: 1440, height: 900 }),
+    { left: 432, top: 200 },
+  );
+  assert.deepEqual(
+    anchoredPopoverPosition({ left: 1000, top: 600, right: 1120, bottom: 700, width: 120, height: 100 }, 448, 480, { width: 1440, height: 900 }),
+    { left: 540, top: 404 },
+  );
 });
 
 test("an all-day event keeps its dates whatever the viewer's zone, and a timed one sits on that zone's wall clock", () => {

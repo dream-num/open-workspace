@@ -57,6 +57,7 @@ const map = {
   ClosedCaption: "closed_caption",
   Mic: "mic", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
   ThumbUp: "thumb_up", ThumbDown: "thumb_down", Flag: "flag",
+  Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
 };
 /** Icons the code also draws solid, as a folder in a list is. */
 const solid = ["Folder", "FolderClosed"];

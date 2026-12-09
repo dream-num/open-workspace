@@ -197,7 +197,12 @@ test.describe("UI polish, layout & interactive health audit", () => {
       expect(tipBox.x).toBeGreaterThanOrEqual(8);
       expect(tipBox.x + tipBox.width).toBeLessThanOrEqual(1440 - 8);
 
-      const tasksToggle = page.getByRole("button", { name: /^Tasks$/ });
+      // Tasks is in the Apps menu by default (not top-right) and can be pinned to the top bar as a 40x40 target
+      await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
+      await page.getByLabel("Apps").click();
+      await page.locator('button[data-panel-pin="calendar"]').click();
+      await page.keyboard.press("Escape");
+      const tasksToggle = page.locator('button[data-panel="calendar"]');
       await expect(tasksToggle).toHaveCSS("width", "40px");
       await expect(tasksToggle).toHaveCSS("height", "40px");
       await tasksToggle.click();
@@ -205,6 +210,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await expect(page.getByTestId("tasks-side-panel")).toBeVisible({ timeout: 10_000 });
       await tasksToggle.click();
       await expect(page.locator(".side-panel")).toHaveCount(0);
+      await page.getByLabel("Apps").click();
+      await page.locator('button[data-panel-pin="calendar"]').click();
+      await page.keyboard.press("Escape");
 
       // Chat main menu toggle works even before Matrix is configured
       await page.goto("/#/chat");
@@ -287,17 +295,15 @@ test.describe("UI polish, layout & interactive health audit", () => {
       await assertNoOverflowOrRawKeys(page, "Drive 1280x800");
       await page.setViewportSize({ width: 1440, height: 900 });
 
-      // 2. Calendar: verify sidebar checkboxes align cleanly & Tasks view works
+      // 2. Calendar: verify sidebar checkboxes & Material 3 View menu work cleanly, and Tasks view loads
       await page.goto("/#/calendar");
       await expect(page.getByRole("button", { name: /Today/i })).toBeVisible();
       await assertNoOverflowOrRawKeys(page, "Calendar");
       const calCheck = page.locator(".cal-list input[type='checkbox']").first();
-      const doneCheck = page.locator(".cal-show-done input[type='checkbox']");
       await expect(calCheck).toBeVisible();
-      await expect(doneCheck).toBeVisible();
-      const a = await calCheck.boundingBox();
-      const b = await doneCheck.boundingBox();
-      expect(Math.abs((a?.x ?? 0) - (b?.x ?? 0)), "Completed tasks checkbox should align with My calendars").toBeLessThanOrEqual(2);
+      await page.getByRole("button", { name: /^View:/ }).click();
+      await expect(page.getByRole("menuitemcheckbox", { name: "Completed tasks" })).toBeVisible();
+      await page.keyboard.press("Escape");
 
       await page.goto("/#/calendar/tasks");
       await expect(page.getByRole("button", { name: /Add a task/i })).toBeVisible();

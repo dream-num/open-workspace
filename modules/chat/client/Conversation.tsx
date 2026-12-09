@@ -1,4 +1,4 @@
-import { chatRoute, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
+import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, quoteOf, type ChatMessage, type ChatPerson, type ConversationView, type NotifyLevel, type PinView, type RecalledText } from "@open-workspace/chat-contracts";
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
@@ -501,6 +501,27 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     if (rootId === activeThread.current || loadedRoots.current.has(rootId)) summaries.current?.changed(rootId);
   }
 
+  // Drop expired history-off / ephemeral messages from open timelines right at their next deadline (CHAT-157, CHAT-162).
+  useEffect(() => {
+    const all = [...messages, ...replies, ...(root ? [root] : [])];
+    const deadlines = all.map((entry) => entry.expiresAt).filter((value): value is number => typeof value === "number");
+    if (!deadlines.length) return;
+    const prune = () => {
+      const cutoff = Date.now();
+      setMessages((current) => current.some((entry) => entry.expiresAt !== undefined && entry.expiresAt <= cutoff)
+        ? current.filter((entry) => entry.expiresAt === undefined || entry.expiresAt > cutoff) : current);
+      setReplies((current) => current.some((entry) => entry.expiresAt !== undefined && entry.expiresAt <= cutoff)
+        ? current.filter((entry) => entry.expiresAt === undefined || entry.expiresAt > cutoff) : current);
+      setRoot((current) => current?.expiresAt !== undefined && current.expiresAt <= cutoff ? undefined : current);
+    };
+    const nowMs = Date.now();
+    const earliest = Math.min(...deadlines);
+    if (earliest <= nowMs) { prune(); return; }
+    const delay = Math.min(earliest - nowMs + 50, 2_147_483_000);
+    const timer = window.setTimeout(prune, delay);
+    return () => window.clearTimeout(timer);
+  }, [messages, replies, root]);
+
   // Clear expired client-only recalled drafts right when their re-edit window ends (CHAT-113).
   useEffect(() => {
     const entries = Object.entries(recalledDrafts);
@@ -775,7 +796,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         <span>{view.kind === "space" ? t("chat.memberCount", { count: view.memberCount }) : view.kind === "group" ? t("chat.groupOf", { count: view.memberCount })
           : view.kind === "self" ? t("chat.self.subtitle") : ""}
           {view.external && <External/>}
-          {view.kind !== "self" && <span className={`ch-chip ch-history-state ${view.historyEnabled ? "on" : "off"}`}>
+          {view.kind !== "self" && view.kind !== "ephemeral" && <span className={`ch-chip ch-history-state ${view.historyEnabled ? "on" : "off"}`}>
             {t(view.historyEnabled ? "chat.history.isOn" : "chat.history.isOff")}
           </span>}
           {/* The space's agent, its mark, whose it is and its mode, beside the member count (AGH-203). */}
@@ -814,7 +835,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           </button>}
           <button type="button" onClick={() => setDialog("members")}><Users size={18}/>{t("chat.viewMembers")}</button>
           {view.kind === "space" && <button type="button" onClick={() => setDialog("settings")}>{t("chat.spaceSettings")}</button>}
-          {view.kind !== "self" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
+          {view.kind !== "self" && view.kind !== "ephemeral" && <button type="button" disabled={!view.may.toggleHistory.allowed} title={refused(view.may.toggleHistory)}
             onClick={() => void chatApi.setHistory(id, !view.historyEnabled).then((fresh) => { setView(fresh); onChanged(); mainArrivals.current?.changed(); }, (failure) => setError(errorText(failure)))}>
             {t(view.historyEnabled ? "chat.history.turnOff" : "chat.history.turnOn")}
           </button>}
@@ -841,7 +862,9 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       {t(main.pending.length + threadPending.pending.length > 0 ? "chat.offline.queued" : "chat.offline.banner", { count: main.pending.length + threadPending.pending.length })}
     </p>}
     {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
-    {view.kind !== "self" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">{t("chat.history.offBanner")}</p>}
+    {view.kind !== "self" && view.kind !== "ephemeral" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">
+      {t("chat.history.offBanner", { hours: view.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS })}
+    </p>}
     {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
     {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
     {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}

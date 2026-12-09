@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { namesAgent } from "@open-workspace/core/agent-delegation";
 import { isAgentFace } from "@open-workspace/core/agent-face";
-import { CONVERSATION, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
+import { CONVERSATION, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, hasLinks, type MessageTakeBackMode, type RemovalKind } from "@open-workspace/chat-contracts";
 import { mentionKey, organizationGoalAddressed } from "@open-workspace/core/mention";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { Events } from "@open-workspace/server-core/events";
@@ -25,6 +25,8 @@ export interface ProjectionDeps {
   /** Drive metadata resolved before the transaction for classifying attached files (CHAT-153). */
   fileMeta?: ReadonlyMap<string, FileClassificationMeta>;
   now(): number;
+  /** Hours before ordinary messages accepted while conversation history is off expire; read before the transaction when historyEnabled === false. */
+  historyOffExpiryHours?: number;
 }
 
 /**
@@ -92,8 +94,13 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     const mentions = mentioned.filter((user) => memberIds.has(user));
     const classifiedAt = event.message.files.length === 0 || deps.fileMeta !== undefined ? deps.now() : undefined;
     const classified = classifiedAt !== undefined ? classifyMessageContent(event.message, deps.fileMeta) : undefined;
+    const historyOff = conversation.kind !== "self" && conversation.kind !== "ephemeral" && conversation.historyEnabled === false;
+    const expiryHours = deps.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS;
+    const expiresAt = historyOff ? event.at + expiryHours * 3_600_000 : undefined;
     const message: StoredMessage = {
       workspace, conversation: conversation.id, id: event.message.id, eventId: event.eventId, position, thread, sender, sentAt: event.at,
+      ...(conversation.kind !== "ephemeral" ? { historyEnabled: !historyOff } : {}),
+      ...(expiresAt !== undefined ? { expiresAt } : {}),
       ...(app ? { app: { name: app.name, ...(isAgentFace(app.personalFace) && { personalFace: app.personalFace }), ...(app.organizationAgent === true && { organizationAgent: true }), ...(app.platform && /^rule:[a-f0-9]{64}$/.test(app.connector) && { platform: app.platform }), requester: app.requester, task: app.task, state: app.state, ...(app.kept && { kept: app.kept }) } } : {}),
       ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(classified ? {

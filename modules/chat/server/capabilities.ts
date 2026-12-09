@@ -4,7 +4,7 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
-  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
@@ -87,6 +87,7 @@ const conversation: JsonSchema = {
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
     historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },
+    historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before new ordinary messages sent with history off expire." },
     takeBack: {
       type: "object",
       required: ["mode", "windowMinutes", "reedit", "reeditMinutes"],
@@ -113,10 +114,12 @@ const conversation: JsonSchema = {
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"],
+  required: ["historyDefault", "historyDefaultLocked", "historyToggleAllowedBy", "historyOffExpiryHours", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
+    historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles] },
+    historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168 },
     messageExpiryDays: { type: "integer", minimum: 0 },
     autoAcceptInvitations: { type: "boolean" },
     externalMessaging: { type: "string", enum: [...externalPolicies] },
@@ -184,6 +187,7 @@ const message = {
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard }, meeting, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
+    expiresAt: { type: "integer", description: "Effective expiry timestamp in epoch milliseconds when the message has a history-off or ephemeral deadline." },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
@@ -424,7 +428,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.conversation.history.set", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Turns history on or off for an individual Chat conversation, honoring the organization's lock on conversation history. Space managers set it for spaces; participants set it for direct and group conversations.",
+      description: "Turns history on or off for an individual Chat conversation, honoring the organization's history lock and chat.historyToggleAllowedBy policy. Messages accepted while history is off receive a send-based expiry deadline (chat.historyOffExpiryHours, default 24 hours); toggling history never mutates earlier messages' deadlines.",
       input: object({
         conversation: conversationId,
         historyEnabled: { type: "boolean", description: "Whether conversation history should be on (true) or off (false)." },
@@ -812,6 +816,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         departmentId: departmentSettingIdSchema,
         historyDefault: { type: "string", enum: [...historyDefaults], description: "Default conversation history for new spaces and conversations (on or off)." },
         historyDefaultLocked: { type: "boolean", description: "Lock conversation history so individual conversations cannot override it." },
+        historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles], description: "Who may toggle per-conversation history when not locked: participants, managers, or admins." },
+        historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before ordinary messages sent with history off expire (1 to 168, default 24)." },
         messageExpiryDays: { type: "integer", minimum: 0, description: "Automatic organization message expiry in days (0 disables expiry)." },
         autoAcceptInvitations: { type: "boolean", description: "Whether internal Chat invitations are accepted automatically." },
         externalMessaging: { type: "string", enum: [...externalPolicies], description: "Policy for direct and group messages with external people." },
@@ -845,6 +851,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       const fieldMap: readonly [string, string][] = [
         ["historyDefault", "chat.historyDefault"],
         ["historyDefaultLocked", "chat.historyDefaultLocked"],
+        ["historyToggleAllowedBy", "chat.historyToggleAllowedBy"],
+        ["historyOffExpiryHours", "chat.historyOffExpiryHours"],
         ["messageExpiryDays", "chat.messageExpiryDays"],
         ["autoAcceptInvitations", "chat.autoAcceptInvitations"],
         ["externalMessaging", "chat.externalMessaging"],

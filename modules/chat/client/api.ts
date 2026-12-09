@@ -1,6 +1,6 @@
 import type {
   CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
-  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, MessageTakeBackMode, PinView,
+  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
@@ -107,6 +107,8 @@ export const chatApi = {
   updatePolicy: (input: Partial<{
     historyDefault: HistoryDefault;
     historyDefaultLocked: boolean;
+    historyToggleAllowedBy: HistoryToggleRole;
+    historyOffExpiryHours: number;
     messageExpiryDays: number;
     autoAcceptInvitations: boolean;
     externalMessaging: ExternalPolicy;

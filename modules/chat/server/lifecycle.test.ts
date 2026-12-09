@@ -8,6 +8,7 @@ import { chatPassages } from "./knowledge.ts";
 import { canReadMessage, isDueForRemoval, isMessageExpired, readableFloor } from "./lifecycle.ts";
 import { memoryChat } from "./memory.ts";
 import { builtinChatProvider } from "./providers/builtin.ts";
+import { permissionsOf } from "./rules.ts";
 import { createChat } from "./service.ts";
 import { chatSettingsOf } from "./settings.ts";
 
@@ -157,5 +158,185 @@ describe("chat lifecycle evaluator (CL1; CHAT-150)", () => {
     assert.ok(adaRevAfter[0]);
     assert.equal(adaRevAfter[1], undefined);
     assert.ok(adaRevAfter[2]);
+  });
+
+  it("enforces chat.historyToggleAllowedBy and lock rules in permissionsOf.toggleHistory (CL4; CHAT-157)", () => {
+    const baseGuests = { allowed: true, whoMayAdd: "members" as const, directMessages: true, createSpaces: false };
+    const basePolicy = {
+      externalMessaging: "anyone" as const,
+      externalSpaces: "anyone" as const,
+      fileSharing: "all" as const,
+      externalFileSharing: true,
+      thirdPartyApps: "allowed" as const,
+      historyDefaultLocked: false,
+      hasExternal: false,
+    };
+    const makeConv = (kind: "direct" | "group" | "space" | "self" | "ephemeral") => ({
+      workspace: "acme", id: `c-${kind}`, kind, name: kind, allowsGuests: false, discoverable: false,
+      settings: { membersMayAdd: true, everyone: "members" as const }, createdBy: "ada", createdAt: 1, changedAt: 1,
+      lastPosition: 0, lastActivityAt: 1, version: 1,
+    });
+    const makeMember = (role: "member" | "manager") => ({
+      workspace: "acme", conversation: "c", user: "u", role, state: "active" as const, firstPosition: 0,
+      history: { mode: "all" as const }, addedAt: 1, notify: "default" as const, muted: false, starred: false, changedAt: 1,
+    });
+
+    // self & ephemeral are always refused.
+    assert.deepEqual(permissionsOf(makeConv("self"), makeMember("member"), "owner", baseGuests, false, true, false, basePolicy).toggleHistory.allowed, false);
+    const eph = permissionsOf(makeConv("ephemeral"), makeMember("member"), "owner", baseGuests, false, true, false, basePolicy).toggleHistory;
+    assert.equal(eph.allowed, false);
+    if (!eph.allowed) assert.equal(eph.why, "ephemeral");
+
+    // guest is always refused.
+    const guestDm = permissionsOf(makeConv("direct"), makeMember("member"), "guest", baseGuests, false, true, false, basePolicy).toggleHistory;
+    assert.equal(guestDm.allowed, false);
+    if (!guestDm.allowed) assert.equal(guestDm.why, "guest");
+
+    // locked refuses everyone including org admins.
+    const locked = permissionsOf(makeConv("direct"), makeMember("manager"), "owner", baseGuests, false, true, false, { ...basePolicy, historyDefaultLocked: true, isAdmin: true }).toggleHistory;
+    assert.equal(locked.allowed, false);
+    if (!locked.allowed) assert.equal(locked.why, "historyLocked");
+
+    // participants (default): DM participants allowed, space member refused, space manager & org admin allowed.
+    assert.equal(permissionsOf(makeConv("direct"), makeMember("member"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "participants" }).toggleHistory.allowed, true);
+    assert.equal(permissionsOf(makeConv("space"), makeMember("member"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "participants" }).toggleHistory.allowed, false);
+    assert.equal(permissionsOf(makeConv("space"), makeMember("manager"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "participants" }).toggleHistory.allowed, true);
+    assert.equal(permissionsOf(makeConv("space"), makeMember("member"), "admin", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "participants", isAdmin: true }).toggleHistory.allowed, true);
+
+    // managers: DM member refused (why: managers), space manager allowed, org admin allowed.
+    const dmManagers = permissionsOf(makeConv("direct"), makeMember("member"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "managers" }).toggleHistory;
+    assert.equal(dmManagers.allowed, false);
+    if (!dmManagers.allowed) assert.equal(dmManagers.why, "managers");
+    assert.equal(permissionsOf(makeConv("space"), makeMember("manager"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "managers" }).toggleHistory.allowed, true);
+    assert.equal(permissionsOf(makeConv("direct"), makeMember("member"), "admin", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "managers", isAdmin: true }).toggleHistory.allowed, true);
+
+    // admins: space manager refused (why: adminsOnly), DM member refused (why: adminsOnly), org admin allowed.
+    const spaceAdmins = permissionsOf(makeConv("space"), makeMember("manager"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "admins", isAdmin: false }).toggleHistory;
+    assert.equal(spaceAdmins.allowed, false);
+    if (!spaceAdmins.allowed) assert.equal(spaceAdmins.why, "adminsOnly");
+    const dmAdmins = permissionsOf(makeConv("direct"), makeMember("member"), "member", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "admins", isAdmin: false }).toggleHistory;
+    assert.equal(dmAdmins.allowed, false);
+    if (!dmAdmins.allowed) assert.equal(dmAdmins.why, "adminsOnly");
+    assert.equal(permissionsOf(makeConv("space"), makeMember("member"), "admin", baseGuests, false, true, false, { ...basePolicy, historyToggleAllowedBy: "admins", isAdmin: true }).toggleHistory.allowed, true);
+  });
+
+  it("expireDue respects RETENTION_PORT holds/keep rules and is idempotent across retries (CL4; CHAT-157, CHAT-162)", async () => {
+    let clock = 1_000_000;
+    const repository = memoryChat();
+    const provider = builtinChatProvider({ repository, now: () => clock });
+    const settingValues = new Map<string, unknown>([["chat.historyOffExpiryHours", 24]]);
+    const settings = chatSettingsOf({
+      async value<T>(key: string) { return settingValues.get(key) as T | undefined; },
+      async secret() { return undefined; },
+    });
+    const published: { type: string; data: unknown }[] = [];
+    const recordedDeletions: { resourceId: string; count: number }[] = [];
+    let holdIds = new Set<string>();
+    const chat = createChat({
+      repository,
+      provider,
+      settings,
+      events: {
+        publish: async (_ctx: ExecutionContext, type: string, data: unknown) => { published.push({ type, data }); },
+      } as never,
+      retention: {
+        canDeleteByPolicy: async (_ctx: ExecutionContext, input: { resourceId: string }) => {
+          if (holdIds.has(input.resourceId)) {
+            return { allowed: false, blockedBy: "hold", holdId: "hold-1", reason: "Active legal hold" };
+          }
+          return { allowed: true, blockedBy: null, reason: "Allowed" };
+        },
+        recordPolicyDeletion: async (_ctx: ExecutionContext, input: { resourceId: string; count: number }) => {
+          recordedDeletions.push({ resourceId: input.resourceId, count: input.count });
+        },
+        listRules: async () => [],
+      } as never,
+      now: () => clock,
+    });
+    const ctx = (id: string): ExecutionContext => ({
+      workspace: "acme",
+      role: id === "ada" ? "owner" : "member",
+      actor: { id, name: id, kind: "person" },
+      scopes: ["read", "write"],
+      channel: "http",
+      requestId: `req-${id}`,
+    });
+
+    const dm = await chat.create(ctx("ada"), { kind: "direct", people: ["grace"] });
+    const keptOn = await chat.send(ctx("ada"), { conversation: dm.id, text: "Sent while history on" });
+    assert.equal(keptOn.expiresAt, undefined);
+
+    await chat.setHistory(ctx("ada"), { conversation: dm.id, historyEnabled: false });
+    const offHeld = await chat.send(ctx("ada"), { conversation: dm.id, text: "Off-history under hold" });
+    const offNormal = await chat.send(ctx("ada"), { conversation: dm.id, text: "Off-history normal", id: "client-id-off-1" });
+    assert.equal(offHeld.expiresAt, offHeld.sentAt + 24 * 3_600_000);
+    assert.equal(offNormal.expiresAt, offNormal.sentAt + 24 * 3_600_000);
+
+    // Edit offNormal before expiry: deadline stays fixed at sentAt + 24h.
+    clock += 60_000;
+    const edited = await chat.edit(ctx("ada"), { conversation: dm.id, message: offNormal.id, text: "Off-history edited" });
+    assert.equal(edited.expiresAt, offNormal.expiresAt);
+
+    // Toggle history back on: offHeld and offNormal keep their deadlines; new message has none.
+    await chat.setHistory(ctx("ada"), { conversation: dm.id, historyEnabled: true });
+    const afterOn = await chat.send(ctx("ada"), { conversation: dm.id, text: "Sent after back on" });
+    assert.equal(afterOn.expiresAt, undefined);
+
+    holdIds = new Set([offHeld.id]);
+
+    // Advance right to the exact expiry boundary.
+    clock = offNormal.expiresAt!;
+
+    // Dry run reports 1 removed, 1 preserved by hold without mutating state.
+    const dry = await chat.expireDue("acme", 100, { dryRun: true });
+    assert.equal(dry.checked, 2);
+    assert.equal(dry.removed, 1);
+    assert.equal(dry.preservedByHold, 1);
+    assert.equal((await repository.message("acme", offNormal.id))?.removedAt, undefined);
+
+    // Live sweep removes offNormal and preserves offHeld.
+    const live = await chat.expireDue("acme", 100);
+    assert.equal(live.checked, 2);
+    assert.equal(live.removed, 1);
+    assert.equal(live.preservedByHold, 1);
+
+    const storedNormal = (await repository.message("acme", offNormal.id))!;
+    assert.equal(storedNormal.removedBy, "expiry");
+    assert.equal(storedNormal.removedKind, "remove");
+    assert.ok(storedNormal.removedAt !== undefined);
+    // Provider body and edit event were redacted.
+    const conv = (await repository.conversation("acme", dm.id))!;
+    assert.equal((await provider.read("acme", conv.room!, [storedNormal.eventId, storedNormal.editEvent!])).size, 0);
+    // Removed event published once with by: "expiry" and policy deletion recorded once.
+    const removedEvents = published.filter((e) => e.type === "chat.message.removed");
+    assert.equal(removedEvents.length, 1);
+    assert.deepEqual(removedEvents[0].data, { conversation: dm.id, message: offNormal.id, thread: null, by: "expiry", kind: "remove" });
+    assert.deepEqual(recordedDeletions, [{ resourceId: offNormal.id, count: 1 }]);
+
+    // Held message is NOT redacted in provider / DB, yet ordinary readers still cannot read it.
+    const storedHeld = (await repository.message("acme", offHeld.id))!;
+    assert.equal(storedHeld.removedAt, undefined);
+    assert.equal((await provider.read("acme", conv.room!, [storedHeld.eventId])).size, 1);
+    await assert.rejects(chat.message(ctx("grace"), { conversation: dm.id, message: offHeld.id }), (e: unknown) => e instanceof WorkspaceError && e.code === "not_found");
+
+    // Re-running expireDue is idempotent: offNormal is not re-removed or re-emitted.
+    const second = await chat.expireDue("acme", 100);
+    assert.equal(second.removed, 0);
+    assert.equal(second.preservedByHold, 1);
+    assert.equal(published.filter((e) => e.type === "chat.message.removed").length, 1);
+
+    // Retrying send with the same client id never resurrects the expired message.
+    await assert.rejects(chat.send(ctx("ada"), { conversation: dm.id, text: "Resurrect?", id: "client-id-off-1" }), (e: unknown) => e instanceof WorkspaceError && e.code === "not_found");
+
+    // Release legal hold -> next sweep removes offHeld cleanly.
+    holdIds.clear();
+    const afterRelease = await chat.expireDue("acme", 100);
+    assert.equal(afterRelease.removed, 1);
+    assert.equal(afterRelease.preservedByHold, 0);
+    assert.equal((await repository.message("acme", offHeld.id))?.removedBy, "expiry");
+
+    // History-on messages (keptOn, afterOn) are untouched and still readable.
+    const remaining = await chat.messages(ctx("grace"), { conversation: dm.id });
+    assert.deepEqual(remaining.messages.filter((m) => !m.notice).map((m) => m.id), [keptOn.id, afterOn.id]);
   });
 });

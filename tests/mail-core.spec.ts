@@ -391,7 +391,15 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     // 4. Personalized bulk email (mail merge) from Web Mail Composer with live preview.
     await hedy.getByRole("button", { name: "Compose" }).click();
     const composer = hedy.locator(".ml-composer");
-    await composer.getByRole("button", { name: "Mail merge" }).click();
+    const mergeToggle = composer.getByRole("button", { name: "Mail merge" });
+    await expect(mergeToggle).toBeVisible();
+    await hedy.setViewportSize({ width: 320, height: 844 });
+    const toggle = (await mergeToggle.boundingBox())!;
+    const icon = (await mergeToggle.locator("svg").boundingBox())!;
+    const copies = (await composer.getByRole("button", { name: "Cc Bcc" }).boundingBox())!;
+    expect(Math.abs((icon.y + icon.height / 2) - (toggle.y + toggle.height / 2))).toBeLessThan(1);
+    expect(Math.abs((toggle.x + toggle.width) - (copies.x + copies.width))).toBeLessThan(1);
+    await mergeToggle.click();
     const mergeBox = composer.getByRole("region", { name: "Mail merge recipients" });
     await mergeBox.getByRole("textbox", { name: "Recipient email" }).first().fill(BOB);
     await mergeBox.getByRole("textbox", { name: "Recipient name" }).first().fill("Bob");

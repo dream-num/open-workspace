@@ -318,7 +318,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
         {draft.mode === "new" && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
-          <Users size={16} aria-hidden="true"/> {t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
+          <Users size={20} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
         </button>}
       </div>
       {!mergeMode && <div className="pp-field" style={{ display: "block", minWidth: 0 }}>

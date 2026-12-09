@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
@@ -868,7 +869,21 @@ export default function WebMail({ app, route }: AppPageProps) {
     const kept = next || draft?.from === current.address ? undefined : drafts.get(current.address);
     if (composer.current && !await composer.current.saveAndClose()) return;
     if (request !== openingDraft.current) return;
-    if (kept) { setDraft(kept); return; }
+    if (kept) {
+      try {
+        // Another tab may have sent or discarded this provider draft since we closed it.
+        if (kept.id) await mailApi.draft(kept.from, kept.id);
+        if (request === openingDraft.current) setDraft(kept);
+        return;
+      } catch (failure) {
+        if (request !== openingDraft.current) return;
+        if (!(failure instanceof CapabilityRefusal && failure.code === "not_found")) {
+          setNotice(errorText(failure));
+          return;
+        }
+        drafts.remove(kept.from);
+      }
+    }
     const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
     if (current.personalSettings) {
       try {

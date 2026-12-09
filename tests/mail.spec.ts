@@ -489,7 +489,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
  * restricted and, once Drive shares it, as the document; and an Outlook .msg whose only body is compressed RTF with
  * HTML in it, opened in place.
  */
-test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .msg whose body is only compressed RTF", async ({ browser }) => {
+test("MAIL-051, MAIL-040, MAIL-023: a Drive draft sent from another tab, a fresh composer, and a compressed-RTF Outlook .msg", async ({ browser }) => {
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;
@@ -513,6 +513,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     const composer = ada.getByRole("dialog", { name: "The plan" });
     await ada.getByRole("dialog", { name: "New Message" }).getByLabel("To", { exact: true }).fill(BOB);
     await ada.getByRole("dialog", { name: "New Message" }).getByPlaceholder("Subject").fill("The plan");
+    await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Please review the plan.");
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
     await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(plan);
@@ -525,19 +526,39 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await composer.getByRole("button", { name: "Save & close" }).click();
     await expect(composer).toHaveCount(0);
     // A different tab has no session draft to supply the Drive card.
-    const draftsTab = await browser.newPage({ storageState: await ada.context().storageState() });
+    const [draftsTab] = await Promise.all([
+      ada.context().waitForEvent("page"),
+      ada.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: /^Drafts/ }).click({ button: "middle" }),
+    ]);
     try {
-      await visit(draftsTab, `#/mail/${encodeURIComponent(ALICE)}/drafts`);
       await draftsTab.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
       const reopened = draftsTab.getByRole("dialog", { name: "The plan" });
       await expect(reopened.getByRole("list", { name: "Drive files in this message" })).toContainText(plan);
       await expect(reopened.getByText("agenda.txt", { exact: true })).toBeVisible();
       await reopened.getByRole("button", { name: "Send", exact: true }).click();
       await expect(draftsTab.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+
+      await test.step("Compose in the original tab starts a new message after the other tab sends its draft", async () => {
+        await ada.bringToFront();
+        await ada.getByRole("button", { name: "Compose" }).click();
+        const fresh = ada.getByRole("dialog", { name: "New Message", exact: true });
+        await expect(fresh).toBeVisible();
+        await expect(fresh.getByRole("textbox", { name: "To", exact: true })).toHaveValue("");
+        await expect(fresh.getByPlaceholder("Subject")).toHaveValue("");
+        await expect(fresh.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("");
+        await expect(fresh.getByRole("list", { name: "Drive files in this message" })).toHaveCount(0);
+        await expect(fresh.getByText("agenda.txt", { exact: true })).toHaveCount(0);
+        await test.info().attach("new-message-after-cross-tab-send", { body: await fresh.screenshot(), contentType: "image/png" });
+        await fresh.getByRole("textbox", { name: "To", exact: true }).fill(BOB);
+        await fresh.getByPlaceholder("Subject").fill("A separate message");
+        await ada.getByRole("dialog", { name: "A separate message" }).getByRole("button", { name: "Send", exact: true }).click();
+        await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+      });
     } finally { await draftsTab.close(); }
 
     // Grace may not open it: restricted, with nothing of it. Shared through Drive, it is the document, in a new tab.
     await visit(grace, "#/mail");
+    await expect(grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /A separate message/ })).toBeVisible();
     await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
     const files = grace.getByRole("group", { name: "Files in this message" });
     await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText(plan);

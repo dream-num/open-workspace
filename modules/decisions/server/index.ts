@@ -57,7 +57,6 @@ import {
   DECISION_EXTRACTION_INTAKE_PORT,
   EVIDENCE_EXTRACTION_REPOSITORY,
 } from "@open-workspace/server-core/evidence-extraction";
-import { MODELS } from "@open-workspace/server-core/models";
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { BITEMPORAL_KNOWLEDGE_PORT, PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";

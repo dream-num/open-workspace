@@ -331,8 +331,11 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     if (context.actor.kind === "service") {
       return { state: "unsupported", reason: "Service accounts cannot access member decision workflows." };
     }
-    // Outside agents over MCP may submit AI-labelled briefs even when no workspace model is configured (DEC-BP-AT-09a).
-    if (isOutsideAgentContext(context)) {
+    // Outside delegated/agent callers (OAuth delegated app or agent actor) may submit AI-labelled
+    // briefs even when no workspace model is configured (DEC-BP-AT-09a). Checking `delegation` /
+    // `actor.kind === "agent"` / `actor.agent` (instead of `channel === "mcp"`) keeps availability
+    // consistent across HTTP catalog and MCP tools/list for the same principal (AGT-01).
+    if (context.delegation || context.actor.kind === "agent" || context.actor.agent) {
       return { state: "ready" };
     }
     const resolved = await resolveReadyModelUse(DECISIONS_BRIEF_USE, context);

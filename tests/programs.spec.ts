@@ -132,6 +132,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
+    // BP78: Cross-system W3C trace timeline, payload-free external record references, and declared process drivers (model-free ready).
+    "automation_driver_declare", "automation_driver_get", "automation_driver_list", "automation_driver_reportHandover",
+    "automation_externalRef_get", "automation_externalRef_list", "automation_externalRef_refreshStatus", "automation_externalRef_resolveAnchor", "automation_externalRef_upsert",
+    "automation_trace_list", "automation_trace_timeline",
     // BP52 Step C: incoming-webhook flow starters with HMAC signature verification and secret rotation.
     "automation_webhook_create", "automation_webhook_get", "automation_webhook_list", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -221,6 +225,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
     "knowledge_fact_record", "knowledge_facts_list", "knowledge_fact_history", "knowledge_conflict_list", "knowledge_conflict_resolve",
+    // BP92: Forward-only decision evidence extraction controls and status (zero retroactive mining; skips cleanly with zero failed tasks without a model).
+    "knowledge_extraction_evidence_configure", "knowledge_extraction_evidence_run", "knowledge_extraction_evidence_status",
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -351,6 +357,17 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_evidence_confirm", "decisions_evidence_explain", "decisions_evidence_mine",
     // BP90: Non-voting one-action stances, proposals, and S.1 stance measures (model-free ready).
     "decisions_stance_propose", "decisions_stance_set", "decisions_stance_withdraw", "decisions_stance_list", "decisions_stance_measures",
+    // BP75: Decision briefs (read/list/share), bitemporal rationale history/record, rights-filtered precedents, and explicit conditions (model-free ready; brief.generate & rationale.draft require a model for humans).
+    "decisions_brief_get", "decisions_brief_list", "decisions_brief_share",
+    "decisions_condition_add", "decisions_condition_list",
+    "decisions_precedent_exceptionCount", "decisions_precedent_search",
+    "decisions_rationale_history", "decisions_rationale_record",
+    // BP76: Decision types (read), context completeness, and post-decision reviews (model-free ready; admin type CRUD, holds, measures, and datasets are admin/model-gated).
+    "decisions_context_completeness",
+    "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
+    "decisions_type_get", "decisions_type_list",
+    // BP92: Batched inferred evidence extraction inbox for decision owners (model-free ready).
+    "decisions_extraction_inbox",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

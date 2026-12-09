@@ -5,6 +5,8 @@ import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
+import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
+import { registerResourceLinks, resetResourceLinks } from "./resource-links";
 import type { BrandSource } from "./brand";
 import type { EditorModule } from "./editor/session";
 import type { FormFactor } from "./formFactor";
@@ -276,6 +278,8 @@ export interface AppManifest {
   service?: string;
   /** A side panel the app opens beside every page, from a button in the headers. */
   sidePanel?: SidePanel;
+  /** Workspace link patterns and resource types this app declares for composers and link cards (LK0; CHAT-129). */
+  resourceLinks?: readonly ResourceLinkDeclaration[];
 }
 
 let installed: AppManifest[] = [];
@@ -285,7 +289,9 @@ const kinds = new Map<Kind, { kind: FileKind; app: AppManifest }>();
 export function install(apps: AppManifest[]) {
   installed = apps;
   kinds.clear();
+  resetResourceLinks();
   for (const app of apps) {
+    for (const declaration of app.resourceLinks ?? []) registerResourceLinks(declaration);
     for (const kind of app.kinds ?? []) {
       if (kinds.has(kind.id) || isContainer(kind.id)) throw new Error(`Two apps declare the file kind "${kind.id}".`);
       kinds.set(kind.id, { kind, app });

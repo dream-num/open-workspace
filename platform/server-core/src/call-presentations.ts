@@ -46,6 +46,11 @@ export interface CallPresentations {
    * comment, export, history, or persistent Drive access (AGH-131).
    */
   mayViewPresented(context: ExecutionContext, fileId: string): Promise<boolean>;
+  /**
+   * Returns the active meeting title when `userId` is participating in a running call currently presenting `fileId`,
+   * so Office history records "Edited during <meeting title>" (AGH-136).
+   */
+  activeMeetingTitle?(workspace: string, userId: string, fileId: string): Promise<string | undefined>;
 }
 
 export const CALL_PRESENTATIONS = token<CallPresentations>(

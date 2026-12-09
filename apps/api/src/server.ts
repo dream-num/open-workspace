@@ -84,6 +84,7 @@ import { OUTSIDE_TRANSPORT, type GuardedOutsideTransport } from "@open-workspace
 import { guardOutsideSocket, KEPT_CONNECTIONS, keptConnections, OUTSIDE_SOCKET, openPublicSocket, type OpenOutsideSocket } from "@open-workspace/server-core/kept-connections";
 import { checkAddress, guardedLookup, sendPublic } from "@open-workspace/server-core/subscriptions/webhooks";
 import { CHAT_PLATFORMS, chatPlatforms } from "@open-workspace/server-core/chat-platforms";
+import { createResourceLinks, RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { ORGANIZATION_REPOSITORY } from "@open-workspace/organization-server/repository";
 import { COLLABORATION_STORAGE } from "@open-workspace/office-server/storage";
 import { serveCapabilities, statusOf } from "@open-workspace/protocol-http";
@@ -555,6 +556,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(KEPT_CONNECTIONS, keptOpen)
     .bind(OUTSIDE_SOCKET, machine.outsideSocket ? guardOutsideSocket(machine.outsideSocket) : openPublicSocket)
     .bind(CHAT_PLATFORMS, platforms)
+    .bind(RESOURCE_LINKS, createResourceLinks(config.url ?? `http://localhost:${config.port}`))
     .bind(ACCOUNTS_REPOSITORY, database.accounts)
     .bind(APPS_REPOSITORY, database.apps)
     .bind(PLATFORM_GRANT_REPOSITORY, database.platformGrants)

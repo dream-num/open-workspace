@@ -2,6 +2,7 @@ import type {
   EmergencyStopState,
   Incident,
   IncidentSeverity,
+  IncidentSignalInput,
   IncidentState,
   OpsRunbookSkillId,
   PatrolRun,
@@ -132,4 +133,18 @@ export interface AiopsModelsHealthPort {
 export const AIOPS_MODELS_HEALTH_PORT = token<AiopsModelsHealthPort>(
   "workspace.aiops-models-health",
   "read-only AI model budget spend and provider health summary for AIOps patrols and probes",
+);
+
+/** Narrow system-level signal ingestion port so outside connection errors (`Y.2`) correlate into AIOps incidents cleanly. */
+export interface AiopsSignalIngestionPort {
+  correlateSystemSignal(
+    workspaceId: string,
+    signal: IncidentSignalInput,
+  ): Promise<{ incidentId: string; created: boolean }>;
+}
+
+export const AIOPS_SIGNAL_INGESTION_PORT = token<AiopsSignalIngestionPort>(
+  "workspace.aiops-signal-ingestion",
+  "correlates system-level operational signals such as outside connection errors into AIOps incidents",
+  "on-use",
 );

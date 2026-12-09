@@ -110,6 +110,8 @@ export interface NotifyResolvedFeedbackResult {
 
 export interface AiFeedbackPort {
   registerOutput(input: RegisterAiOutputInput): Promise<RegisteredAiOutput>;
+  /** Lists registered AI outputs sharing a correlation ID so late business outcomes (`Y.9`) attribute back to leading AI outputs. */
+  listOutputsByCorrelation?(workspace: string, correlationId: string): Promise<RegisteredAiOutput[]>;
   recordImplicitSignal(context: ExecutionContext, input: RecordImplicitSignalInput): Promise<FeedbackRecord>;
   submitFeedback(context: ExecutionContext, input: SubmitFeedbackInput): Promise<FeedbackRecord>;
   /** Server-internal path invoked ONLY after chat-platform signature, AGP-060 speaker link, and message link verification. */

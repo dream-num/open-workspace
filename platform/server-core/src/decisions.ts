@@ -325,6 +325,90 @@ export interface ResolvedDecisionRights {
   explanation: string;
 }
 
+export interface AgentDecisionDelegationRecord {
+  id: string;
+  workspaceId: string;
+  delegatingUserId: string;
+  agentId: string;
+  oauthGrantId?: string;
+  appointmentId?: string;
+  orgRoleId?: string;
+  decisionTypeId: string;
+  departmentId?: string | null;
+  maxAmount?: number;
+  currency?: string;
+  fieldLimits?: Record<string, unknown>;
+  allowWithoutReview: boolean;
+  status: "active" | "revoked" | "expired";
+  expiresAt?: string;
+  revokedAt?: string;
+  revokedBy?: string;
+  createdAt: string;
+  updatedAt: string;
+  version: number;
+}
+
+export interface AgentDelegationCheckInput {
+  delegationId?: string;
+  agentId: string;
+  delegatingUserId: string;
+  oauthGrantId?: string;
+  decisionTypeId: string;
+  departmentId?: string | null;
+  amount?: number;
+  currency?: string;
+  fields?: Record<string, unknown>;
+}
+
+export interface AgentDelegationCheckResult {
+  valid: boolean;
+  exceededLimit?: boolean;
+  reason?: string;
+  delegation?: AgentDecisionDelegationRecord;
+}
+
+export interface AgentWithoutReviewQuotaInput {
+  decisionTypeId: string;
+  decisionId: string;
+  ruleId?: string;
+  matchedRuleIds?: string[];
+  agentId: string;
+  delegatingUserId: string;
+  delegationId: string;
+  dailyCap: number;
+  amount?: number;
+  currency?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AgentWithoutReviewQuotaResult {
+  allowed: boolean;
+  usedToday: number;
+  dailyCap: number;
+  dayKey: string;
+  scopeKey: string;
+  usageId?: string;
+}
+
+export interface AgentWithoutReviewQuotaReleaseInput {
+  scopeKey: string;
+  dayKey: string;
+  usageId?: string;
+}
+
+export interface AgentDecisionUsageRecordInput {
+  decisionTypeId: string;
+  decisionId: string;
+  ruleId?: string;
+  mode: "with_review" | "without_review" | "recommended_only" | "refused_outside_content";
+  agentId: string;
+  delegatingUserId: string;
+  delegationId?: string;
+  amount?: number;
+  currency?: string;
+  metadata?: Record<string, unknown>;
+}
+
 /**
  * Provided by the unified authorization / decisions rights layer (Z.3, Z.3a); consumed optionally (`on-use`)
  * by `modules/authorization`, `modules/decisions`, `modules/copilot`, `modules/approvals`, and `modules/admin`.
@@ -336,10 +420,52 @@ export interface DecisionRightsPort {
     context: ExecutionContext,
     query: DecisionRightsQuery,
   ): Promise<{ mode: AgentDecisionMode; limits?: DecisionType["agentWithoutReviewLimits"] }>;
+  checkAgentDelegation?(
+    context: ExecutionContext,
+    input: AgentDelegationCheckInput,
+  ): Promise<AgentDelegationCheckResult>;
+  hasActiveAgentDelegation?(
+    context: ExecutionContext,
+    input: { agentId: string; delegatingUserId: string; delegationId?: string; oauthGrantId?: string },
+  ): Promise<boolean>;
+  consumeAgentWithoutReviewQuota?(
+    context: ExecutionContext,
+    input: AgentWithoutReviewQuotaInput,
+  ): Promise<AgentWithoutReviewQuotaResult>;
+  releaseAgentWithoutReviewQuota?(
+    context: ExecutionContext,
+    input: AgentWithoutReviewQuotaReleaseInput,
+  ): Promise<void>;
+  recordAgentDecisionUsage?(
+    context: ExecutionContext,
+    input: AgentDecisionUsageRecordInput,
+  ): Promise<{ id: string; dayKey: string }>;
 }
 
 export const DECISION_RIGHTS_PORT = token<DecisionRightsPort>(
   "decisions.rights",
   "resolves whoDecides, consulted, informed, and agentDecision delegation mode through the unified authorization layer",
+  "on-use",
+);
+
+/**
+ * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by `modules/copilot` so
+ * confirming or discarding a `decisions.decision` BP60 pending change atomically transitions the decision.
+ */
+export interface DecisionAgentReviewPort {
+  reviewFromPendingChange(
+    context: ExecutionContext,
+    input: {
+      decisionId: string;
+      pendingChangeId: string;
+      action: "confirm" | "decline";
+      note?: string;
+    },
+  ): Promise<void>;
+}
+
+export const DECISION_AGENT_REVIEW_PORT = token<DecisionAgentReviewPort>(
+  "decisions.agent-review",
+  "synchronizes BP60 pending-change confirmations and discards back to delegated agent decisions",
   "on-use",
 );

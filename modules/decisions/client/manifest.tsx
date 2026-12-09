@@ -1,5 +1,9 @@
-import { lazy } from "react";
+import { Suspense, lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import {
+  registerDecisionStanceRenderer,
+  type DecisionStanceProposalTarget,
+} from "@open-workspace/client-core/decision-stance-slot";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { ListChecks } from "@open-workspace/client-core/ui/icons";
 
@@ -7,6 +11,18 @@ registerMessages("decisions", {
   "en-US": () => import("./messages"),
   "zh-CN": () => import("./messages.zh-CN"),
 });
+
+const LazyDecisionStanceBar = lazy(() => import("./DecisionStanceBar"));
+
+function LazyDecisionStanceSlotRenderer({ target }: { target: DecisionStanceProposalTarget }) {
+  return (
+    <Suspense fallback={null}>
+      <LazyDecisionStanceBar target={target} />
+    </Suspense>
+  );
+}
+
+registerDecisionStanceRenderer(LazyDecisionStanceSlotRenderer);
 
 /**
  * Decisions (BP73; Part Z.1, Z.2, Z.13, Z.14): system of record for working decisions,

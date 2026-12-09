@@ -1,5 +1,6 @@
 import type { PlatformDelivery, PlatformEvent, PlatformPrivateMessage } from "@open-workspace/core/chat-platform";
 import { parsed } from "./encryption.ts";
+import { parseFeishuStanceAction } from "./stances.ts";
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const id = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -141,6 +142,10 @@ export function readFeishu(delivery: PlatformDelivery, botUserId?: string, platf
     return id(value.challenge) ? { kind: "challenge", challenge: value.challenge } : { kind: "ignored", reason: "incomplete" };
   }
   const head = header(value);
+  if (head?.event_type === "card.action.trigger") {
+    const parsedStance = parseFeishuStanceAction(value, platform === "lark" ? "lark" : "feishu", botUserId);
+    return parsedStance ? { kind: "stance", stance: parsedStance } : { kind: "ignored", reason: "not_a_mention" };
+  }
   // An event of the older schema has no header. The workspace subscribes to none of them.
   if (!head || head.event_type !== messageEvent) return { kind: "ignored", reason: "not_a_mention" };
   const { event } = value;

@@ -58,7 +58,7 @@ export interface StoredChatDelivery {
   installationId: string;
   deliveryId: string;
   receivedAt: number;
-  outcome: "mention" | "private_message" | "feedback" | PlatformIgnoreReason;
+  outcome: "mention" | "private_message" | "feedback" | "stance" | PlatformIgnoreReason;
   privateMessage?: { rule: string; version: number; installationRevision: number; message: PlatformPrivateMessage };
   mention?: PlatformMention;
   state: "handed" | "ignored";

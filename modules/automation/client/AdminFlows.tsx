@@ -4,6 +4,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
 import { CirclePause } from "@open-workspace/client-core/ui/icons";
 import { api, useLoaded } from "./api";
+import { StageOutcomesPanel } from "./StageOutcomesPanel";
 import "./flows.css";
 
 /*
@@ -45,5 +46,6 @@ export default function AdminFlows() {
             : <button type="button" className="fl-button" aria-label={t("flows.admin.pauseFlow", { name: flow.name })} onClick={() => setPausing(flow.id)}><CirclePause size={18}/>{t("flows.admin.pause")}</button>)}</td>
         </tr>)}</tbody>
       </table>}
+    <StageOutcomesPanel />
   </section>;
 }

@@ -16,6 +16,9 @@ export interface CommandBridge {
   has(id: string): boolean;
   execute(id: string, params?: object): Promise<boolean>;
   openComment?(kind: string, unitId: string, subUnitId: string, threadId: string): Promise<boolean>;
+  watchActiveComment?(
+    listener: (info: { unitId: string; subUnitId: string; threadId: string; commentId: string; text?: string } | null) => void,
+  ): () => void;
   /** Sets one of the SDK's context values, the switches its features read. */
   setContext(key: string, value: boolean): void;
 }

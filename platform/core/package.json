@@ -127,6 +127,7 @@
     "./trusted-domains": "./src/trusted-domains.ts",
     "./wake-name": "./src/wake-name.ts",
     "./outside-connections": "./src/outside-connections.ts",
+    "./outcomes-stages": "./src/outcomes-stages.ts",
     "./anchors": "./src/anchors.ts",
     "./decisions": "./src/decisions.ts"
   }

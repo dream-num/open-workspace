@@ -29,8 +29,12 @@ import { createJournal, journalKey, journalTarget, type Journal } from "@open-wo
 import { createHold, heldIdentity, holdGate, operationsCapabilityList } from "@open-workspace/server-core/operations/restore";
 import { databaseKinds, openWorkspaceDatabase, type DatabaseKind } from "@open-workspace/database/open";
 import { ACCESS_REPOSITORY } from "@open-workspace/authorization-server/repository";
+import { DECISION_RIGHTS_REPOSITORY } from "@open-workspace/authorization-server/decision-rights-repository";
 import { APPROVALS_REPOSITORY } from "@open-workspace/approvals-server/repository";
 import { DECISIONS_REPOSITORY } from "@open-workspace/decisions-server/repository";
+import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/evidence-repository";
+import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/stance-repository";
+import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { AUTOMATION_REPOSITORY, purgeExpiredRunDetails } from "@open-workspace/automation-server/repository";
 import { CALENDAR_REPOSITORY } from "@open-workspace/calendar-server/repository";
 import { CALENDAR_COEXISTENCE_REPOSITORY } from "@open-workspace/calendar-server/coexistence-repository";
@@ -562,6 +566,9 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(ADMIN_PRIVILEGES, adminPrivileges)
     .bind(APPROVALS_REPOSITORY, database.approvals)
     .bind(DECISIONS_REPOSITORY, database.decisions)
+    .bind(DECISION_EVIDENCE_REPOSITORY, database.decisionEvidence)
+    .bind(DECISION_STANCES_REPOSITORY, database.decisionStances)
+    .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(AUTOMATION_REPOSITORY, database.automation)
     .bind(CALENDAR_REPOSITORY, database.calendar)
     .bind(CALENDAR_COEXISTENCE_REPOSITORY, database.calendarCoexistence)
@@ -570,6 +577,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(MAIL_REPOSITORY, database.mail)
     .bind(REGION_REPOSITORY, database.region)
     .bind(ACCESS_REPOSITORY, database.access)
+    .bind(DECISION_RIGHTS_REPOSITORY, database.decisionRights)
     .bind(GLOSSARY_REPOSITORY, database.glossaries)
     .bind(SETUP_REPOSITORY, database.setup)
     .bind(SETUP_PROBES, setupProbes())

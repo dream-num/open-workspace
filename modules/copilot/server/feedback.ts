@@ -1311,6 +1311,8 @@ export function createAiFeedbackService(options: AiFeedbackServiceOptions): AiFe
 
   const port: AiFeedbackPort = {
     registerOutput,
+    listOutputsByCorrelation: async (workspace, correlationId) =>
+      repository.listOutputsByCorrelation ? repository.listOutputsByCorrelation(workspace, correlationId) : [],
     recordImplicitSignal,
     submitFeedback,
     submitVerifiedPlatformFeedback,

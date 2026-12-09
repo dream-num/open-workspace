@@ -4,6 +4,8 @@ import { Ajv } from "ajv";
 import { CAPABILITY_ID } from "./capability.ts";
 import {
   AGENT_DECISION_MODES,
+  AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES,
+  AUTHORIZATION_DECISION_RIGHTS_EVENTS,
   classifyRecommendationAdoption,
   DECISION_CAPABILITIES,
   DECISION_EVENTS,
@@ -18,6 +20,7 @@ import {
   decisionRecordSchema,
   decisionReviewSchema,
   decisionRightsRuleSchema,
+  decisionRightsSubjectSchema,
   decisionTypeSchema,
   EVIDENCE_ASSERTIONS,
   EVIDENCE_KINDS,
@@ -73,16 +76,16 @@ const ajv = new Ajv();
 
 test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EVENT_TYPE while invalid IDs are rejected", () => {
   const capIds = Object.values(DECISION_CAPABILITIES);
-  assert.equal(capIds.length, 35);
+  assert.equal(capIds.length, 39);
   assert.equal(new Set(capIds).size, capIds.length);
-  for (const id of capIds) {
+  for (const id of [...capIds, ...Object.values(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES)]) {
     assert.match(id, CAPABILITY_ID, `capability id failed CAPABILITY_ID: ${id}`);
   }
 
   const eventTypes = Object.values(DECISION_EVENTS);
-  assert.equal(eventTypes.length, 17);
+  assert.equal(eventTypes.length, 20);
   assert.equal(new Set(eventTypes).size, eventTypes.length);
-  for (const type of eventTypes) {
+  for (const type of [...eventTypes, ...Object.values(AUTHORIZATION_DECISION_RIGHTS_EVENTS)]) {
     assert.match(type, EVENT_TYPE, `event type failed EVENT_TYPE: ${type}`);
   }
 
@@ -612,4 +615,18 @@ test("DecisionRecord, DecisionType, DecisionRightsRule, DecisionReview, Decision
     generatedAt: "2026-12-08T09:05:00Z",
   };
   assert.equal(ajv.compile(decisionBriefSchema)(brief), true);
+});
+
+test("decisionRightsSubjectSchema allows omitted/empty id for manager_of_requester and department_head while requiring id for user/group/organization_role", () => {
+  const validate = ajv.compile(decisionRightsSubjectSchema);
+  assert.equal(validate({ kind: "manager_of_requester" }), true);
+  assert.equal(validate({ kind: "manager_of_requester", id: "" }), true);
+  assert.equal(validate({ kind: "department_head" }), true);
+  assert.equal(validate({ kind: "department_head", id: "" }), true);
+  assert.equal(validate({ kind: "department_head", id: "dept-sales" }), true);
+  assert.equal(validate({ kind: "user", id: "user-ada" }), true);
+  assert.equal(validate({ kind: "user", id: "" }), false);
+  assert.equal(validate({ kind: "user" }), false);
+  assert.equal(validate({ kind: "group", id: "" }), false);
+  assert.equal(validate({ kind: "organization_role", id: "" }), false);
 });

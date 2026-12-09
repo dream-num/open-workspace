@@ -46,6 +46,7 @@ import type {
   AiopsBackupStatusPort,
   AiopsModelsHealthPort,
   AiopsRepository,
+  AiopsSignalIngestionPort,
   EmergencyStopPort,
 } from "@open-workspace/server-core/aiops";
 import { noteAudit, recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
@@ -156,6 +157,7 @@ export interface AiopsServiceOptions {
 export function aiopsService(options: AiopsServiceOptions): {
   capabilities: Capability[];
   emergencyStopPort: EmergencyStopPort;
+  signalIngestionPort: AiopsSignalIngestionPort;
   runScheduledPatrol(): Promise<{ ran: number; skipped: number }>;
   serve(app: FastifyInstance, allow: ServerContext["allow"]): void;
 } {
@@ -2449,9 +2451,22 @@ export function aiopsService(options: AiopsServiceOptions): {
     ),
   ];
 
+  const signalIngestionPort: AiopsSignalIngestionPort = {
+    async correlateSystemSignal(workspaceId, signal) {
+      const correlated = await ingestAndCorrelateSignals(
+        systemContext(workspaceId),
+        [signal],
+        30,
+        { systemBypass: true },
+      );
+      return { incidentId: correlated.incident.id, created: correlated.created };
+    },
+  };
+
   return {
     capabilities,
     emergencyStopPort,
+    signalIngestionPort,
     runScheduledPatrol,
     serve(app: FastifyInstance, allow: ServerContext["allow"]) {
       app.get(EMERGENCY_STOP_ROUTE, {

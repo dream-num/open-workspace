@@ -34,8 +34,8 @@ export interface EventDefinition {
   data: JsonSchema & { type: "object" };
 }
 
-/** The form of an event's type: the same as a capability's id (plus spec-defined copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, and decisions.policy.inForce). */
-export const EVENT_TYPE = /^(?:copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|decisions\.policy\.inForce|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** The form of an event's type: the same as a capability's id (plus spec-defined copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
+export const EVENT_TYPE = /^(?:copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /**
  * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case

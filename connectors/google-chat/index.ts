@@ -7,6 +7,7 @@ import { googleChatAuthorized, googleChatBot, googleChatIdentified, googleChatMe
 import { googleChatKeyKnown, validGoogleChatDelivery } from "./token.ts";
 
 export { googleChatPlatform } from "./receive.ts";
+export { buildGoogleChatStanceCard, parseGoogleChatStanceAction } from "./stances.ts";
 
 /** Google Chat takes files from an app through its media upload, which this connector does not build. */
 export const googleChatSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true } as const;

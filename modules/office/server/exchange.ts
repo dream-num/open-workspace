@@ -386,6 +386,20 @@ export const exchange: ServerModule = {
         if (!await isOn(caller.workspace)) throw new WorkspaceError("not_enabled", turnedOffReason("exchange"));
         return collaborating.collaboration.read(caller, id);
       },
+      async readComment(caller, fileId, threadId, commentId) {
+        if (!await isOn(caller.workspace)) return undefined;
+        if (!documents || !await documents.allowed(caller, fileId, "read")) return undefined;
+        const unit = await service.dbAdapter.getUnit({ userID: caller.user, request: {}, customData: { trusted: true } }, fileId);
+        if (!unit || unit.metadata.file !== true || unit.metadata.workspace !== caller.workspace) return undefined;
+        const request = { unitID: fileId, threadIDs: [threadId] };
+        const rows = await storage.comments.listThreads(request, { userID: caller.user, request, customData: { trusted: true } });
+        if (!rows.length) return undefined;
+        const matched = commentId
+          ? rows.find((row) => row.threadID === threadId && (row.replyID === commentId || row.threadID === commentId))
+          : rows.find((row) => row.threadID === threadId);
+        if (!matched) return undefined;
+        return { threadId: matched.threadID, commentId: matched.replyID, authorUserId: matched.authorUserID };
+      },
     });
     const exchangeService = new UniverExchangeService({ collabService: collaborating.exportSource, fileService, runtime });
     // A conversion of a document reads it as the person who asked, and needs their right to take a copy out.

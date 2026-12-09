@@ -44,6 +44,7 @@ import { SIMULATED_COMPANY, type SimulatedReplayCase } from "@open-workspace/cor
 import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import { feedbackReasons, type FeedbackReason } from "@open-workspace/core/ai-feedback";
 import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
+import type { StageMetricsPort } from "@open-workspace/server-core/outcomes-stages";
 import type { EmergencyStopPort } from "@open-workspace/server-core/aiops";
 import { recordedFirst, Unrecorded, type AuditRepository } from "@open-workspace/server-core/audit";
 import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -306,6 +307,7 @@ export interface ProcessOpsOptions {
   governance?: LearningGovernancePort;
   capturePort?: LearningCapturePort;
   attentionMetrics?: () => AttentionMetricsPort | undefined;
+  stageMetrics?: () => StageMetricsPort | undefined;
   emergencyStop?: () => EmergencyStopPort | undefined;
   skills?: () => SkillsPort | undefined;
   capabilitiesRegistry?: () => CapabilityRegistry | undefined;
@@ -597,6 +599,7 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
     governance,
     capturePort,
     attentionMetrics,
+    stageMetrics,
     emergencyStop,
     skills: skillsPortGetter,
     capabilitiesRegistry,
@@ -2611,6 +2614,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           slowestStep: { type: "object" },
           aiTasks: { type: "array", items: { type: "object" } },
           metrics: { type: "object" },
+          stageBreakdown: { type: "object" },
+          gradedOutcomes: { type: "object" },
         },
       },
     }, async (input, context) => {
@@ -2725,6 +2730,20 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
           qualityScore: n.qualityScore ?? 0.95,
         }));
 
+      const metricsPort = stageMetrics?.();
+      const [stageBreakdown, gradedOutcomes] = metricsPort
+        ? await Promise.all([
+            metricsPort.summarizeStages(context, {
+              processId: proc.slug,
+              ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+            }).catch(() => undefined),
+            metricsPort.summarizeGradedOutcomes(context, {
+              processId: proc.slug,
+              ...(input.departmentId ? { departmentId: input.departmentId } : {}),
+            }).catch(() => undefined),
+          ])
+        : [undefined, undefined];
+
       return {
         process: proc,
         suppressed: false,
@@ -2735,6 +2754,8 @@ export function createProcessOpsService(options: ProcessOpsOptions): ProcessOpsS
         ...(slowestStep ? { slowestStep } : {}),
         aiTasks,
         metrics: gated.metrics,
+        ...(stageBreakdown ? { stageBreakdown } : {}),
+        ...(gradedOutcomes ? { gradedOutcomes } : {}),
       };
     }),
 

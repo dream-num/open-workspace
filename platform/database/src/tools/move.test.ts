@@ -1424,6 +1424,7 @@ function expectedTables() {
     { table: "chat_provider_counters", rows: 1 },
     { table: "chat_provider_events", rows: 1 },
     { table: "chat_provider_media", rows: 1 },
+    { table: "chat_link_previews", rows: 0 },
     { table: "chat_starred_messages", rows: 0 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },

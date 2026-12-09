@@ -34,14 +34,14 @@ export const BASELINE_LEGACY_CITATION_SHAPE_NAMES = new Set([
 ]);
 
 /**
- * Only the remaining Wave 2 rollout kinds named in Z.17 P.3 may carry `"declared, producer pending"`
- * while their owning packages (`BP78`, `BP89`) are being built.
- * Wave 1's `mailPart` (BP87) and `transcriptSegment`, `calendarEvent`, `task` (BP88) are verified.
+ * Only the remaining Wave 2 rollout kind named in Z.17 P.3 may carry `"declared, producer pending"`
+ * while its owning package (`BP78`) is being built.
+ * Wave 1's `mailPart` (BP87) and `transcriptSegment`, `calendarEvent`, `task` (BP88) plus
+ * Wave 2's `decision` (BP89) are all verified.
  * Any other kind — including any new kind added to `PASSAGE_ANCHOR_KINDS` — MUST ship all 3 pieces.
  */
 export const ALLOWED_PENDING_ROLLOUT_KINDS = new Set([
   "outsideRecord",
-  "decision",
 ]);
 
 const SAMPLE_QUOTE = {
@@ -177,15 +177,17 @@ export const ANCHOR_REGISTRY = {
     navigationTest: { file: "tests/anchors-bp88.spec.ts", symbols: ["taskAnchorHref", "clickCitationLink"] },
     sampleAnchor: { kind: "task", listId: "list-1", taskId: "task-1" },
   },
-  // Wave 2 rollout kinds explicitly marked "declared, producer pending" (Z.17 P.3).
+  // Wave 2 rollout kind explicitly marked "declared, producer pending" (Z.17 P.3).
   outsideRecord: {
     status: "declared, producer pending",
     workPackage: "BP78",
     sampleAnchor: { kind: "outsideRecord", connectionId: "conn-crm", recordId: "opp-1", field: "discount_pct" },
   },
+  // Wave 2 kind verified by BP89 (`decision`).
   decision: {
-    status: "declared, producer pending",
-    workPackage: "BP89",
+    producer: { file: "modules/decisions/server/knowledge-decision-anchor.ts", symbols: ["createDecisionPassageSource", 'kind: "decision"'] },
+    navigation: { file: "modules/decisions/client/knowledge-navigation.ts", symbols: ["decisionAnchorHref", "parseDecisionAnchorRoute"] },
+    navigationTest: { file: "tests/decisions-evidence-bp89.spec.ts", symbols: ["decisionAnchorHref", "data-anchor-focused"] },
     sampleAnchor: { kind: "decision", decisionId: "dec-1", optionId: "opt-2", version: 2 },
   },
 };

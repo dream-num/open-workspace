@@ -8,6 +8,7 @@ import { entraLogin, graphOrigin, teamsServiceHosts } from "./hosts.ts";
 
 export { conversationAt, teamsConversation } from "./conversation.ts";
 export { globalServiceUrl, teamsServiceHosts } from "./hosts.ts";
+export { buildTeamsStanceAdaptiveCard, parseTeamsStanceAction } from "./stances.ts";
 
 /** Teams sends files to a bot that declares them in its app, through a consent card. This connector does not. */
 export const teamsSupport = { identify: true, privateReplies: true, threads: true, editAnswer: true, states: true, directMessages: true, files: false, links: true } as const;

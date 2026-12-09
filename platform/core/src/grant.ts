@@ -258,6 +258,7 @@ const resourceKindFlags = {
   "authorization.review": true, // Cross-app access review queries and audit exports (BP57 Step D).
   "authorization.approval": true, // An approval request for access to protected content.
   "authorization.protection": true, // The protection rules attached to a workspace resource.
+  "authorization.decision_rights": true, // Decision rights rules, delegation limits and daily usage counters in unified authorization (BP74).
   "localization.catalog": true, // A language catalog, its text overrides and publication history.
   "localization.glossary": true, // The organization's glossary for consistent terminology.
   "localization.preferences": true, // Language, region and time zone preferences and their resolution.

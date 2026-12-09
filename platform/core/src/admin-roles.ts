@@ -31,6 +31,7 @@ export const adminPrivilegeIds = {
   adminTasksManage: "admin.tasks.manage",
   approvalsTemplatesManage: "approvals.templates.manage",
   auditRead: "audit.read",
+  authorizationDecisionRightsManage: "authorization.decisionRights.manage",
   authorizationReviewRead: "authorization.review.read",
   automationConnectionsManage: "automation.connections.manage",
   automationFlowsManage: "automation.flows.manage",
@@ -184,6 +185,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "admin.access.read",
       "authorization.grants.read",
       "authorization.review.read",
+      "authorization.decisionRights.manage",
       "audit.read",
       "identity.sso.manage",
       "identity.scim.manage",
@@ -259,8 +261,8 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
   {
     id: "prebuilt:department_admin",
     name: "Department administrator",
-    description: "Delegated department administration covering BP51's nine department-scopable privileges: people, sub-departments, membership, unlocked department settings, scoped reports, department groups, sub-delegation, and department data connections/nodes.",
-    privileges: [...delegatableAdminPrivileges],
+    description: "Delegated department administration covering BP51's nine department-scopable privileges and department-scoped decision rights.",
+    privileges: [...delegatableAdminPrivileges, "authorization.decisionRights.manage"],
     departmentScopable: true,
   },
 ];

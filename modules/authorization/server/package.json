@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.ts",
     "./audiences": "./audiences.ts",
+    "./decision-rights-repository": "./decision-rights-repository.ts",
     "./memory": "./memory.ts",
     "./repository": "./repository.ts",
     "./service": "./service.ts",

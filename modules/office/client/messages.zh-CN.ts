@@ -436,4 +436,12 @@ export default {
   "office.review.computedFacts": "系统计算的变更事实",
   "office.review.revisionNote": "修改意见（可选）",
   "office.review.revisionNotePlaceholder": "说明需要智能体在此草稿中调整的内容",
+  "office.comment.proposeForDecision": "提议作为决策方案…",
+  "office.comment.proposeDecision": "决策",
+  "office.comment.proposeOption": "选项",
+  "office.comment.proposeOptionVersion": "{title}（v{version}）",
+  "office.comment.proposeSubmit": "提议作为决策方案",
+  "office.comment.proposeCancel": "取消",
+  "office.comment.proposeLoading": "正在加载决策…",
+  "office.comment.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
 } satisfies Record<string, string>;

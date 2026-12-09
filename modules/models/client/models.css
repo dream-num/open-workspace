@@ -332,3 +332,20 @@ div.md-row-actions { display: flex; justify-content: flex-end; gap: 8px; white-s
   overflow: visible;
   margin: 0;
 }
+/* BP77 Separated Stage Times & Isolated Unknown Pill (GM3 tokens) */
+.md-stages-box { display: grid; gap: 10px; margin-block: 12px; padding: 14px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); }
+.md-stages-box h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.md-stage-bar { display: flex; height: 14px; width: 100%; border-radius: var(--ow-radius-pill); overflow: hidden; background: var(--ow-color-surface-tonal); gap: 2px; }
+.md-stage-seg { display: block; height: 100%; min-width: 4px; }
+.md-stage-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.md-stage-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.md-stage-legend-item strong { color: var(--ow-color-on-surface); }
+.md-stage-dot { display: inline-block; width: 10px; height: 10px; border-radius: var(--ow-radius-circle); }
+.md-stage-model_processing { background: var(--ow-color-primary); }
+.md-stage-outside_call { background: var(--ow-color-tertiary); }
+.md-stage-waiting_for_person { background: var(--ow-color-warning); }
+.md-stage-waiting_for_approval { background: var(--ow-color-error); }
+.md-stage-waiting_for_outside_system { background: var(--ow-color-secondary); }
+.md-stage-queued { background: var(--ow-color-outline); }
+.md-stage-pills { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.md-pill-unknown { background: var(--ow-color-warning-container) !important; color: var(--ow-color-on-warning-container) !important; border: 1px dashed var(--ow-color-outline); }

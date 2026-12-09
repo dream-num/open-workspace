@@ -6,6 +6,7 @@ import { dingtalkSignatureId, validDingtalkDelivery } from "./signature.ts";
 
 export { dingtalkHost } from "./requests.ts";
 export { dingtalkInstallation, directConversation } from "./receive.ts";
+export { buildDingtalkStanceActionCard, parseDingtalkStanceAction } from "./stances.ts";
 
 /**
  * A robot's plain messages are not edited and reply to no message, so an answer and each state are messages of

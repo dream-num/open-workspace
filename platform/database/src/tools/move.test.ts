@@ -19,6 +19,7 @@ import { removeTestDirectory } from "../testing/directory.ts";
 import { after, test } from "node:test";
 import Database from "libsql";
 import { postgresAccess } from "../postgres/access.ts";
+import { postgresDecisionRights, sqliteDecisionRights } from "../authorization-decision-rights.ts";
 import { postgresAccounts } from "../postgres/accounts.ts";
 import { postgresScim } from "../postgres/scim.ts";
 import { postgresSso } from "../postgres/sso.ts";
@@ -46,6 +47,9 @@ import { postgresPendingChanges } from "../postgres/pending-changes.ts";
 import { sqlitePendingChanges } from "../sqlite/pending-changes.ts";
 import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
+import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
+import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
+import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
 import { workspaceMigrations, workspaceTables } from "../schema/index.ts";
@@ -224,6 +228,65 @@ async function seeded() {
   const access = sqliteAccess(database);
   await access.putGrant("default", { type: "drive.file", resource: "folder", subject: { kind: "user", id: "u-grace" }, role: "commenter", grantedBy: "u-ada", grantedAt: now });
   await access.putSetting("default", { type: "drive.file", resource: "folder", key: "collaborators.view", value: "editor", changedBy: "u-ada", changedAt: now }, 0);
+  // BP74: Decision rights rules, atomic daily cap + usage, and AX1 agent decision delegation in unified authorization.
+  const decisionRights = sqliteDecisionRights(database);
+  await decisionRights.putRule({
+    id: "dr-rule-move-1",
+    workspaceId: "default",
+    decisionTypeId: "expense-exception",
+    name: "Expense exceptions up to 500",
+    priority: 10,
+    departmentId: "dept-eng",
+    includeDescendants: true,
+    condition: { departmentId: "dept-eng", includeDescendants: true, maxAmount: 500, currency: "USD" },
+    deciders: [{ kind: "user", id: "u-ada" }],
+    consulted: [{ kind: "user", id: "u-grace" }],
+    informed: [],
+    agentDecision: "with_review",
+    createdBy: "u-ada",
+    updatedBy: "u-ada",
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  });
+  await decisionRights.consumeWithoutReviewDailyCap({
+    workspaceId: "default",
+    scopeKey: "expense-exception::u-ada",
+    dayKey: "2026-12-09",
+    dailyCap: 5,
+    usage: {
+      id: "dr-usage-move-1",
+      workspaceId: "default",
+      decisionId: "dec-move-1",
+      decisionTypeId: "expense-exception",
+      ruleId: "dr-rule-move-1",
+      scopeKey: "expense-exception::u-ada",
+      dayKey: "2026-12-09",
+      mode: "without_review",
+      agentId: "agent:move-1",
+      delegatingUserId: "u-ada",
+      delegationId: "dr-del-move-1",
+      amount: 250,
+      currency: "USD",
+      metadata: { source: "move-test" },
+      createdAt: now,
+    },
+  });
+  await decisionRights.putDelegation({
+    id: "dr-del-move-1",
+    workspaceId: "default",
+    delegatingUserId: "u-ada",
+    agentId: "agent:move-1",
+    decisionTypeId: "expense-exception",
+    departmentId: "dept-eng",
+    maxAmount: 500,
+    currency: "USD",
+    allowWithoutReview: false,
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    version: 1,
+  });
   await files.putMark("default", "u-grace", "folder", { starred: true });
   await accounts.putUser({ id: "u-ada", name: "Ada", email: "ada@example.com" }, now);
   await accounts.link("https://issuer", "ada", "u-ada");
@@ -801,6 +864,74 @@ async function seeded() {
     materials: [{ kind: "minutes", title: "Meeting minutes", knownAt: decNowIso }],
     confirmAsDecided: true, createdBy: "u-ada", createdAt: now + 5, updatedAt: now + 5,
   });
+  // BP89 decision evidence & recommendation labels tables (migrations 715-717).
+  const decisionEvidence = sqliteDecisionEvidence(database);
+  await decisionEvidence.insertEvidence({
+    id: "dev-move-1", workspaceId: "default", decisionId: "dec-move-1", kind: "position",
+    stance: "agree_with_conditions", optionId: "dopt-move-1", optionVersion: 2,
+    anchor: {
+      resource: { workspace: "default", type: "drive.file", id: "sheet" },
+      anchor: { kind: "comment", subUnitId: "sheet-1", threadId: "th-1", commentId: "cm-1", quote: { exact: "85% is fine, this order only" } },
+      revision: "rev-1",
+    },
+    quote: { exact: "85% is fine, this order only" },
+    authorId: "u-grace", authorKind: "person", validFrom: now + 5, validTo: null, recordedAt: now + 5, supersededAt: null,
+    assertion: "stated", conditions: ["This order only", "Full year paid in advance"], scope: "this_case_only",
+    provenance: {
+      wasAttributedTo: "u-grace",
+      wasGeneratedBy: { kind: "person_act", actorId: "u-grace" },
+      wasDerivedFrom: [],
+      generatedAtTime: new Date(now + 5).toISOString(),
+      assertion: "stated",
+    },
+    summary: "Manager agreed with prepayment condition.",
+  });
+  await decisionEvidence.putRecommendationLabel({
+    id: "drl-move-1", workspaceId: "default", decisionId: "dec-move-1", recommendationId: "rec-move-1",
+    optionId: "dopt-move-1", recommendedVersion: 1, chosenOptionId: "dopt-move-1", chosenVersion: 2,
+    adoptionLabel: "modified_then_adopted",
+    preferencePair: { optionId: "dopt-move-1", recommendedVersion: 1, finalVersion: 2, proposingEvidenceId: "dev-move-1" },
+    byId: "agent:sales", byKind: "agent", onBehalfOf: "u-ada", decidedAt: now + 6, recordedAt: now + 6,
+  });
+  // BP77 cross-system stage timings, graded outcomes, and bitemporal outcome ladder steps (migrations 725-727).
+  const crossOutcomes = sqliteCrossSystemOutcomes(database);
+  await crossOutcomes.putStageTiming({
+    id: "stg-move-1", workspaceId: "default", correlationId: "corr-move-1", decisionId: "dec-move-1",
+    flowRunId: "run-move-1", stepKey: "draft-proposal", stageTimeClass: "model_processing",
+    durationMs: 1250, startedAt: now, endedAt: now + 1250, modelUse: "copilot.chat",
+    metadata: { departmentId: "dept-eng" },
+  });
+  await crossOutcomes.putGradedOutcome({
+    id: "out-move-1", workspaceId: "default", correlationId: "corr-move-1", decisionId: "dec-move-1",
+    connectionId: "crm-conn-1", operationId: "quotes.create", confirmationMethod: "erp_business_event",
+    gradedOutcome: "completed_in_business_terms", receipt: { invoiceId: "inv-42" },
+    externalRecord: { label: "Quote 42", recordId: "q-42", href: "https://crm.example/q-42", systemName: "CRM", connectionId: "crm-conn-1", lastSeenStatus: "paid", lastSeenAt: decNowIso },
+    validFrom: now + 2000, recordedAt: now + 2500, aiOutputId: "ai-out-move-1", taskId: "task-move-1",
+  });
+  await crossOutcomes.putOutcomeStep({
+    id: "ostep-move-1", workspaceId: "default", decisionId: "dec-move-1", stepKey: "accepted_by_customer",
+    stepOrder: 3, label: "Accepted by customer", gradedOutcome: "accepted", status: "reached",
+    validFrom: now + 3000, recordedAt: now + 3000, actorId: "u-ada", actorKind: "person",
+    metadata: { source: "crm" },
+  });
+  // BP90 decision stances tables (migrations 730-731): stance proposals, bitemporal stances, consulted reminders.
+  const decisionStances = sqliteDecisionStances(database);
+  await decisionStances.putProposal({
+    id: "dsp-move-1", workspaceId: "default", decisionId: "dec-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    sourceKind: "chat_message", sourceId: "studio:report",
+    anchor: { resource: { workspace: "default", type: "chat.message", id: "report" }, anchor: { kind: "message", conversation: "studio" }, revision: "1" },
+    proposedBy: "u-ada", proposedAt: now + 6, sourcePlatform: "workspace:chat",
+  });
+  await decisionStances.insertStance({
+    id: "dst-move-1", workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", optionId: "dopt-move-1", optionVersion: 2,
+    userId: "u-grace", stance: "agree_with_conditions", conditionText: "only with prepayment",
+    anchor: { resource: { workspace: "default", type: "chat.message", id: "report" }, anchor: { kind: "message", conversation: "studio" }, revision: "1" },
+    assertion: "stated", sourcePlatform: "workspace:chat", validFrom: now + 7, recordedAt: now + 7,
+  });
+  await decisionStances.claimConsultedReminder({
+    workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
+    attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1227,6 +1358,7 @@ function expectedTables() {
     { table: "automation_documents", rows: 0 }, { table: "automation_revisions", rows: 0 }, { table: "automation_document_runs", rows: 0 }, { table: "automation_steps", rows: 0 },
     { table: "automation_connections", rows: 0 }, { table: "automation_approvals", rows: 0 }, { table: "automation_callbacks", rows: 0 }, { table: "automation_waits", rows: 0 }, { table: "automation_table_watches", rows: 0 }, { table: "automation_agent_watches", rows: 0 }, { table: "automation_connectors", rows: 1 }, { table: "automation_connector_links", rows: 0 }, { table: "automation_connection_usage", rows: 1 },
     { table: "grants", rows: 1 }, { table: "resource_settings", rows: 1 }, { table: "file_marks", rows: 1 }, { table: "protected_places", rows: 0 }, { table: "browser_approvals", rows: 0 }, { table: "browser_once", rows: 0 },
+    { table: "authorization_decision_rights_rules", rows: 1 }, { table: "authorization_agent_decision_caps", rows: 1 }, { table: "authorization_agent_decision_usage", rows: 1 }, { table: "authorization_agent_decision_delegations", rows: 1 },
     // A mention's task, and the decision on its consent, move with their organization (AP6).
     { table: "automation_mention_tasks", rows: 1 }, { table: "oauth_clients", rows: 3 }, { table: "oauth_client_policies", rows: 1 }, { table: "oauth_grants", rows: 3 }, { table: "oauth_grant_items", rows: 2 }, { table: "oauth_codes", rows: 1 },
     { table: "oauth_tokens", rows: 2 }, { table: "oauth_task_decisions", rows: 1 }, { table: "agent_delegations", rows: 1 }, { table: "agent_delegation_bindings", rows: 1 }, { table: "service_accounts", rows: 1 }, { table: "service_account_credentials", rows: 1 },
@@ -1365,6 +1497,14 @@ function expectedTables() {
     { table: "decision_actions", rows: 1 },
     { table: "decision_source_links", rows: 1 },
     { table: "decision_proposals", rows: 1 },
+    { table: "decision_evidence", rows: 1 },
+    { table: "decision_recommendation_labels", rows: 1 },
+    { table: "decision_stance_proposals", rows: 1 },
+    { table: "decision_stances", rows: 1 },
+    { table: "decision_stance_consulted_reminders", rows: 1 },
+    { table: "process_stage_timings", rows: 1 },
+    { table: "outside_graded_outcomes", rows: 1 },
+    { table: "decision_outcome_steps", rows: 1 },
     { table: "admin_incidents", rows: 1 },
     { table: "admin_incident_runbook_stats", rows: 1 },
     { table: "admin_patrol_runs", rows: 1 },
@@ -1588,9 +1728,25 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await decisionsMoved.listActions("default", "dec-move-1"), await decisionsBefore.listActions("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listSourceLinksForDecision("default", "dec-move-1"), await decisionsBefore.listSourceLinksForDecision("default", "dec-move-1"));
   assert.deepEqual(await decisionsMoved.listProposals("default"), await decisionsBefore.listProposals("default"));
+  const [evidenceBefore, evidenceMoved] = [sqliteDecisionEvidence(source), postgresDecisionEvidence(target)];
+  assert.deepEqual(await evidenceMoved.listEvidence("default", "dec-move-1"), await evidenceBefore.listEvidence("default", "dec-move-1"));
+  assert.deepEqual(await evidenceMoved.listRecommendationLabels("default", "dec-move-1"), await evidenceBefore.listRecommendationLabels("default", "dec-move-1"));
+  const [outcomesBefore, outcomesMoved] = [sqliteCrossSystemOutcomes(source), postgresCrossSystemOutcomes(target)];
+  assert.deepEqual(await outcomesMoved.listStageTimings("default"), await outcomesBefore.listStageTimings("default"));
+  assert.deepEqual(await outcomesMoved.listGradedOutcomes("default", { includeSuperseded: true }), await outcomesBefore.listGradedOutcomes("default", { includeSuperseded: true }));
+  assert.deepEqual(await outcomesMoved.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }), await outcomesBefore.listOutcomeSteps("default", "dec-move-1", { includeSuperseded: true }));
+  const [stancesBefore, stancesMoved] = [sqliteDecisionStances(source), postgresDecisionStances(target)];
+  assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
+  assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
+  assert.deepEqual(await stancesMoved.listConsultedReminders("default", "dec-move-1"), await stancesBefore.listConsultedReminders("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));
+  const [drBefore, drMoved] = [sqliteDecisionRights(source), postgresDecisionRights(target)];
+  assert.deepEqual(await drMoved.listRules("default"), await drBefore.listRules("default"));
+  assert.equal(await drMoved.getDailyCapUsed("default", "expense-exception::u-ada", "2026-12-09"), await drBefore.getDailyCapUsed("default", "expense-exception::u-ada", "2026-12-09"));
+  assert.deepEqual(await drMoved.listUsage("default"), await drBefore.listUsage("default"));
+  assert.deepEqual(await drMoved.listDelegations("default"), await drBefore.listDelegations("default"));
   assert.deepEqual(await postgresOrganization(target).adminScopes("default"), await sqliteOrganization(source).adminScopes("default"));
   assert.deepEqual(await postgresOrganization(target).adminRoles("default"), await sqliteOrganization(source).adminRoles("default"));
   assert.deepEqual(await postgresOrganization(target).adminRoleAssignments("default"), await sqliteOrganization(source).adminRoleAssignments("default"));

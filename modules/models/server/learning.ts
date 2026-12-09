@@ -318,6 +318,17 @@ function tokenF1Score(predicted: string, expected: string): number {
 }
 
 function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDatasetKind): LearningSamplePayload | undefined {
+  // Part Y.3 / Y.9 strict unknown isolation: unknown outcomes NEVER enter BP54 training datasets or L.5 eval sets.
+  if (
+    capture.objectTypes.includes("graded_outcome:unknown")
+    || capture.objectTypes.includes("outcome:unknown")
+  ) {
+    return undefined;
+  }
+  const isBusinessConfirmed = capture.objectTypes.includes("label:completed_in_business_terms");
+  const businessLabelMeta = isBusinessConfirmed
+    ? { labelKind: "completed_in_business_terms", labelWeight: "business_confirmed_highest", numericWeight: 100 }
+    : {};
   const capSummary = capture.capabilityIds.length ? capture.capabilityIds.join(" -> ") : `${capture.app}.action`;
   const objSummary = capture.objectTypes.length ? capture.objectTypes.join(", ") : "Resource";
   const hasContent = capture.captureMode === "content" && capture.content !== undefined;
@@ -398,7 +409,7 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
       format: "trl_sft",
       messages,
       expected: messages.at(-1)?.content ?? capSummary,
-      metadata: { captureId: capture.id, captureMode: capture.captureMode, capabilityIds: capture.capabilityIds, objectTypes: capture.objectTypes, outcome: capture.outcome },
+      metadata: { captureId: capture.id, captureMode: capture.captureMode, capabilityIds: capture.capabilityIds, objectTypes: capture.objectTypes, outcome: capture.outcome, ...businessLabelMeta },
     };
   }
 
@@ -469,6 +480,25 @@ function buildSampleFromCapture(capture: LearningCapture, targetKind: LearningDa
         ],
         expected: content.documentText,
         metadata: { captureId: capture.id, sourceKind: capture.kind, curatedBy: "admin_curated_style" },
+      };
+    }
+    // Part Y.9: System-of-record confirmed business completions (`completed_in_business_terms`) carry highest weight (100) for L.5 eval sets.
+    if (isBusinessConfirmed) {
+      const promptText = `Verified business-outcome workflow for ${capture.app} on ${objSummary}.`;
+      const expected = `Completed ${capSummary} (confirmed in business terms by system of record).`;
+      return {
+        format: "trl_sft",
+        messages: [
+          { role: "user", content: promptText },
+          { role: "assistant", content: expected },
+        ],
+        expected,
+        metadata: {
+          captureId: capture.id,
+          sourceKind: capture.kind,
+          curatedBy: "system_of_record_business_outcome",
+          ...businessLabelMeta,
+        },
       };
     }
     const explicitlyHumanApproved = capture.outcome === "approved" && (
@@ -653,6 +683,13 @@ export function createLearningService(options: LearningServiceOptions): Learning
       return { captured: false, reason: "disabled" };
     }
     if (!(await hasConfiguredModel(modelsRepository, workspace))) {
+      return { captured: false, reason: "disabled" };
+    }
+    // Part Y.3 / Y.9 strict unknown isolation: refuse capturing unknown outcomes into learning data.
+    if (
+      (input.objectTypes ?? []).includes("graded_outcome:unknown")
+      || (input.objectTypes ?? []).includes("outcome:unknown")
+    ) {
       return { captured: false, reason: "disabled" };
     }
     const app = input.app.trim();
@@ -1408,6 +1445,11 @@ export function createLearningService(options: LearningServiceOptions): Learning
     }, async (input, context) => {
       requireMemberPerson(context);
       if (input.kind === "cited_qa" || input.kind === "org_style") await requireLearningAdmin(context);
+      // Finding #11: Reject caller-spoofed system-of-record business-outcome label prefixes.
+      const reservedPrefixes = ["label:", "label_weight:", "weight_score:", "graded_outcome:", "outcome:"];
+      if ((input.objectTypes ?? []).some((tag) => reservedPrefixes.some((p) => tag.trim().toLowerCase().startsWith(p)))) {
+        throw invalid("Reserved system-of-record outcome label prefixes (label:, label_weight:, weight_score:, graded_outcome:, outcome:) cannot be supplied via models.learning.capture.record.");
+      }
       return recordCaptureInternal(context, input.kind, input);
     }, memberAvailability),
 

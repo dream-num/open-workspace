@@ -208,4 +208,12 @@ export default {
   "office.admin.docMgmt.archiveTemplate": "Archive",
   "office.admin.docMgmt.restoreTemplate": "Publish",
   "office.admin.docMgmt.deleteTemplate": "Delete",
+  "office.comment.proposeForDecision": "Propose for decision…",
+  "office.comment.proposeDecision": "Decision",
+  "office.comment.proposeOption": "Option",
+  "office.comment.proposeOptionVersion": "{title} (v{version})",
+  "office.comment.proposeSubmit": "Propose for decision",
+  "office.comment.proposeCancel": "Cancel",
+  "office.comment.proposeLoading": "Loading decisions…",
+  "office.comment.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
 } satisfies Record<string, string>;

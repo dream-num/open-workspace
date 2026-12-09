@@ -70,7 +70,7 @@ function buildSeekableVideoFixture(): { name: string; mimeType: string; bytes: B
     // to fetch metadata and seek without downloading the full video over fast loopback.
     execFileSync("ffmpeg", [
       "-y", "-v", "error",
-      "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=8",
+      "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=14",
       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
       "-b:v", "1500k", "-g", "24",
       outPath,

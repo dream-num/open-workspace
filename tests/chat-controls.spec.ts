@@ -115,6 +115,7 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
         buffer: PNG_1X1,
       });
       await expect(ada.getByRole("button", { name: "Remove architecture.png" })).toBeVisible({ timeout: 20_000 });
+      await expect(ada.locator('.ch-queue-item[data-file-name="architecture.png"]')).toHaveAttribute("data-upload-state", "ready", { timeout: 20_000 });
       await send(ada, imageText);
       const shareDialog = ada.getByRole("dialog", { name: "Some people can't open these files" });
       const shareBtn = shareDialog.getByRole("button", { name: "Share and send" });

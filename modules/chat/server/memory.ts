@@ -6,6 +6,7 @@ import type {
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
+  StoredProviderEvent, StoredProviderMedia,
 } from "./repository.ts";
 
 /*
@@ -56,6 +57,9 @@ interface Tables {
   standupRounds: Map<string, StoredStandupRound>;
   standupPrompts: Map<string, StoredStandupPrompt>;
   invitations: Map<string, StoredChatInvitation>;
+  providerCounters: Map<string, number>;
+  providerEvents: Map<string, StoredProviderEvent>;
+  providerMedia: Map<string, StoredProviderMedia>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -82,6 +86,7 @@ export function memoryChat(): ChatRepository {
     surveys: new Map(), surveyReceipts: new Set(), surveyResponses: new Map(),
     standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
     invitations: new Map(),
+    providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -690,6 +695,54 @@ export function memoryChat(): ChatRepository {
           messages: messagesOf(workspace).filter((entry) => !entry.notice && !entry.removedAt).length,
         };
       },
+      async nextProviderSeq(workspace) {
+        const next = (t().providerCounters.get(workspace) ?? 0) + 1;
+        t().providerCounters.set(workspace, next);
+        return next;
+      },
+      latestProviderSeq: async (workspace) => t().providerCounters.get(workspace) ?? 0,
+      providerEvent: async (workspace, eventId) => copy(t().providerEvents.get(key(workspace, eventId))),
+      providerEventByTx: async (workspace, txKey) => copy([...t().providerEvents.values()].find((entry) => entry.workspace === workspace && entry.txKey === txKey)),
+      async putProviderEvent(entry) {
+        if (entry.txKey) {
+          const clash = [...t().providerEvents.values()].find((other) => other.workspace === entry.workspace && other.txKey === entry.txKey && other.eventId !== entry.eventId);
+          if (clash) throw new Error("UNIQUE constraint failed: chat_provider_events.tx_key");
+        }
+        t().providerEvents.set(key(entry.workspace, entry.eventId), copy(entry));
+      },
+      async redactProviderEvent(workspace, room, eventId, at) {
+        const existing = t().providerEvents.get(key(workspace, eventId));
+        if (!existing || existing.room !== room || existing.redactedAt !== undefined) return;
+        existing.payload = {};
+        delete existing.searchText;
+        existing.redactedAt = at;
+      },
+      providerEventsByIds: async (workspace, room, eventIds) => {
+        if (!eventIds.length) return [];
+        const wanted = new Set(eventIds);
+        return copy([...t().providerEvents.values()].filter((entry) => entry.workspace === workspace && entry.room === room && entry.redactedAt === undefined && wanted.has(entry.eventId)));
+      },
+      providerEdits: async (workspace, room, target) => [...t().providerEvents.values()]
+        .filter((entry) => entry.workspace === workspace && entry.room === room && entry.target === target && entry.type === "edit")
+        .sort((left, right) => left.seq - right.seq)
+        .map((entry) => entry.eventId),
+      providerEventsAfter: async (workspace, afterSeq, limit) => copy([...t().providerEvents.values()]
+        .filter((entry) => entry.workspace === workspace && entry.seq > afterSeq)
+        .sort((left, right) => left.seq - right.seq)
+        .slice(0, limit)),
+      searchProviderEvents: async (workspace, rooms, tokens, beforeSeq, limit) => {
+        if (!rooms.length || !tokens.length) return [];
+        const roomSet = new Set(rooms);
+        return [...t().providerEvents.values()]
+          .filter((entry) => entry.workspace === workspace && roomSet.has(entry.room) && entry.redactedAt === undefined && entry.searchText !== undefined
+            && (beforeSeq === undefined || entry.seq < beforeSeq)
+            && tokens.every((token) => entry.searchText!.includes(token)))
+          .sort((left, right) => right.seq - left.seq)
+          .slice(0, limit)
+          .map((entry) => ({ room: entry.room, eventId: entry.eventId, seq: entry.seq }));
+      },
+      async putProviderMedia(entry) { t().providerMedia.set(key(entry.workspace, entry.id), copy(entry)); },
+      providerMedia: async (workspace, id) => copy(t().providerMedia.get(key(workspace, id))),
     };
     return repository;
   }

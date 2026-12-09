@@ -2,6 +2,14 @@
 import type { SettingTranslation } from "@open-workspace/core/configuration";
 
 export default {
+  "chat.provider": {
+    label: "Chat 存储后端",
+    description: "选择 Chat 消息内容和语音录音的存储方式：auto（默认）在配置了 chat.matrix.url 时使用 Matrix，否则使用内置工作区数据库（SQLite/PostgreSQL）；builtin 强制使用内置数据库；matrix 要求外部 Matrix 服务器（Tuwunel）；none 禁用此组织的 Chat。",
+  },
+  "chat.matrix.url": {
+    label: "可选 Matrix 消息服务器",
+    description: "可选的组织 Matrix 服务器（Tuwunel）地址，仅由工作区服务端访问。留空则默认使用内置 Chat；与 chat.matrix.jwtKey 一同配置后将替代内置 Chat。",
+  },
   "chat.agents.inactiveDays": {
     label: "判定聊天室成员长期未活跃的天数",
     description: "成员超过此天数既未阅读也未发言时，聊天室智能体会向管理员提议审核：默认 90 天。智能体不会自行移除成员。",

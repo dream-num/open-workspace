@@ -32,11 +32,26 @@ function person(answers: string[], interactive = true) {
   return { io, said };
 }
 
-test("the first start asks where data is kept and which features, with the core fixed and the built ones proposed (SET-001)", async (context) => {
+test("default first start installs every built feature with zero prompts; --interactive asks in the terminal (SET-001)", async (context) => {
+  // Default start: zero prompts even on an interactive TTY, installs all built features into defaultData.
+  const defaultRoot = join(place(context), "default-ws");
+  const quietTty = person([]);
+  const full = await prepareStart({ defaultData: defaultRoot, locale: "en-US", env: {}, catalog, modules, io: quietTty.io });
+  assert.equal(full.data, defaultRoot);
+  assert.equal(full.first, true);
+  assert.deepEqual(full.features, ["admin", "copilot", "drive", "identity", "mail", "models", "office"]);
+  assert.ok(!quietTty.said.some((line) => line.endsWith("? ") || line.endsWith(": ")), "default start asks no prompts");
+
+  // --without trims features and their dependents via command line, keeping core intact.
+  const trimmedDir = join(place(context), "trimmed");
+  const trimmed = await prepareStart({ data: trimmedDir, without: "models", env: {}, catalog, modules, io: quietTty.io });
+  assert.deepEqual(trimmed.features, ["admin", "drive", "identity", "mail", "office"]);
+
+  // Explicit interactive: true preserves the terminal prompt flow when requested.
   const data = join(place(context), "workspace");
   // Data where the person says, then the AI models unticked (the fourth), which takes Copilot with it.
   const { io, said } = person([data, "4", ""]);
-  const started = await prepareStart({ defaultData: join(data, "suggested"), locale: "en-US", env: {}, catalog, modules, io });
+  const started = await prepareStart({ defaultData: join(data, "suggested"), interactive: true, locale: "en-US", env: {}, catalog, modules, io });
   assert.equal(started.data, data);
   assert.equal(started.first, true);
   assert.deepEqual(started.features, ["admin", "drive", "identity", "mail", "office"]);
@@ -109,7 +124,7 @@ test("the first-run terminal uses the messages locale for all choices and keeps 
     feature("office", { translations: { "zh-CN": { name: "办公套件", description: "编辑文件。" } } }), feature("mail")];
   const chinese = person([data, "99", ""]);
   const env = { LANG: "en_US.UTF-8", LC_MESSAGES: "zh_CN.UTF-8" };
-  const run = await prepareStart({ defaultData: join(root, "suggested"), env, catalog: translated, modules, io: chinese.io });
+  const run = await prepareStart({ defaultData: join(root, "suggested"), interactive: true, env, catalog: translated, modules, io: chinese.io });
   assert.deepEqual(run.features, ["drive", "mail", "office"]);
   assert.ok(chinese.said[0].includes("工作区数据保存在哪里？"));
   assert.ok(chinese.said.some(line => line.includes("核心功能会自动安装：云端硬盘")));
@@ -123,7 +138,7 @@ test("the first-run terminal uses the messages locale for all choices and keeps 
 
   for (const setting of ["C", "en_US.UTF-8", "it_IT.UTF-8", "zh-Hant-CN"]) {
     const english = person([""]);
-    await prepareStart({ data: join(root, setting), env: { ...env, LC_ALL: setting }, catalog: translated, modules, io: english.io });
+    await prepareStart({ data: join(root, setting), interactive: true, env: { ...env, LC_ALL: setting }, catalog: translated, modules, io: english.io });
     assert.match(english.said[0], /^Choose the features .* Drive\./);
     assert.ok(english.said.some(line => line.includes("Office: The office.")));
   }

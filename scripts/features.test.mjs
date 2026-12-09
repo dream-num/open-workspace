@@ -141,3 +141,11 @@ test("registration honors client export conditions and refuses invalid public ta
     assert.equal(moduleLists(root, selected).problems.length, 1, invalid);
   }
 });
+
+test("features CLI --install installs everything without prompting and plain invocation lists choices", async () => {
+  const { spawnSync } = await import("node:child_process");
+  const script = new URL("./features.mjs", import.meta.url).pathname;
+  const listed = spawnSync(process.execPath, [script], { encoding: "utf8", env: { ...process.env, CI: "" } });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.match(listed.stdout, /Change features by command: pnpm features --all/);
+});

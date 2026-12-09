@@ -250,55 +250,65 @@ test("the background work is shown above the conversation while Ada talks to the
 
 test("a person receives private agent messages and continues the same Chat conversation without a message server", async ({ page, request }) => {
   const api = ok(request);
-  expect((await api("chat.status.get", {})).configured).toBe(false);
-  const agent = await agentOf(request);
-  await ownRule(request, "copilot.agentAutonomy", null);
-  await script([
-    { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Intake review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
-    { text: "I proposed an intake review." },
-  ]);
-  await api("copilot.agent.wake", { task: "Propose an intake review on the calendar." });
+  const setChatProvider = async (value: "auto" | "none") => {
+    const items = await api("admin.setting.list", { scope: "organization" }) as { key: string; own?: { version: number } }[];
+    const version = items.find((entry) => entry.key === "chat.provider")?.own?.version ?? 0;
+    await api("admin.setting.change", { key: "chat.provider", value, expectedVersion: version });
+  };
+  await setChatProvider("none");
+  try {
+    expect((await api("chat.status.get", {})).configured).toBe(false);
+    const agent = await agentOf(request);
+    await ownRule(request, "copilot.agentAutonomy", null);
+    await script([
+      { toolCalls: [{ name: "calendar_event_create", arguments: { title: "Intake review", time: { kind: "zoned", start: "2027-06-01T15:00", end: "2027-06-01T15:30", timeZone: "UTC" } } }] },
+      { text: "I proposed an intake review." },
+    ]);
+    await api("copilot.agent.wake", { task: "Propose an intake review on the calendar." });
 
-  await page.goto("/#/chat");
-  const entry = page.getByRole("link", { name: agent.name, exact: true });
-  await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
-  await entry.click();
-  const thread = page.getByRole("region", { name: agent.name, exact: true });
-  await expect(thread.getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
-  await expect(thread.getByRole("img", { name: agent.label }).locator("canvas")).toBeVisible();
-  await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible({ timeout: 15_000 });
-  await script([
-    { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
-    { text: "I created the Invoice intake folder." },
-  ]);
-  const ask = thread.getByRole("textbox", { name: /^Ask / });
-  await ask.fill("Make a folder for Invoice intake.");
-  await ask.press("Enter");
-  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
-  const matches = (await api("drive.file.list", {})).filter((file: { name: string; kind: string }) => file.name === "Invoice intake" && file.kind === "folder");
-  expect(matches).toHaveLength(1);
+    await page.goto("/#/chat");
+    const entry = page.getByRole("link", { name: agent.name, exact: true });
+    await expect(entry.locator(".cp-face")).toHaveAttribute("data-seed", agent.id);
+    await entry.click();
+    const thread = page.getByRole("region", { name: agent.name, exact: true });
+    await expect(thread.getByRole("heading", { name: agent.name, exact: true })).toBeVisible();
+    await expect(thread.getByRole("img", { name: agent.label }).locator("canvas")).toBeVisible();
+    await expect(thread.getByRole("link", { name: "Open the request" }).first()).toBeVisible({ timeout: 15_000 });
+    await script([
+      { toolCalls: [{ name: "drive_folder_create", arguments: { name: "Invoice intake" } }] },
+      { text: "I created the Invoice intake folder." },
+    ]);
+    const ask = thread.getByRole("textbox", { name: /^Ask / });
+    await ask.fill("Make a folder for Invoice intake.");
+    await ask.press("Enter");
+    await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+    const matches = (await api("drive.file.list", {})).filter((file: { name: string; kind: string }) => file.name === "Invoice intake" && file.kind === "folder");
+    expect(matches).toHaveLength(1);
 
-  const session = (await api("copilot.agent.conversation.get", {})).session;
-  await page.reload();
-  await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
-  await script([{ text: "The folder is called Invoice intake." }]);
-  await ask.fill("What did you call it?");
-  await ask.press("Enter");
-  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
-  const kept = await api("copilot.session.read", { id: session });
-  expect(kept.turns.slice(-2).map((turn: { prompt: string; context?: { resources: unknown[] } }) => [turn.prompt, turn.context?.resources ?? []]))
-    .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
+    const session = (await api("copilot.agent.conversation.get", {})).session;
+    await page.reload();
+    await expect(thread.getByText("I created the Invoice intake folder.", { exact: true })).toBeVisible();
+    await script([{ text: "The folder is called Invoice intake." }]);
+    await ask.fill("What did you call it?");
+    await ask.press("Enter");
+    await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+    const kept = await api("copilot.session.read", { id: session });
+    expect(kept.turns.slice(-2).map((turn: { prompt: string; context?: { resources: unknown[] } }) => [turn.prompt, turn.context?.resources ?? []]))
+      .toEqual([["Make a folder for Invoice intake.", []], ["What did you call it?", []]]);
 
-  await page.goto("/#/drive");
-  await script([{ text: "The intake review is ready." }]);
-  await api("copilot.agent.wake", { task: "Review the intake plan and tell me when you finish." });
-  await page.getByRole("button", { name: /^Notifications/ }).click();
-  const message = page.getByRole("link", { name: /Your agent has finished work for you/ }).first();
-  await expect(message).toHaveAttribute("href", "/#/chat/agent", { timeout: 15_000 });
-  await message.click();
-  await expect(page).toHaveURL(/#\/chat\/agent$/);
-  await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
-  await expect(thread.getByRole("article", { name: "Message from your agent" }).filter({ hasText: "Your agent has finished work for you." }).first()).toBeVisible();
+    await page.goto("/#/drive");
+    await script([{ text: "The intake review is ready." }]);
+    await api("copilot.agent.wake", { task: "Review the intake plan and tell me when you finish." });
+    await page.getByRole("button", { name: /^Notifications/ }).click();
+    const message = page.getByRole("link", { name: /Your agent has finished work for you/ }).first();
+    await expect(message).toHaveAttribute("href", "/#/chat/agent", { timeout: 15_000 });
+    await message.click();
+    await expect(page).toHaveURL(/#\/chat\/agent$/);
+    await expect(thread.getByText("The folder is called Invoice intake.", { exact: true })).toBeVisible();
+    await expect(thread.getByRole("article", { name: "Message from your agent" }).filter({ hasText: "Your agent has finished work for you." }).first()).toBeVisible();
+  } finally {
+    await setChatProvider("auto");
+  }
 });
 
 test("a sent agent voice note can be replayed after reload and followed up in text", async ({ page, request, baseURL }, info) => {

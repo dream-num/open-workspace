@@ -2,17 +2,15 @@
 // modules/<id>/module.json: its name and what it does, in English with translations, whether it is core, and which
 // features it needs. Core features are always installed; every other one is installed unless left out.
 //
-// The choice is made once, after the first `pnpm install`, in a list in the terminal, and kept in
-// workspace.features.json beside package.json, which git ignores: it belongs to this copy, not to the repository.
-// A later `pnpm install` asks again only when features have been added since; new ones are chosen to begin with.
-// Without a terminal (CI, Docker) nothing is asked and every feature is installed, or what WORKSPACE_FEATURES lists.
+// Every built feature is installed by default for a unified out-of-the-box experience (`pnpm install` never prompts).
+// To customize which features this copy installs, pass explicit CLI flags (stored in gitignored workspace.features.json):
 //
-//   pnpm features                    the list again, to change the choice
-//   pnpm features --all              every feature
-//   pnpm features --without chat,meet
-//   pnpm features --only office,mail the core and these
-//   pnpm features --list             what is installed
-//   WORKSPACE_FEATURES=office,mail   the same as --only, for one run (all: every feature)
+//   pnpm features --all              install every feature (default)
+//   pnpm features --only office,mail install core plus these features
+//   pnpm features --without chat,meet remove these features (and any that require them)
+//   pnpm features --list             show what is installed
+//   pnpm features --interactive      open the optional interactive checklist in a terminal
+//   WORKSPACE_FEATURES=office,mail   same as --only, for one run (all: every feature)
 //
 // What is chosen decides what scripts/modules.mjs lists for the server and the page, so what the server loads, what
 // the launcher shows and what the build holds. The packages are installed either way, from the one lockfile.
@@ -242,8 +240,8 @@ async function main(argv) {
   const stored = readSelection(root);
   const variable = process.env.WORKSPACE_FEATURES;
   const current = resolveSelection(features, { stored, variable });
-  const asking = argv.includes("--list") || argv.includes("--all") || option("only") !== undefined || option("without") !== undefined
-    ? undefined : terminal();
+  const interactive = argv.includes("--interactive");
+  const asking = interactive ? terminal() : undefined;
   const ask = async () => {
     try {
       return await choose(features, current.selected, asking, language);
@@ -259,24 +257,29 @@ async function main(argv) {
   };
 
   let next;
+  let showList = argv.includes("--list");
   if (argv.includes("--all")) next = complete(features, features.map((feature) => feature.id));
   else if (option("only") !== undefined) next = complete(features, named(option("only")));
   else if (option("without") !== undefined) next = named(option("without")).reduce((choice, id) => without(features, choice, id), current.selected);
   else if (argv.includes("--install")) {
-    // After `pnpm install`: ask when there is someone to ask and something nobody was asked about. Leaving the list
-    // the first time keeps everything, and is not asked again.
-    if (asking && current.undecided.length) next = await ask() ?? current.selected;
-    else asking?.close();
-  } else if (!argv.includes("--list")) {
+    // Default `pnpm install` installs every built feature with zero interactive prompts.
+    // Existing explicit selections in workspace.features.json stay intact while auto-adding new features.
+    if (stored && current.undecided.length) next = current.selected;
+  } else if (interactive) {
     if (!asking) throw new Error("There is no terminal to ask in. Use --all, --only a,b or --without a,b, or set WORKSPACE_FEATURES.");
     next = await ask();
     if (!next) console.log(text.kept);
+  } else {
+    showList = true;
   }
   if (next) writeSelection(root, features, next);
   const installed = next ?? current.selected;
-  if (argv.includes("--list")) {
+  if (showList) {
     for (const feature of features) {
       console.log(`${installed.has(feature.id) ? "[x]" : "[ ]"} ${feature.id.padEnd(14)} ${featureText(feature, language, "name")}${feature.core ? ` (${text.core})` : ""}${feature.planned ? ` (${text.planned})` : ""}`);
+    }
+    if (!argv.includes("--list")) {
+      console.log("\nChange features by command: pnpm features --all | --only a,b | --without a,b | --interactive");
     }
   }
   // The lists the server and the page are put together from follow the choice.

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chatEvents, chatPlace, chatRoute, CONVERSATION, INBOX } from "./index.ts";
+import {
+  chatEvents, chatPlace, chatRoute, CONVERSATION, defaultEphemeralPolicy, effectiveMessageExpiry, hasLinks, INBOX,
+  validateEphemeralTimers,
+} from "./index.ts";
 import { blocks, mentionsFit, mentionsIn } from "./text.ts";
 
 test("a Chat link reopens the same conversation, thread and message, including reserved characters", () => {
@@ -12,6 +15,30 @@ test("a Chat link reopens the same conversation, thread and message, including r
   assert.deepEqual(chatPlace("/chat/search?q=design+%26+QA&conversation=sales&sender=ada&after=2026-05-01"), {
     view: "search", query: "design & QA", conversation: "sales", sender: "ada", after: "2026-05-01", before: undefined,
   });
+  assert.deepEqual(chatPlace("/chat/search?type=video&conversation=sales"), {
+    view: "search", query: "", type: "video", conversation: "sales", sender: undefined, after: undefined, before: undefined,
+  });
+  assert.deepEqual(chatPlace("/chat/search?type=invalid"), {
+    view: "search", query: "", conversation: undefined, sender: undefined, after: undefined, before: undefined,
+  });
+});
+
+test("hasLinks classifies links using the canonical blocks parser and ignores code", () => {
+  assert.equal(hasLinks("See https://example.com/docs for details"), true);
+  assert.equal(hasLinks("Check `https://example.com/code` only"), false);
+  assert.equal(hasLinks("```\nhttps://example.com/block\n```"), false);
+  assert.equal(hasLinks("- Visit http://example.org/a"), true);
+  assert.equal(hasLinks("Plain text without URLs"), false);
+});
+
+test("ephemeral expiry and timer validation clamp to earlier deadline and enforce bounds", () => {
+  assert.equal(effectiveMessageExpiry({ unreadExpiresAt: 100_000, readTriggeredAt: 60_000, readSeconds: 30 }), 90_000);
+  assert.equal(effectiveMessageExpiry({ unreadExpiresAt: 100_000, readTriggeredAt: 95_000, readSeconds: 30 }), 100_000);
+  assert.equal(effectiveMessageExpiry({ unreadExpiresAt: 100_000 }), 100_000);
+  assert.equal(effectiveMessageExpiry({}), undefined);
+  assert.equal(validateEphemeralTimers(defaultEphemeralPolicy, 30, 86_400), undefined);
+  assert.match(validateEphemeralTimers(defaultEphemeralPolicy, 1, 86_400) ?? "", /Read timer/);
+  assert.match(validateEphemeralTimers(defaultEphemeralPolicy, 30, 10) ?? "", /Unread lifetime/);
 });
 
 const ref = (id: string) => ({ kind: "person" as const, id, resource: { workspace: "acme", type: CONVERSATION, id: "room" } });
@@ -57,7 +84,10 @@ test("a selected short name never claims the beginning of a different mention", 
 
 test("version 1 Chat events declare only change metadata and keep personal updates scoped to the inbox", () => {
   const events = Object.fromEntries(chatEvents.map(event => [event.type, event]));
-  const personal = ["chat.message.forwarded", "chat.message.starred", "chat.read.changed", "chat.notification.created", "chat.preference.changed", "chat.membership.changed", "chat.invitation.created", "chat.invitation.responded"];
+  const personal = [
+    "chat.message.forwarded", "chat.message.starred", "chat.read.changed", "chat.notification.created", "chat.preference.changed",
+    "chat.membership.changed", "chat.invitation.created", "chat.invitation.responded", "chat.conversation.cleared",
+  ];
   assert.equal(Object.keys(events).length, chatEvents.length);
   assert.deepEqual(chatEvents.filter(event => event.resource === INBOX).map(event => event.type).sort(), personal.sort());
   for (const event of chatEvents) {

@@ -245,7 +245,7 @@ export interface ConversationSummaryDeps extends FileExcerptDeps {
 export function conversationSummary(deps: ConversationSummaryDeps) {
   async function verifyAccess(context: ExecutionContext, conversationId: string, firstPosition: number, includedIds: string[]) {
     const fresh = await deps.chat.within(context, conversationId).catch(() => undefined);
-    if (!fresh || fresh.member.firstPosition !== firstPosition || fresh.conversation.encrypted) {
+    if (!fresh || fresh.member.firstPosition !== firstPosition || fresh.conversation.encrypted || fresh.conversation.kind === "ephemeral") {
       throw new WorkspaceError("forbidden", "Your access to this conversation changed while the summary was being generated. Ask again.");
     }
     if (deps.documents && includedIds.length) {
@@ -269,8 +269,10 @@ export function conversationSummary(deps: ConversationSummaryDeps) {
     const limit = Math.min(Math.max(1, Number(input.limit ?? 50)), SUMMARY_MESSAGE_LIMIT);
 
     const { conversation, member } = await deps.chat.within(context, id);
-    if (conversation.encrypted) {
-      throw new WorkspaceError("precondition_failed", "Encrypted conversations cannot be summarized on the server.");
+    if (conversation.encrypted || conversation.kind === "ephemeral") {
+      throw new WorkspaceError("precondition_failed", conversation.kind === "ephemeral"
+        ? "Ephemeral conversations cannot be summarized on the server."
+        : "Encrypted conversations cannot be summarized on the server.");
     }
 
     const page = await deps.chat.messages(context, {

@@ -5,6 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import type { AudienceReader, AudienceSource } from "@open-workspace/server-core/audiences";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import { canReadMessage } from "./lifecycle.ts";
 import type { ChatRepository, StoredConversation, StoredMember } from "./repository.ts";
 import type { Chat } from "./service.ts";
 
@@ -27,7 +28,7 @@ import type { Chat } from "./service.ts";
 
 const own = (resource: ResourceRef, type: string, workspace: string) => resource.type === type && resource.workspace === workspace && resource.source === undefined;
 
-export function chatAudience(chat: Pick<Chat, "within" | "currentReader">, repository: ChatRepository, memberships: Pick<Memberships, "roles"> | undefined): { source: AudienceSource; reader: AudienceReader } {
+export function chatAudience(chat: Pick<Chat, "within" | "currentReader"> & { now?: () => number }, repository: ChatRepository, memberships: Pick<Memberships, "roles"> | undefined): { source: AudienceSource; reader: AudienceReader } {
   return {
     source: {
       place: CONVERSATION,
@@ -47,6 +48,7 @@ export function chatAudience(chat: Pick<Chat, "within" | "currentReader">, repos
       async reads(context, resources) {
         const reader = await chat.currentReader(context);
         if (!reader) return resources.map(() => false);
+        const at = chat.now ? chat.now() : Date.now();
         const memberships = new Map<string, { member: StoredMember; conversation: StoredConversation } | undefined>();
         // The messages in one read, then each conversation once.
         const found = new Map((await repository.messagesById(context.workspace, [...new Set(resources.filter((resource) => own(resource, MESSAGE, context.workspace)).map((resource) => resource.id))]))
@@ -56,13 +58,13 @@ export function chatAudience(chat: Pick<Chat, "within" | "currentReader">, repos
           const message = own(resource, MESSAGE, context.workspace) ? found.get(resource.id) : undefined;
           if (!message || message.removedAt) { answers.push(false); continue; }
           if (!memberships.has(message.conversation)) {
-            memberships.set(message.conversation, await chat.within(reader, message.conversation).then((found) => found.conversation.encrypted ? undefined : found, (error: unknown) => {
+            memberships.set(message.conversation, await chat.within(reader, message.conversation).then((found) => found.conversation.encrypted || found.conversation.kind === "ephemeral" ? undefined : found, (error: unknown) => {
               if (error instanceof WorkspaceError) return undefined;
               throw error;
             }));
           }
           const current = memberships.get(message.conversation);
-          answers.push(Boolean(current && message.position >= current.member.firstPosition));
+          answers.push(Boolean(current && canReadMessage(current.member, message, at)));
         }
         return answers;
       },

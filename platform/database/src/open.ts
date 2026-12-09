@@ -259,7 +259,7 @@ export interface WorkspaceDatabase {
   decisionsPolicies: DecisionsPoliciesRepository;
   /** Forward-only evidence extraction places, runs, and batched Part K owner attention records (BP92, migrations 795–796). */
   evidenceExtraction: EvidenceExtractionRepository;
-  /** Per-workspace Feature Suites ON/OFF overrides (BP93, migration 800). */
+  /** Per-workspace Feature Suites ON/OFF overrides (BP93, migration 801). */
   featureSuites: FeatureSuitesRepository;
   /** Separated process stage timings, graded outside outcomes, and bitemporal decision outcome steps (BP77, migrations 725-727). */
   crossSystemOutcomes: CrossSystemOutcomesRepository;

@@ -1,5 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
+import type { Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
+import { resolveFileMeta } from "./classification.ts";
 import type { ChatProvider } from "./provider.ts";
 import { project, rolesBefore, systemContext } from "./projection.ts";
 import type { ChatRepository } from "./repository.ts";
@@ -18,7 +20,9 @@ export interface Consumer {
 }
 
 export function startConsumer(options: {
-  repository: ChatRepository; provider: ChatProvider; events?: Events; roles(workspace: string, users: string[]): Promise<Map<string, string>>;
+  repository: ChatRepository; provider: ChatProvider; events?: Events; documents?: Documents; roles(workspace: string, users: string[]): Promise<Map<string, string>>;
+  /** Hours before ordinary messages accepted while history is off expire; read only when a synced message lands in a history-off conversation. */
+  historyOffExpiryHours?(workspace: string): Promise<number>;
   /** Whether to run the loops; a consumer that does not still answers `round`, for the tests. */
   run: boolean; log(error: unknown): void; now?: () => number; timeoutMs?: number;
 }): Consumer {
@@ -37,15 +41,20 @@ export function startConsumer(options: {
     }
     // Who is told of a message depends on the organization's roles, read before the transaction.
     const rooms = [...new Set(events.filter((event) => event.type === "message").map((event) => event.room))];
-    const conversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found.id] : []);
+    const resolvedConversations = (await Promise.all(rooms.map((room) => repository.conversationByRoom(workspace, room)))).flatMap((found) => found ? [found] : []);
+    const conversations = resolvedConversations.map((found) => found.id);
+    const needsHistoryOffExpiry = resolvedConversations.some((found) => found.kind !== "self" && found.kind !== "ephemeral" && found.historyEnabled === false);
+    const historyOffExpiryHours = needsHistoryOffExpiry && options.historyOffExpiryHours ? await options.historyOffExpiryHours(workspace) : undefined;
     const roles = await rolesBefore(repository, options.roles, workspace, conversations);
+    const eventFileIds = events.flatMap((event) => (event.type === "message" || event.type === "edit") ? event.message.files : []);
+    const fileMeta = eventFileIds.length && options.documents ? await resolveFileMeta(options.documents, workspace, eventFileIds) : undefined;
     return repository.atomically(workspace, async (store) => {
       let handled = 0;
       for (const event of events) {
         const conversation = await store.conversationByRoom(workspace, event.room);
         if (!conversation || conversation.deletedAt) continue;
         const context = systemContext(workspace, event.eventId);
-        if (await project(store, { events: options.events, roles, now }, conversation, event, context)) handled++;
+        if (await project(store, { events: options.events, roles, ...(fileMeta ? { fileMeta } : {}), now, ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}) }, conversation, event, context)) handled++;
       }
       await store.putStream(workspace, next, now());
       return handled;

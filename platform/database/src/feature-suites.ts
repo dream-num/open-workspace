@@ -5,15 +5,15 @@ import type { Migration } from "./schema/migration.ts";
 import { repositoryOf as sqliteRepositoryOf, type SqliteDatabase } from "./sqlite/database.ts";
 
 /*
- * BP93: Workspace Feature Suites (reserved migration 800).
+ * BP93: Workspace Feature Suites (migration 801).
  *
  * Strictly additive paired SQLite & PostgreSQL migration and repository implementation:
- *   - 800: `workspace_feature_suites` storing per-workspace Feature Suite ON/OFF overrides.
+ *   - 801: `workspace_feature_suites` storing per-workspace Feature Suite ON/OFF overrides.
  *
  * Carries `ON DELETE CASCADE` from `workspaces (id)`.
  */
 
-const migration800 = (big: string) => `
+const migration801 = (big: string) => `
   CREATE TABLE workspace_feature_suites (
     workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
     suite_id TEXT NOT NULL CHECK (suite_id IN (
@@ -37,10 +37,10 @@ const migration800 = (big: string) => `
 
 export const featureSuitesMigrations: Migration[] = [
   {
-    id: 800,
+    id: 801,
     name: "workspace_feature_suites",
-    sqlite: migration800("INTEGER"),
-    postgres: migration800("BIGINT"),
+    sqlite: migration801("INTEGER"),
+    postgres: migration801("BIGINT"),
   },
 ];
 

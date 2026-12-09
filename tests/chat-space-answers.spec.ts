@@ -70,6 +70,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await composer.press("Enter");
       const question = bob.locator(".ch-message").filter({ hasText: "what is the refund window?" }).last();
       await expect(question.getByText("1 reply")).toBeVisible({ timeout: 30_000 });
+      const dismissBanner = bob.locator('[data-testid="attention-card"] .nt-at-card-close').first();
+      if (await dismissBanner.isVisible().catch(() => false)) await dismissBanner.click();
       await question.getByText("1 reply").click();
       const thread = bob.locator(".ch-thread");
       const answer = thread.locator(".ch-message").filter({ hasText: "Refunds are accepted within 30 days." });

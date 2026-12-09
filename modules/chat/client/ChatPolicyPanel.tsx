@@ -287,7 +287,7 @@ export function ChatPolicyPanel() {
           </div>
         </details>
       </fieldset>
-      <fieldset className="ch-takeback-group">
+      <fieldset className="ch-link-policy-group">
         <legend>{t("chat.policy.linkPreviews.title")}</legend>
         <div className="ch-policy-grid">
           <label className="ch-policy-check">

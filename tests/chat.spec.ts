@@ -1026,6 +1026,7 @@ test("A3 and CAT-44: a reader translates one message by hand, sees its original 
     expect(requests).toBe(0);
     await translate.click();
     await expect(item.getByRole("alert")).toHaveText("Translator unavailable");
+    await item.focus();
     await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
     await item.getByRole("menuitem", { name: "Translate", exact: true }).click();
     // The translation shows in place of the text, with the control that names the original's language.
@@ -1035,6 +1036,7 @@ test("A3 and CAT-44: a reader translates one message by hand, sees its original 
     await expect(toggle).toHaveCSS("height", "24px");
     await expect(toggle).toHaveCSS("font-size", "11px");
     await expect(toggle).toHaveCSS("border-radius", "4px");
+    await item.focus();
     await item.getByRole("toolbar", { name: "Message actions" }).getByRole("button", { name: "More options" }).click();
     await expect(item.getByRole("menuitem", { name: "Translate", exact: true })).toHaveCount(0);
     await grace.keyboard.press("Escape");

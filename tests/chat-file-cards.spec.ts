@@ -38,7 +38,7 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
 
   test("pasted Docs link card renders owner/activity/access chip/copy-link toast, restricted card isolates unauthorized readers, and conversation list previews adapt per reader", async () => {
     test.setTimeout(120_000);
-    const [, ada, grace] = accounts;
+    const [hedy, ada, grace] = accounts;
 
     // Create a Doc as Ada via API.
     const docName = `LK3 Launch Plan ${Date.now()}`;
@@ -47,6 +47,8 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
     });
     expect(created.status()).toBe(201);
     const docId = ((await created.json()) as { id: string }).id;
+    let groupId: string | undefined;
+    try {
     const saved = await ada.request.put(api(`files/${docId}/content`), {
       data: { content: { id: docId, title: docName }, preview: docName },
     });
@@ -58,6 +60,7 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
       kind: "group",
       people: [ids.hedy, ids.grace],
     });
+    groupId = group.id;
 
     await openConversation(ada, group.id);
     const origin = new URL(ada.url()).origin;
@@ -143,5 +146,13 @@ test.describe("Chat file cards and link previews (LK3; CHAT-130, CHAT-134 to CHA
     const graceRevoked = grace.getByTestId("resource-card").first();
     await expect(graceRevoked).toHaveAttribute("data-state", "restricted");
     await expect(graceRevoked).toContainText("You don't have access");
+    } finally {
+      if (groupId) {
+        await call(ada, "chat.conversation.leave", { conversation: groupId }).catch(() => {});
+        await call(grace, "chat.conversation.leave", { conversation: groupId }).catch(() => {});
+        await call(hedy, "chat.conversation.leave", { conversation: groupId }).catch(() => {});
+      }
+      await call(ada, "drive.file.trash", { id: docId }).catch(() => {});
+    }
   });
 });

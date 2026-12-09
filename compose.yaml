@@ -9,7 +9,7 @@
 services:
   workspace:
     build: .
-    image: openworkspace
+    image: open-workspace
     init: true
     restart: unless-stopped
     ports:

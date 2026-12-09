@@ -46,6 +46,7 @@ import {
   type RecommendationLabelView,
 } from "./api";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
+import { ExtractionProposalsBanner } from "./ExtractionProposalsBanner";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import {
@@ -878,6 +879,7 @@ function DecisionDetailView({
   const [anchorBannerDismissed, setAnchorBannerDismissed] = useState(false);
   const [anchorUnavailableReason, setAnchorUnavailableReason] = useState<string>();
   const [recommendationLabels, setRecommendationLabels] = useState<RecommendationLabelView[]>([]);
+  const [evidenceRefreshKey, setEvidenceRefreshKey] = useState(0);
 
   // Add option
   const [showAddOption, setShowAddOption] = useState(false);
@@ -1473,6 +1475,12 @@ function DecisionDetailView({
             )}
           </section>
 
+          {/* Forward-Only Extraction Batched Proposals Banner (BP92) */}
+          <ExtractionProposalsBanner
+            decision={decision}
+            onEvidenceChanged={() => setEvidenceRefreshKey((k) => k + 1)}
+          />
+
           {/* Decision Evidence & Provenance (BP89) */}
           <DecisionEvidencePanel
             decision={decision}
@@ -1480,6 +1488,7 @@ function DecisionDetailView({
             currentUserId={currentUserId}
             locale={locale}
             focusedEvidenceId={resolvedTarget?.evidenceId}
+            refreshKey={evidenceRefreshKey}
             onRecommendationLabelsLoaded={setRecommendationLabels}
             onDecisionRefresh={reload}
           />

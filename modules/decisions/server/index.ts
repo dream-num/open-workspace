@@ -50,6 +50,11 @@ import {
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
+import {
+  DECISION_EXTRACTION_INTAKE_PORT,
+  EVIDENCE_EXTRACTION_REPOSITORY,
+} from "@open-workspace/server-core/evidence-extraction";
+import { MODELS } from "@open-workspace/server-core/models";
 import { EDITOR_SNAPSHOTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
@@ -76,6 +81,9 @@ import { createDecisionStanceCapabilities, decisionStanceEvents } from "./stance
 import { DECISION_STANCES_REPOSITORY, memoryDecisionStancesRepository } from "./stance-repository.ts";
 import { registerDecisionStanceRoutes } from "./stance-routes.ts";
 import { createDecisionStanceService } from "./stance-service.ts";
+import { createDecisionExtractionIntakeService } from "./extraction-intake.ts";
+import { buildExtractionCapabilities, decisionExtractionEvents } from "./extraction-capabilities.ts";
+import { registerExtractionRoutes } from "./extraction-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -93,6 +101,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "Chosen option: {option}. Review or reopen during the review window.",
     "decisions.notify.stanceRequested": "Stance requested as consulted: {question}",
     "decisions.notify.stanceRequestedBody": "Share your stated stance on {option} (v{version}). Stances inform the decision and are not a vote.",
+    "decisions.notify.extractionBatched": "{count, plural, one {# inferred evidence proposal} other {# inferred evidence proposals}} extracted for {question}",
+    "decisions.notify.extractionBatchedBody": "Review inferred proposals with basis and confidence on the decision. Inferred items never count as anyone's position until confirmed.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
@@ -103,6 +113,8 @@ const notificationTexts = {
     "decisions.notify.agentDecidedBody": "所选方案：{option}。可在复核期内随时查看或重开。",
     "decisions.notify.stanceRequested": "请作为咨询对象表态：{question}",
     "decisions.notify.stanceRequestedBody": "请就“{option}”（v{version}）表明您的立场。表态仅供决策参考，不构成投票。",
+    "decisions.notify.extractionBatched": "已为“{question}”提取 {count} 条推断依据建议",
+    "decisions.notify.extractionBatchedBody": "请在决策详情中查看依据来源与置信度。未经当事人确认，推断项不计为任何人的立场。",
   },
 };
 
@@ -334,11 +346,13 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT],
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT, DECISION_EXTRACTION_INTAKE_PORT],
     optional: [
       DECISION_EVIDENCE_REPOSITORY,
       DECISION_STANCES_REPOSITORY,
+      EVIDENCE_EXTRACTION_REPOSITORY,
       CROSS_SYSTEM_OUTCOMES_REPOSITORY,
+      { ...MODELS, lookup: "on-use" },
       AUTHORIZATION,
       NOTIFICATIONS,
       MEMBERSHIPS,
@@ -354,7 +368,7 @@ export const decisions: ServerModule = {
       { ...AGENT_DELEGATIONS, lookup: "on-use" },
       { ...HOST_ACTS, lookup: "on-use" },
     ],
-    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents],
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents, ...decisionStanceEvents, ...decisionExtractionEvents],
     knowledge: {
       facts: [
         {
@@ -408,6 +422,14 @@ export const decisions: ServerModule = {
         defaultActions: ["decisions.stance.set"],
         p0Criteria: "Stance requests never escalate to P0; only final decision deadlines within 24 hours qualify as P0.",
         description: "A single consultation reminder sent strictly to consulted people asking for their stated stance on a linked proposal.",
+      },
+      {
+        id: "decisions.extraction.batched",
+        defaultLevel: "P2",
+        decision: true,
+        defaultActions: ["decisions.extraction.inbox"],
+        p0Criteria: "Never P0; forward-only evidence extraction proposals always batch into one P2 review item per decision owner per window.",
+        description: "One batched review notice summarizing inferred evidence proposals extracted for a decision owner.",
       },
     ],
   },
@@ -499,9 +521,24 @@ export const decisions: ServerModule = {
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
     services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
     services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
+    const extractionIntake = createDecisionExtractionIntakeService({
+      extractionRepository: services.find(EVIDENCE_EXTRACTION_REPOSITORY),
+      decisionsRepository,
+      evidenceService,
+      events,
+      notifications,
+      models: () => services.find(MODELS),
+      now: server.now,
+    });
+    services.provide(DECISION_EXTRACTION_INTAKE_PORT, extractionIntake.intakePort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
 
     registerEvidenceRoutes({
+      app: server.app,
+      allow: server.allow,
+      capabilities: getCapabilities,
+    });
+    registerExtractionRoutes({
       app: server.app,
       allow: server.allow,
       capabilities: getCapabilities,
@@ -1301,6 +1338,10 @@ export const decisions: ServerModule = {
             const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
             return found?.decisionId;
           },
+          memberAvailability,
+        }),
+        ...buildExtractionCapabilities({
+          service: extractionIntake,
           memberAvailability,
         }),
       ],

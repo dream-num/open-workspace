@@ -7,10 +7,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | | |
 | --- | --- |
 | Work packages | `BP73` (decision object, sources & three accumulation paths), `BP74` (decision rights & delegated agent decisions), `BP75` (briefs, drafted rationale & precedents), `BP76` (types, review, context completeness, privacy, retention & value measures), `BP83` (time & execution plans), `BP84` (policies in force), `BP89`–`BP92` (evidence, non-voting stances & extraction) |
-| Requirements | `DEC-BP-001` to `DEC-BP-009`, `DEC-BP-101` to `DEC-BP-104`, `DEC-BP-111`, `DEC-BP-114`, `DEC-BP-116` ([requirements-business-plus.md](../../docs/requirements-business-plus.md)), [decision 0083](../../docs/decisions/0083-positioning-system-of-record-for-decisions.md), [decision 0084](../../docs/decisions/0084-phase-1-boundary.md), [decision 0086](../../docs/decisions/0086-agents-decide-within-delegation.md), [decision 0089](../../docs/decisions/0089-decision-evidence-anchors-provenance-stances.md) |
+| Requirements | `DEC-BP-001` to `DEC-BP-009`, `DEC-BP-101` to `DEC-BP-104`, `DEC-BP-107`, `DEC-BP-111`, `DEC-BP-114`, `DEC-BP-116` ([requirements-business-plus.md](../../docs/requirements-business-plus.md)), [decision 0083](../../docs/decisions/0083-positioning-system-of-record-for-decisions.md), [decision 0084](../../docs/decisions/0084-phase-1-boundary.md), [decision 0086](../../docs/decisions/0086-agents-decide-within-delegation.md), [decision 0089](../../docs/decisions/0089-decision-evidence-anchors-provenance-stances.md) |
 | Decision stages served | `notice`, `prepare`, `discuss`, `decide`, `carry out`, `review` |
 | Depends on | `platform/core`, `platform/intl`, `platform/server-core`, `platform/client-core` |
-| Today | `BP73` and `BP89` implemented: dual-DB schema (`migrations 705`–`707`, `715`–`717`), `server/` capabilities & events across HTTP/MCP/CLI/Flows, `DECISIONS_PORT`, `DECISION_SOURCE_PORT`, and `DECISION_EVIDENCE_PORT`, bitemporal evidence with PROV-O lineage, `"same source"` independent confirmation counting, fail-closed live source-rights redaction, E.2 recommendation adoption labels (`adopted`, `modified_then_adopted`, `not_adopted`), canonical `decision` `PassageAnchor` producer & deep-link navigation, Knowledge Graph `Decision` / `decidedIn` projection, Part K `decisions.waiting` attention kind, Approvals/Pending Changes/Minutes/Flows/Copilot source integrations, GM3 `client/` Decisions app with Evidence panel, `"My inferred positions"`, no-model notice, and Chat `"Make this a decision"` entry. |
+| Today | `BP73`, `BP89`, `BP90`, and `BP92` implemented: dual-DB schema (`migrations 705`–`707`, `715`–`717`, `730`–`731`, `750`–`751`), `server/` capabilities & events across HTTP/MCP/CLI/Flows, `DECISIONS_PORT`, `DECISION_SOURCE_PORT`, `DECISION_EVIDENCE_PORT`, and `DECISION_EXTRACTION_INTAKE_PORT`, bitemporal evidence with PROV-O lineage, `"same source"` independent confirmation counting, fail-closed live source-rights redaction, E.2 recommendation adoption labels (`adopted`, `modified_then_adopted`, `not_adopted`), canonical `decision` `PassageAnchor` producer & deep-link navigation, Knowledge Graph `Decision` / `decidedIn` projection, Part K `decisions.waiting` and batched `decisions.extraction.batched` attention kinds, `decisions.extraction.inbox` review inbox, Approvals/Pending Changes/Minutes/Flows/Copilot source integrations, GM3 `client/` Decisions app with Evidence panel, batched `ExtractionProposalsBanner` (hidden when no model is configured), `"My inferred positions"`, no-model notice, and Chat `"Make this a decision"` entry. |
 
 ## Owns
 
@@ -26,8 +26,9 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 - `DECISIONS_PORT` (`@open-workspace/server-core/decisions`): caller-authorized queries, precedent lookup, material attachment, action linking, and outcome step updates.
 - `DECISION_SOURCE_PORT` (`@open-workspace/server-core/decisions`): zero-coupling registration and synchronization for Approvals, Pending Changes, Minutes, Chat, Office comments, Flows, AIOps, and AI releases without copying source domain records.
 - `DECISION_EVIDENCE_PORT` (`@open-workspace/server-core/decisions`): append-only bitemporal evidence recording, confirmation/withdrawal, stance updates, outcome evidence, and rights-redacted listing for sibling modules (`BP77`, `BP90`, `BP92`, `BP54`).
-- `decisions.*` and `decisions.evidence.*` capabilities across HTTP, MCP, CLI, and Flows, plus declared events (`decisions.decision.*`, `decisions.action.linked`, `decisions.evidence.*`) and Knowledge Graph `Decision` / `decidedIn` projections with canonical `decision` `PassageAnchor` emission.
-- Attention kind `decisions.waiting` (`P1`, decision-actionable) integrated with Part K.
+- `DECISION_EXTRACTION_INTAKE_PORT` (`@open-workspace/server-core/evidence-extraction`): batched owner intake collapsing inferred evidence proposals into one Part K `decisions.extraction.batched` attention item per decision owner per window (`BP92`).
+- `decisions.*`, `decisions.evidence.*`, and `decisions.extraction.inbox` capabilities across HTTP, MCP, CLI, and Flows, plus declared events (`decisions.decision.*`, `decisions.action.linked`, `decisions.evidence.*`, `decisions.extraction.batched`) and Knowledge Graph `Decision` / `decidedIn` projections with canonical `decision` `PassageAnchor` emission.
+- Attention kinds `decisions.waiting` (`P1`, decision-actionable) and `decisions.extraction.batched` (`P2`, batched inferred extraction review) integrated with Part K.
 
 ## Plan
 
@@ -40,6 +41,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | BP83 | Time fields, freshness, validity windows, execution plans & watched schedules (`Z.15`) | planned |
 | BP84 | Policies in force, exceptions & compliance acknowledgements (`Z.16`) | planned |
 | BP89 | Bitemporal evidence store, PROV-O lineage & independent confirmation counting, E.2 recommendation labels, live source-rights redaction, manual evidence path, `DECISION_EVIDENCE_PORT`, and `decision` anchor kind (`Z.17 E.1`–`E.4`, `E.9`, `E.11`, `E.14`, `E.16`) | done |
-| BP90–BP92 | One-click non-voting stances, evidence-grounded briefs, and forward-only extraction (`Z.17`) | planned |
+| BP90 | One-click non-voting stances (`Z.17 E.15`) | done |
+| BP91 | `"Use as evidence"` in every app's menus without a model (`Z.17 E.16`) | planned |
+| BP92 | Forward-only evidence extraction batched owner intake, `decisions.extraction.inbox`, `decisions.extraction.batched` Part K attention, and GM3 `ExtractionProposalsBanner` (`Z.17 E.7`, `E.16`) | done |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.

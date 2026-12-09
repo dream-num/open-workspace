@@ -49,6 +49,7 @@ import { postgresApprovals } from "../postgres/approvals.ts";
 import { postgresDecisions } from "../postgres/decisions.ts";
 import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-evidence.ts";
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
+import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
 import { postgresSites } from "../postgres/sites.ts";
 import { postgresNotifications } from "../postgres/notifications.ts";
@@ -932,6 +933,24 @@ async function seeded() {
     workspaceId: "default", decisionId: "dec-move-1", proposalId: "dsp-move-1", userId: "u-grace",
     attentionItemId: "decisions.stance.consulted:dec-move-1:dsp-move-1:u-grace", sentAt: now + 6,
   });
+  // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
+  const evidenceExtraction = sqliteEvidenceExtraction(database);
+  await evidenceExtraction.upsertPlace({
+    workspaceId: "default", placeKey: "channel:studio", sourceKind: "chat_message",
+    enabled: true, enabledAt: now + 10, disabledAt: null, updatedBy: "u-ada", updatedAt: now + 10,
+  });
+  await evidenceExtraction.insertRun({
+    id: "erun-move-1", workspaceId: "default", placeKey: "channel:studio",
+    modelUse: "knowledge.evidence_extract", modelId: "gpt-4.1-mini", releaseId: "rel-1",
+    status: "completed", scannedCount: 4, skippedHistoricalCount: 1, proposedEvidenceCount: 2,
+    proposedDecisionCount: 0, batchedAttentionIds: ["decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10"],
+    startedAt: now + 11, endedAt: now + 12,
+  });
+  await evidenceExtraction.upsertBatch({
+    id: "ebatch-move-1", workspaceId: "default", decisionId: "dec-move-1", ownerUserId: "u-ada",
+    attentionItemId: "decisions.extraction.batch:dec-move-1:u-ada:2026-12-09T10",
+    windowKey: "2026-12-09T10", proposedEvidenceIds: ["dev-move-1"], createdAt: now + 12, updatedAt: now + 12,
+  });
   const chat = sqliteChat(database);
   await chat.putConversation({
     workspace: "default", id: "studio", kind: "space", name: "Studio", room: "!studio:matrix.test", allowsGuests: false, discoverable: false, historyEnabled: false,
@@ -1502,6 +1521,9 @@ function expectedTables() {
     { table: "decision_stance_proposals", rows: 1 },
     { table: "decision_stances", rows: 1 },
     { table: "decision_stance_consulted_reminders", rows: 1 },
+    { table: "evidence_extraction_places", rows: 1 },
+    { table: "evidence_extraction_runs", rows: 1 },
+    { table: "evidence_extraction_batches", rows: 1 },
     { table: "process_stage_timings", rows: 1 },
     { table: "outside_graded_outcomes", rows: 1 },
     { table: "decision_outcome_steps", rows: 1 },
@@ -1739,6 +1761,10 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await stancesMoved.listProposalsForDecision("default", "dec-move-1"), await stancesBefore.listProposalsForDecision("default", "dec-move-1"));
   assert.deepEqual(await stancesMoved.listStancesForDecision("default", "dec-move-1", { includeHistory: true }), await stancesBefore.listStancesForDecision("default", "dec-move-1", { includeHistory: true }));
   assert.deepEqual(await stancesMoved.listConsultedReminders("default", "dec-move-1"), await stancesBefore.listConsultedReminders("default", "dec-move-1"));
+  const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
+  assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
+  assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));
+  assert.deepEqual(await extractionMoved.listBatchesForDecision("default", "dec-move-1"), await extractionBefore.listBatchesForDecision("default", "dec-move-1"));
   const [accessBefore, accessMoved] = [sqliteAccess(source), postgresAccess(target)];
   assert.deepEqual(await accessMoved.grants("default", "drive.file", ["folder"]), await accessBefore.grants("default", "drive.file", ["folder"]));
   assert.deepEqual(await accessMoved.settings("default", "drive.file", ["folder"]), await accessBefore.settings("default", "drive.file", ["folder"]));

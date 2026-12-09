@@ -167,6 +167,42 @@ export interface MyInferredEvidenceEntry {
   redacted: boolean;
 }
 
+export interface ExtractionInboxItemView {
+  decisionId: string;
+  decisionQuestion: string;
+  decisionState: DecisionState;
+  item: EvidenceItem;
+  redacted: boolean;
+  redactedReason?: string;
+  canConfirm: boolean;
+  canReject: boolean;
+  confidence?: number;
+  basis: string[];
+  sourceKind?: string;
+  modelUse?: string;
+  modelId?: string;
+  releaseId?: string;
+}
+
+export interface ExtractionBatchView {
+  id: string;
+  decisionId: string;
+  ownerUserId: string;
+  attentionItemId: string;
+  windowKey: string;
+  proposedEvidenceIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExtractionInboxResult {
+  modelsConfigured: boolean;
+  decisionId?: string;
+  pendingCount: number;
+  items: ExtractionInboxItemView[];
+  batches: ExtractionBatchView[];
+}
+
 export interface ResolvedDecisionRightsPersonView {
   userId: string;
   name?: string;
@@ -436,6 +472,9 @@ export const decisionsApi = {
 
   myInferredEvidence: (limit = 100) =>
     callCapability<{ items: MyInferredEvidenceEntry[] }>("decisions.evidence.mine", { limit }),
+
+  extractionInbox: (input: { decisionId?: string; includeResolved?: boolean; limit?: number } = {}) =>
+    callCapability<ExtractionInboxResult>("decisions.extraction.inbox", input),
 
   resolveAnchor: async (input: {
     decisionId: string;

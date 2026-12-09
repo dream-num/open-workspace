@@ -938,6 +938,40 @@ export const knowledgeMappingCapabilities = {
 
 export const knowledgeAnswerUse = "knowledge.answer";
 export const knowledgeExtractionUse = "knowledge.extract";
+/** Model use for forward-only decision evidence extraction across workspace sources (BP92; Z.17 E.7, E.16). */
+export const knowledgeEvidenceExtractUse = "knowledge.evidence_extract";
+export const knowledgeEvidenceExtractionFeature = "knowledge.evidenceExtraction";
+
+export const EVIDENCE_EXTRACTION_SOURCE_KINDS = [
+  "office_comment",
+  "chat_message",
+  "mail",
+  "transcript_segment",
+  "minutes",
+] as const;
+export type EvidenceExtractionSourceKind = (typeof EVIDENCE_EXTRACTION_SOURCE_KINDS)[number];
+
+export const EVIDENCE_EXTRACTION_RUN_STATUSES = [
+  "completed",
+  "skipped_no_model",
+  "skipped_disabled",
+  "skipped_historical",
+  "failed",
+] as const;
+export type EvidenceExtractionRunStatus = (typeof EVIDENCE_EXTRACTION_RUN_STATUSES)[number];
+
+export const EVIDENCE_EXTRACTION_CAPABILITIES = {
+  configure: "knowledge.extraction.evidence.configure",
+  status: "knowledge.extraction.evidence.status",
+  run: "knowledge.extraction.evidence.run",
+  inbox: "decisions.extraction.inbox",
+} as const;
+
+export const EVIDENCE_EXTRACTION_EVENTS = {
+  configured: "knowledge.extraction.evidence.configured",
+  completed: "knowledge.extraction.evidence.completed",
+  batched: "decisions.extraction.batched",
+} as const;
 
 export const knowledgeGraphCapabilities = {
   describe: {

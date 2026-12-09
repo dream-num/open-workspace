@@ -9,9 +9,10 @@ How this part is built. What it owns and where it stands is in [README.md](READM
 - `server/repository.ts`: pure TypeScript repository contract (`DecisionsRepository`, `DECISIONS_REPOSITORY`), stored row interfaces, and an in-memory fallback for isolated unit tests.
 - `server/service.ts`: business rules, access control, option versioning (`E.2`), live material-read verification and masking, recommendation adoption classification, human-confirmation enforcement for proposals and outside agents (`Z.3a`, `Z.14`), Part K attention notices, and event publication.
 - `server/evidence-repository.ts`, `evidence-service.ts`, `evidence-capabilities.ts`, `evidence-routes.ts`, `knowledge-decision-anchor.ts` (`BP89`): append-only bitemporal evidence repository & service (`DECISION_EVIDENCE_PORT`), PROV-O lineage & `"same source"` independent confirmation counting, E.2 recommendation learning labels, fail-closed live source-rights redaction (with lineage anti-laundering), `decisions.evidence.*` capabilities & events, and canonical `decision` `PassageAnchor` producer/resolver.
-- `server/index.ts`: `ServerModule` manifest (`resourceRoles`, `attentionKinds`, `events`, `knowledge` facts projection, `PASSAGE_SOURCES` registration, `DECISIONS_PORT`, `DECISION_SOURCE_PORT`, and `DECISION_EVIDENCE_PORT` providers, and capabilities across HTTP, MCP, CLI, and Flows).
-- `client/`: lazy-loaded GM3 Decisions app (`#/decisions`, `#/decisions/:id`, `#/decisions?new=1&...`, `#/decisions?decision=...&option=...&version=...`), `DecisionEvidencePanel.tsx`, `knowledge-navigation.ts`, `"My inferred positions"` view, semantic `--ow-*` tokens, paired EN + `zh-CN` catalogs, and model-free notices via `useModelsConfigured()`.
-- `platform/database/src/schema/decisions.ts`, `decisions-evidence.ts`, `sqlite/decisions.ts`, `postgres/decisions.ts`, `decisions-evidence.ts`: paired SQLite and PostgreSQL migrations (`705`–`707`, `715`–`717`) and repositories.
+- `server/extraction-intake.ts`, `extraction-capabilities.ts`, `extraction-routes.ts` (`BP92`): batched owner intake (`DECISION_EXTRACTION_INTAKE_PORT`, collapsing N inferred proposals into one Part K `decisions.extraction.batched` attention item per `(decisionId, ownerUserId, windowKey)`), `decisions.extraction.inbox` capability & REST routes enforcing live source-rights redaction and E.3 author-only review rules, and `decisions.extraction.batched` event emission.
+- `server/index.ts`: `ServerModule` manifest (`resourceRoles`, `attentionKinds`, `events`, `knowledge` facts projection, `PASSAGE_SOURCES` registration, `DECISIONS_PORT`, `DECISION_SOURCE_PORT`, `DECISION_EVIDENCE_PORT`, and `DECISION_EXTRACTION_INTAKE_PORT` providers, and capabilities across HTTP, MCP, CLI, and Flows).
+- `client/`: lazy-loaded GM3 Decisions app (`#/decisions`, `#/decisions/:id`, `#/decisions?new=1&...`, `#/decisions?decision=...&option=...&version=...`), `DecisionEvidencePanel.tsx`, `ExtractionProposalsBanner.tsx` (`BP92`, strictly hidden when `!useModelsConfigured()` or count === 0), `knowledge-navigation.ts`, `"My inferred positions"` view, semantic `--ow-*` tokens, paired EN + `zh-CN` catalogs, and model-free notices via `useModelsConfigured()`.
+- `platform/database/src/schema/decisions.ts`, `decisions-evidence.ts`, `evidence-extraction.ts`, `sqlite/decisions.ts`, `postgres/decisions.ts`: paired SQLite and PostgreSQL migrations (`705`–`707`, `715`–`717`, `730`–`731`, `750`–`751`) and repositories.
 
 ## Contracts
 
@@ -19,7 +20,7 @@ All shared types, JSON Schemas, capability/event constants, and pure helpers liv
 
 - **Ports provided:** `DECISIONS_PORT` (`decisions.service`), `DECISION_SOURCE_PORT` (`decisions.sources`), and `DECISION_EVIDENCE_PORT` (`decisions.evidence`), all looked up `on-use` by consuming modules (`approvals`, `copilot`, `minutes`, `automation`, and sibling Wave 2/3 modules) so modules stay decoupled.
 - **Grant resource kinds:** `decisions.decision` and `decisions.proposal` (declared in `platform/core/src/grant.ts`, mapped to core roles `viewer`, `commenter`, `editor`, `manager` in `manifest.resourceRoles`).
-- **Capabilities served (`BP73`, `BP89`):**
+- **Capabilities served (`BP73`, `BP89`, `BP92`):**
   - `decisions.decision.create`, `get`, `list`, `update`, `withdraw`, `reopen`
   - `decisions.option.add`, `update`, `remove`
   - `decisions.material.attach`, `detach`
@@ -28,8 +29,9 @@ All shared types, JSON Schemas, capability/event constants, and pure helpers liv
   - `decisions.action.link`
   - `decisions.proposal.list`, `confirm`, `decline`
   - `decisions.evidence.add`, `update`, `withdraw`, `list`, `confirm`, `explain`, `mine`, and `decisions.anchor.resolve` (`BP89`)
-- **Events published (`BP73`, `BP89`):** `decisions.decision.opened`, `changed`, `ready`, `decided`, `reopened`, `withdrawn`, `decisions.action.linked`, and `decisions.evidence.added`, `confirmed`, `withdrawn`, `corrected`.
-- **Attention kind:** `decisions.waiting` (`P1`, `decision: true`, default action `decisions.decide`, elevating to `P0` when deadline/closing time is imminent).
+  - `decisions.extraction.inbox` (`BP92`)
+- **Events published (`BP73`, `BP89`, `BP92`):** `decisions.decision.opened`, `changed`, `ready`, `decided`, `reopened`, `withdrawn`, `decisions.action.linked`, `decisions.evidence.added`, `confirmed`, `withdrawn`, `corrected`, and `decisions.extraction.batched`.
+- **Attention kinds:** `decisions.waiting` (`P1`, `decision: true`, default action `decisions.decide`, elevating to `P0` when deadline/closing time is imminent) and `decisions.extraction.batched` (`P2`, `decision: true`, one batched card per decision owner per window).
 
 ## Data
 
@@ -84,4 +86,4 @@ Migrations `705`–`707` and `715`–`717` (strictly additive, paired SQLite & P
 
 - `BP74`: full RACI/DACI decision rights evaluation in `modules/authorization` and per-type `agentDecision` (`with_review` / bounded `without_review`).
 - `BP75`: model-drafted `decision-brief` skill, drafted rationale, and semantic precedent ranking.
-- `BP76`, `BP83`, `BP84`, `BP90`–`BP92`: Admin decision types, post-decision reviews, time/watch triggers, policies in force, one-click non-voting stances, evidence-grounded briefs, and forward-only extraction.
+- `BP76`, `BP83`, `BP84`, `BP91`: Admin decision types, post-decision reviews, time/watch triggers, policies in force, and `"Use as evidence"` app menus.

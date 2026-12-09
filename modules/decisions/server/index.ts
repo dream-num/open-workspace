@@ -114,7 +114,7 @@ import {
   POLICY_RESOURCE,
   POLICY_UPDATED_ATTENTION_KIND,
 } from "./policy-repository.ts";
-import { createPoliciesService, POLICY_EVENTS } from "./policy-service.ts";
+import { createPoliciesService, POLICY_EVENTS, type PoliciesService } from "./policy-service.ts";
 import { createDecisionPolicyCapabilities, decisionPolicyEvents } from "./policy-capabilities.ts";
 import { registerPolicyRoutes } from "./policy-routes.ts";
 
@@ -704,6 +704,7 @@ export const decisions: ServerModule = {
 
     let briefServiceRef: DecisionBriefService | undefined;
     let precedentServiceRef: PrecedentService | undefined;
+    let policyServiceRef: PoliciesService | undefined;
 
     const sharedValidateBeforeDecide = async (
       workspaceId: string,
@@ -777,6 +778,10 @@ export const decisions: ServerModule = {
         precedentServiceRef
           ? (ctx, input) => precedentServiceRef!.searchPrecedentsForPort(ctx, input)
           : undefined,
+      canReadPolicy: () =>
+        policyServiceRef
+          ? (ctx, policyId) => policyServiceRef!.canReadPolicyById(ctx, policyId)
+          : undefined,
     });
     canReadMaterialFn = service.canReadStoredMaterial;
 
@@ -790,10 +795,12 @@ export const decisions: ServerModule = {
       fileLabels: () => services.find(FILE_LABELS),
       bitemporalKnowledge: () => services.find(BITEMPORAL_KNOWLEDGE_PORT),
       adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      assertNotUnderLegalHold: (ctx, dec, action) => reviewService.assertDecisionNotUnderLegalHold(ctx, dec, action),
       requireReadableDecision: service.requireReadableDecision,
       requireEditableDecision: service.requireEditableDecision,
       now: server.now,
     });
+    policyServiceRef = policyService;
 
     const decisionsPortWithPolicies = {
       ...service.decisionsPort,
@@ -832,6 +839,7 @@ export const decisions: ServerModule = {
       notifications,
       canReadDecision: service.canReadDecisionAsync,
       canReadStoredMaterial: service.canReadStoredMaterial,
+      canReadPolicy: (ctx, policyId) => policyService.canReadPolicyById(ctx, policyId),
       requireReadableDecision: service.requireReadableDecision,
       requireEditableDecision: service.requireEditableDecision,
       now: server.now,

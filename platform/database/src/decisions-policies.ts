@@ -312,6 +312,20 @@ export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoli
       updated_at = excluded.updated_at`);
 
   const getPolicy = sql("SELECT * FROM workspace_policies WHERE workspace_id = ? AND id = ?");
+  const lockDraftStmt = sql(`UPDATE workspace_policies
+      SET status = ?,
+          effective_from = ?,
+          effective_until = ?,
+          supersedes_policy_id = ?,
+          pinned_file_version = ?,
+          approval_request_id = ?,
+          approved_by = ?,
+          approved_at = ?,
+          updated_at = ?
+      WHERE workspace_id = ? AND id = ? AND status = 'draft'`);
+  const listBySlugStmt = sql(
+    "SELECT * FROM workspace_policies WHERE workspace_id = ? AND slug = ? ORDER BY version_number DESC, created_at DESC",
+  );
   const maxVersion = sql(
     "SELECT COALESCE(MAX(version_number), 0) AS max_ver FROM workspace_policies WHERE workspace_id = ? AND slug = ?",
   );
@@ -357,6 +371,22 @@ export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoli
     putPolicy: (policy) => {
       putPolicy.run(...policyValues(policy));
     },
+    lockDraftPolicy: (policy) => {
+      const info = lockDraftStmt.run(
+        policy.status,
+        policy.effectiveFrom,
+        policy.effectiveUntil,
+        policy.supersedesPolicyId,
+        policy.pinnedFileVersion,
+        policy.approvalRequestId,
+        policy.approvedBy,
+        policy.approvedAt,
+        policy.updatedAt,
+        policy.workspaceId,
+        policy.id,
+      );
+      return Number(info.changes) > 0;
+    },
     getPolicy: (workspaceId, id) => {
       const row = getPolicy.get(workspaceId, id) as PolicyRow | undefined;
       return row ? policyFromRow(row) : undefined;
@@ -379,12 +409,26 @@ export function sqliteDecisionsPolicies(database: SqliteDatabase): DecisionsPoli
           params.push(...statuses);
         }
       }
-      let query = `SELECT * FROM workspace_policies WHERE ${where.join(" AND ")} ORDER BY slug ASC, version_number DESC, created_at DESC`;
+      if (filter.asOfMs !== undefined) {
+        where.push("effective_from IS NOT NULL", "effective_from <= ?", "(effective_until IS NULL OR effective_until > ?)");
+        params.push(filter.asOfMs, filter.asOfMs);
+      }
+      if (filter.afterId !== undefined) {
+        where.push("id > ?");
+        params.push(filter.afterId);
+      }
+      const orderBy = filter.afterId !== undefined
+        ? "id ASC"
+        : "slug ASC, version_number DESC, created_at DESC";
+      let query = `SELECT * FROM workspace_policies WHERE ${where.join(" AND ")} ORDER BY ${orderBy}`;
       if (filter.limit !== undefined) {
         query += " LIMIT ?";
-        params.push(Math.min(Math.max(filter.limit, 1), 500));
+        params.push(Math.max(1, filter.limit));
       }
       return (sql(query).all(...params) as PolicyRow[]).map(policyFromRow);
+    },
+    listPoliciesForSlugForUpdate: (workspaceId, slug) => {
+      return (listBySlugStmt.all(workspaceId, slug) as PolicyRow[]).map(policyFromRow);
     },
     nextVersionNumber: (workspaceId, slug) => {
       const row = maxVersion.get(workspaceId, slug) as { max_ver: number } | undefined;
@@ -451,6 +495,35 @@ export function postgresDecisionsPolicies(database: PostgresDatabase): Decisions
         policyValues(policy),
       );
     },
+    lockDraftPolicy: async (on, policy) => {
+      const res = await on.query(
+        `UPDATE workspace_policies
+          SET status = $1,
+              effective_from = $2,
+              effective_until = $3,
+              supersedes_policy_id = $4,
+              pinned_file_version = $5,
+              approval_request_id = $6,
+              approved_by = $7,
+              approved_at = $8,
+              updated_at = $9
+          WHERE workspace_id = $10 AND id = $11 AND status = 'draft'`,
+        [
+          policy.status,
+          policy.effectiveFrom,
+          policy.effectiveUntil,
+          policy.supersedesPolicyId,
+          policy.pinnedFileVersion,
+          policy.approvalRequestId,
+          policy.approvedBy,
+          policy.approvedAt,
+          policy.updatedAt,
+          policy.workspaceId,
+          policy.id,
+        ],
+      );
+      return (res.rowCount ?? 0) > 0;
+    },
     getPolicy: async (on, workspaceId, id) => {
       const { rows } = await on.query<PolicyRow>(
         "SELECT * FROM workspace_policies WHERE workspace_id = $1 AND id = $2",
@@ -478,11 +551,32 @@ export function postgresDecisionsPolicies(database: PostgresDatabase): Decisions
           where.push(`status IN (${placeholders.join(", ")})`);
         }
       }
-      let query = `SELECT * FROM workspace_policies WHERE ${where.join(" AND ")} ORDER BY slug COLLATE "C" ASC, version_number DESC, created_at DESC`;
+      if (filter.asOfMs !== undefined) {
+        const p1 = next(filter.asOfMs);
+        const p2 = next(filter.asOfMs);
+        where.push("effective_from IS NOT NULL", `effective_from <= ${p1}`, `(effective_until IS NULL OR effective_until > ${p2})`);
+      }
+      if (filter.afterId !== undefined) {
+        where.push(`id COLLATE "C" > ${next(filter.afterId)}`);
+      }
+      const orderBy = filter.afterId !== undefined
+        ? 'id COLLATE "C" ASC'
+        : 'slug COLLATE "C" ASC, version_number DESC, created_at DESC';
+      let query = `SELECT * FROM workspace_policies WHERE ${where.join(" AND ")} ORDER BY ${orderBy}`;
       if (filter.limit !== undefined) {
-        query += ` LIMIT ${next(Math.min(Math.max(filter.limit, 1), 500))}`;
+        query += ` LIMIT ${next(Math.max(1, filter.limit))}`;
       }
       const { rows } = await on.query<PolicyRow>(query, params);
+      return rows.map(policyFromRow);
+    },
+    listPoliciesForSlugForUpdate: async (on, workspaceId, slug) => {
+      const { rows } = await on.query<PolicyRow>(
+        `SELECT * FROM workspace_policies
+          WHERE workspace_id = $1 AND slug = $2
+          ORDER BY version_number DESC, created_at DESC
+          FOR UPDATE`,
+        [workspaceId, slug],
+      );
       return rows.map(policyFromRow);
     },
     nextVersionNumber: async (on, workspaceId, slug) => {

@@ -2,9 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { DecisionException, DecisionPolicyPin, DecisionScope } from "@open-workspace/core/decisions";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers } from "@open-workspace/core/organization";
 import type { ResourceRef } from "@open-workspace/core/resource";
-import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
+import { isUnrestrictedOrgAdmin, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { FileLabelsPort } from "@open-workspace/server-core/data-sync";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
@@ -220,6 +219,7 @@ export interface PolicyServiceOptions {
   fileLabels?: () => FileLabelsPort | undefined;
   bitemporalKnowledge?: () => BitemporalKnowledgePort | undefined;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
+  assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
   requireReadableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
   requireEditableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
   now?: () => number;
@@ -299,12 +299,12 @@ export function extractDateFromQuestion(question: string, defaultYear: number): 
       if (start !== undefined) return start + DAY_MS - 1;
     }
   }
-  const zhFull = /(\d{4})\s*年\s*(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(question);
+  const zhFull = /(\d{4})\s*\u5e74\s*(\d{1,2})\s*\u6708\s*(\d{1,2})\s*\u65e5/.exec(question);
   if (zhFull) {
     const start = utcDay(Number(zhFull[1]), Number(zhFull[2]), Number(zhFull[3]));
     if (start !== undefined) return start + DAY_MS - 1;
   }
-  const zhShort = /(\d{1,2})\s*月\s*(\d{1,2})\s*日/.exec(question);
+  const zhShort = /(\d{1,2})\s*\u6708\s*(\d{1,2})\s*\u65e5/.exec(question);
   if (zhShort) {
     const start = utcDay(defaultYear, Number(zhShort[1]), Number(zhShort[2]));
     if (start !== undefined) return start + DAY_MS - 1;
@@ -455,7 +455,11 @@ export function createPoliciesService(options: PolicyServiceOptions) {
 
   async function hasPolicyAdminAccess(context: ExecutionContext): Promise<boolean> {
     if (context.actor.kind === "system") return true;
-    if (administers(context.role)) return true;
+    if (context.delegation && !context.delegation.administer) return false;
+    if (context.role === "guest" || (context.actor.kind === "service" && !context.scopes.includes("admin"))) {
+      return false;
+    }
+    if (isUnrestrictedOrgAdmin(context)) return true;
     const privs = options.adminPrivileges?.();
     if (!privs) return false;
     try {
@@ -514,16 +518,35 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     if (context.actor.kind === "system") return true;
     if (context.role === "guest" || context.actor.kind === "service") return false;
     if (policy.workspaceId !== context.workspace) return false;
+    const isAdmin = cachedIsAdmin ?? (await hasPolicyAdminAccess(context));
     // Drafts are only visible to their owner or policy admins.
     if (policy.status === "draft") {
-      if (policy.ownerUserId === context.actor.id) return true;
-      return cachedIsAdmin ?? (await hasPolicyAdminAccess(context));
+      if (policy.ownerUserId !== context.actor.id && !isAdmin) return false;
+    } else if (policy.departmentIds.length > 0 && policy.ownerUserId !== context.actor.id && !isAdmin) {
+      const depts = cachedUserDepts ?? (await userDepartmentSet(context.workspace, context.actor.id));
+      if (!policy.departmentIds.some((d) => depts.has(d))) return false;
     }
-    if (policy.departmentIds.length === 0) return true;
-    if (policy.ownerUserId === context.actor.id) return true;
-    if (cachedIsAdmin ?? (await hasPolicyAdminAccess(context))) return true;
-    const depts = cachedUserDepts ?? (await userDepartmentSet(context.workspace, context.actor.id));
-    return policy.departmentIds.some((d) => depts.has(d));
+    // Live Drive file read ACL enforcement (BP84-Lite / ADR 0081): revoking Drive read hides the policy everywhere.
+    if (policy.driveFileId) {
+      const docs = options.documents?.();
+      if (docs) {
+        try {
+          const allowed = await docs.allowed(callerOf(context), policy.driveFileId, "read");
+          if (!allowed) return false;
+        } catch {
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  async function canReadPolicyById(context: ExecutionContext, policyId: string): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest" || context.actor.kind === "service") return false;
+    const policy = await policiesRepository.getPolicy(context.workspace, policyId);
+    if (!policy) return false;
+    return canReadPolicy(context, policy);
   }
 
   async function verifyAndTagDriveFile(
@@ -583,15 +606,27 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     const rulesText = input.rulesText?.trim();
     if (!rulesText) throw new WorkspaceError("invalid_input", "Policy rulesText is required.");
 
+    const isAdmin = await hasPolicyAdminAccess(context);
+    const userDepts = isAdmin ? undefined : await userDepartmentSet(context.workspace, context.actor.id);
+    const departmentIds = cleanIdList(input.departmentIds);
+    if (!isAdmin) {
+      if (departmentIds.length === 0) {
+        throw new WorkspaceError("forbidden", "Only a policy administrator may create an organization-wide policy draft.");
+      }
+      if (departmentIds.some((d) => !userDepts!.has(d))) {
+        throw new WorkspaceError("forbidden", "You can only create department policy drafts for your own departments.");
+      }
+    }
+
     let slug = input.slug?.trim() ? normalizeSlug(input.slug) : normalizeSlug(title);
     let supersedesPolicyId: string | null = null;
     if (input.supersedesPolicyId?.trim()) {
       const prior = await policiesRepository.getPolicy(context.workspace, input.supersedesPolicyId.trim());
-      if (!prior) {
+      if (!prior || !(await canReadPolicy(context, prior, userDepts, isAdmin))) {
         throw new WorkspaceError("not_found", "The superseded policy version was not found.");
       }
-      if (!(await canReadPolicy(context, prior))) {
-        throw new WorkspaceError("forbidden", "You do not have access to the policy version being superseded.");
+      if (prior.status !== "approved_locked" && prior.status !== "superseded") {
+        throw new WorkspaceError("conflict", "Only an approved locked or superseded policy version can be superseded.");
       }
       supersedesPolicyId = prior.id;
       if (!input.slug?.trim()) slug = prior.slug;
@@ -600,8 +635,19 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       }
     }
 
+    // Prevent slug squatting and version-number leakage across restricted departments.
+    const existingForSlug = await policiesRepository.listPolicies(context.workspace, { slug });
+    for (const sibling of existingForSlug) {
+      if (!(await canReadPolicy(context, sibling, userDepts, isAdmin))) {
+        throw new WorkspaceError("forbidden", "That policy slug is not available in your department scope.");
+      }
+    }
+
     const driveFileId = input.driveFileId?.trim() || null;
     let pinnedFileVersion: string | null = input.pinnedFileVersion?.trim() || null;
+    if (!driveFileId && pinnedFileVersion) {
+      throw new WorkspaceError("invalid_input", "pinnedFileVersion requires a linked driveFileId.");
+    }
     if (driveFileId) {
       pinnedFileVersion = await verifyAndTagDriveFile(context, driveFileId, input.pinnedFileVersion);
     }
@@ -631,7 +677,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         effectiveUntil: null,
         supersedesPolicyId,
         ownerUserId: context.actor.id,
-        departmentIds: cleanIdList(input.departmentIds),
+        departmentIds,
         decisionTypeIds: cleanIdList(input.decisionTypeIds),
         approvedBy: null,
         approvedAt: null,
@@ -649,8 +695,13 @@ export function createPoliciesService(options: PolicyServiceOptions) {
   async function updateDraft(context: ExecutionContext, input: UpdatePolicyDraftInput): Promise<PolicyView> {
     assertMember(context);
     const existing = await policiesRepository.getPolicy(context.workspace, input.policyId);
-    if (!existing) {
+    const isAdmin = await hasPolicyAdminAccess(context);
+    const userDepts = isAdmin ? undefined : await userDepartmentSet(context.workspace, context.actor.id);
+    if (!existing || !(await canReadPolicy(context, existing, userDepts, isAdmin))) {
       throw new WorkspaceError("not_found", "Policy not found.");
+    }
+    if (existing.ownerUserId !== context.actor.id && !isAdmin) {
+      throw new WorkspaceError("forbidden", "Only the policy owner or a policy administrator may edit a draft policy.");
     }
     if (existing.status !== "draft") {
       throw new WorkspaceError(
@@ -658,15 +709,24 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         "Approved locked policy versions are immutable; create a new version superseding this policy.",
       );
     }
-    const isAdmin = await hasPolicyAdminAccess(context);
-    if (existing.ownerUserId !== context.actor.id && !isAdmin) {
-      throw new WorkspaceError("forbidden", "Only the policy owner or a policy administrator may edit a draft policy.");
+
+    if (input.departmentIds !== undefined && !isAdmin) {
+      const nextDepts = cleanIdList(input.departmentIds);
+      if (nextDepts.length === 0) {
+        throw new WorkspaceError("forbidden", "Only a policy administrator may assign a policy to organization-wide scope.");
+      }
+      if (nextDepts.some((d) => !userDepts!.has(d))) {
+        throw new WorkspaceError("forbidden", "You can only assign department policy drafts to your own departments.");
+      }
     }
 
     let driveFileId = existing.driveFileId;
     let pinnedFileVersion = existing.pinnedFileVersion;
     if (input.driveFileId !== undefined) {
       if (input.driveFileId === null || !input.driveFileId.trim()) {
+        if (input.pinnedFileVersion && input.pinnedFileVersion.trim()) {
+          throw new WorkspaceError("invalid_input", "pinnedFileVersion cannot be set when driveFileId is cleared.");
+        }
         driveFileId = null;
         pinnedFileVersion = null;
       } else {
@@ -678,7 +738,11 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         );
       }
     } else if (input.pinnedFileVersion !== undefined) {
-      pinnedFileVersion = input.pinnedFileVersion?.trim() || null;
+      const nextPinned = input.pinnedFileVersion?.trim() || null;
+      if (nextPinned && !driveFileId) {
+        throw new WorkspaceError("invalid_input", "pinnedFileVersion cannot be set without a linked driveFileId.");
+      }
+      pinnedFileVersion = nextPinned;
     }
 
     const effectiveFrom =
@@ -828,9 +892,26 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       );
     }
 
+    const preCheck = await policiesRepository.getPolicy(context.workspace, input.policyId);
+    if (!preCheck) {
+      throw new WorkspaceError("not_found", "Policy not found.");
+    }
+    if (preCheck.status !== "draft") {
+      throw new WorkspaceError(
+        "conflict",
+        "Policy version is already locked and immutable; create a new version superseding this policy.",
+      );
+    }
+    if (preCheck.driveFileId) {
+      await verifyAndTagDriveFile(context, preCheck.driveFileId, input.pinnedFileVersion ?? preCheck.pinnedFileVersion ?? undefined);
+    } else if (input.pinnedFileVersion?.trim()) {
+      throw new WorkspaceError("invalid_input", "pinnedFileVersion requires a linked driveFileId.");
+    }
+
     const at = now();
     const result = await policiesRepository.atomically(async (store) => {
-      const existing = await store.getPolicy(context.workspace, input.policyId);
+      const siblings = await store.listPoliciesForSlugForUpdate(context.workspace, preCheck.slug);
+      const existing = siblings.find((s) => s.id === input.policyId) ?? (await store.getPolicy(context.workspace, input.policyId));
       if (!existing) {
         throw new WorkspaceError("not_found", "Policy not found.");
       }
@@ -847,18 +928,21 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       }
       const effectiveFromMs = parsePolicyDate(rawEffectiveFrom, "start", "effectiveFrom");
 
-      const siblings = await store.listPolicies(context.workspace, { slug: existing.slug });
       const priorLocked = siblings
         .filter((s) => s.id !== existing.id && (s.status === "approved_locked" || s.status === "superseded") && s.effectiveFrom !== null)
         .sort((a, b) => (b.effectiveFrom! - a.effectiveFrom!) || (b.versionNumber - a.versionNumber));
 
-      let prior: StoredWorkspacePolicy | undefined;
+      const latestPrior = priorLocked[0];
       if (existing.supersedesPolicyId) {
-        prior = siblings.find((s) => s.id === existing.supersedesPolicyId);
-      } else {
-        prior = priorLocked[0];
+        if (!latestPrior || existing.supersedesPolicyId !== latestPrior.id) {
+          throw new WorkspaceError(
+            "conflict",
+            "This draft supersedes an outdated or non-active policy version; create a new draft superseding the latest locked version.",
+          );
+        }
       }
 
+      const prior = latestPrior;
       if (prior) {
         if (prior.effectiveFrom === null || effectiveFromMs <= prior.effectiveFrom) {
           throw new WorkspaceError(
@@ -888,7 +972,13 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         approvedAt: at,
         updatedAt: at,
       };
-      await store.putPolicy(locked);
+      const lockedOk = await store.lockDraftPolicy(locked);
+      if (!lockedOk) {
+        throw new WorkspaceError(
+          "conflict",
+          "Policy version was already locked concurrently; create a new version superseding it.",
+        );
+      }
       return { locked, prior };
     });
 
@@ -930,7 +1020,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     const all = await policiesRepository.listPolicies(context.workspace, {
       ...(input.slug?.trim() ? { slug: normalizeSlug(input.slug) } : {}),
       status: ["approved_locked", "superseded"],
-      limit: 500,
+      asOfMs,
     });
 
     const isAdmin = await hasPolicyAdminAccess(context);
@@ -947,9 +1037,8 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         if (policy.departmentIds.length > 0 && !policy.departmentIds.some((d) => userDepts.has(d))) {
           continue;
         }
-      } else {
-        if (!(await canReadPolicy(context, policy, userDepts, isAdmin))) continue;
       }
+      if (!(await canReadPolicy(context, policy, userDepts, isAdmin))) continue;
 
       if (input.departmentId?.trim()) {
         const targetDept = input.departmentId.trim();
@@ -1055,18 +1144,32 @@ export function createPoliciesService(options: PolicyServiceOptions) {
   async function pinToDecision(context: ExecutionContext, input: PinPolicyToDecisionInput): Promise<DecisionPolicyPinView> {
     assertMember(context);
     const decision = await requireEditableDecision(context, input.decisionId);
+    if (decision.state === "withdrawn") {
+      throw new WorkspaceError("conflict", "Cannot pin policies or record exceptions on a withdrawn decision.");
+    }
+    const isException = Boolean(input.isException);
+    if (options.assertNotUnderLegalHold) {
+      await options.assertNotUnderLegalHold(
+        context,
+        decision,
+        isException ? "record a policy exception" : "pin a policy",
+      );
+    }
+
     const at = now();
     const asOfMs = input.asOf !== undefined ? parsePolicyDate(input.asOf, "query", "asOf") : at;
 
     let policy: StoredWorkspacePolicy | undefined;
     if (input.policyId?.trim()) {
       policy = await policiesRepository.getPolicy(context.workspace, input.policyId.trim());
-      if (!policy) throw new WorkspaceError("not_found", "Policy not found.");
-      if (!(await canReadPolicy(context, policy))) {
-        throw new WorkspaceError("forbidden", "You do not have access to this policy.");
+      if (!policy || !(await canReadPolicy(context, policy))) {
+        throw new WorkspaceError("not_found", "Policy not found.");
       }
-      if (policy.status === "draft" || policy.status === "retired" || policy.effectiveFrom === null) {
-        throw new WorkspaceError("conflict", "Only an approved locked policy version can be pinned onto a decision.");
+      if (!isPolicyInForceAt(policy, asOfMs)) {
+        throw new WorkspaceError(
+          "conflict",
+          "Only an approved locked policy version currently in force as of the target date can be pinned onto a decision.",
+        );
       }
     } else if (input.policySlug?.trim()) {
       const { policies } = await resolveInForceStored(context, { slug: input.policySlug.trim(), asOf: asOfMs });
@@ -1078,11 +1181,21 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       throw new WorkspaceError("invalid_input", "Provide either policyId or policySlug.");
     }
 
-    const isException = Boolean(input.isException);
     const exceptionReason = input.exceptionReason?.trim() || null;
     const exceptionScope: DecisionScope | null = isException ? (input.exceptionScope ?? "this_case_only") : null;
     if (isException && !exceptionReason) {
       throw new WorkspaceError("invalid_input", "exceptionReason is required when recording a policy exception.");
+    }
+
+    const requestedApprover = input.approvedByUserId?.trim();
+    if (requestedApprover && requestedApprover !== context.actor.id) {
+      const isAdmin = await hasPolicyAdminAccess(context);
+      if (!isAdmin) {
+        throw new WorkspaceError(
+          "forbidden",
+          "Only a policy administrator may record an exception approval on behalf of another user.",
+        );
+      }
     }
 
     const pin: StoredDecisionPolicyPin = {
@@ -1097,7 +1210,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       isException,
       exceptionReason,
       exceptionScope,
-      approvedByUserId: input.approvedByUserId?.trim() || (isException ? context.actor.id : null),
+      approvedByUserId: requestedApprover || (isException ? context.actor.id : null),
       pinnedBy: context.actor.id,
       pinnedAt: at,
     };
@@ -1270,7 +1383,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
 
     // Extract best matching sentence/clause from rulesText
     const sentences = policy.rulesText
-      .split(/(?<=[.!?。！？])\s+|\n+/)
+      .split(/(?<=[.!?\u3002\uff01\uff1f])\s+|\n+/)
       .map((s) => s.trim())
       .filter(Boolean);
     let matchedClause = sentences[0] ?? policy.summary;
@@ -1384,14 +1497,12 @@ export function createPoliciesService(options: PolicyServiceOptions) {
       },
       async editableResources(context, resources) {
         const out = new Set<string>();
-        const isAdmin = await hasPolicyAdminAccess(context);
+        if (context.role === "guest" || context.actor.kind === "service") return out;
+        if (!(await hasPolicyAdminAccess(context))) return out;
         for (const res of resources) {
-          if (res.workspace !== context.workspace || res.type !== POLICY_RESOURCE) continue;
+          if (res.workspace !== context.workspace || res.type !== POLICY_RESOURCE || res.source) continue;
           const policy = await policiesRepository.getPolicy(context.workspace, res.id);
-          if (!policy) continue;
-          if (isAdmin || policy.ownerUserId === context.actor.id) {
-            out.add(res.id);
-          }
+          if (policy) out.add(res.id);
         }
         return out;
       },
@@ -1408,7 +1519,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
               key: `policy:${policy.id}:rules`,
               language: "en",
               text: `${policy.title} v${policy.versionNumber} (effective ${formatIsoDateOnly(policy.effectiveFrom ?? policy.createdAt)}): ${policy.summary}\n${policy.rulesText}`,
-              anchor: { kind: "decision", decisionId: policy.id, version: policy.versionNumber },
+              anchor: { kind: "source", href: `#/decisions/policies?policy=${encodeURIComponent(policy.id)}` },
             },
           ],
         };
@@ -1419,16 +1530,15 @@ export function createPoliciesService(options: PolicyServiceOptions) {
         return id ? [{ workspace: event.workspace, type: POLICY_RESOURCE, id }] : [];
       },
       async existing(workspace, after, limit) {
-        const all = await policiesRepository.listPolicies(workspace, {
+        const rows = await policiesRepository.listPolicies(workspace, {
           status: ["approved_locked", "superseded"],
-          limit: 500,
+          afterId: after ?? "",
+          limit: Math.max(1, limit) + 1,
         });
-        const sorted = all.sort((a, b) => a.id.localeCompare(b.id));
-        const filtered = after ? sorted.filter((p) => p.id > after) : sorted;
-        const page = filtered.slice(0, limit);
+        const page = rows.slice(0, limit);
         return {
           resources: page.map((p) => ({ workspace, type: POLICY_RESOURCE, id: p.id })),
-          ...(filtered.length > limit ? { nextCursor: page.at(-1)?.id } : {}),
+          ...(rows.length > limit ? { nextCursor: page.at(-1)?.id } : {}),
         };
       },
     };
@@ -1447,6 +1557,7 @@ export function createPoliciesService(options: PolicyServiceOptions) {
     listPins,
     answerForDate,
     listPoliciesInForceForPort,
+    canReadPolicyById,
     createPolicyPassageSource,
   };
 }

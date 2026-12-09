@@ -96,6 +96,7 @@ export interface DecisionsServiceOptions {
   isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
   hasEvidence?: (workspaceId: string, decisionId: string, evidenceId: string) => Promise<boolean>;
+  canReadPolicy?: () => ((context: ExecutionContext, policyId: string) => Promise<boolean>) | undefined;
   validateBeforeDecide?: (workspaceId: string, decision: StoredDecision, rationale: string | null | undefined) => Promise<void>;
   assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
   onProjectDecisionOrMaterialAdded?: (
@@ -858,6 +859,26 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
     const completeness = computeContextCompleteness(stored, sanitizedForCompleteness, viewerGaps);
 
+    let policiesApplied = stored.policiesApplied;
+    let exceptions = stored.exceptions;
+    const policyReadable = options.canReadPolicy?.();
+    if (policyReadable && (stored.policiesApplied.length > 0 || stored.exceptions.length > 0)) {
+      const ids = new Set<string>([
+        ...stored.policiesApplied.map((p) => p.policyId),
+        ...stored.exceptions.map((e) => e.policyId),
+      ]);
+      const allowed = new Map<string, boolean>();
+      for (const pid of ids) {
+        try {
+          allowed.set(pid, await policyReadable(context, pid));
+        } catch {
+          allowed.set(pid, false);
+        }
+      }
+      policiesApplied = stored.policiesApplied.filter((p) => allowed.get(p.policyId) === true);
+      exceptions = stored.exceptions.filter((e) => allowed.get(e.policyId) === true);
+    }
+
     return {
       id: stored.id,
       workspaceId: stored.workspaceId,
@@ -884,8 +905,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         ...stored.time,
         ...(stored.deadlineAt ? { deadlineAt: stored.deadlineAt } : {}),
       },
-      policiesApplied: stored.policiesApplied,
-      exceptions: stored.exceptions,
+      policiesApplied,
+      exceptions,
       assumptions: stored.assumptions,
       dependsOnIds: stored.dependsOnIds,
       contextCompleteness: completeness,

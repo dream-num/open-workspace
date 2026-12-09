@@ -81,6 +81,7 @@ interface ChatDraftPrefill {
 
 function parseRoute(route: string): {
   decisionId?: string;
+  policyId?: string;
   anchorTarget?: DecisionAnchorTarget;
   section?: NavSection;
   openNew: boolean;
@@ -116,7 +117,7 @@ function parseRoute(route: string): {
     return { section: "precedents", openNew: false };
   }
   if (parts[1] === "policies") {
-    return { section: "policies", openNew: false };
+    return { section: "policies", policyId: params.get("policy") || undefined, openNew: false };
   }
   const anchorTarget = parseDecisionAnchorRoute(route);
   if (anchorTarget) {
@@ -381,7 +382,7 @@ export default function Decisions({ app, route }: AppPageProps) {
           ) : section === "precedents" ? (
             <PrecedentSearchPanel locale={locale} />
           ) : section === "policies" ? (
-            <MyPoliciesView locale={locale} />
+            <MyPoliciesView locale={locale} initialPolicyId={parsed.policyId} />
           ) : section === "my-inferred" ? (
             <section aria-labelledby="dc-inferred-heading" data-testid="decisions-my-inferred-section">
               <div className="dc-panel-head">
@@ -2113,7 +2114,7 @@ function DecisionDetailView({
 
           <PolicyPinSection
             decisionId={decision.id}
-            canEdit={canEditDecision}
+            canEdit={canEditDecision && decision.state !== "withdrawn"}
             locale={locale}
             onChanged={() => void reload()}
           />

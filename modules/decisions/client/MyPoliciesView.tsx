@@ -15,6 +15,7 @@ import { policiesApi, type PolicyAnswerResult, type PolicyView } from "./policy-
 
 export interface MyPoliciesViewProps {
   locale: string;
+  initialPolicyId?: string;
 }
 
 function formatDateOnly(iso: string | undefined, locale: string): string {
@@ -24,11 +25,11 @@ function formatDateOnly(iso: string | undefined, locale: string): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" }).format(parsed);
 }
 
-export function MyPoliciesView({ locale }: MyPoliciesViewProps) {
+export function MyPoliciesView({ locale, initialPolicyId }: MyPoliciesViewProps) {
   const t = useT();
   const [asOfDate, setAsOfDate] = useState("");
   const [policies, setPolicies] = useState<PolicyView[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialPolicyId ?? null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -44,7 +45,11 @@ export function MyPoliciesView({ locale }: MyPoliciesViewProps) {
       const effectiveDate = dateFilter !== undefined ? dateFilter : asOfDate;
       const res = await policiesApi.mine(effectiveDate ? { asOf: effectiveDate } : {});
       setPolicies(res.policies);
-      setSelectedId((prev) => (prev && res.policies.some((p) => p.id === prev) ? prev : res.policies[0]?.id ?? null));
+      setSelectedId((prev) => {
+        if (initialPolicyId && res.policies.some((p) => p.id === initialPolicyId)) return initialPolicyId;
+        if (prev && res.policies.some((p) => p.id === prev)) return prev;
+        return res.policies[0]?.id ?? null;
+      });
     } catch (err) {
       setError(errorText(err));
     } finally {

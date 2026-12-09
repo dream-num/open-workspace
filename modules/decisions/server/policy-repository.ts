@@ -77,6 +77,10 @@ export interface PolicyListFilter {
   slug?: string;
   status?: PolicyStatus | readonly PolicyStatus[];
   driveFileId?: string;
+  /** Filters to rows whose `[effectiveFrom, effectiveUntil)` window covers `asOfMs`. */
+  asOfMs?: number;
+  /** Keyset pagination cursor on `id > afterId` (orders by `id ASC` when set). */
+  afterId?: string;
   limit?: number;
 }
 
@@ -84,8 +88,12 @@ export interface DecisionsPoliciesRepository {
   atomically<T>(work: (repo: DecisionsPoliciesRepository) => Promise<T>): Promise<T>;
 
   putPolicy(policy: StoredWorkspacePolicy): Promise<void>;
+  /** Atomically transitions a `draft` policy to `approved_locked`; returns `false` if already locked/changed. */
+  lockDraftPolicy(policy: StoredWorkspacePolicy): Promise<boolean>;
   getPolicy(workspaceId: string, id: string): Promise<StoredWorkspacePolicy | undefined>;
   listPolicies(workspaceId: string, filter?: PolicyListFilter): Promise<StoredWorkspacePolicy[]>;
+  /** Reads all policy versions for `slug` with row-level `FOR UPDATE` lock inside an active PG transaction. */
+  listPoliciesForSlugForUpdate(workspaceId: string, slug: string): Promise<StoredWorkspacePolicy[]>;
   nextVersionNumber(workspaceId: string, slug: string): Promise<number>;
 
   putDecisionPin(pin: StoredDecisionPolicyPin): Promise<void>;
@@ -137,6 +145,14 @@ export function memoryDecisionsPoliciesRepository(): DecisionsPoliciesRepository
       policies.set(pKey(policy.workspaceId, policy.id), clonePolicy(policy));
     },
 
+    async lockDraftPolicy(policy) {
+      const key = pKey(policy.workspaceId, policy.id);
+      const current = policies.get(key);
+      if (!current || current.status !== "draft") return false;
+      policies.set(key, clonePolicy(policy));
+      return true;
+    },
+
     async getPolicy(workspaceId, id) {
       const found = policies.get(pKey(workspaceId, id));
       return found ? clonePolicy(found) : undefined;
@@ -151,18 +167,31 @@ export function memoryDecisionsPoliciesRepository(): DecisionsPoliciesRepository
         if (filter?.slug && p.slug !== filter.slug) return false;
         if (filter?.driveFileId && p.driveFileId !== filter.driveFileId) return false;
         if (statuses && !statuses.has(p.status)) return false;
+        if (filter?.asOfMs !== undefined) {
+          if (p.effectiveFrom === null || p.effectiveFrom > filter.asOfMs) return false;
+          if (p.effectiveUntil !== null && filter.asOfMs >= p.effectiveUntil) return false;
+        }
+        if (filter?.afterId !== undefined && p.id <= filter.afterId) return false;
         return true;
       });
-      items.sort(
-        (a, b) =>
-          a.slug.localeCompare(b.slug) ||
-          b.versionNumber - a.versionNumber ||
-          b.createdAt - a.createdAt,
-      );
+      if (filter?.afterId !== undefined) {
+        items.sort((a, b) => a.id.localeCompare(b.id));
+      } else {
+        items.sort(
+          (a, b) =>
+            a.slug.localeCompare(b.slug) ||
+            b.versionNumber - a.versionNumber ||
+            b.createdAt - a.createdAt,
+        );
+      }
       if (filter?.limit !== undefined) {
         items = items.slice(0, Math.max(0, filter.limit));
       }
       return items.map(clonePolicy);
+    },
+
+    async listPoliciesForSlugForUpdate(workspaceId, slug) {
+      return repo.listPolicies(workspaceId, { slug });
     },
 
     async nextVersionNumber(workspaceId, slug) {

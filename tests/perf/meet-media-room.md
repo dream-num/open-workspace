@@ -133,3 +133,16 @@ With `win1` offline, [the replacement run](https://github.com/dream-num/open-wor
 | 150 | 298 / 298 | 101–103 | 457 | 5.050 s |
 
 In each room, all participants decoded both audio tones, kept a verified UDP connection and left. The extra admission returned HTTP 409. Receivers used all four worker ports. At the 200-person stage the director stopped after losing contact with the Linux receiver. The runner also went offline before it could report its exit reason. The last received sample recorded 0.83 GiB of its 12 GiB container limit and zero out-of-memory events. Larger stages, including 500, did not run. The [open qualification](https://github.com/dream-num/open-workspace/issues/828) retains the full 998-tile requirement.
+
+## In-call file presentation bandwidth (MP1; AGH-138)
+
+Presenting a workspace file inside a Meet call (`meet.present.start` and `meet.present.view`) delivers only validated Univer `liveshare.operation` view frames over the file's collaboration WebSocket (`/universer-api/comb/connect`), rather than encoding and forwarding a full-resolution video stream of the presenter's screen. After the follower loads the document once on join, steady-state following carries only the presenter's throttled view operations (`meet.presentationThrottleMs`, default 200 ms).
+
+Measured on macOS (Node v24.20.0, SQLite, in-process Univer collaboration runtime) against the live API and WebSocket collaboration endpoint with one presenter and one follower receiving every broadcast `liveshare.operation` JSON frame:
+
+| Workload | Measured view operations / min | Measured bytes / follower / min | Avg bytes / op | Steady-state bitrate | Compared with 720p screen share (0.8–1.2 Mbit/s, 6.0–9.0 MB/min) | Compared with 1080p screen share (1.5–2.5 Mbit/s, 11.25–18.75 MB/min) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 40-slide deck (40 slide switches, 120 pointer updates, 4 zoom ops) | 164 | 75,298 B (73.5 KiB) | 459 B | 10.04 kbit/s | ~80× – 120× lower (98.7%–99.2% reduction) | ~149× – 249× lower (99.3%–99.6% reduction) |
+| 10,000-row × 6-column workbook (120 scroll ops across rows 0–9,950, 20 `scroll-to-range`, 6 sheet switches, 4 zoom ops) | 150 | 75,233 B (73.5 KiB) | 502 B | 10.03 kbit/s | ~80× – 120× lower (98.7%–99.2% reduction) | ~150× – 249× lower (99.3%–99.6% reduction) |
+
+The 720p (1280 × 720) and 1080p (1920 × 1080) video screen-sharing baselines are standard WebRTC screen-capture bitrates (0.8–1.2 Mbit/s and 1.5–2.5 Mbit/s at 15–30 fps) rather than live loopback captures; live multi-host screen-share video captures remain separate from this operation-stream measurement. One-time initial snapshot loading scales with document size on join and is amortized over the duration of the presentation; steady-state operation bandwidth stays independent of slide count and workbook row count (~10 kbit/s per follower).

@@ -372,7 +372,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {state?.remote.filter((entry) => entry.producer.kind === "audio" && entry.track).map((entry) => <Track key={entry.producer.id} kind="audio" track={entry.track!} attempt={heard} sink={own.chosen.speaker} volume={captions.interpretation ? LIVE_TRANSLATION_BOUNDS.duckedRemoteVolume : 1} onBlocked={() => setSilenced(true)}/>)}
     <div className="mc-body">{presenting || screens.length ? <div className="mc-presenting">
       {presenting && <PresentationStage
-        key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}`}
+        key={`${presenting.file.id}:${isPresentingFile ? "presenter" : "follower"}:${presenting.viewOnly ? "ro" : "rw"}`}
         call={snapshot.call.id}
         presenting={presenting}
         isPresenter={isPresentingFile}

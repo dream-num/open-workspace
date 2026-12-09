@@ -58,7 +58,7 @@ import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import type { UnitAction } from "@univerjs/protocol";
 import { checklistCommitDatabase, checklistSubmission } from "./checklist-commit.ts";
 import { brandedBlankSnapshot, readBrandingDefaults } from "./branding.ts";
-import { COLLABORATION, setUpCollaboration } from "./collaboration.ts";
+import { COLLABORATION, createMeetingHistoryWrapper, setUpCollaboration } from "./collaboration.ts";
 import { EMBEDDED_FILES } from "./embedded-files.ts";
 import { CALL_PRESENTATIONS, PRESENTATION_COLLAB } from "@open-workspace/server-core/call-presentations";
 import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
@@ -184,7 +184,8 @@ export const exchange: ServerModule = {
         });
       },
     };
-    const historyService = new UniverHistoryService({ collabService: service, dbAdapter: storage.history, userProvider });
+    const meetingHistory = createMeetingHistoryWrapper(service, storage.history);
+    const historyService = new UniverHistoryService({ collabService: service, dbAdapter: meetingHistory.dbAdapter, policy: meetingHistory.policy, userProvider });
     const commentService = new UniverCommentService({ database: storage.comments, userProvider });
     // On several machines the endpoint shares its rooms and session tickets through the bus (N4, cluster.ts).
     const nodes = collaborationNodes(service, bus, { log: (message) => app.log.warn(message) });

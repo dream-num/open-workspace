@@ -489,7 +489,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
  * restricted and, once Drive shares it, as the document; and an Outlook .msg whose only body is compressed RTF with
  * HTML in it, opened in place.
  */
-test("MAIL-051, MAIL-040, MAIL-023: a Drive draft sent from another tab, a fresh composer, and a compressed-RTF Outlook .msg", async ({ browser }) => {
+test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .msg whose body is only compressed RTF", async ({ browser }) => {
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
   const [hedy, ada, grace] = accounts;

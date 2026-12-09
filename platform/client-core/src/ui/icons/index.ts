@@ -228,3 +228,5 @@ export { Bolt } from "./Bolt";
 export { ThumbUp } from "./ThumbUp";
 export { ThumbDown } from "./ThumbDown";
 export { Flag } from "./Flag";
+export { Pin } from "./Pin";
+export { PinOff } from "./PinOff";

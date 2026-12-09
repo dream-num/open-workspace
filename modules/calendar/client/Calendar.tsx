@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import type { ManagedBooking } from "@open-workspace/calendar-contracts/booking";
@@ -9,17 +9,25 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
-import { Building, CalendarDays, ChartColumn, ChevronLeft, ChevronRight, Compass, EllipsisVertical, House, ListChecks, Mail, Menu, Plus, X } from "@open-workspace/client-core/ui/icons";
+import {
+  Building, ChartColumn, Check, ChevronDown, ChevronLeft, ChevronRight, Compass,
+  EllipsisVertical, House, ListChecks, Mail, Menu, Plus, Users, X,
+} from "@open-workspace/client-core/ui/icons";
 import type { Instant, PlainDate, WeekDay } from "@open-workspace/core/localization";
 import { createTimeService, dateOf, localMilliseconds, parsePlainDate } from "@open-workspace/intl/time";
 import { calendarApi, members, shareGroups, type BusyAnswer, type CalendarView, type EventView, type Member, type Occurrence, type ResolvedWorkLocation } from "./api";
 import { AppointmentSchedules } from "./AppointmentSchedules";
+import { ScheduleView, YearGrid } from "./CalendarViews";
 import { EventDetails, NewCalendarDialog, SharingDialog } from "./Dialogs";
 import { DiscoverCalendarsDialog } from "./DiscoverCalendarsDialog";
 import { EventDialog, type Draft } from "./EventDialog";
 import { EventsFromMailDialog } from "./EventsFromMailDialog";
 import { dateText, datesText, hourText, offsetLabel, timeText } from "./format";
-import { daysOf, inAllDayRow, layOut, monthDays, onDate, placeOf, routeOf, step, type Place, type View } from "./layout";
+import {
+  daysOf, inAllDayRow, layOut, monthDays, movedTimedRange, normalizedDateRange, normalizedMinuteRange,
+  onDate, placeOf, routeOf, snapMinutes, step, type AnchorRect, type Place, type View,
+} from "./layout";
+import { QuickCreatePopover } from "./QuickCreatePopover";
 import { Tasks } from "./Tasks";
 import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks-layout";
 import { TimeInsightsDialog } from "./TimeInsightsDialog";
@@ -31,22 +39,24 @@ import "./calendar.css";
 import "./booking.css";
 
 /*
- * Calendar, laid out as Google Calendar (docs/ui/calendar.md): the bar with Today, the arrows, the period and the
- * view; on the left Create, the small month, people whose free and busy to show, and the calendars; the grid of a day,
- * a week or a month on a white panel. An hour is 48px; today's date sits in a filled circle; the time now is a red
- * line. Everything shown comes from the calendar's capabilities, and changes made elsewhere arrive live (K2).
+ * Calendar, aligned 1:1 with Google Calendar (docs/ui/calendar.md): 64px top bar with drawer toggle, Today,
+ * prev/next arrows, period heading, and a Material 3 View switcher menu (Day/Week/Month/Year/Schedule/4 days
+ * with keyboard shortcuts and weekend/completed-task toggles); left 256px sidebar with Create dropdown, mini-month,
+ * Meet with, Booking pages, Time Insights, collapsible My calendars & Other calendars, and Tasks link; interactive
+ * grid supporting drag-to-select multi-time (15-min snap) and multi-day spans, drag-to-move/resize existing events,
+ * and floating anchored quick-create & event-detail popovers.
  */
 
 const HOUR = 48;
 const time = createTimeService();
-const hidden = (owner: string) => `ow.calendar.hidden.${owner}`;
-/** Which of Calendar and Tasks a person was in last, as Google Calendar remembers it (CAL-001). */
-const modeKey = (owner: string) => `ow.calendar.mode.${owner}`;
+const hiddenKey = (owner: string) => `ow.calendar.hidden.${owner}`;
 const doneKey = (owner: string) => `ow.calendar.tasks.done.${owner}`;
+const weekendsKey = (owner: string) => `ow.calendar.weekends.${owner}`;
 
 type Dialog =
+  | { kind: "quickNew"; draft: Draft; anchor?: AnchorRect; ghost?: GhostSelection }
   | { kind: "new"; draft: Draft }
-  | { kind: "details"; occurrence: Occurrence }
+  | { kind: "details"; occurrence: Occurrence; anchor?: AnchorRect }
   | { kind: "edit"; event: EventView; occurrence: Occurrence }
   | { kind: "sharing"; calendar: CalendarView }
   | { kind: "newCalendar" }
@@ -57,8 +67,33 @@ type Dialog =
   | { kind: "appointments"; create?: true }
   | { kind: "todo"; todo?: Todo; draft?: TodoDraft };
 
-/** Someone whose free and busy is drawn beside one's own events. */
+type GhostSelection =
+  | { kind: "timed"; day: PlainDate; startMin: number; endMin: number }
+  | { kind: "days"; start: PlainDate; end: PlainDate };
+
 interface Other { id: string; name: string; answer?: BusyAnswer }
+
+const VIEW_ITEMS: readonly { view: View; shortcut: string }[] = [
+  { view: "day", shortcut: "D" },
+  { view: "week", shortcut: "W" },
+  { view: "month", shortcut: "M" },
+  { view: "year", shortcut: "Y" },
+  { view: "schedule", shortcut: "A" },
+  { view: "fourDays", shortcut: "X" },
+];
+
+function rectOfElement(el: HTMLElement): AnchorRect {
+  const r = el.getBoundingClientRect();
+  return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+}
+
+function formatClock(minutes: number, locale: string): string {
+  const clamped = Math.max(0, Math.min(24 * 60 - 1, minutes));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  const d = new Date(Date.UTC(2026, 0, 1, h, m, 0));
+  return new Intl.DateTimeFormat(locale, { hour: "numeric", minute: m === 0 ? undefined : "2-digit", timeZone: "UTC" }).format(d);
+}
 
 async function signedBooking(action: "get" | "cancel", booking: string) {
   try { return await callCapability<ManagedBooking>("calendar.booking." + action, { booking }); }
@@ -90,24 +125,30 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const place = placeOf(route, today);
   const tasks = tasksPlace(route);
   const invite = useMemo(() => new URLSearchParams(route.split("?")[1] ?? "").get("invite")?.trim() || undefined, [route]);
-  // The switch is remembered: Open Calendar opened without a page opens where the person was last.
-  useEffect(() => {
-    if (!me) return;
-    if (tasks) localStorage.setItem(modeKey(me), "tasks");
-    else if (route.split("?")[0].split("/").length > 2 || invite) localStorage.setItem(modeKey(me), "calendar");
-    else if (localStorage.getItem(modeKey(me)) === "tasks") location.replace("#/calendar/tasks");
-  }, [route, me, tasks !== undefined, invite]);
-  const days = useMemo(() => daysOf(place, firstDay), [place.view, place.date, firstDay]);
+
+  const [showWeekends, setShowWeekends] = useState(() => localStorage.getItem(weekendsKey(me)) !== "hidden");
+  const [showDone, setShowDone] = useState(() => localStorage.getItem(doneKey(me)) !== "hidden");
+  const days = useMemo(() => daysOf(place, firstDay, showWeekends), [place.view, place.date, firstDay, showWeekends]);
   const from = time.dayBounds(days[0], zone).start, to = time.dayBounds(days[days.length - 1], zone).end;
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
   const [calendars, setCalendars] = useState<CalendarView[]>([]);
   const [calendarsReady, setCalendarsReady] = useState(false);
-  const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(hidden(me)) ?? "[]") as string[]));
+  const [unchecked, setUnchecked] = useState<Set<string>>(() => new Set(JSON.parse(localStorage.getItem(hiddenKey(me)) ?? "[]") as string[]));
   const [occurrences, setOccurrences] = useState<Occurrence[]>([]);
   const [others, setOthers] = useState<Other[]>([]);
   const [directory, setDirectory] = useState<Member[]>([]);
   const [search, setSearch] = useState("");
   const [dialog, setDialog] = useState<Dialog>();
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(true);
+  const [bookingOpen, setBookingOpen] = useState(true);
+  const [myCalsOpen, setMyCalsOpen] = useState(true);
+  const [otherCalsOpen, setOtherCalsOpen] = useState(true);
+
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  const createMenuRef = useRef<HTMLDivElement>(null);
+
   const openedEvent = useRef("");
   useEffect(() => {
     const query = new URLSearchParams(route.split("?")[1]);
@@ -117,6 +158,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     const occurrence = occurrences.find(item => item.event === event && item.start === start && !item.hidden);
     if (occurrence) { openedEvent.current = route; setDialog({ kind: "details", occurrence }); }
   }, [route, occurrences]);
+
   const placeDateRef = useRef(place.date);
   placeDateRef.current = place.date;
   useEffect(() => {
@@ -148,31 +190,71 @@ function CalendarGrid({ app, route }: AppPageProps) {
     });
     return () => { active = false; };
   }, [invite, calendarsReady]);
+
   const [snack, setSnack] = useState<string>();
   const [problem, setProblem] = useState<string>();
   const [mini, setMini] = useState(place.date);
   const [todos, setTodos] = useState<Todo[]>([]);
   const [todoLists, setTodoLists] = useState<TodoList[]>([]);
-  /** Why the to-dos cannot be shown, when the server has no to-dos module or the organization turned it off. */
   const [todosOff, setTodosOff] = useState<string>();
-  const [showDone, setShowDone] = useState(() => localStorage.getItem(doneKey(me)) !== "hidden");
-  const [creating, setCreating] = useState(false);
   const [myLocations, setMyLocations] = useState<Map<string, ResolvedWorkLocation>>(() => new Map());
   useEffect(() => setMini(place.date), [place.date]);
 
-  const go = (next: Partial<Place>) => { location.hash = routeOf({ ...place, ...next }); };
+  const go = useCallback((next: Partial<Place>) => {
+    location.hash = routeOf({ ...place, ...next });
+  }, [place.view, place.date]);
+
+  // Dismiss Create and View menus on outside click or Escape.
+  useEffect(() => {
+    if (!creating && !viewMenuOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (creating && !createMenuRef.current?.contains(event.target as Node)) setCreating(false);
+      if (viewMenuOpen && !viewMenuRef.current?.contains(event.target as Node)) setViewMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { setCreating(false); setViewMenuOpen(false); }
+    };
+    document.addEventListener("pointerdown", onPointer);
+    window.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("pointerdown", onPointer); window.removeEventListener("keydown", onKey); };
+  }, [creating, viewMenuOpen]);
+
+  // Google Calendar single-letter keyboard shortcuts when no input/dialog is focused.
+  useEffect(() => {
+    if (tasks) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (dialog || event.metaKey || event.ctrlKey || event.altKey || composing(event)) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+      const key = event.key.toLowerCase();
+      if (key === "d") { event.preventDefault(); go({ view: "day" }); }
+      else if (key === "w") { event.preventDefault(); go({ view: "week" }); }
+      else if (key === "m") { event.preventDefault(); go({ view: "month" }); }
+      else if (key === "y") { event.preventDefault(); go({ view: "year" }); }
+      else if (key === "a") { event.preventDefault(); go({ view: "schedule" }); }
+      else if (key === "x") { event.preventDefault(); go({ view: "fourDays" }); }
+      else if (key === "t") { event.preventDefault(); go({ date: today }); }
+      else if (key === "j" || key === "n") { event.preventDefault(); go({ date: step(place, 1) }); }
+      else if (key === "k" || key === "p") { event.preventDefault(); go({ date: step(place, -1) }); }
+      else if (key === "c") { event.preventDefault(); setDialog({ kind: "new", draft: { date: place.date } }); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tasks, dialog, go, place, today]);
+
   const loadCalendars = useCallback(() => void calendarApi.calendars().then(
     (found) => { setCalendars(found); setCalendarsReady(true); },
     (failure: Error) => { setProblem(failure.message); setCalendarsReady(true); },
   ), []);
   const firstVisibleDay = days[0], lastVisibleDay = days[days.length - 1];
   const loadLocations = useCallback(() => {
+    if (place.view === "year") { setMyLocations(new Map()); return; }
     void calendarApi.workLocations({ from: firstVisibleDay, to: lastVisibleDay }).then((res) => {
       const mine = res.people.find((p) => p.person === me)?.locations ?? res.people[0]?.locations ?? [];
       setMyLocations(new Map(mine.map((loc) => [loc.date, loc])));
     }, () => setMyLocations(new Map()));
-  }, [firstVisibleDay, lastVisibleDay, me]);
-  // Only the latest answer is shown: one for days no longer shown, or overtaken by a newer read, is dropped.
+  }, [firstVisibleDay, lastVisibleDay, me, place.view]);
+
   const eventsAsked = useRef(0);
   const todosAsked = useRef(0);
   const load = useCallback(() => {
@@ -187,13 +269,14 @@ function CalendarGrid({ app, route }: AppPageProps) {
       (failure: { code?: string; message: string }) => setTodosOff(failure.code === "not_found" || failure.code === "not_enabled" ? t("calendar.tasks.off") : failure.message));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from, to, zone, tasks !== undefined]);
+
   useEffect(loadCalendars, [loadCalendars]);
   useEffect(load, [load]);
   useEffect(loadLocations, [loadLocations]);
   useEffect(loadTodos, [loadTodos]);
   useEffect(() => { void todosApi.lists().then(setTodoLists, () => setTodoLists([])); }, [dialog?.kind]);
   useEffect(() => { void members().then((found) => setDirectory(found.filter((member) => member.userId !== me))); }, [me]);
-  // Free and busy of the people chosen, and of calendars shared for free and busy only, for the days shown.
+
   const freeBusyCalendars = calendars.filter((calendar) => calendar.access === "freeBusy" && !unchecked.has(calendar.id));
   const [shared, setShared] = useState<BusyAnswer[]>([]);
   const othersKey = others.map((other) => other.id).join(",");
@@ -208,7 +291,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     if (!sharedKey) { setShared([]); return; }
     void calendarApi.freeBusy({ calendars: sharedKey.split(","), from, to, timeZone: zone }).then(setShared, () => setShared([]));
   }, [sharedKey, from, to, zone]);
-  // A change heard live reads the days shown when the read starts, not those shown when the change was heard.
+
   const loadNow = useRef(load);
   loadNow.current = load;
   const loadTodosNow = useRef(loadTodos);
@@ -220,7 +303,6 @@ function CalendarGrid({ app, route }: AppPageProps) {
     if (soon.current !== undefined) return;
     soon.current = window.setTimeout(() => { soon.current = undefined; loadNow.current(); loadCalendars(); loadLocationsNow.current(); }, 150);
   });
-  // A to-do finished, moved or planned anywhere, on any device, shows here within the live channel's delay (CAL-030).
   const todosSoon = useRef<number>(undefined);
   useLiveEvents(["todos.*"], () => {
     if (todosSoon.current !== undefined) return;
@@ -234,8 +316,11 @@ function CalendarGrid({ app, route }: AppPageProps) {
     const next = new Set(unchecked);
     if (next.has(id)) next.delete(id); else next.add(id);
     setUnchecked(next);
-    localStorage.setItem(hidden(me), JSON.stringify([...next]));
+    localStorage.setItem(hiddenKey(me), JSON.stringify([...next]));
   };
+  const toggleDone = () => { const next = !showDone; setShowDone(next); localStorage.setItem(doneKey(me), next ? "shown" : "hidden"); };
+  const toggleWeekends = () => { const next = !showWeekends; setShowWeekends(next); localStorage.setItem(weekendsKey(me), next ? "shown" : "hidden"); };
+
   const shown = occurrences.filter((occurrence) => occurrence.invited || !unchecked.has(occurrence.calendar));
   const busyBlocks = [...others.flatMap((other) => (other.answer?.busy ?? []).map((span, index) => ({ id: `${other.id}/${index}`, who: other.name, ...span }))),
     ...shared.flatMap((answer) => (answer.busy ?? []).map((span, index) => ({ id: `${answer.calendar}/${index}`, who: calendars.find((calendar) => calendar.id === answer.calendar)?.name ?? answer.calendar, ...span })))];
@@ -243,57 +328,95 @@ function CalendarGrid({ app, route }: AppPageProps) {
   const saved = (message: string) => { setDialog(undefined); setSnack(message); load(); loadLocations(); loadTodos(); };
   const shownTodos = todos.filter((todo) => showDone || todo.state !== "done");
   const failed = (failure: unknown) => setProblem(failure instanceof Error ? failure.message : String(failure));
+
+  const moveEvent = async (occurrence: Occurrence, deltaDays: number, deltaMinutes: number, resizeDeltaMinutes: number) => {
+    try {
+      const full = await calendarApi.event(occurrence.event);
+      const nextTime = movedTimedRange(toLocal(occurrence.start), toLocal(occurrence.end), deltaDays, deltaMinutes, resizeDeltaMinutes, zone);
+      await calendarApi.update({
+        event: full.id,
+        expectedVersion: full.version,
+        time: { kind: "zoned", start: nextTime.start, end: nextTime.end, timeZone: nextTime.timeZone },
+      });
+      setSnack(t("calendar.eventMoved"));
+      load();
+    } catch (failure) {
+      failed(failure);
+    }
+  };
+
   const todoActions = {
     open: (todo: Todo) => setDialog({ kind: "todo", todo }),
     complete: (todo: Todo) => void (todo.state === "done" ? todosApi.reopen(todo.id) : todosApi.complete(todo.id))
       .then(() => { setSnack(todo.state === "done" ? t("calendar.tasks.reopened") : t("calendar.tasks.completed")); loadTodos(); },
-        // With open steps, the panel asks whether to finish them (CAL-006).
         () => setDialog({ kind: "todo", todo })),
-    // Dragging or stretching a block plans it again; its due date stays (CAL-021, LAT-03).
     schedule: (todo: Todo, move: GridMove) => {
       const next = movedBlock(time, todo.planned!, zone, move);
       void todosApi.schedule(todo.id, next.start, next.end, next.timeZone).then(() => { setSnack(t("calendar.tasks.rescheduled")); loadTodos(); }, failed);
     },
-    // Dragging a Due mark is the one way the calendar moves a due date; the block stays (CAL-020).
     moveDue: (todo: Todo, move: GridMove) => {
       const next = movedDue(time, todo.due!, zone, move);
       void todosApi.update(todo.id, next).then(() => { setSnack(t("calendar.tasks.dueMoved")); loadTodos(); }, failed);
     },
   };
-  const toggleDone = () => { const next = !showDone; setShowDone(next); localStorage.setItem(doneKey(me), next ? "shown" : "hidden"); };
   const mine = calendars.filter((calendar) => calendar.owner.id === me);
   const canSchedule = mine.length > 0 && who?.principal?.workspace?.role !== "guest";
   const theirs = calendars.filter((calendar) => calendar.owner.id !== me);
 
   const title = place.view === "month" ? dateText(place.date, locale, { month: "long", year: "numeric" })
+    : place.view === "year" ? String(parsePlainDate(place.date).year)
     : place.view === "day" ? dateText(place.date, locale, { month: "long", day: "numeric", year: "numeric" })
-    : datesText(days[0], days[6], locale, { month: "long", year: "numeric" });
-  const viewNames: Record<View, string> = { day: t("calendar.view.day"), week: t("calendar.view.week"), month: t("calendar.view.month") };
+    : datesText(days[0], days[days.length - 1], locale, { month: "long", year: "numeric" });
 
-  const switcher = <div className="cal-switch" role="group" aria-label={t("calendar.tasks.switch")}>
-    <a href={routeOf(place)} className={tasks ? "" : "chosen"} aria-current={tasks ? undefined : "page"} aria-label={t("calendar.calendar")} title={t("calendar.calendar")}><CalendarDays size={20}/></a>
-    {todosOff
-      ? <span className="cal-switch-off" aria-disabled="true" aria-label={`${t("calendar.tasks.title")}: ${todosOff}`} title={todosOff}><ListChecks size={20}/></span>
-      : <a href="#/calendar/tasks" className={tasks ? "chosen" : ""} aria-current={tasks ? "page" : undefined} aria-label={t("calendar.tasks.title")} title={t("calendar.tasks.title")}><ListChecks size={20}/></a>}
-  </div>;
+  const viewNames: Record<View, string> = {
+    day: t("calendar.view.day"),
+    week: t("calendar.view.week"),
+    month: t("calendar.view.month"),
+    year: t("calendar.view.year"),
+    schedule: t("calendar.view.schedule"),
+    fourDays: t("calendar.view.fourDays"),
+  };
+
   const navigation = tasks ? <div className="cal-nav">
     <h1 className="cal-period">{t("calendar.tasks.title")}</h1>
-    {switcher}
   </div> : <div className="cal-nav">
     <button type="button" className="cal-round" aria-label={t("calendar.mainMenu")} title={t("calendar.mainMenu")} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}><Menu size={24}/></button>
     <button type="button" className="cal-today" onClick={() => go({ date: today })}>{t("calendar.today")}</button>
     <button type="button" className="cal-round small" aria-label={t(`calendar.previous.${place.view}`)} title={t(`calendar.previous.${place.view}`)} onClick={() => go({ date: step(place, -1) })}><ChevronLeft size={20}/></button>
     <button type="button" className="cal-round small" aria-label={t(`calendar.next.${place.view}`)} title={t(`calendar.next.${place.view}`)} onClick={() => go({ date: step(place, 1) })}><ChevronRight size={20}/></button>
     <h1 className="cal-period">{title}</h1>
-    <select className="cal-view" aria-label={t("calendar.view")} value={place.view} onChange={(change) => go({ view: change.target.value as View })}>
-      {(["day", "week", "month"] as const).map((view) => <option key={view} value={view}>{viewNames[view]}</option>)}
-    </select>
-    {switcher}
+    <div className="cal-view-wrap" ref={viewMenuRef}>
+      <button type="button" className="cal-view-btn" aria-label={t("calendar.view")} aria-haspopup="menu" aria-expanded={viewMenuOpen}
+        onClick={() => setViewMenuOpen(!viewMenuOpen)}>
+        <span>{viewNames[place.view]}</span>
+        <ChevronDown size={18} aria-hidden/>
+      </button>
+      {viewMenuOpen && <div className="cal-view-menu" role="menu" aria-label={t("calendar.view")}>
+        {VIEW_ITEMS.map(({ view, shortcut }) => (
+          <button key={view} type="button" role="menuitem" aria-current={place.view === view ? "true" : undefined}
+            className={place.view === view ? "active" : ""}
+            onClick={() => { setViewMenuOpen(false); go({ view }); }}>
+            <span>{viewNames[view]}</span>
+            <kbd>{shortcut}</kbd>
+          </button>
+        ))}
+        <div className="cal-menu-sep" role="separator"/>
+        <button type="button" role="menuitemcheckbox" aria-checked={showWeekends} onClick={toggleWeekends}>
+          <span className="cal-menu-check">{showWeekends && <Check size={16} aria-hidden/>}</span>
+          <span>{t("calendar.showWeekends")}</span>
+        </button>
+        {!todosOff && <button type="button" role="menuitemcheckbox" aria-checked={showDone} onClick={toggleDone}>
+          <span className="cal-menu-check">{showDone && <Check size={16} aria-hidden/>}</span>
+          <span>{t("calendar.tasks.showCompleted")}</span>
+        </button>}
+      </div>}
+    </div>
   </div>;
 
   const miniDays = monthDays(mini, firstDay);
   const miniMonth = parsePlainDate(mini).month;
   const weekDays = daysOf({ view: "week", date: today }, firstDay);
+  const activeDaySet = useMemo(() => new Set(place.view === "year" || place.view === "schedule" ? [place.date] : days), [place.view, place.date, days]);
   const addOther = () => {
     const text = search.trim().toLowerCase();
     const found = directory.find((member) => member.name.toLowerCase() === text || member.email?.toLowerCase() === text || member.userId.toLowerCase() === text);
@@ -304,22 +427,29 @@ function CalendarGrid({ app, route }: AppPageProps) {
   if (tasks) {
     return <div className="cal-page">
       <ProductBar app={app} navigation={navigation}/>
-      <Tasks me={me} zone={zone} item={tasks.item} onOpenItem={(id) => {
-        // The employee may already have left the task while a confirmation was saving.
+      <Tasks me={me} zone={zone} item={tasks.item} calendarHref={routeOf(place)} onOpenItem={(id) => {
         if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
       }}/>
     </div>;
   }
 
+  const activeGhost = dialog?.kind === "quickNew" ? dialog.ghost : undefined;
+
   return <div className={`cal-page ${drawer ? "with-drawer" : ""}`}>
     <ProductBar app={app} navigation={navigation}/>
     <div className="cal-body">
       {drawer && <aside className="cal-side" aria-label={t("calendar.sidePanel")}>
-        <div className="cal-create-place">
-          <button type="button" className="cal-create" aria-haspopup="menu" aria-expanded={creating} onClick={() => setCreating(!creating)}><Plus size={24}/>{t("calendar.create")}</button>
+        <div className="cal-create-place" ref={createMenuRef}>
+          <button type="button" className="cal-create" aria-haspopup="menu" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+            <Plus size={24}/>
+            <span>{t("calendar.create")}</span>
+            <ChevronDown size={16} className="cal-create-caret" aria-hidden/>
+          </button>
           {creating && <div className="cal-create-menu" role="menu" aria-label={t("calendar.create")}>
             <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date } }); }}>{t("calendar.createEvent")}</button>
             <button type="button" role="menuitem" disabled={Boolean(todosOff)} title={todosOff} onClick={() => { setCreating(false); setDialog({ kind: "todo", draft: { date: place.date } }); }}>{t("calendar.createTask")}</button>
+            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "outOfOffice" } }); }}>{t("calendar.eventKind.outOfOffice")}</button>
+            <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "new", draft: { date: place.date, eventKind: "focusTime" } }); }}>{t("calendar.eventKind.focusTime")}</button>
             <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "workLocation", date: place.date }); }}>{t("calendar.workloc.title")}</button>
             {canSchedule && <button type="button" role="menuitem" onClick={() => { setCreating(false); setDialog({ kind: "appointments", create: true }); }}>{t("calendar.schedule.new")}</button>}
           </div>}
@@ -334,15 +464,19 @@ function CalendarGrid({ app, route }: AppPageProps) {
             <div role="row" className="cal-mini-row">{weekDays.map((day) => <span role="columnheader" key={day}>{dateText(day, locale, { weekday: "narrow" })}</span>)}</div>
             {Array.from({ length: miniDays.length / 7 }, (_, week) => <div role="row" key={week} className="cal-mini-row">
               {miniDays.slice(week * 7, week * 7 + 7).map((day) => <button key={day} role="gridcell" type="button"
-                className={`${day === today ? "today" : ""} ${day === place.date ? "chosen" : ""} ${parsePlainDate(day).month !== miniMonth ? "outside" : ""}`}
+                className={`${day === today ? "today" : ""} ${day === place.date ? "chosen" : activeDaySet.has(day) && (place.view === "week" || place.view === "fourDays") ? "in-range" : ""} ${parsePlainDate(day).month !== miniMonth ? "outside" : ""}`}
                 aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric", year: "numeric" })} aria-current={day === today ? "date" : undefined}
                 onClick={() => go({ date: day })}>{parsePlainDate(day).day}</button>)}
             </div>)}
           </div>
         </section>
         <div className="cal-people">
-          <input list="cal-people" type="search" aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
-            onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addOther(); } }}/>
+          <div className="cal-people-heading">{t("calendar.meetWith")}</div>
+          <div className="cal-people-box">
+            <Users size={18} aria-hidden/>
+            <input list="cal-people" type="search" aria-label={t("calendar.searchPeople")} placeholder={t("calendar.searchPeople")} value={search}
+              onChange={(change) => setSearch(change.target.value)} onKeyDown={(key) => { if (key.key === "Enter" && !composing(key)) { key.preventDefault(); addOther(); } }}/>
+          </div>
           <datalist id="cal-people">{directory.map((member) => <option key={member.userId} value={member.name}>{member.email}</option>)}</datalist>
           {others.length > 0 && <ul aria-label={t("calendar.peopleShown")}>{others.map((other) => {
             const loc = other.answer?.workingLocations?.find((entry) => entry.date === place.date) ?? other.answer?.workingLocations?.[0];
@@ -353,38 +487,99 @@ function CalendarGrid({ app, route }: AppPageProps) {
             </li>;
           })}</ul>}
         </div>
-        <section className="cal-tools-list" aria-label={t("calendar.toolsHeading")}>
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "insights" })}><ChartColumn size={16} aria-hidden/> {t("calendar.insights.title")}</button>
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "workLocation", date: place.date })}><House size={16} aria-hidden/> {t("calendar.workloc.title")}</button>
-          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
-        </section>
         {canSchedule && <section className="cal-list" aria-label={t("calendar.schedule.pages")}>
-          <h2><button type="button" className="cal-pages-button" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
-            <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button></h2>
+          <h2>
+            <button type="button" className="cal-list-collapse" aria-expanded={bookingOpen} onClick={() => setBookingOpen(!bookingOpen)}>
+              <span>{t("calendar.schedule.pages")}</span>
+              {bookingOpen ? <ChevronDown size={16} aria-hidden/> : <ChevronRight size={16} aria-hidden/>}
+            </button>
+            <button type="button" className="cal-round tiny" aria-label={t("calendar.schedule.create")} onClick={() => setDialog({ kind: "appointments", create: true })}><Plus size={18}/></button>
+          </h2>
+          {bookingOpen && <div className="cal-side-subrow">
+            <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "appointments" })}>{t("calendar.schedule.pages")}</button>
+          </div>}
         </section>}
-        <CalendarList heading={t("calendar.myCalendars")} calendars={mine} unchecked={unchecked} onToggle={toggle} onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
-        {!todosOff && <label className="cal-show-done"><input type="checkbox" checked={showDone} onChange={toggleDone}/>{t("calendar.tasks.showCompleted")}</label>}
-        <CalendarList heading={t("calendar.otherCalendars")} calendars={theirs} unchecked={unchecked} onToggle={toggle}
+        <section className="cal-list cal-insights-side" aria-label={t("calendar.insights.title")}>
+          <h2>
+            <button type="button" className="cal-list-collapse" aria-expanded={insightsOpen} onClick={() => setInsightsOpen(!insightsOpen)}>
+              <span>{t("calendar.insights.title")}</span>
+              {insightsOpen ? <ChevronDown size={16} aria-hidden/> : <ChevronRight size={16} aria-hidden/>}
+            </button>
+          </h2>
+          {insightsOpen && <div className="cal-insights-side-body">
+            <span className="cal-insights-range">{datesText(days[0], days[days.length - 1], locale, { month: "short", day: "numeric" })}</span>
+            <button type="button" className="cal-text-button small cal-insights-link" onClick={() => setDialog({ kind: "insights" })}>
+              <ChartColumn size={15} aria-hidden/> {t("calendar.moreInsights")}
+            </button>
+          </div>}
+        </section>
+        <CalendarList heading={t("calendar.myCalendars")} open={myCalsOpen} onToggleOpen={() => setMyCalsOpen(!myCalsOpen)} calendars={mine} unchecked={unchecked} onToggle={toggle}
+          onSettings={(calendar) => setDialog({ kind: "sharing", calendar })}/>
+        <CalendarList heading={t("calendar.otherCalendars")} open={otherCalsOpen} onToggleOpen={() => setOtherCalsOpen(!otherCalsOpen)} calendars={theirs} unchecked={unchecked} onToggle={toggle}
           action={<span className="cal-list-actions">
             <button type="button" className="cal-round tiny" aria-label={t("calendar.team.browseTitle")} title={t("calendar.team.browseTitle")} onClick={() => setDialog({ kind: "discover" })}><Compass size={18}/></button>
             <button type="button" className="cal-round tiny" aria-label={t("calendar.createCalendar")} title={t("calendar.createCalendar")} onClick={() => setDialog({ kind: "newCalendar" })}><Plus size={18}/></button>
           </span>}/>
+        <section className="cal-tools-list" aria-label={t("calendar.toolsHeading")}>
+          {!todosOff && <a href="#/calendar/tasks" className="cal-side-tool"><ListChecks size={16} aria-hidden/> {t("calendar.tasks.title")}</a>}
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "workLocation", date: place.date })}><House size={16} aria-hidden/> {t("calendar.workloc.title")}</button>
+          <button type="button" className="cal-side-tool" onClick={() => setDialog({ kind: "mailEvents" })}><Mail size={16} aria-hidden/> {t("calendar.mail.title")}</button>
+        </section>
       </aside>}
       <main className="cal-panel" aria-label={title}>
         {problem && <p className="cal-problem" role="alert">{problem}</p>}
-        {place.view === "month"
-          ? <MonthGrid days={days} month={parsePlainDate(place.date).month} today={today} occurrences={shown} todos={shownTodos} locations={myLocations} onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} onTodo={todoActions.open} toLocal={toLocal} zone={zone} locale={locale}
-            onDay={(day) => go({ view: "day", date: day })} onOpen={(occurrence) => setDialog({ kind: "details", occurrence })}
-            onNew={(day) => setDialog({ kind: "new", draft: { date: day, allDay: true } })}/>
-          : <TimeGrid days={days} today={today} occurrences={shown} todos={shownTodos} locations={myLocations} onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} todoActions={todoActions} busy={busyBlocks} toLocal={toLocal} zone={zone} locale={locale}
-            onDay={(day) => go({ view: "day", date: day })} onOpen={(occurrence) => setDialog({ kind: "details", occurrence })}
-            onNew={(draft) => setDialog({ kind: "new", draft })}/>}
+        {place.view === "year" ? (
+          <YearGrid date={place.date} today={today} firstDay={firstDay} occurrences={shown} toLocal={toLocal} locale={locale}
+            onDay={(day) => go({ view: "day", date: day })}/>
+        ) : place.view === "schedule" ? (
+          <ScheduleView days={days} today={today} occurrences={shown} toLocal={toLocal} zone={zone} locale={locale}
+            onDay={(day) => go({ view: "day", date: day })}
+            onOpen={(occurrence, anchor) => setDialog({ kind: "details", occurrence, anchor })}/>
+        ) : place.view === "month" ? (
+          <MonthGrid days={days} month={parsePlainDate(place.date).month} today={today} showWeekends={showWeekends}
+            occurrences={shown} todos={shownTodos} locations={myLocations} activeGhost={activeGhost}
+            onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} onTodo={todoActions.open}
+            toLocal={toLocal} zone={zone} locale={locale}
+            onDay={(day) => go({ view: "day", date: day })}
+            onOpen={(occurrence, anchor) => setDialog({ kind: "details", occurrence, anchor })}
+            onSelectRange={(start, end, anchor) => setDialog({
+              kind: "quickNew",
+              draft: { date: start, endDate: end, allDay: true, anchor },
+              anchor,
+              ghost: { kind: "days", start, end },
+            })}/>
+        ) : (
+          <TimeGrid days={days} today={today} occurrences={shown} todos={shownTodos} locations={myLocations} activeGhost={activeGhost}
+            onWorkLocation={(day) => setDialog({ kind: "workLocation", date: day })} todoActions={todoActions}
+            busy={busyBlocks} toLocal={toLocal} zone={zone} locale={locale}
+            onDay={(day) => go({ view: "day", date: day })}
+            onOpen={(occurrence, anchor) => setDialog({ kind: "details", occurrence, anchor })}
+            onMoveEvent={(occ, dDays, dMin, dResize) => void moveEvent(occ, dDays, dMin, dResize)}
+            onSelectTime={(day, startMin, endMin, anchor) => setDialog({
+              kind: "quickNew",
+              draft: { date: day, endDate: day, minutes: startMin, endMinutes: endMin, allDay: false, anchor },
+              anchor,
+              ghost: { kind: "timed", day, startMin, endMin },
+            })}
+            onSelectDays={(start, end, anchor) => setDialog({
+              kind: "quickNew",
+              draft: { date: start, endDate: end, allDay: true, anchor },
+              anchor,
+              ghost: { kind: "days", start, end },
+            })}/>
+        )}
       </main>
     </div>
     {snack && <div className="cal-snackbar" role="status">{snack}<button type="button" className="cal-round tiny" aria-label={t("calendar.close")} onClick={() => setSnack(undefined)}><X size={16}/></button></div>}
-    {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.minutes, dialog.draft.allDay, dialog.draft.attendees])} me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
+    {dialog?.kind === "quickNew" && <QuickCreatePopover
+      key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay])}
+      draft={dialog.draft} anchor={dialog.anchor} calendars={calendars} todoLists={todoLists} todosOff={todosOff} zone={zone}
+      onClose={() => setDialog(undefined)} onSaved={saved}
+      onMoreOptions={(fullDraft) => setDialog({ kind: "new", draft: fullDraft })}/>}
+    {dialog?.kind === "new" && <EventDialog key={JSON.stringify([dialog.draft.date, dialog.draft.endDate, dialog.draft.minutes, dialog.draft.endMinutes, dialog.draft.allDay, dialog.draft.attendees])}
+      me={me} draft={dialog.draft} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
     {dialog?.kind === "edit" && <EventDialog me={me} event={dialog.event} occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)} onSaved={saved}/>}
-    {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
+    {dialog?.kind === "details" && <EventDetails occurrence={dialog.occurrence} anchor={dialog.anchor} calendars={calendars} zone={zone} onClose={() => setDialog(undefined)}
       onEdit={(event) => setDialog({ kind: "edit", event, occurrence: dialog.occurrence })} onDeleted={saved}/>}
     {dialog?.kind === "sharing" && <SharingDialog calendar={dialog.calendar} onClose={() => setDialog(undefined)} onChanged={loadCalendars}/>}
     {dialog?.kind === "appointments" && canSchedule && <AppointmentSchedules calendars={mine} zone={zone} create={dialog.create} onClose={() => setDialog(undefined)}/>}
@@ -398,22 +593,28 @@ function CalendarGrid({ app, route }: AppPageProps) {
   </div>;
 }
 
-function CalendarList({ heading, calendars, unchecked, onToggle, onSettings, action }: {
-  heading: string; calendars: CalendarView[]; unchecked: Set<string>; onToggle: (id: string) => void; onSettings?: (calendar: CalendarView) => void; action?: ReactNode;
+function CalendarList({ heading, open, onToggleOpen, calendars, unchecked, onToggle, onSettings, action }: {
+  heading: string; open: boolean; onToggleOpen: () => void; calendars: CalendarView[]; unchecked: Set<string>;
+  onToggle: (id: string) => void; onSettings?: (calendar: CalendarView) => void; action?: ReactNode;
 }) {
   const t = useT();
   return <section className="cal-list" aria-label={heading}>
-    <h2>{heading}{action}</h2>
-    <ul>{calendars.map((calendar) => <li key={calendar.id} style={{ "--calendar": calendar.color } as CSSProperties}>
+    <h2>
+      <button type="button" className="cal-list-collapse" aria-expanded={open} onClick={onToggleOpen}>
+        <span>{heading}</span>
+        {open ? <ChevronDown size={16} aria-hidden/> : <ChevronRight size={16} aria-hidden/>}
+      </button>
+      {action}
+    </h2>
+    {open && <ul>{calendars.map((calendar) => <li key={calendar.id} style={{ "--calendar": calendar.color } as CSSProperties}>
       <label><input type="checkbox" checked={!unchecked.has(calendar.id)} onChange={() => onToggle(calendar.id)}/>
         <span>{calendar.name}</span>{calendar.access === "freeBusy" && <span className="cal-muted"> · {t("calendar.level.freeBusy")}</span>}</label>
-      {onSettings && calendar.access === "manage" && <button type="button" className="cal-round tiny" aria-label={t("calendar.settingsFor", { name: calendar.name })}
+      {onSettings && calendar.access === "manage" && <button type="button" className="cal-round tiny cal-cal-opts" aria-label={t("calendar.settingsFor", { name: calendar.name })}
         title={t("calendar.settingsFor", { name: calendar.name })} onClick={() => onSettings(calendar)}><EllipsisVertical size={18}/></button>}
-    </li>)}</ul>
+    </li>)}</ul>}
   </section>;
 }
 
-/** An occurrence as a chip: its title, or "Busy" for a private one the viewer sees only as busy. */
 function useLabel() {
   const t = useT();
   return (occurrence: Occurrence) => occurrence.hidden ? t("calendar.busy") : occurrence.title || t("calendar.noTitle");
@@ -421,21 +622,26 @@ function useLabel() {
 
 interface TodoActions { open: (todo: Todo) => void; complete: (todo: Todo) => void; schedule: (todo: Todo, move: GridMove) => void; moveDue: (todo: Todo, move: GridMove) => void }
 
-function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onNew }: {
-  days: PlainDate[]; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>; onWorkLocation: (day: PlainDate) => void;
+function TimeGrid({ days, today, occurrences, todos, locations, activeGhost, onWorkLocation, todoActions, busy, toLocal, zone, locale, onDay, onOpen, onMoveEvent, onSelectTime, onSelectDays }: {
+  days: PlainDate[]; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>;
+  activeGhost?: GhostSelection;
+  onWorkLocation: (day: PlainDate) => void;
   todoActions: TodoActions; busy: { id: string; who: string; start: Instant; end: Instant }[];
-  toLocal: (at: Instant) => string; zone: string; locale: string; onDay: (day: PlainDate) => void; onOpen: (occurrence: Occurrence) => void; onNew: (draft: Draft) => void;
+  toLocal: (at: Instant) => string; zone: string; locale: string;
+  onDay: (day: PlainDate) => void;
+  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onMoveEvent: (occurrence: Occurrence, deltaDays: number, deltaMinutes: number, resizeDeltaMinutes: number) => void;
+  onSelectTime: (day: PlainDate, startMin: number, endMin: number, anchor: AnchorRect) => void;
+  onSelectDays: (start: PlainDate, end: PlainDate, anchor: AnchorRect) => void;
 }) {
   const t = useT();
   const label = useLabel();
   const hasLocation = days.some((d) => locations.has(d));
   const locText = (loc: ResolvedWorkLocation) => loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`);
-  // Planned blocks share the day's width with events, side by side as Google Calendar draws a task beside an event.
   const { bars, blocks } = layOut<Occurrence | ReturnType<typeof placedBlock>>([...occurrences, ...todos.filter((todo) => todo.planned).map(placedBlock)], days, toLocal);
   const marks = dueMarks(todos.filter((todo) => todo.state !== "pending"), days, toLocal);
   const columns = useRef<HTMLDivElement>(null);
   const columnWidth = () => (columns.current?.getBoundingClientRect().width ?? 700) / days.length;
-  // Due dates go under the all-day events, one row each in their day.
   const dueRows = new Map<number, number>();
   const dueRow = (column: number) => { const row = dueRows.get(column) ?? 0; dueRows.set(column, row + 1); return row; };
   const dateMarks = marks.dates.map((mark) => ({ ...mark, row: dueRow(mark.column) }));
@@ -443,17 +649,140 @@ function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, 
   const scroller = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 60_000); return () => window.clearInterval(timer); }, []);
-  // The grid opens at the start of a working morning, as Google Calendar scrolls it.
   useEffect(() => { if (scroller.current) scroller.current.scrollTop = 7 * HOUR; }, []);
+
+  // Drag-to-select multi-time state
+  const [timeDrag, setTimeDrag] = useState<{ day: PlainDate; anchorMin: number; currentMin: number; moved: boolean }>();
+  // Drag-to-select multi-day state (all-day row)
+  const [allDayDrag, setAllDayDrag] = useState<{ anchorIndex: number; currentIndex: number }>();
+  // Existing event drag-to-move / resize state
+  const [eventDrag, setEventDrag] = useState<{ id: string; mode: "move" | "resize"; dx: number; dy: number; active: boolean }>();
+  const eventDragSkipClick = useRef(false);
+
   const nowLocal = toLocal(new Date(now).toISOString());
   const nowMinutes = (localMilliseconds(nowLocal) - localMilliseconds(`${dateOf(nowLocal)}T00:00:00`)) / 60_000;
   const lanes = Math.max(0, ...bars.map((bar) => bar.lane + 1));
   const rows = lanes + Math.max(0, ...[...dueRows.values()]);
-  const slot = (day: PlainDate) => (click: MouseEvent<HTMLDivElement>) => {
-    if (click.target !== click.currentTarget) return;
-    const minutes = Math.floor((click.nativeEvent.offsetY / HOUR) * 2) * 30;
-    onNew({ date: day, minutes: Math.min(minutes, 23 * 60) });
+
+  const startTimeDrag = (day: PlainDate) => (down: ReactPointerEvent<HTMLDivElement>) => {
+    if (down.button !== 0 || down.target !== down.currentTarget) return;
+    const colEl = down.currentTarget;
+    const rect = colEl.getBoundingClientRect();
+    const startY = down.clientY - rect.top;
+    const anchorMin = snapMinutes(startY, HOUR, 15);
+    const initialClientY = down.clientY;
+    let moved = false;
+    let currentMin = anchorMin;
+    setTimeDrag({ day, anchorMin, currentMin: Math.min(24 * 60, anchorMin + 60), moved: false });
+
+    const onMove = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientY - initialClientY) >= 6) moved = true;
+      const liveRect = colEl.getBoundingClientRect();
+      const y = ev.clientY - liveRect.top;
+      currentMin = snapMinutes(y, HOUR, 15);
+      setTimeDrag({ day, anchorMin, currentMin: moved ? currentMin : Math.min(24 * 60, anchorMin + 60), moved });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setTimeDrag(undefined);
+      const liveRect = colEl.getBoundingClientRect();
+      const range = moved
+        ? normalizedMinuteRange(anchorMin, currentMin, 15)
+        : { start: Math.min(Math.floor(anchorMin / 30) * 30, 23 * 60), end: Math.min(Math.floor(anchorMin / 30) * 30 + 60, 24 * 60) };
+      const topPx = liveRect.top + (range.start * HOUR) / 60;
+      const heightPx = ((range.end - range.start) * HOUR) / 60;
+      onSelectTime(day, range.start, range.end, {
+        left: liveRect.left, top: topPx, right: liveRect.right, bottom: topPx + heightPx, width: liveRect.width, height: heightPx,
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
+
+  const startAllDayDrag = (index: number) => (down: ReactPointerEvent<HTMLDivElement>) => {
+    if (down.button !== 0 || down.target !== down.currentTarget) return;
+    const container = down.currentTarget.parentElement;
+    if (!container) return;
+    const rect = container.getBoundingClientRect();
+    let currentIndex = index;
+    setAllDayDrag({ anchorIndex: index, currentIndex: index });
+
+    const onMove = (ev: PointerEvent) => {
+      const rel = Math.max(0, Math.min(days.length - 1, Math.floor(((ev.clientX - rect.left) / rect.width) * days.length)));
+      currentIndex = rel;
+      setAllDayDrag({ anchorIndex: index, currentIndex: rel });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setAllDayDrag(undefined);
+      const { start, end } = normalizedDateRange(days[index], days[currentIndex]);
+      const low = Math.min(index, currentIndex);
+      const high = Math.max(index, currentIndex);
+      const cellW = rect.width / days.length;
+      onSelectDays(start, end, {
+        left: rect.left + low * cellW, top: rect.top, right: rect.left + (high + 1) * cellW, bottom: rect.bottom,
+        width: (high - low + 1) * cellW, height: rect.height,
+      });
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const startEventPointer = (occurrence: Occurrence, mode: "move" | "resize") => (down: ReactPointerEvent<HTMLElement>) => {
+    if (down.button !== 0 || !occurrence.canEdit || occurrence.recurring) return;
+    down.stopPropagation();
+    const startX = down.clientX, startY = down.clientY;
+    const colW = columnWidth();
+    let active = false, dx = 0, dy = 0;
+
+    const onMove = (ev: PointerEvent) => {
+      dx = ev.clientX - startX;
+      dy = ev.clientY - startY;
+      if (!active && Math.hypot(dx, dy) >= 5) active = true;
+      if (active) setEventDrag({ id: occurrence.id, mode, dx: mode === "move" ? dx : 0, dy, active: true });
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setEventDrag(undefined);
+      if (!active) return;
+      eventDragSkipClick.current = true;
+      window.setTimeout(() => { eventDragSkipClick.current = false; }, 50);
+      const snappedMin = Math.round(((dy / HOUR) * 60) / 15) * 15;
+      const deltaDays = mode === "move" ? Math.round(dx / colW) : 0;
+      if (deltaDays === 0 && snappedMin === 0) return;
+      if (mode === "move") onMoveEvent(occurrence, deltaDays, snappedMin, 0);
+      else onMoveEvent(occurrence, 0, 0, snappedMin);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  // Compute displayed ghost selection (either currently dragging or held open by QuickCreatePopover)
+  const shownTimedGhost = timeDrag
+    ? { day: timeDrag.day, ...normalizedMinuteRange(timeDrag.anchorMin, timeDrag.currentMin, 15) }
+    : activeGhost?.kind === "timed"
+      ? { day: activeGhost.day, start: activeGhost.startMin, end: activeGhost.endMin }
+      : undefined;
+
+  const shownAllDayGhost = allDayDrag
+    ? { first: Math.min(allDayDrag.anchorIndex, allDayDrag.currentIndex), span: Math.abs(allDayDrag.currentIndex - allDayDrag.anchorIndex) + 1 }
+    : activeGhost?.kind === "days"
+      ? (() => {
+        const firstIdx = days.findIndex((d) => d >= activeGhost.start);
+        const lastIdx = days.reduce((acc, d, i) => (d <= activeGhost.end ? i : acc), -1);
+        return firstIdx >= 0 && lastIdx >= firstIdx ? { first: firstIdx, span: lastIdx - firstIdx + 1 } : undefined;
+      })()
+      : undefined;
+
   return <div className="cal-time" role="grid" aria-label={t("calendar.calendar")} style={{ "--days": days.length } as CSSProperties}>
     <div className="cal-heads" role="row">
       <span className="cal-gutter cal-zone" role="rowheader">{offsetLabel(zone, new Date(now))}</span>
@@ -477,21 +806,28 @@ function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, 
         })}
       </div>
     </div>}
-    <div className="cal-allday" role="row" style={{ minHeight: Math.max(1, rows) * 24 + 4 }} aria-label={t("calendar.allDayRow")}>
+    <div className="cal-allday" role="row" style={{ minHeight: Math.max(1, rows + (shownAllDayGhost ? 1 : 0)) * 24 + 4 }} aria-label={t("calendar.allDayRow")}>
       <span className="cal-gutter" aria-hidden/>
       <div className="cal-allday-days" role="gridcell">
-        {days.map((day, index) => <div key={day} className="cal-allday-cell" style={{ gridColumn: index + 1 }} onClick={() => onNew({ date: day, allDay: true })}/>)}
-        {bars.map((bar) => "todo" in bar.occurrence ? null : <button key={`${bar.occurrence.id}`} type="button" className="cal-bar" onClick={() => onOpen(bar.occurrence as Occurrence)}
+        {days.map((day, index) => <div key={day} className="cal-allday-cell" style={{ gridColumn: index + 1 }} onPointerDown={startAllDayDrag(index)}/>)}
+        {bars.map((bar) => "todo" in bar.occurrence ? null : <button key={`${bar.occurrence.id}`} type="button" className="cal-bar"
+          onClick={(ev) => onOpen(bar.occurrence as Occurrence, rectOfElement(ev.currentTarget))}
           style={{ gridColumn: `${bar.first + 1} / span ${bar.span}`, gridRow: bar.lane + 1, "--event": bar.occurrence.color } as CSSProperties}
           aria-label={`${label(bar.occurrence)}, ${bar.occurrence.time.kind === "allDay" ? t("calendar.allDay") : timeText(bar.occurrence.start, zone, locale)}`}>{label(bar.occurrence)}</button>)}
+        {shownAllDayGhost && <div className="cal-bar cal-ghost-bar" data-testid="cal-ghost-allday"
+          style={{ gridColumn: `${shownAllDayGhost.first + 1} / span ${shownAllDayGhost.span}`, gridRow: lanes + 1 }}>
+          {t("calendar.noTitle")}
+        </div>}
         {dateMarks.map((mark) => <DueMark key={`due:${mark.todo.id}`} todo={mark.todo} timed={false} hour={HOUR} zone={zone} columnWidth={columnWidth}
-          style={{ gridColumn: mark.column + 1, gridRow: lanes + mark.row + 1 }} onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
+          style={{ gridColumn: mark.column + 1, gridRow: lanes + (shownAllDayGhost ? 1 : 0) + mark.row + 1 }} onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
       </div>
     </div>
     <div className="cal-scroll" ref={scroller} role="rowgroup" tabIndex={0} aria-label={t("calendar.timeGrid")}>
       <div className="cal-hours" aria-hidden>{Array.from({ length: 24 }, (_, hour) => <span key={hour}>{hour ? hourText(hour, locale) : ""}</span>)}</div>
       <div className="cal-columns" ref={columns} role="row">
-        {days.map((day) => <div key={day} className="cal-column" role="gridcell" aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={slot(day)}>
+        {days.map((day) => <div key={day} className="cal-column" data-day={day} role="gridcell"
+          aria-label={dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })}
+          onPointerDown={startTimeDrag(day)}>
           {busyLayout.blocks.filter((block) => block.day === day).map((block) => <div key={block.occurrence.id} className="cal-busy" role="note" style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 }}
             aria-label={t("calendar.personBusy", { name: (block.occurrence as unknown as { who: string }).who })}>{(block.occurrence as unknown as { who: string }).who}</div>)}
           {blocks.filter((block) => block.day === day).map((block) => {
@@ -504,13 +840,44 @@ function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, 
             const occurrence = block.occurrence;
             const short = block.bottom - block.top < 45;
             const start = timeText(occurrence.start, zone, locale), end = timeText(occurrence.end, zone, locale);
-            return <button key={`${occurrence.id}/${day}`} type="button" className={`cal-event ${short ? "short" : ""} ${occurrence.invited ? "invited" : ""}`} onClick={() => onOpen(occurrence)}
-              style={{ top: block.top * HOUR / 60, height: (block.bottom - block.top) * HOUR / 60 - 2, left: `calc(${block.column} * (100% - 8px) / ${block.columns})`,
-                width: `calc((100% - 8px) / ${block.columns})`, "--event": occurrence.color } as CSSProperties}
-              aria-label={`${label(occurrence)}, ${start} – ${end}`}>
-              <span className="cal-event-title">{label(occurrence)}</span>{short ? <span>, {start}</span> : <span className="cal-event-time">{start} – {end}</span>}
-            </button>;
+            const dragHere = eventDrag?.id === occurrence.id && eventDrag.active ? eventDrag : undefined;
+            const topPx = block.top * HOUR / 60 + (dragHere?.mode === "move" ? dragHere.dy : 0);
+            const heightPx = Math.max(14, (block.bottom - block.top) * HOUR / 60 - 2 + (dragHere?.mode === "resize" ? dragHere.dy : 0));
+            const editable = occurrence.canEdit && !occurrence.recurring;
+            return <div key={`${occurrence.id}/${day}`}
+              className={`cal-event ${short ? "short" : ""} ${occurrence.invited ? "invited" : ""} ${editable ? "editable" : ""} ${dragHere ? "dragging" : ""}`}
+              style={{
+                top: topPx,
+                height: heightPx,
+                left: `calc(${block.column} * (100% - 8px) / ${block.columns})`,
+                width: `calc((100% - 8px) / ${block.columns})`,
+                transform: dragHere?.mode === "move" && dragHere.dx ? `translateX(${dragHere.dx}px)` : undefined,
+                "--event": occurrence.color,
+              } as CSSProperties}>
+              <button type="button" className="cal-event-body"
+                onPointerDown={editable ? startEventPointer(occurrence, "move") : undefined}
+                onClick={(ev) => {
+                  if (eventDragSkipClick.current) return;
+                  onOpen(occurrence, rectOfElement(ev.currentTarget));
+                }}
+                aria-label={`${label(occurrence)}, ${start} – ${end}`}>
+                <span className="cal-event-title">{label(occurrence)}</span>{short ? <span>, {start}</span> : <span className="cal-event-time">{start} – {end}</span>}
+              </button>
+              {editable && heightPx >= 24 && <span className="cal-event-resize" aria-hidden onPointerDown={startEventPointer(occurrence, "resize")}/>}
+            </div>;
           })}
+          {shownTimedGhost && shownTimedGhost.day === day && (
+            <div className="cal-event cal-ghost-event" data-testid="cal-ghost-timed"
+              style={{
+                top: (shownTimedGhost.start * HOUR) / 60,
+                height: Math.max(18, ((shownTimedGhost.end - shownTimedGhost.start) * HOUR) / 60 - 2),
+                left: 0,
+                width: "calc(100% - 8px)",
+              }}>
+              <span className="cal-event-title">{t("calendar.noTitle")}</span>
+              <span className="cal-event-time">{formatClock(shownTimedGhost.start, locale)} – {formatClock(shownTimedGhost.end, locale)}</span>
+            </div>
+          )}
           {marks.times.filter((mark) => mark.day === day).map((mark) => <DueMark key={`due:${mark.todo.id}`} todo={mark.todo} timed hour={HOUR} zone={zone} columnWidth={columnWidth}
             style={{ top: mark.minutes * HOUR / 60 }} onOpen={() => todoActions.open(mark.todo)} onMove={(move) => todoActions.moveDue(mark.todo, move)}/>)}
           {day === today && <div className="cal-now" style={{ top: nowMinutes * HOUR / 60 }} aria-hidden/>}
@@ -520,48 +887,120 @@ function TimeGrid({ days, today, occurrences, todos, locations, onWorkLocation, 
   </div>;
 }
 
-function MonthGrid({ days, month, today, occurrences, todos, locations, onWorkLocation, onTodo, toLocal, zone, locale, onDay, onOpen, onNew }: {
-  days: PlainDate[]; month: number; today: PlainDate; occurrences: Occurrence[]; todos: Todo[]; locations: Map<string, ResolvedWorkLocation>; onWorkLocation: (day: PlainDate) => void;
+function MonthGrid({ days, month, today, showWeekends, occurrences, todos, locations, activeGhost, onWorkLocation, onTodo, toLocal, zone, locale, onDay, onOpen, onSelectRange }: {
+  days: PlainDate[]; month: number; today: PlainDate; showWeekends: boolean; occurrences: Occurrence[]; todos: Todo[];
+  locations: Map<string, ResolvedWorkLocation>; activeGhost?: GhostSelection;
+  onWorkLocation: (day: PlainDate) => void;
   onTodo: (todo: Todo) => void; toLocal: (at: Instant) => string; zone: string; locale: string;
-  onDay: (day: PlainDate) => void; onOpen: (occurrence: Occurrence) => void; onNew: (day: PlainDate) => void;
+  onDay: (day: PlainDate) => void;
+  onOpen: (occurrence: Occurrence, anchor: AnchorRect) => void;
+  onSelectRange: (start: PlainDate, end: PlainDate, anchor: AnchorRect) => void;
 }) {
   const t = useT();
   const label = useLabel();
+  const cols = showWeekends ? 7 : 5;
+  const weeks = days.length / cols;
   const marks = dueMarks(todos.filter((todo) => todo.state !== "pending"), days, toLocal);
   const locText = (loc: ResolvedWorkLocation) => loc.buildingName ?? loc.label ?? t(`calendar.workloc.kind.${loc.kind}`);
-  return <div className="cal-month" role="grid" style={{ "--weeks": days.length / 7 } as CSSProperties}>
-    <div className="cal-month-heads" role="row">{days.slice(0, 7).map((day) => <span key={day} role="columnheader">{dateText(day, locale, { weekday: "short" })}</span>)}</div>
-    {Array.from({ length: days.length / 7 }, (_, week) => <div key={week} role="row" className="cal-month-row">
-      {days.slice(week * 7, week * 7 + 7).map((day) => {
-        const here = onDate(occurrences, day, toLocal);
-        const loc = locations.get(day);
-        const { day: number, month: monthOf } = parsePlainDate(day);
-        return <div key={day} role="gridcell" className={`cal-cell ${monthOf !== month ? "outside" : ""}`} onClick={(click) => { if (click.target === click.currentTarget) onNew(day); }}>
-          <button type="button" className={`cal-cell-date ${day === today ? "today" : ""}`} aria-current={day === today ? "date" : undefined}
-            aria-label={number === 1
-              ? `${dateText(day, locale, { month: "short", day: "numeric" })}, ${dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })}`
-              : dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={() => onDay(day)}>
-            {number === 1 ? dateText(day, locale, { month: "short", day: "numeric" }) : number}
-          </button>
-          {loc && <button type="button" className="cal-workloc-badge cal-workloc-month" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
-            {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
-            <span>{locText(loc)}</span>
-          </button>}
-          {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"} onClick={() => onOpen(occurrence)}
-            style={{ "--event": occurrence.color } as CSSProperties} aria-label={`${label(occurrence)}, ${inAllDayRow(occurrence) ? t("calendar.allDay") : timeText(occurrence.start, zone, locale)}`}>
-            {!inAllDayRow(occurrence) && <span className="cal-dot" aria-hidden/>}{!inAllDayRow(occurrence) && <span className="cal-chip-time">{timeText(occurrence.start, zone, locale)}</span>}{label(occurrence)}
-          </button>)}
-          {here.length > 3 && <button type="button" className="cal-more" onClick={() => onDay(day)}>{t("calendar.more", { count: here.length - 3 })}</button>}
-          {[...marks.dates.filter((mark) => days[mark.column] === day), ...marks.times.filter((mark) => mark.day === day)].map((mark) => <button key={`due:${mark.todo.id}`} type="button"
-            className={`cal-chip cal-due-chip ${mark.todo.state === "done" ? "done" : ""}`} onClick={() => onTodo(mark.todo)}
-            aria-label={t(mark.todo.state === "done" ? "calendar.tasks.dueMarkDone" : "calendar.tasks.dueMark", { title: mark.todo.title, when: mark.todo.due?.at ? timeText(mark.todo.due.at, zone, locale) : t("calendar.allDay") })}>
-            <span className="cal-due-word">{t("calendar.tasks.dueWord")}</span>{mark.todo.title}</button>)}
-          {todos.filter((todo) => todo.planned && dateOf(toLocal(todo.planned.startAt)) === day).map((todo) => <button key={`todo:${todo.id}`} type="button"
-            className={`cal-chip cal-task-chip ${todo.state === "done" ? "done" : ""}`} onClick={() => onTodo(todo)}
-            aria-label={t(todo.state === "done" ? "calendar.tasks.blockDone" : "calendar.tasks.block", { title: todo.title, start: timeText(todo.planned!.startAt, zone, locale), end: timeText(todo.planned!.endAt, zone, locale) })}>
-            <span className="cal-dot cal-task-dot" aria-hidden/><span className="cal-chip-time">{timeText(todo.planned!.startAt, zone, locale)}</span>{todo.title}</button>)}
-        </div>;
-      })}
-    </div>)}
+  const [dragRange, setDragRange] = useState<{ anchor: PlainDate; current: PlainDate }>();
+  const dragRef = useRef<{ anchor: PlainDate; current: PlainDate } | undefined>(undefined);
+
+  const startCellDrag = (day: PlainDate) => (down: ReactPointerEvent<HTMLDivElement>) => {
+    if (down.button !== 0) return;
+    if ((down.target as HTMLElement).closest("button")) return;
+    const initial = { anchor: day, current: day };
+    dragRef.current = initial;
+    setDragRange(initial);
+
+    const onMove = (ev: PointerEvent) => {
+      const hit = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-month-day]");
+      const hitDay = hit?.dataset.monthDay as PlainDate | undefined;
+      if (hitDay && dragRef.current && hitDay !== dragRef.current.current) {
+        dragRef.current = { ...dragRef.current, current: hitDay };
+        setDragRange(dragRef.current);
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      const final = dragRef.current;
+      dragRef.current = undefined;
+      setDragRange(undefined);
+      if (!final) return;
+      const { start, end } = normalizedDateRange(final.anchor, final.current);
+      const startEl = document.querySelector<HTMLElement>(`[data-month-day="${start}"]`);
+      const endEl = document.querySelector<HTMLElement>(`[data-month-day="${end}"]`);
+      const r1 = startEl?.getBoundingClientRect();
+      const r2 = endEl?.getBoundingClientRect() ?? r1;
+      if (r1 && r2) {
+        const left = Math.min(r1.left, r2.left);
+        const right = Math.max(r1.right, r2.right);
+        onSelectRange(start, end, { left, top: r1.top, right, bottom: r2.bottom, width: right - left, height: r2.bottom - r1.top });
+      }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const ghost = dragRange
+    ? normalizedDateRange(dragRange.anchor, dragRange.current)
+    : activeGhost?.kind === "days"
+      ? { start: activeGhost.start, end: activeGhost.end }
+      : undefined;
+
+  return <div className="cal-month" role="grid" style={{ "--weeks": weeks, "--cols": cols } as CSSProperties}>
+    <div className="cal-month-heads" role="row">{days.slice(0, cols).map((day) => <span key={day} role="columnheader">{dateText(day, locale, { weekday: "short" })}</span>)}</div>
+    {Array.from({ length: weeks }, (_, week) => {
+      const weekSlice = days.slice(week * cols, week * cols + cols);
+      const ghostStartIdx = ghost ? weekSlice.findIndex((d) => d >= ghost.start && d <= ghost.end) : -1;
+      const ghostEndIdx = ghost ? weekSlice.reduce((acc, d, idx) => (d >= ghost.start && d <= ghost.end ? idx : acc), -1) : -1;
+      return <div key={week} role="row" className="cal-month-row">
+        {weekSlice.map((day) => {
+          const here = onDate(occurrences, day, toLocal);
+          const loc = locations.get(day);
+          const { day: number, month: monthOf } = parsePlainDate(day);
+          const inGhost = Boolean(ghost && day >= ghost.start && day <= ghost.end);
+          return <div key={day} data-month-day={day} role="gridcell"
+            className={`cal-cell ${monthOf !== month ? "outside" : ""} ${inGhost ? "selecting" : ""}`}
+            onPointerDown={startCellDrag(day)}>
+            <button type="button" className={`cal-cell-date ${day === today ? "today" : ""}`} aria-current={day === today ? "date" : undefined}
+              aria-label={number === 1
+                ? `${dateText(day, locale, { month: "short", day: "numeric" })}, ${dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })}`
+                : dateText(day, locale, { weekday: "long", month: "long", day: "numeric" })} onClick={() => onDay(day)}>
+              {number === 1 ? dateText(day, locale, { month: "short", day: "numeric" }) : number}
+            </button>
+            {loc && <button type="button" className="cal-workloc-badge cal-workloc-month" data-testid={`workloc-${day}`} onClick={() => onWorkLocation(day)}>
+              {loc.kind === "home" ? <House size={12} aria-hidden/> : <Building size={12} aria-hidden/>}
+              <span>{locText(loc)}</span>
+            </button>}
+            {here.slice(0, 3).map((occurrence) => <button key={occurrence.id} type="button" className={inAllDayRow(occurrence) ? "cal-bar" : "cal-chip"}
+              onClick={(ev) => onOpen(occurrence, rectOfElement(ev.currentTarget))}
+              style={{ "--event": occurrence.color } as CSSProperties} aria-label={`${label(occurrence)}, ${inAllDayRow(occurrence) ? t("calendar.allDay") : timeText(occurrence.start, zone, locale)}`}>
+              {!inAllDayRow(occurrence) && <span className="cal-dot" aria-hidden/>}{!inAllDayRow(occurrence) && <span className="cal-chip-time">{timeText(occurrence.start, zone, locale)}</span>}{label(occurrence)}
+            </button>)}
+            {here.length > 3 && <button type="button" className="cal-more" onClick={() => onDay(day)}>{t("calendar.more", { count: here.length - 3 })}</button>}
+            {[...marks.dates.filter((mark) => days[mark.column] === day), ...marks.times.filter((mark) => mark.day === day)].slice(0, 2).map((mark) =>
+              <button key={`due:${mark.todo.id}`} type="button" className={`cal-chip cal-due-chip ${mark.todo.overdue ? "overdue" : ""} ${mark.todo.state === "done" ? "done" : ""}`} onClick={() => onTodo(mark.todo)}
+                aria-label={t(mark.todo.state === "done" ? "calendar.tasks.dueMarkDone" : "calendar.tasks.dueMark", { title: mark.todo.title, when: mark.todo.due?.at ? timeText(mark.todo.due.at, zone, locale) : t("calendar.allDay") })}>
+                <span className="cal-due-word">{t("calendar.tasks.dueWord")}</span>{mark.todo.title}</button>)}
+            {todos.filter((todo) => todo.planned && dateOf(toLocal(todo.planned.startAt)) === day).slice(0, 2).map((todo) =>
+              <button key={`todo:${todo.id}`} type="button" className={`cal-chip cal-task-chip ${todo.state === "done" ? "done" : ""}`} onClick={() => onTodo(todo)}
+                aria-label={t(todo.state === "done" ? "calendar.tasks.blockDone" : "calendar.tasks.block", { title: todo.title, start: timeText(todo.planned!.startAt, zone, locale), end: timeText(todo.planned!.endAt, zone, locale) })}>
+                <span className="cal-dot cal-task-dot" aria-hidden/>{todo.title}</button>)}
+          </div>;
+        })}
+        {ghostStartIdx >= 0 && ghostEndIdx >= ghostStartIdx && (
+          <div className="cal-bar cal-month-ghost" data-testid="cal-ghost-month"
+            style={{
+              insetInlineStart: `calc(${(ghostStartIdx / cols) * 100}% + 3px)`,
+              width: `calc(${((ghostEndIdx - ghostStartIdx + 1) / cols) * 100}% - 10px)`,
+            }}>
+            {t("calendar.noTitle")}
+          </div>
+        )}
+      </div>;
+    })}
   </div>;
 }

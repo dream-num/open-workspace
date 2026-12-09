@@ -51,6 +51,7 @@ export const todosApi = {
   undoRule: (item: string, expectedVersion: number, rule: TaskRule) => callCapability<{ undone: boolean }>("todos.rules.undo", { item, expectedVersion, rule }),
   lists: () => callCapability<TodoList[]>("todos.list.list"),
   createList: (title: string) => callCapability<TodoList>("todos.list.create", { title }),
+  renameList: (list: string, title: string, expectedVersion: number) => callCapability<TodoList>("todos.list.update", { list, title, expectedVersion }),
   deleteList: (list: string) => callCapability<{ deleted: boolean }>("todos.list.delete", { list }),
   items: (input: { list?: string; view?: TodoView; starred?: boolean; from?: Instant; to?: Instant; timeZone?: TimeZoneId }) =>
     callCapability<{ items?: Todo[] }>("todos.item.list", input).then((answer) => Array.isArray(answer?.items) ? answer.items : []),

@@ -126,19 +126,49 @@ export function useOpenPanel() {
   return useSyncExternalStore((listener) => { sideListeners.add(listener); return () => sideListeners.delete(listener); }, () => open);
 }
 
+const PINNED_KEY = "ow.panels.pinned";
+let pinnedOverrides: Record<string, boolean> = (() => {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(PINNED_KEY) : null;
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed as Record<string, boolean> : {};
+  } catch { return {}; }
+})();
+const pinListeners = new Set<() => void>();
+
+/** Whether a side-panel app is currently pinned to the top-right header bar. */
+export function isPanelPinned(app: AppManifest): boolean {
+  if (app.id in pinnedOverrides) return Boolean(pinnedOverrides[app.id]);
+  return app.sidePanel?.defaultPinned !== false;
+}
+
+/** Pins or unpins a side-panel app in the top-right header bar, persisted locally. */
+export function togglePanelPinned(app: AppManifest) {
+  const next = !isPanelPinned(app);
+  pinnedOverrides = { ...pinnedOverrides, [app.id]: next };
+  try { localStorage.setItem(PINNED_KEY, JSON.stringify(pinnedOverrides)); } catch { /* ignore */ }
+  for (const listener of pinListeners) listener();
+}
+
+export function usePinnedPanels() {
+  return useSyncExternalStore((listener) => { pinListeners.add(listener); return () => pinListeners.delete(listener); }, () => pinnedOverrides);
+}
+
 /** The apps with a panel the person's organization has on. */
-function usePanelApps(): AppManifest[] {
+export function usePanelApps(): AppManifest[] {
   const who = useSession();
   return apps().filter((app) => app.sidePanel && app.state !== "planned" && !turnedOff(app, who?.servicesOff));
 }
 
-/** The buttons that open the panels, for a header. */
+/** The buttons that open the pinned panels, for a header. */
 export function PanelButtons() {
   const locale = useLocale();
   const t = useT();
   const shown = usePanelApps();
+  usePinnedPanels();
   const current = useOpenPanel();
-  return <>{shown.map((app) => {
+  return <>{shown.filter(isPanelPinned).map((app) => {
     const { icon: Icon, Identity = StaticIdentity, namedLabel } = app.sidePanel!;
     return <Identity key={app.id}>{identity => {
       const label = identity && namedLabel ? t(namedLabel, { name: identity.name }) : panelLabel(app, locale);

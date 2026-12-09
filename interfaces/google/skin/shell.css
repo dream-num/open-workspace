@@ -91,6 +91,16 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.apps .apps-links a > span:last-child { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .apps-link-mark { display: grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); border-radius: var(--ow-radius-circle); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
 .popover.apps .apps-card a.planned > :first-child { filter: grayscale(1); opacity: .55; }
+/* Pinnable side-panel tools listed in the Apps menu (e.g. Tasks): open panel, open full page, or pin to the top bar. */
+.popover.apps .apps-panels { display: flex; flex-direction: column; gap: 2px; margin-top: 8px; padding: 6px; border-radius: var(--ow-radius-24); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .popover.apps .apps-panels { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
+.popover.apps .apps-panel-row { display: flex; align-items: center; gap: 4px; border-radius: var(--ow-radius-16); padding-inline-end: 4px; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.apps .apps-panel-row:hover { background: var(--ow-color-state-hover); }
+.popover.apps .apps-panel-open { flex: 1; min-width: 0; min-height: var(--ow-control-height-40); padding: 6px 12px; border-radius: var(--ow-radius-16); gap: 12px; font-weight: var(--ow-font-weight-medium); }
+.popover.apps .apps-panel-open:hover { background: transparent; }
+.popover.apps .apps-panel-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
+.popover.apps .apps-panel-full, .popover.apps .apps-panel-pin { display: inline-grid; place-items: center; width: 32px; min-height: var(--ow-control-height-32); height: var(--ow-control-height-32); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
+.popover.apps .apps-panel-pin.pinned { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 
 /* The account picture and its panel: elevated frosted shell with hairline card boundaries. */
 .avatar { display: grid; place-items: center; flex: none; border-radius: var(--ow-radius-circle); object-fit: cover; color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: 1; user-select: none; }

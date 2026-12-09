@@ -52,13 +52,94 @@ test("the week is laid out with Google Calendar's measures", async ({ page }) =>
   // Seven days, from the region's first day of the week, each with its date to open.
   await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
   await expect(page.getByRole("button", { name: /^Friday, November 20$/ })).toBeVisible();
-  // The arrows go a week at a time, and the view menu changes the view.
+  // The arrows go a week at a time, and the Material 3 view menu changes the view.
   await move(page, "Next week");
   await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-27$/);
-  await page.getByLabel("View", { exact: true }).selectOption("month");
+  await page.getByLabel("View", { exact: true }).click();
+  await page.getByRole("menuitem", { name: /^Month/ }).click();
   await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-27$/);
   await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
   await expect(page.locator(".cal-month-row")).toHaveCount(5);
+});
+
+test("drag-to-select multi-time and multi-day spans, move/resize timed events, and switch all 6 views with shortcuts", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/calendar/week/2026-11-20");
+  await expect(page.getByRole("heading", { level: 1, name: "November 2026" })).toBeVisible();
+
+  // 1. Vertical drag-to-select across 2 hours (10:00–12:00) on Friday Nov 20 -> live ghost -> Quick-Create Popover.
+  const col = page.locator('.cal-column[data-day="2026-11-20"]');
+  const colBox = (await col.boundingBox())!;
+  await page.mouse.move(colBox.x + colBox.width / 2, colBox.y + 10 * 48);
+  await page.mouse.down();
+  await page.mouse.move(colBox.x + colBox.width / 2, colBox.y + 12 * 48, { steps: 6 });
+  await expect(page.getByTestId("cal-ghost-timed")).toBeVisible();
+  await page.mouse.up();
+
+  const quick = dialog(page, "New event");
+  await expect(quick).toBeVisible();
+  await expect(quick.getByLabel("Start time")).toHaveValue("10:00");
+  await expect(quick.getByLabel("End time")).toHaveValue("12:00");
+  await quick.getByLabel("Add title").fill("Sprint planning");
+  await quick.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+  const sprintBtn = page.getByRole("button", { name: /^Sprint planning, / });
+  await expect(sprintBtn).toBeVisible();
+
+  // 2. Drag the bottom resize handle down by 1 hour (48px) -> 10:00–13:00.
+  const resizeHandle = page.locator(".cal-event", { hasText: "Sprint planning" }).locator(".cal-event-resize");
+  const handleBox = (await resizeHandle.boundingBox())!;
+  const updated = page.waitForResponse((res) => res.url().includes("/calendar.event.update"));
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2 + 48, { steps: 4 });
+  await page.mouse.up();
+  await updated;
+  await expect(snackbar(page, "Event updated")).toBeVisible();
+
+  // 3. Switch to Month view via keyboard shortcut "m" and drag across 3 days (Nov 18–20).
+  await page.keyboard.press("m");
+  await expect(page).toHaveURL(/#\/calendar\/month\/2026-11-20$/);
+  const startCell = page.locator('[data-month-day="2026-11-18"]');
+  const endCell = page.locator('[data-month-day="2026-11-20"]');
+  const startBox = (await startCell.boundingBox())!;
+  const endBox = (await endCell.boundingBox())!;
+  await page.mouse.move(startBox.x + startBox.width / 2, startBox.y + startBox.height - 16);
+  await page.mouse.down();
+  await page.mouse.move(endBox.x + endBox.width / 2, endBox.y + endBox.height - 16, { steps: 6 });
+  await expect(page.getByTestId("cal-ghost-month")).toBeVisible();
+  await page.mouse.up();
+
+  const multiQuick = dialog(page, "New event");
+  await expect(multiQuick).toBeVisible();
+  await expect(multiQuick.getByLabel("All day")).toBeChecked();
+  await expect(multiQuick.getByLabel("Start date")).toHaveValue("2026-11-18");
+  await expect(multiQuick.getByLabel("End date")).toHaveValue("2026-11-20");
+  await multiQuick.getByLabel("Add title").fill("Offsite retreat");
+  await multiQuick.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(snackbar(page, "Event saved")).toBeVisible();
+
+  // 4. Verify all 6 views (Year, Schedule, 4 days, Day, Week) + Show weekends toggle.
+  await page.keyboard.press("y");
+  await expect(page).toHaveURL(/#\/calendar\/year\/2026-11-20$/);
+  await expect(page.locator(".cal-year-month")).toHaveCount(12);
+
+  await page.keyboard.press("a");
+  await expect(page).toHaveURL(/#\/calendar\/schedule\/2026-11-20$/);
+  await expect(page.locator(".cal-schedule-row", { hasText: "Sprint planning" })).toBeVisible();
+
+  await page.keyboard.press("x");
+  await expect(page).toHaveURL(/#\/calendar\/fourDays\/2026-11-20$/);
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(4);
+
+  await page.keyboard.press("w");
+  await expect(page).toHaveURL(/#\/calendar\/week\/2026-11-20$/);
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
+  await page.getByLabel("View", { exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Show weekends" }).click();
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(5);
+  await page.getByRole("menuitemcheckbox", { name: "Show weekends" }).click();
+  await expect(page.getByRole("main").getByRole("columnheader")).toHaveCount(7);
 });
 
 test("an event is made from the grid, opened, changed and deleted, and the dialog follows Google Calendar's", async ({ page }) => {

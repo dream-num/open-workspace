@@ -156,7 +156,8 @@ test("BP34: Member sets repeating and per-day working location and creates out-o
     await assertNoOverflow(hedy);
 
     // Switch to Month view -> working location badge is visible there too.
-    await hedy.getByLabel("View", { exact: true }).selectOption("month");
+    await hedy.getByLabel("View", { exact: true }).click();
+    await hedy.getByRole("menuitem", { name: /^Month/ }).click();
     await expect(hedy.getByTestId("workloc-2036-05-20")).toContainText("Home");
 
     // Create Out-of-Office block with auto-decline on 2036-05-21 09:00–17:00 UTC.
@@ -207,7 +208,7 @@ test("BP34: Member views personal Time Insights meeting breakdown, busiest day, 
     try {
       await hedy.setViewportSize({ width: 1440, height: 900 });
       await visit(hedy, "#/calendar/week/2036-06-03");
-      await side(hedy).getByRole("button", { name: "Time Insights", exact: true }).click();
+      await side(hedy).getByRole("button", { name: "More insights", exact: true }).click();
       const insightsDlg = dialog(hedy, "Time Insights");
       const summary = insightsDlg.getByTestId("time-insights-summary");
       await expect(summary).toBeVisible();

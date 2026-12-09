@@ -79,7 +79,7 @@ test("LAT-01: Bob receives the weekly report once, opens the spoken commitment a
     await expect(bob.getByRole("button", { name: /^Prepare weekly report, planned / })).toBeVisible();
     await bob.getByRole("button", { name: "Mark completed: Prepare weekly report", exact: true }).click();
     await expect(bob.getByRole("status").filter({ hasText: "Task completed" })).toBeVisible();
-    await bob.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Tasks" }).click();
+    await bob.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true }).click();
     await bob.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
     await expect(bob.getByRole("region", { name: "Completed" }).getByRole("button", { name: "Prepare weekly report", exact: true })).toBeVisible();
   } catch (error) {

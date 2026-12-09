@@ -1,8 +1,9 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { composing } from "@open-workspace/client-core/text";
 import { Modal } from "@open-workspace/client-core/shell";
 import { AlignLeft, Bell, Building, CalendarDays, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
 import { MEETING_CODE } from "@open-workspace/core/meeting-code";
@@ -11,6 +12,7 @@ import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
 import { ReminderField, ScopeDialog } from "./EventDialog";
 import { ownTimeText, whenText } from "./format";
+import { anchoredPopoverPosition, type AnchorRect } from "./layout";
 
 /*
  * The event's details, as Google Calendar's event popover shows them (docs/ui/calendar.md: 496px, radius 28px, the
@@ -69,12 +71,14 @@ function PersonalBrief({ occurrence }: { occurrence: Occurrence }) {
     <a href={`#/file/${encodeURIComponent(file)}`}>{t("calendar.privateMeetingBrief")}</a></div> : null;
 }
 
-export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onDeleted }: {
-  occurrence: Occurrence; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+export function EventDetails({ occurrence, anchor, calendars, zone, onClose, onEdit, onDeleted }: {
+  occurrence: Occurrence; anchor?: AnchorRect; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
   const heading = useId();
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number }>();
   const [event, setEvent] = useState<EventView>();
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string>();
@@ -86,6 +90,27 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   const session = useSession();
   const me = session?.principal?.user.id;
   const isGuest = session?.principal?.workspace?.role === "guest";
+  const floating = Boolean(anchor && typeof window !== "undefined" && window.innerWidth >= 768);
+  useLayoutEffect(() => {
+    if (!floating || !anchor) { setPos(undefined); return; }
+    const height = popoverRef.current?.offsetHeight || 340;
+    setPos(anchoredPopoverPosition(anchor, 496, height, { width: window.innerWidth, height: window.innerHeight }));
+  }, [floating, anchor, event?.id, response, asking, answering]);
+  useEffect(() => {
+    if (!floating) return;
+    const onPointerDown = (ev: PointerEvent) => {
+      if (asking || answering) return;
+      if (popoverRef.current?.contains(ev.target as Node)) return;
+      onClose();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (asking || answering) return;
+      if (ev.key === "Escape" && !composing(ev)) { ev.preventDefault(); onClose(); }
+    };
+    const timer = window.setTimeout(() => document.addEventListener("pointerdown", onPointerDown), 0);
+    window.addEventListener("keydown", onKey);
+    return () => { window.clearTimeout(timer); document.removeEventListener("pointerdown", onPointerDown); window.removeEventListener("keydown", onKey); };
+  }, [floating, asking, answering, onClose]);
   useEffect(() => {
     void calendarApi.event(occurrence.event).then((loaded) => {
       setEvent(loaded);
@@ -147,7 +172,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   const responseOf = (personId: string) =>
     event?.responses?.find((entry) => entry.person === personId && entry.recurrenceId === occurrence.recurrenceId)
     ?? event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId);
-  return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>
+  const body = <>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
       {occurrence.canEdit && <button type="button" className="cal-round" aria-label={t("calendar.deleteEvent")} title={t("calendar.deleteEvent")}
@@ -249,7 +274,17 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
       onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope, choice === "agent" ? updateText : undefined); }}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
-  </Modal>;
+  </>;
+  if (floating) {
+    const place = pos ?? (anchor
+      ? anchoredPopoverPosition(anchor, 496, 340, { width: window.innerWidth, height: window.innerHeight })
+      : { left: 16, top: 80 });
+    return <div ref={popoverRef} role="dialog" aria-labelledby={heading} className="cal-floating-popover cal-details"
+      style={{ left: place.left, top: place.top }}>
+      {body}
+    </div>;
+  }
+  return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>{body}</Modal>;
 }
 
 const levels: AccessLevel[] = ["freeBusy", "read", "write", "manage"];

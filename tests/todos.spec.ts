@@ -32,13 +32,24 @@ const WEEK = "/#/calendar/week/2026-11-26";
 
 test.beforeEach(async ({ request }) => { await clear(request); });
 
-test("Calendar and Tasks switch at the top, remembered, and Tasks follows Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
+test("Tasks is reached from the sidebar and Apps menu (with Pin toggle), not top-right by default, and follows Google Tasks' measures (CAL-001, CAL-004)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(WEEK);
-  const switcher = page.getByRole("group", { name: "Calendar or Tasks" });
-  await expect(switcher).toHaveCSS("height", "40px");
-  await expect(switcher.getByRole("link", { name: "Calendar" })).toHaveAttribute("aria-current", "page");
-  await switcher.getByRole("link", { name: "Tasks" }).click();
+  // Tasks does not appear in the top-right bar by default (neither segmented switch nor unpinned icon).
+  await expect(page.getByRole("group", { name: "Calendar or Tasks" })).toHaveCount(0);
+  await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
+
+  // Users can open Tasks from the Apps menu or pin/unpin it to the top-right bar.
+  await page.getByLabel("Apps").click();
+  await expect(page.locator(".apps-panels").getByRole("button", { name: "Tasks", exact: true })).toBeVisible();
+  await page.locator('button[data-panel-pin="calendar"]').click();
+  await expect(page.locator('button[data-panel="calendar"]')).toBeVisible();
+  await page.locator('button[data-panel-pin="calendar"]').click();
+  await expect(page.locator('button[data-panel="calendar"]')).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  // Calendar's left sidebar links directly to the full Tasks page.
+  await page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true }).click();
   await expect(page).toHaveURL(/#\/calendar\/tasks$/);
   await expect(page.getByRole("heading", { level: 1, name: "Tasks" })).toBeVisible();
   const side = page.getByRole("complementary", { name: "Tasks" });
@@ -55,17 +66,18 @@ test("Calendar and Tasks switch at the top, remembered, and Tasks follows Google
   const card = page.getByRole("region", { name: "My Tasks" });
   await expect(card).toHaveCSS("width", "680px");
   await expect(card).toHaveCSS("border-top-left-radius", "16px");
-  // Added from the card, it is there with its ring.
+  // Added via Google Tasks inline composer (Title + Details + Today pill), it appears with its ring and notes preview.
   await card.getByRole("button", { name: "Add a task" }).click();
   await card.getByLabel("Title").fill("Water the plants");
+  await card.getByLabel("Details").fill("Monstera and ferns");
+  await card.getByRole("button", { name: "Today", exact: true }).click();
   await card.getByLabel("Title").press("Enter");
   await expect(card.getByRole("button", { name: "Water the plants", exact: true })).toBeVisible();
+  await expect(card.getByText("Monstera and ferns")).toBeVisible();
   await expect(card.getByRole("button", { name: "Mark completed: Water the plants" })).toHaveCSS("width", "18px");
-  // Opened without a page, Open Calendar opens where the person was last.
-  await page.goto("/#/calendar");
-  await expect(page).toHaveURL(/#\/calendar\/tasks$/);
-  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
-  await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+  // Back to Calendar link in the sidebar returns to the Calendar grid.
+  await side.getByRole("link", { name: "Back to Calendar" }).click();
+  await expect(page.getByRole("banner").getByRole("button", { name: "Today", exact: true })).toBeVisible();
 });
 
 test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished in the calendar, done in Tasks, its source one click away", async ({ page, request }) => {
@@ -97,10 +109,10 @@ test("LAT-01 with a to-do made by hand: confirmed, planned on Thursday, finished
   await page.getByRole("button", { name: "Mark completed: Finish the weekly report" }).click();
   await expect(snackbar(page, "Task completed")).toBeVisible();
   await expect(block(page, "Finish the weekly report")).toHaveAccessibleName(/completed, planned/);
-  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Tasks" }).click();
+  await page.getByRole("complementary", { name: "Calendars" }).getByRole("link", { name: "Tasks", exact: true }).click();
   await page.getByRole("complementary", { name: "Tasks" }).getByRole("button", { name: "Completed", exact: true }).click();
   await expect(page.getByRole("region", { name: "Completed" }).getByRole("button", { name: "Finish the weekly report", exact: true })).toBeVisible();
-  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
+  await page.getByRole("complementary", { name: "Tasks" }).getByRole("link", { name: "Back to Calendar" }).click();
 });
 
 test("LAT-03 to LAT-05: the block is dragged and stretched, the due date moved in the panel, and the block removed, each without the other", async ({ page, request }) => {
@@ -255,7 +267,7 @@ test("a member creates, reorders, moves tasks across, hides, and deletes persona
   await checkbox.check();
   await expect(customCard).toBeVisible();
 
-  // 5. Rename via todos.list.update (capability check) and delete the custom list from the card header.
+  // 5. Rename via todos.list.update (capability check) and delete the custom list from the List options menu.
   const lists = await capability<{ id: string; title: string; version: number }[]>(request, "todos.list.list");
   const created = lists.find((entry) => entry.title === listName)!;
   expect(created).toBeTruthy();
@@ -264,19 +276,52 @@ test("a member creates, reorders, moves tasks across, hides, and deletes persona
   await page.reload();
   const renamedCard = page.getByRole("region", { name: renamedName });
   await expect(renamedCard).toBeVisible();
-  await renamedCard.getByRole("button", { name: `Delete the list ${renamedName}` }).click();
+  // With 2 lists checked, Tasks displays a multi-column board.
+  await expect(page.locator(".cal-board-cards.multi-column")).toBeVisible();
+  await renamedCard.getByRole("button", { name: "List options", exact: true }).click();
+  await renamedCard.getByRole("menuitem", { name: `Delete the list ${renamedName}` }).click();
   await expect(snackbar(page, "List deleted")).toBeVisible();
   await expect(renamedCard).toHaveCount(0);
 });
 
-test("on a phone Tasks keeps its filters and its cards, and the switch stays in the bar", async ({ page }) => {
+test("on a phone Tasks keeps its filters, cards, and Back to Calendar navigation", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/#/calendar/tasks");
-  await expect(page.getByRole("group", { name: "Calendar or Tasks" })).toBeVisible();
   await expect(page.getByRole("button", { name: "All tasks" })).toBeVisible();
   await expect(page.getByRole("region", { name: "My Tasks" })).toBeVisible();
-  await page.getByRole("group", { name: "Calendar or Tasks" }).getByRole("link", { name: "Calendar" }).click();
+  await page.getByRole("link", { name: "Back to Calendar" }).click();
   await expect(page.getByRole("button", { name: "Today", exact: true })).toBeVisible();
+});
+
+test("Google Tasks inline editor, List options sorting/renaming, and Undo completion snackbar", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await capability(request, "todos.item.create", { title: "Zebra audit", due: "2026-11-28" });
+  await capability(request, "todos.item.create", { title: "Alpha spec" });
+
+  await page.goto("/#/calendar/tasks");
+  const card = page.getByRole("region", { name: "My Tasks" });
+
+  // Sort by Title via List options menu.
+  await card.getByRole("button", { name: "List options", exact: true }).click();
+  await card.getByRole("menuitemradio", { name: "Title" }).click();
+  await expect(card.locator(".cal-todo-open").first()).toHaveText("Alpha spec");
+
+  // Open inline editor from task options menu, add details, and save.
+  const alphaRow = card.locator(".cal-todo-row", { hasText: "Alpha spec" });
+  await alphaRow.hover();
+  await alphaRow.getByRole("button", { name: "Task options", exact: true }).click();
+  await alphaRow.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  const expandedRow = card.locator(".cal-todo-row.expanded");
+  await expandedRow.getByLabel("Details").fill("Drafted with API contract");
+  await expandedRow.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(card.getByText("Drafted with API contract")).toBeVisible();
+
+  // Complete task and click Undo in the snackbar.
+  await card.getByRole("button", { name: "Mark completed: Alpha spec" }).click();
+  const status = snackbar(page, "Task completed");
+  await expect(status).toBeVisible();
+  await status.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(card.getByRole("button", { name: "Alpha spec", exact: true })).toBeVisible();
 });
 
 test("tasks can be starred and unstarred from rows and the detail panel, viewed in Starred, and persist across reload", async ({ page, request }) => {

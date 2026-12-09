@@ -315,6 +315,7 @@ test("EAT-01: the customer's IT follows the guides from installing to a drill re
     await expect(hedyDrill.getByText(/^Released /)).toBeVisible({ timeout: 30_000 });
     await signIn(graceDrill, drillOrigin, "Grace Hopper");
     await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).fill("Budget 2027");
+    await graceDrill.getByRole("searchbox", { name: "Search in Drive" }).press("Enter");
     await expect(graceDrill.getByRole("main").getByText("Budget 2027.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
     const restoredBudget = await graceDrill.request.get(`${drillOrigin}/workspace-api/files/${budget.id}/content`);
     expect(restoredBudget.ok()).toBe(true);

@@ -137,9 +137,12 @@ test("BRW-AT-01: core workspace journeys, design tokens, Office editing and Admi
   await page.getByRole("link", { name: "Close" }).click();
   await expect(page.getByRole("heading", { name: "Browser Compat Folder" })).toBeVisible();
 
-  // Drive live search filters in place without submitting to the modal workspace search dialog.
+  // Drive search suggests the file while typing and lists it on the results page after Enter (DS1).
   const searchBox = page.getByRole("searchbox", { name: "Search in Drive" });
   await searchBox.fill("compat-note");
+  await expect(page.getByTestId("drive-search-suggestions").getByRole("option", { name: /compat-note\.txt/ })).toBeVisible();
+  await searchBox.press("Enter");
+  await expect(page).toHaveURL(/#\/search\?q=compat-note/);
   await expect(cell(page, "compat-note.txt")).toBeVisible();
   await page.getByRole("radio", { name: "List layout" }).click();
   await expect(row(page, "compat-note.txt")).toBeVisible();

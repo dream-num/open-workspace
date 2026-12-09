@@ -135,6 +135,7 @@ Decisions so far:
 | [0087](decisions/0087-policies-in-force.md) | Policies in force: Drive documents labelled `"Policy"` whose BP55 approved/locked version is in force for `[effectiveFrom, effectiveUntil]`, `Policy` in the core ontology, compliance-only acknowledgement never evaluating individuals (0077), no separate policy module (BP71, BP84) |
 | [0088](decisions/0088-time-in-decisions.md) | Time in decisions: six times and one availability constraint modelled on `modules/decisions`, execution plans reusing Univer Bases Gantt smart tables and `modules/todos`, no separate project-management module in Phase 1 (BP71, BP83) |
 | [0089](decisions/0089-decision-evidence-anchors-provenance-stances.md) | Decision evidence: completed 19-kind `PassageAnchor` with quotes, locations aligned to W3C Web Annotation, provenance aligned to W3C PROV-O without RDF, versioned options, stated/inferred/confirmed assertions, lineage by independent origin, non-voting stances on proposals, and no retroactive history mining in Phase 1 (BP71, BP85–BP92) |
+| [0090](decisions/0090-drive-search-query.md) | Drive search: one query line read by the page, its address and `drive.file.search`; Enter opens a results page at `#/search?q=`; Drive's words found in names and inside Drive's files; content across the workspace beside the results (DS1) |
 
 ## Rules
 

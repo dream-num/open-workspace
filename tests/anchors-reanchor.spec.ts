@@ -44,6 +44,7 @@ async function clickSearchCitation(page: Page, query: string, fileId: string, pa
   const box = page.getByRole("searchbox", { name: "Search in Drive" });
   await box.fill(query);
   await box.press("Enter");
+  await page.getByRole("button", { name: "Search inside files across the workspace" }).click();
   const dialog = page.getByRole("dialog", { name: "Search workspace content" });
   const expectedHref = `#/file/${fileId}?${new URLSearchParams({ passage: passageId, revision }).toString()}`;
   const link = dialog.locator(`a[href="${expectedHref}"]`).first();

@@ -67,6 +67,7 @@ test("an administrator verifies the search connection, watches synchronization a
     const drive = page.getByRole("searchbox", { name: "Search in Drive" });
     await drive.fill("Jasperite");
     await drive.press("Enter");
+    await page.getByRole("button", { name: "Search inside files across the workspace" }).click();
     const sources = page.getByRole("dialog", { name: "Search workspace content" });
     await expect(sources.getByLabel("Search in")).toHaveValue("place");
     await expect(sources.getByText("Jasperite warehouse route", { exact: true })).toBeVisible();

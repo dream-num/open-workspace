@@ -27,6 +27,37 @@ registerPersonAction({
   },
 });
 
+registerPersonAction({
+  id: ["chat", "history"].join("."),
+  service: "chat",
+  order: 15,
+  label: "chat.personAction.viewHistory",
+  icon: MessagesSquare,
+  allowDeparted: true,
+  applies: (entry) => entry.kind === "person" && (entry.memberState === "departed" || entry.memberState === "erased"),
+  available: async (entry) => {
+    try {
+      const { callCapability } = await import("@open-workspace/client-core/capabilities");
+      const found = await callCapability<{ conversation?: string }>("chat.direct.find", { user: entry.id });
+      return Boolean(found.conversation);
+    } catch {
+      return false;
+    }
+  },
+  run: async (entry) => {
+    try {
+      const [{ callCapability }, { conversationRoute }] = await Promise.all([
+        import("@open-workspace/client-core/capabilities"),
+        import("@open-workspace/core/navigation"),
+      ]);
+      const found = await callCapability<{ conversation?: string }>("chat.direct.find", { user: entry.id });
+      if (found.conversation) window.location.hash = `#${conversationRoute(found.conversation)}`;
+    } catch {
+      /* Never create a new conversation for a departed member. */
+    }
+  },
+});
+
 const capability = (id: string) => id;
 const CHAT_MESSAGE_TYPE = ["chat", "message"].join(".");
 const CHAT_THREAD_TYPE = ["chat", "thread"].join(".");

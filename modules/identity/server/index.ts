@@ -521,7 +521,7 @@ function keepDelegations(context: ServerContext, services: Services, own: { apps
   const capabilities = catalog ? delegationCapabilities({ port, repository: store!, registry: catalog, placeName: keeper.placeName }) : [];
   const stopListening = events?.listen((event) => void keeper.onEvent(event).catch(() => undefined));
   events?.subscribe({
-    name: "identity.delegations", types: ["organization.member.changed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
+    name: "identity.delegations", types: ["organization.member.changed", "organization.member.departed", "identity.agent.paused", "identity.serviceaccount.*", "identity.delegation.ended"],
     async handle(event) {
       await keeper.onEvent(event);
       await keeper.onEnded(event);

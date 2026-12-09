@@ -49,7 +49,7 @@ copilotScenario("the inbox resolves its agent after a rename, including old requ
   const page = await read<NotificationPage>("notifications.notification.list", { limit: 25 });
   const notice = (id: string) => page.notifications.find(row => row.id === id)!;
   for (const [id, state] of [["own", "waiting"], ["recorded", "waiting"], ["draft", "waiting"], ["due", "waiting"], ["work", "done"], ["failed", "blocked"]]) {
-    assert.deepEqual(notice(id).personalAgent, { id: agent.id, name, face, state }, id);
+    assert.deepEqual(notice(id).personalAgent, { id: agent.id, name, face, state, owner: { kind: "person", id: "bob", name: "bob", state: "active" } }, id);
   }
   assert.equal(notice("own").title, "Juniper asks you to confirm an act");
   const image = (color: string) => server.app.inject({ method: "GET", url: "/workspace-api/agent-faces/v1/mug/" + color + "/122334/waiting.png" });

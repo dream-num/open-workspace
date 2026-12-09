@@ -1,4 +1,4 @@
-import { agentSeedHash, type AgentFace, type AgentPersona } from "@open-workspace/core/agent-face";
+import { agentSeedHash, type AgentFace, type AgentOwnerBadge, type AgentPersona } from "@open-workspace/core/agent-face";
 export * from "@open-workspace/core/agent-face";
 
 /*
@@ -36,6 +36,8 @@ export interface AgentView {
   label: string;
   persona: AgentPersona;
   face: AgentFace;
+  /** Who this agent belongs to, for composite agent avatars (AGV1). */
+  owner?: AgentOwnerBadge;
   /** Its first face, picked from its id, which a reset goes back to. */
   firstFace: AgentFace;
   /** Suspended while its person is not an active member: it then does nothing and is shown still. */

@@ -1,5 +1,6 @@
+import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
 import type { JsonSchema } from "./capability.ts";
-import type { DirectoryCard, DirectoryEntry, DirectoryKind } from "./people.ts";
+import { directoryMemberStates, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState } from "./people.ts";
 
 /*
  * Unified address-book contract across the workspace (BP50; CNT-001 to CNT-012):
@@ -36,8 +37,16 @@ export interface AddressBookEntry {
   departmentId?: string;
   departmentPath?: string;
   guest?: true;
+  /** Lifecycle standing of a directory person (absent implies active; OFF1, OFF2). */
+  memberState?: DirectoryMemberState;
+  /** When a departed member left the organization (OFF1, OFF2). */
+  departedAt?: number;
   of?: string;
   ofName?: string;
+  ofPicture?: string;
+  ofState?: DirectoryMemberState;
+  organizationAgent?: true;
+  face?: AgentFace;
   memberCount?: number;
   /** Expanded emails when `source === "label"` (for Mail / Calendar / Drive sharing). */
   memberEmails?: string[];
@@ -119,8 +128,14 @@ export function fromDirectoryEntry(entry: DirectoryEntry): AddressBookEntry {
     ...(entry.picture ? { picture: entry.picture } : {}),
     ...(entry.reading ? { reading: entry.reading } : {}),
     ...(entry.guest ? { guest: true as const } : {}),
+    ...(entry.memberState ? { memberState: entry.memberState } : {}),
+    ...(entry.departedAt !== undefined ? { departedAt: entry.departedAt } : {}),
     ...(entry.of ? { of: entry.of } : {}),
     ...(entry.ofName ? { ofName: entry.ofName } : {}),
+    ...(entry.ofPicture ? { ofPicture: entry.ofPicture } : {}),
+    ...(entry.ofState ? { ofState: entry.ofState } : {}),
+    ...(entry.organizationAgent ? { organizationAgent: true as const } : {}),
+    ...(entry.face ? { face: entry.face } : {}),
     ...(entry.memberCount !== undefined ? { memberCount: entry.memberCount } : {}),
     ...(entry.rank ? { rank: entry.rank } : {}),
   };
@@ -158,8 +173,14 @@ export const addressBookEntrySchema: JsonSchema = {
     departmentId: str,
     departmentPath: str,
     guest: { type: "boolean" },
+    memberState: { enum: [...directoryMemberStates] },
+    departedAt: { type: "number" },
     of: str,
     ofName: str,
+    ofPicture: str,
+    ofState: { enum: [...directoryMemberStates] },
+    organizationAgent: { type: "boolean" },
+    face: agentFaceSchema,
     memberCount: { type: "integer", minimum: 0 },
     memberEmails: { type: "array", items: str },
     memberUserIds: { type: "array", items: str },

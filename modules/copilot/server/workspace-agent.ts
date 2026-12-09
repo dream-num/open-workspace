@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AgentOwnerBadge } from "@open-workspace/core/agent-face";
 import type { AgentActor, ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { administers } from "@open-workspace/core/organization";
@@ -42,13 +43,30 @@ export function createAgents(options: AgentsOptions) {
   const { repository, configuration, accounts, memberships, events, policy } = options;
   const now = options.now ?? Date.now;
   const member = async (workspace: string, person: string) => !memberships || (await memberships.of(person)).some((entry) => entry.id === workspace);
-  const personName = async (workspace: string, person: string, fallback?: string) =>
-    (await memberships?.people(workspace, [person]))?.[0]?.name ?? fallback ?? person;
 
   async function view(stored: StoredAgent, name?: string): Promise<AgentView> {
+    const display = memberships?.memberDisplay
+      ? (await memberships.memberDisplay(stored.workspace, [stored.person]).catch(() => undefined))?.get(stored.person)
+      : undefined;
+    const profile = !display ? (await memberships?.people(stored.workspace, [stored.person]).catch(() => []))?.[0] : undefined;
+    const resolvedName = display ? display.name : (profile?.name ?? name ?? stored.person);
+    const owner: AgentOwnerBadge = display
+      ? {
+          kind: "person",
+          id: stored.person,
+          ...(display.name ? { name: display.name } : {}),
+          ...(display.picture ? { picture: display.picture } : {}),
+          state: display.state,
+        }
+      : {
+          kind: "person",
+          id: stored.person,
+          ...(resolvedName ? { name: resolvedName } : {}),
+          ...(profile?.picture ? { picture: profile.picture } : {}),
+        };
     return {
-      id: stored.id, person: stored.person, name: stored.name, label: agentLabel(stored.name, await personName(stored.workspace, stored.person, name)),
-      persona: stored.persona, face: stored.face, firstFace: firstFace(stored.id), state: await member(stored.workspace, stored.person) ? "active" : "suspended",
+      id: stored.id, person: stored.person, name: stored.name, label: agentLabel(stored.name, resolvedName),
+      persona: stored.persona, face: stored.face, owner, firstFace: firstFace(stored.id), state: await member(stored.workspace, stored.person) ? "active" : "suspended",
       version: stored.version, createdAt: stored.createdAt, updatedAt: stored.updatedAt,
     };
   }

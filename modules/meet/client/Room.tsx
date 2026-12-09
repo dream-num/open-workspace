@@ -426,6 +426,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     {(captions.on || captions.interpretation) && <CaptionBand
       captions={captions.on ? captions.captions : []}
       names={new Map(snapshot.participants.map((person) => [person.id, person.user.name]))}
+      participants={new Map(snapshot.participants.map((person) => [person.id, person]))}
       targetLanguage={captions.language}
       interpretation={captions.interpretation}
       interpretationCount={captions.interpretationCount}

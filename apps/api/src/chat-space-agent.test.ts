@@ -95,7 +95,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(appointed.delegation.expiresAt! - appointed.delegation.startsAt, 90 * 86_400_000);
       assert.ok(appointed.delegation.never.includes("chat.agent.mode.set") && appointed.delegation.never.includes("chat.member.remove"));
       // Its header and member list: every member reads the agent, whose it is and its mode, a guest included.
-      for (const who of [ada, grace, gus]) assert.deepEqual((await view(who)).agent, { kind: "personal", id: mochi, name: `Mochi${channel}`, of: { id: id("ada"), name: id("ada") }, mode: "mentioned" });
+      for (const who of [ada, grace, gus]) assert.deepEqual((await view(who)).agent, { kind: "personal", id: mochi, name: `Mochi${channel}`, of: { id: id("ada"), name: id("ada") }, owner: { kind: "person", id: id("ada"), name: id("ada") }, mode: "mentioned" });
       assert.deepEqual((await notices(bob)).map((notice) => [notice.change, notice.by, notice.agent?.id, notice.agent?.of]), [["appointed", id("ada"), mochi, id("ada")]]);
       assert.ok((await events("chat.agent.appointed")).some((event) => (event.data as { delegation: string }).delegation === appointed.delegation.id));
       // A source's name goes to whoever may open it; how many cannot, to the managers alone.

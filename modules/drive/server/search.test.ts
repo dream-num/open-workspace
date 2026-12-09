@@ -193,3 +193,46 @@ test("GLB-012: what is wrong in a request is refused with the field, and limits 
   assert.equal(searchFiles(files, { limit: 5 }, { pageSize: 3 }).files.length, 5);
   assert.equal(fileSearchDefinition.input.properties.limit.maximum, 1000);
 });
+
+test("DS1: Drive's search query filters by type, owner, place, star, Trash, days and title, as a line or as fields", () => {
+  const day = (date: string, hour = 12) => Date.parse(`${date}T${String(hour).padStart(2, "0")}:00:00Z`);
+  const catalog = [
+    view("a", "Budget plan", { kind: "sheet", modifiedAt: day("2026-03-02") }),
+    view("b", "Budget.xlsx", { kind: "upload", modifiedAt: day("2026-03-01"), owner: { id: "ada", me: false }, role: "viewer", starred: true }),
+    view("c", "Budget deck", { kind: "slide", modifiedAt: day("2026-01-10"), driveId: "team", owner: { id: "ada", me: false }, role: "editor" }),
+    view("d", "Old budget", { kind: "doc", modifiedAt: day("2025-06-01"), trashedAt: day("2026-02-01") }),
+    view("e", "Plans", { kind: "folder", modifiedAt: day("2026-03-03") }),
+  ];
+  const names = (input: FileSearchInput, options: FileSearchOptions = {}) => searchFiles(catalog, { sort: "modifiedAt", ...input }, options).files.map((file) => file.name);
+  assert.deepEqual(names({ q: "budget" }), ["Budget plan", "Budget.xlsx", "Budget deck"]);
+  assert.deepEqual(names({ q: "budget type:spreadsheet" }), ["Budget plan", "Budget.xlsx"]);
+  assert.deepEqual(names({ type: "sheet" }), ["Budget plan", "Budget.xlsx"]);
+  assert.deepEqual(names({ q: "owner:me" }), ["Plans", "Budget plan"]);
+  assert.deepEqual(names({ q: "-owner:me" }), ["Budget.xlsx", "Budget deck"]);
+  assert.deepEqual(names({ owner: "ada" }), ["Budget.xlsx", "Budget deck"]);
+  assert.deepEqual(names({ q: "in:shared-with-me" }), ["Budget.xlsx"]);
+  assert.deepEqual(names({ location: "shared-drives" }), ["Budget deck"]);
+  assert.deepEqual(names({ q: "is:starred" }), ["Budget.xlsx"]);
+  assert.deepEqual(names({ q: "is:trashed" }), ["Old budget"]);
+  assert.deepEqual(names({ trashed: true, query: "budget" }), ["Old budget"]);
+  assert.deepEqual(names({ q: "type:folder" }), ["Plans"]);
+  assert.deepEqual(names({ q: "title:deck" }), ["Budget deck"]);
+  // Days: after: holds its day, before: ends as its day begins, both where the reader is.
+  assert.deepEqual(names({ q: "after:2026-03-01 before:2026-03-03" }), ["Budget plan", "Budget.xlsx"]);
+  assert.deepEqual(names({ modifiedAfter: "2026-03-02" }), ["Plans", "Budget plan"]);
+  // Noon UTC on 2 March is already 3 March in Kiritimati (UTC+14), and 2 March in UTC.
+  assert.deepEqual(names({ modifiedAfter: "2026-03-03", timeZone: "Pacific/Kiritimati" }), ["Plans", "Budget plan"]);
+  assert.deepEqual(names({ modifiedAfter: "2026-03-03" }, { timeZone: "Pacific/Kiritimati" }), ["Plans", "Budget plan"]);
+  assert.deepEqual(names({ modifiedAfter: "2026-03-03" }), ["Plans"]);
+  // A field wins over the same filter in the line.
+  assert.deepEqual(names({ q: "type:spreadsheet", type: "slide" }), ["Budget deck"]);
+  assert.deepEqual(names({ q: "is:starred", starred: false }), ["Plans", "Budget plan", "Budget.xlsx", "Budget deck"]);
+  // A filter written wrong is refused by name; a word that only looks like a filter is searched for.
+  assert.equal(refusal(() => names({ modifiedAfter: "2026-03-03", timeZone: "Mars/Olympus" })).code, "invalid_input");
+  assert.equal(refusal(() => names({ location: "nowhere" as never })).code, "invalid_input");
+  assert.deepEqual(names({ q: "after:yesterday" }), []);
+  // A cursor is bound to the filters it was made under.
+  const first = searchFiles(catalog, { q: "budget", limit: 1 });
+  assert.deepEqual(refusal(() => searchFiles(catalog, { q: "budget type:slide", limit: 1, cursor: first.nextCursor })).toBody().detail, { reason: "cursor_expired" });
+  assert.deepEqual(searchFiles(catalog, { q: "budget", limit: 1, cursor: first.nextCursor }).files.map((file) => file.name), ["Budget plan"]);
+});

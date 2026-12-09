@@ -50,6 +50,11 @@
   color: var(--ow-color-on-primary-container);
 }
 
+.ad-fb-item.selected .ad-fb-meta {
+  color: var(--ow-color-on-primary-container);
+  opacity: 0.85;
+}
+
 .ad-fb-item-head {
   display: flex;
   align-items: center;

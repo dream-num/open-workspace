@@ -262,14 +262,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(webpIssue.screenshotMime, "image/webp");
 
-    // 4. Screenshot security validation: reject SVG, HTML, javascript:, bad magic bytes, and > 2 MB
+    // 4. Screenshot security validation: reject SVG, HTML, javascript:, bad magic bytes,
+    //    non-canonical base64 (trailing junk after '=', multiple '===', non-zero pad bits, bad length), and > 2 MB
+    const png8Bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); // "iVBORw0KGgo=" (ends with '=')
+    const png8B64 = png8Bytes.toString("base64"); // "iVBORw0KGgo="
     const invalidScreenshots = [
       "data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+",
       "data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==",
       "javascript:alert(1)",
       `data:image/png;base64,${Buffer.from("not-a-png-at-all").toString("base64")}`,
+      // Trailing junk after '=' padding
+      `data:image/png;base64,${png8B64}AAAA`,
+      // Multiple '====' padding with trailing junk
+      "data:image/png;base64,iVBORw0KGgo====AAAA",
+      // Invalid length (not multiple of 4)
+      `data:image/png;base64,${png8B64.slice(0, -1)}`,
+      // Non-zero padding bits ('o' -> 'p' flips unused trailing bits in final quantum)
+      `data:image/png;base64,${png8B64.slice(0, -2)}p=`,
+      // Exceeds 2 MiB
       `data:image/png;base64,${Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        png8Bytes,
         Buffer.alloc(PRODUCT_FEEDBACK_MAX_SCREENSHOT_BYTES + 64, 0x41),
       ]).toString("base64")}`,
     ];
@@ -309,6 +321,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(graceOwnGet.parsed?.id, graceSignedIssue.id);
     assert.equal((await ws.capability(PRODUCT_FEEDBACK_CAPABILITIES.get, { id: anonIssue.id }, grace)).status, 403);
     assert.equal((await ws.capability(PRODUCT_FEEDBACK_CAPABILITIES.get, { id: webpIssue.id }, grace)).status, 403);
+
+    //    - Delegated MCP token for org admin `ada` with ONLY `"read write"` (NO `administer`) MUST NOT see
+    //      anonymous or other members' feedback issues (`admin.feedback.list` omits them; `get` returns 403).
+    const adaNonAdminMcp = (await ws.app("Ada Non-Admin MCP", ada, "read write")).headers;
+    const adaDelegatedList = await callMcp<{ issues: ProductFeedbackIssue[] }>(
+      PRODUCT_FEEDBACK_CAPABILITIES.list,
+      {},
+      adaNonAdminMcp,
+    );
+    assert.equal(adaDelegatedList.result?.isError, undefined);
+    const delegatedIds = (adaDelegatedList.parsed?.issues ?? []).map((i) => i.id);
+    assert.equal(delegatedIds.includes(anonIssue.id), false, "delegated non-administer token must not list anonIssue");
+    assert.equal(delegatedIds.includes(graceSignedIssue.id), false, "delegated non-administer token must not list graceSignedIssue");
+    assert.equal(delegatedIds.includes(webpIssue.id), false, "delegated non-administer token must not list webpIssue");
+    const adaDelegatedGetAnon = await ws.capability(
+      PRODUCT_FEEDBACK_CAPABILITIES.get,
+      { id: anonIssue.id },
+      adaNonAdminMcp,
+    );
+    assert.equal(adaDelegatedGetAnon.status, 403, "delegated non-administer token must get 403 on anonIssue");
 
     //    - Unrestricted org admin (Ada) sees ALL 3 workspace feedback issues and can inspect screenshots
     const adaList = await okHttp<{ issues: ProductFeedbackIssue[] }>(PRODUCT_FEEDBACK_CAPABILITIES.list, {}, ada);

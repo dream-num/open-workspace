@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   PRODUCT_FEEDBACK_CAPABILITIES,
+  validateFeedbackScreenshotDataUrl,
   type ProductFeedbackIssue,
 } from "@open-workspace/core/product-feedback";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
@@ -55,6 +56,10 @@ export default function AdminFeedback(_props: AdminPageProps) {
       setLoadingDetail(false);
     }
   }
+
+  const safeScreenshot = selected?.screenshotDataUrl
+    ? validateFeedbackScreenshotDataUrl(selected.screenshotDataUrl)
+    : undefined;
 
   return (
     <div className="ad-fb-page" data-testid="admin-product-feedback-page">
@@ -135,10 +140,10 @@ export default function AdminFeedback(_props: AdminPageProps) {
                   </span>
                 </div>
                 <p>{selected.description}</p>
-                {selected.screenshotDataUrl && (
+                {safeScreenshot?.ok && (
                   <img
                     className="ad-fb-screenshot"
-                    src={selected.screenshotDataUrl}
+                    src={safeScreenshot.normalizedDataUrl}
                     alt={t("admin.feedback.screenshotAlt")}
                     data-testid="admin-feedback-screenshot"
                   />

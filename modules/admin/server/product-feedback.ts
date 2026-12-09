@@ -196,6 +196,7 @@ async function canReadAllWorkspaceFeedback(
   context: ExecutionContext,
   adminPrivileges?: AdminPrivilegeService,
 ): Promise<boolean> {
+  if (context.delegation && !context.delegation.administer) return false;
   if (isUnrestrictedOrgAdmin(context)) return true;
   if (!adminPrivileges) return false;
   if (await adminPrivileges.isUnrestrictedAdmin(context)) return true;
@@ -207,6 +208,52 @@ function stripScreenshotForList(issue: ProductFeedbackIssue, includeData: boolea
   if (includeData) return issue;
   const { screenshotDataUrl: _omit, ...rest } = issue;
   return rest;
+}
+
+const WEBHOOK_RESPONSE_MAX_BYTES = 64 * 1024;
+const EXTERNAL_ISSUE_URL_MAX_LENGTH = 2048;
+
+async function readBoundedResponseText(response: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) return null;
+  if (!response.body) {
+    const text = await response.text();
+    return Buffer.byteLength(text, "utf8") <= maxBytes ? text : null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength))).toString("utf8");
+}
+
+function validateExternalIssueUrl(candidate: unknown): string | null {
+  if (typeof candidate !== "string") return null;
+  const trimmed = candidate.trim();
+  if (!trimmed || trimmed.length > EXTERNAL_ISSUE_URL_MAX_LENGTH || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
 }
 
 async function mirrorFeedbackToWebhook(
@@ -230,6 +277,7 @@ async function mirrorFeedbackToWebhook(
     const response = await fetch(parsed.toString(), {
       method: "POST",
       headers,
+      redirect: "error",
       body: JSON.stringify({
         id: issue.id,
         labels: issue.labels,
@@ -246,13 +294,10 @@ async function mirrorFeedbackToWebhook(
       signal: AbortSignal.timeout(5_000),
     });
     if (!response.ok) return null;
-    const body = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
-    const url = typeof body?.html_url === "string"
-      ? body.html_url
-      : typeof body?.url === "string"
-        ? body.url
-        : null;
-    return url && /^https?:\/\//i.test(url) ? url : null;
+    const text = await readBoundedResponseText(response, WEBHOOK_RESPONSE_MAX_BYTES);
+    if (!text) return null;
+    const body = JSON.parse(text) as Record<string, unknown> | undefined;
+    return validateExternalIssueUrl(body?.html_url ?? body?.url);
   } catch {
     return null;
   }

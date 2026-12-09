@@ -124,10 +124,12 @@ test("BP82: Send feedback redacts screenshot with zero personal data, persists f
   await helpPage.getByTestId("help-member-step-decision").check();
   await expect(helpPage.getByTestId("help-member-progress")).toContainText("1 of 5");
 
-  // Admin First Set-Up guide links directly to Feature suites
+  // Admin First Set-Up guide links directly to Feature suites and AI models (`#/admin/p/models.ai`)
   const adminGuide = helpPage.getByTestId("help-admin-guide");
   await expect(adminGuide).toBeVisible();
   await expect(helpPage.getByTestId("help-admin-link-suites")).toHaveAttribute("href", "#/admin/p/workspace.featureSuites");
+  await expect(helpPage.getByTestId("help-admin-link-models")).toHaveAttribute("href", "#/admin/p/models.ai");
+  await expect(helpPage.getByTestId("help-concept-attention").locator("a")).toHaveAttribute("href", "#/notifications/settings");
 
   // -------------------------------------------------------------------------
   // 3. Switch to Simplified Chinese (`zh-CN`) and verify 100% localized Help Centre & Send Feedback

@@ -43,7 +43,7 @@ const CONCEPT_GUIDES: readonly ConceptGuide[] = [
   { id: "decisions", audience: "both", icon: Compass, href: "#/decisions" },
   { id: "secretary", audience: "member", icon: Sparkles, href: "#/copilot" },
   { id: "pendingChanges", audience: "both", icon: ShieldCheck, href: "#/approvals" },
-  { id: "attention", audience: "member", icon: Bell, href: "#/settings" },
+  { id: "attention", audience: "member", icon: Bell, href: "#/notifications/settings" },
   { id: "flows", audience: "both", icon: Workflow, href: "#/flows" },
   { id: "featureSuites", audience: "admin", icon: SlidersHorizontal, href: "#/admin/p/workspace.featureSuites" },
 ];
@@ -56,7 +56,7 @@ interface ChecklistStep {
 
 const MEMBER_STEPS: readonly ChecklistStep[] = [
   { id: "drive", href: "#/files" },
-  { id: "attention", href: "#/settings" },
+  { id: "attention", href: "#/notifications/settings" },
   { id: "decision", href: "#/decisions" },
   { id: "personalize", href: "#/onboarding" },
   { id: "feedback", action: "feedback" },
@@ -64,7 +64,7 @@ const MEMBER_STEPS: readonly ChecklistStep[] = [
 
 const ADMIN_STEPS: readonly ChecklistStep[] = [
   { id: "suites", href: "#/admin/p/workspace.featureSuites" },
-  { id: "models", href: "#/admin/p/models.models" },
+  { id: "models", href: "#/admin/p/models.ai" },
   { id: "people", href: "#/admin/p/organization.users" },
   { id: "connections", href: "#/admin/p/console.developers" },
   { id: "trial", href: "#/setup" },

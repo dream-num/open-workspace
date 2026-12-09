@@ -144,10 +144,12 @@ export function sanitizeFeedbackPagePath(raw: string): string {
   }
   const scrubbed = scrubFeedbackMetadataText(candidate, PRODUCT_FEEDBACK_PAGE_PATH_MAX);
   if (!scrubbed || scrubbed === "#") return "#/";
-  if (scrubbed.startsWith("#/")) return scrubbed;
-  if (scrubbed.startsWith("#")) return `#/${scrubbed.slice(1).replace(/^\/+/, "")}`;
-  if (scrubbed.startsWith("/")) return `#${scrubbed}`;
-  return `#/${scrubbed}`;
+  let normalized: string;
+  if (scrubbed.startsWith("#/")) normalized = scrubbed;
+  else if (scrubbed.startsWith("#")) normalized = `#/${scrubbed.slice(1).replace(/^\/+/, "")}`;
+  else if (scrubbed.startsWith("/")) normalized = `#${scrubbed}`;
+  else normalized = `#/${scrubbed}`;
+  return normalized.slice(0, PRODUCT_FEEDBACK_PAGE_PATH_MAX);
 }
 
 /** Keeps only whitelisted, scrubbed client display metadata (`viewport`, `locale`, `theme`). */
@@ -171,25 +173,45 @@ export function sanitizeFeedbackClientInfo(raw: unknown): ProductFeedbackClientI
 }
 
 const DATA_URL_REGEX = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=\s]+)$/i;
+const CANONICAL_BASE64_REGEX = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-function decodeBase64Bytes(base64: string): Uint8Array | undefined {
+function encodeBase64Bytes(bytes: Uint8Array): string {
+  if (typeof Buffer !== "undefined") {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+  }
+  if (typeof btoa === "function") {
+    let binary = "";
+    const chunkSize = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+    }
+    return btoa(binary);
+  }
+  return "";
+}
+
+function decodeCanonicalBase64Bytes(base64: string): Uint8Array | undefined {
   const compact = base64.replace(/\s+/g, "");
-  if (!compact || compact.length % 4 === 1) return undefined;
+  if (!compact || compact.length % 4 !== 0 || !CANONICAL_BASE64_REGEX.test(compact)) {
+    return undefined;
+  }
+  let bytes: Uint8Array | undefined;
   if (typeof Buffer !== "undefined") {
     const buf = Buffer.from(compact, "base64");
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
-  }
-  if (typeof atob === "function") {
+    bytes = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+  } else if (typeof atob === "function") {
     try {
       const binary = atob(compact);
-      const bytes = new Uint8Array(binary.length);
+      bytes = new Uint8Array(binary.length);
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-      return bytes;
     } catch {
       return undefined;
     }
   }
-  return undefined;
+  if (!bytes || bytes.length === 0) return undefined;
+  // Verify canonical round-trip equality so non-zero padding bits or trailing garbage are rejected.
+  if (encodeBase64Bytes(bytes) !== compact) return undefined;
+  return bytes;
 }
 
 function matchesMagicBytes(mime: ProductFeedbackScreenshotMime, bytes: Uint8Array): boolean {
@@ -250,9 +272,9 @@ export function validateFeedbackScreenshotDataUrl(dataUrl: string): ScreenshotVa
   const subtype = match[1]!.toLowerCase() as "png" | "jpeg" | "webp";
   const mime = `image/${subtype}` as ProductFeedbackScreenshotMime;
   const compactBase64 = match[2]!.replace(/\s+/g, "");
-  const bytes = decodeBase64Bytes(compactBase64);
+  const bytes = decodeCanonicalBase64Bytes(compactBase64);
   if (!bytes || bytes.length === 0) {
-    return { ok: false, reason: "Screenshot base64 payload is empty or malformed." };
+    return { ok: false, reason: "Screenshot base64 payload is empty or non-canonical." };
   }
   if (bytes.length > PRODUCT_FEEDBACK_MAX_SCREENSHOT_BYTES) {
     return { ok: false, reason: "Screenshot exceeds the 2 MB size limit." };

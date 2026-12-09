@@ -811,7 +811,6 @@ export default {
   "chat.spaceMemory.forget": "遗忘",
   "chat.spaceMemory.clear": "清空聊天室记忆",
   "chat.why.adminsOnly": "只有组织管理员可以执行此操作。",
-  "chat.why.ephemeral": "阅后即焚会话使用自身计时器，不使用会话历史记录开关。",
   "chat.why.externalMessagingOff": "您的组织不允许与外部成员进行私聊或群聊。",
   "chat.why.externalSpacesOff": "您的组织不允许创建或使用包含外部成员的聊天室。",
   "chat.why.fileSharingOff": "您的组织已禁用聊天中的文件共享功能。",

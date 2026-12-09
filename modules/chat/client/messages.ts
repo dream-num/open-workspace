@@ -808,7 +808,6 @@ export default {
   "chat.spaceMemory.forget": "Forget",
   "chat.spaceMemory.clear": "Clear space memory",
   "chat.why.adminsOnly": "Only organization administrators can do this.",
-  "chat.why.ephemeral": "Ephemeral conversations use their own timers instead of conversation history.",
   "chat.why.externalMessagingOff": "Your organization does not allow direct or group messages with external people.",
   "chat.why.externalSpacesOff": "Your organization does not allow spaces with external members.",
   "chat.why.fileSharingOff": "Your organization has turned off file sharing in Chat.",

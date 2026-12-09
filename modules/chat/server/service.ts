@@ -2172,7 +2172,7 @@ export function createChat(deps: ChatDeps) {
       if (existing) {
         if (existing.app || existing.conversation !== conversation.id || existing.sender !== context.actor.id) throw new WorkspaceError("conflict", "That message id is taken.");
         if (existing.removedAt !== undefined || isMessageExpired(existing, now())) {
-          throw new WorkspaceError("conflict", "That message has already expired or been removed.");
+          throw new WorkspaceError("not_found", "That message has already expired or been removed.");
         }
         return service.message(context, { conversation: conversation.id, message: id });
       }

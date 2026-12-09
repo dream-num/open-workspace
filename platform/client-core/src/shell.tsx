@@ -132,6 +132,17 @@ export function AppsLauncher({ current }: { current: string }) {
   </Popover></>;
 }
 
+const LAUNCHER_COMMUNICATION = new Set(["mail", "meet", "chat", "calendar", "contacts", "groups"]);
+const LAUNCHER_FILES = new Set(["drive", "doc", "smartdoc", "sheet", "slide", "base", "board", "pdf", "forms"]);
+const LAUNCHER_WORKSPACE = new Set(["copilot", "decisions", "flows", "approvals", "sites", "company", "admin"]);
+
+function launcherGroupOf(app: AppManifest): string {
+  if (LAUNCHER_COMMUNICATION.has(app.id)) return "communication";
+  if (LAUNCHER_FILES.has(app.id) || app.home || Boolean(app.kinds?.length && app.service === "office")) return "files";
+  if (LAUNCHER_WORKSPACE.has(app.id)) return "workspace";
+  return "more";
+}
+
 function LauncherApps({ current }: { current: string }) {
   const t = useT();
   const locale = useLocale();
@@ -160,7 +171,7 @@ function LauncherApps({ current }: { current: string }) {
   const brand = useBrand();
   const links = brand?.navigation ?? [];
   const entries: LauncherEntry[] = [
-    ...shown.map((app): LauncherEntry => ({ id: `app:${app.id}`, type: "app", makesFiles: Boolean(app.kinds?.length), home: Boolean(app.home), app })),
+    ...shown.map((app): LauncherEntry => ({ id: `app:${app.id}`, type: "app", makesFiles: Boolean(app.kinds?.length), home: Boolean(app.home), group: launcherGroupOf(app), app })),
     ...links.map((link, index): LauncherEntry => ({ id: `link:${index}`, type: "link", link })),
   ];
   const tile = (entry: LauncherEntry) => entry.app
@@ -172,40 +183,56 @@ function LauncherApps({ current }: { current: string }) {
     : entry.link && <a key={entry.id} href={entry.link.href} {...(entry.link.href.startsWith("#/") ? {} : { target: "_blank", rel: "noopener noreferrer" })}>
       <span className="apps-link-mark" aria-hidden>{[...entry.link.label.trim()][0]?.toLocaleUpperCase() ?? ""}</span><span><UserText>{entry.link.label}</UserText></span>
     </a>;
-  // Each group is a card. The first always stands, as the card of apps does even when it is empty; a group of the
-  // organization's links alone is named by the organization.
-  return <>{navigationGroups(arrangeNavigation("launcher", entries)).map((group, index) => {
-    if (index > 0 && group.length === 0) return null;
-    const ofLinks = group.length > 0 && group.every((entry) => entry.link);
-    return ofLinks
-      ? <div key={index} className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{group.map(tile)}</div>
-      : <div key={index} className="apps-card">{group.map(tile)}</div>;
-  })}
-  {menuPanels.length > 0 && <div className="apps-panels" role="group" aria-label={t("workspace.apps.quickTools")}>
-    {menuPanels.map((app) => {
-      const panel = app.sidePanel!;
-      const Icon = panel.icon;
-      const label = panelLabel(app, locale);
-      const pinned = isPanelPinned(app);
-      const pinTitle = t(pinned ? "workspace.apps.unpinPanel" : "workspace.apps.pinPanel", { name: label });
-      return <div key={app.id} className="apps-panel-row" data-panel-menu-item={app.id}>
-        <button type="button" className="apps-panel-open" aria-pressed={openPanelId === app.id}
-          onClick={() => togglePanel(app.id)}>
-          <Icon size={20}/>
-          <span>{label}</span>
-        </button>
-        <div className="apps-panel-actions">
-          {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
-            <ExternalLink size={16}/>
-          </a>}
-          <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
-            data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
-            {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
+  const groups = navigationGroups(arrangeNavigation("launcher", entries));
+  const appGroups = groups.filter((group) => group.length > 0 && group.some((entry) => entry.app));
+  const linkGroups = groups.filter((group) => group.length > 0 && group.every((entry) => entry.link));
+  const showTitles = appGroups.length > 1;
+  const groupTitleOf = (group: LauncherEntry[]) => {
+    const key = group[0]?.group;
+    if (!key) return "";
+    const messageId = `workspace.apps.group.${key}`;
+    const label = t(messageId);
+    return label === messageId ? "" : label;
+  };
+  return <>
+    <div className="apps-card">
+      {appGroups.length === 0 ? <div className="apps-group"><div className="apps-group-grid"/></div> : appGroups.map((group, index) => {
+        const title = showTitles ? groupTitleOf(group) : "";
+        return <section key={group[0]?.group ?? index} className="apps-group" aria-label={title || undefined}>
+          {title && <h3 className="apps-group-title">{title}</h3>}
+          <div className="apps-group-grid">{group.map(tile)}</div>
+        </section>;
+      })}
+    </div>
+    {linkGroups.map((group, index) => (
+      <div key={`links-${index}`} className="apps-links" role="group" aria-label={brand?.name ?? undefined}>{group.map(tile)}</div>
+    ))}
+    {menuPanels.length > 0 && <div className="apps-panels" role="group" aria-label={t("workspace.apps.quickTools")}>
+      {menuPanels.map((app) => {
+        const panel = app.sidePanel!;
+        const Icon = panel.icon;
+        const label = panelLabel(app, locale);
+        const pinned = isPanelPinned(app);
+        const pinTitle = t(pinned ? "workspace.apps.unpinPanel" : "workspace.apps.pinPanel", { name: label });
+        return <div key={app.id} className="apps-panel-row" data-panel-menu-item={app.id}>
+          <button type="button" className="apps-panel-open" aria-pressed={openPanelId === app.id}
+            onClick={() => togglePanel(app.id)}>
+            <Icon size={20}/>
+            <span>{label}</span>
           </button>
-        </div>
-      </div>;
-    })}
-  </div>}</>;
+          <div className="apps-panel-actions">
+            {panel.route && <a className="apps-panel-full" href={panel.route} aria-label={t("workspace.apps.openFullPage", { name: label })} title={t("workspace.apps.openFullPage", { name: label })}>
+              <ExternalLink size={16}/>
+            </a>}
+            <button type="button" className={`apps-panel-pin ${pinned ? "pinned" : ""}`} aria-pressed={pinned} aria-label={pinTitle} title={pinTitle}
+              data-panel-pin={app.id} onClick={(event) => { event.stopPropagation(); togglePanelPinned(app); }}>
+              {pinned ? <PinOff size={16}/> : <Pin size={16}/>}
+            </button>
+          </div>
+        </div>;
+      })}
+    </div>}
+  </>;
 }
 
 /** An entry of the launcher: an app this person is offered, or a link their organization added. */

@@ -53,38 +53,42 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover > .popover-trigger:hover { background: var(--ow-color-state-hover); }
 .popover.open { z-index: 2; }
 .popover-positioner { z-index: 90; }
-.popover-items { min-width: 169px; padding: 6px 0; border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: start; }
+.popover-items { box-sizing: border-box; min-width: 169px; padding: 6px 0; border-radius: var(--ow-radius-sm); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-menu); text-align: start; }
 :root[data-theme="dark"] .popover-items { background: var(--ow-color-surface-tonal); border: 1px solid var(--ow-color-divider-soft); }
-.popover-items button, .popover-items a { display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--ow-control-height-36); padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover-items button, .popover-items a { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: 100%; min-height: var(--ow-control-height-36); padding: 6px 16px; border: 0; background: transparent; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: start; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover-items button:hover:not(:disabled), .popover-items a:hover { background: var(--ow-color-state-hover); }
 .popover-items button:focus-visible, .popover-items a:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
 .popover-items button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .popover-items .destructive { color: var(--ow-color-error); }
 
-/* The apps launcher: frosted architectural panel with hairline rims, crisp 3-column grid, and subtle tile spotlight lift. */
+/* The apps launcher: frosted architectural panel with grouped inner cards, crisp 3-column grids, and subtle tile lift. */
 .popover.apps > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover.apps > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .popover.apps.open > .popover-trigger { background: var(--ow-color-state-active); color: var(--ow-color-on-surface); }
-.popover.apps .popover-items { width: 344px; max-width: calc(100vw - 16px); min-width: 0; padding: 8px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-28);
+.popover.apps .popover-items { width: 356px; max-width: calc(100vw - 16px); max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; min-width: 0; padding: 10px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-28);
   background: color-mix(in srgb, var(--ow-color-surface-container) 92%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
 :root[data-theme="dark"] .popover.apps .popover-items { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); }
-.popover.apps .apps-card { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; padding: 12px 0; border-radius: var(--ow-radius-24); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
-:root[data-theme="dark"] .popover.apps .apps-card { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
-.popover.apps .apps-card a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; border: 1px solid transparent; border-radius: var(--ow-radius-16);
-  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: nowrap;
+.popover.apps .apps-card { display: flex; flex-direction: column; gap: 8px; padding: 0; border: 0; background: transparent; }
+.popover.apps .apps-group { padding: 10px 4px 8px; border-radius: var(--ow-radius-20); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .popover.apps .apps-group { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
+.popover.apps .apps-group-title { margin: 0 0 6px; padding-inline: 14px; font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); letter-spacing: .04em; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
+.popover.apps .apps-group-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 2px; }
+.popover.apps .apps-card a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; width: auto; min-width: 0; height: 84px; margin: 0 4px; padding: 10px 4px 4px; border: 1px solid transparent; border-radius: var(--ow-radius-16);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: nowrap;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.apps .apps-card a > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .popover.apps .apps-card a:hover { background: color-mix(in srgb, var(--ow-color-primary) 7%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 26%, var(--ow-color-outline-variant)); box-shadow: var(--ow-elevation-control); transform: translate3d(0, -1px, 0); }
 :root[data-theme="dark"] .popover.apps .apps-card a:hover { background: color-mix(in srgb, var(--ow-color-primary) 11%, var(--ow-color-surface-tonal)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
 .popover.apps .apps-card a[aria-current] { background: var(--ow-color-primary-container); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); color: var(--ow-color-on-primary-container); }
-.popover.apps .apps-card .apps-count { position: absolute; top: 8px; inset-inline-start: calc(50% + 10px); min-width: 20px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-pill);
+.popover.apps .apps-card .apps-count { position: absolute; top: 6px; inset-inline-start: calc(50% + 10px); min-width: 20px; height: var(--ow-control-height-20); padding: 0 6px; border-radius: var(--ow-radius-pill);
   background: var(--ow-color-error); color: var(--ow-color-on-error); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); text-align: center; }
 /* An app that is planned and not built yet is greyed, as Google's launcher shows an app that is not available. */
 .popover.apps .apps-card a.planned { color: var(--ow-color-on-surface-muted); }
 /* The links an organization adds (brand.ts): a second card under the apps, each with its initial where an app has its mark. */
-.popover.apps .apps-links { display: grid; grid-template-columns: repeat(3, 1fr); row-gap: 4px; margin-top: 8px; padding: 12px 0; border-radius: var(--ow-radius-24); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
+.popover.apps .apps-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 4px; margin-top: 8px; padding: 10px 4px; border-radius: var(--ow-radius-20); border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); background: var(--ow-color-surface); }
 :root[data-theme="dark"] .popover.apps .apps-links { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); background: color-mix(in srgb, var(--ow-color-surface) 90%, transparent); }
-.popover.apps .apps-links a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8px; width: auto; height: var(--ow-control-height-96); margin: 0 6px; padding: 14px 2px 0; overflow: hidden; border: 1px solid transparent; border-radius: var(--ow-radius-16);
-  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: normal;
+.popover.apps .apps-links a { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; width: auto; height: 84px; margin: 0 4px; padding: 10px 4px 4px; overflow: hidden; border: 1px solid transparent; border-radius: var(--ow-radius-16);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-13)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface); text-align: center; white-space: normal;
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover.apps .apps-links a:hover { background: color-mix(in srgb, var(--ow-color-primary) 7%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 26%, var(--ow-color-outline-variant)); box-shadow: var(--ow-elevation-control); transform: translate3d(0, -1px, 0); }
 :root[data-theme="dark"] .popover.apps .apps-links a:hover { background: color-mix(in srgb, var(--ow-color-primary) 11%, var(--ow-color-surface-tonal)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
@@ -102,7 +106,7 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.apps .apps-panel-full, .popover.apps .apps-panel-pin { display: inline-grid; place-items: center; width: 32px; min-height: var(--ow-control-height-32); height: var(--ow-control-height-32); padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
 .popover.apps .apps-panel-pin.pinned { color: var(--ow-color-primary); background: var(--ow-color-primary-container); }
 
-/* The account picture and its panel: elevated frosted shell with hairline card boundaries. */
+/* The account picture and its panel: frosted container with identity hero, quick-action tiles, grouped section cards, and compact footer. */
 .avatar { display: grid; place-items: center; flex: none; border-radius: var(--ow-radius-circle); object-fit: cover; color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); line-height: 1; user-select: none; }
 /* The organization's own mark before the account (brand.ts): its logo within the height of a header's controls. */
 .account-brand { display: inline-flex; align-items: center; flex: none; min-width: 0; margin-inline: 8px 4px; }
@@ -117,41 +121,93 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 28%, transparent); }
 .popover.account.open > .popover-trigger { background: var(--ow-color-state-active); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 42%, transparent); }
-.popover.account .popover-items { max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overscroll-behavior: contain; width: 400px; max-width: calc(100vw - 16px); min-width: 0; padding: 0 16px 16px;
-  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-28);
-  background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
-:root[data-theme="dark"] .popover.account .popover-items { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 92%, transparent); }
-.account-panel { display: flex; flex-direction: column; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
-.popover.account .popover-items .account-close { align-self: flex-end; justify-content: center; width: 40px; height: var(--ow-control-height-40); margin-block: 8px 4px; margin-inline: 0 -8px; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
-.account-person { display: flex; align-items: center; gap: 20px; min-height: 102px; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); }
+.popover.account .popover-items { box-sizing: border-box; max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; width: 380px; max-width: calc(100vw - 16px); min-width: 0; padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-24);
+  background: color-mix(in srgb, var(--ow-color-surface-tonal) 94%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
+:root[data-theme="dark"] .popover.account .popover-items { border-color: color-mix(in srgb, var(--ow-color-on-surface) 14%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 94%, transparent); }
+.account-panel { box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); }
+.account-person { box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
 :root[data-theme="dark"] .account-person { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
-.account-person > div { display: grid; gap: 2px; min-width: 0; }
-.account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-22); line-height: var(--ow-control-height-28); text-overflow: ellipsis; white-space: nowrap; }
-.account-person span:not(.avatar) { overflow: hidden; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
-.popover.account .popover-items .account-row { gap: 8px; height: var(--ow-control-height-56); margin-top: 12px; padding: 0 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface);
-  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface);
-  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
-:root[data-theme="dark"] .popover.account .popover-items .account-row { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
-.popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-primary) 6%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 28%, var(--ow-color-outline-variant)); }
-:root[data-theme="dark"] .popover.account .popover-items .account-row:hover { background: color-mix(in srgb, var(--ow-color-primary) 10%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, transparent); }
-.account-row svg { color: var(--ow-color-on-surface-variant); }
-.account-note { margin: 12px 0 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); color: var(--ow-color-on-surface-variant); }
+.account-person-meta { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.account-person-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-18); line-height: var(--ow-font-line-24); text-overflow: ellipsis; white-space: nowrap; }
+.account-person span:not(.avatar):not(.account-pill) { overflow: hidden; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18, 18px); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.account-pill { flex: none; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); white-space: nowrap; }
+.popover.account .popover-items .account-close { align-self: flex-start; flex: none; justify-content: center; width: 32px; height: var(--ow-control-height-32); min-height: var(--ow-control-height-32); margin-block: -4px 0; margin-inline: 0 -4px; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
+.account-person .account-organization { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; }
+.account-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.popover.account .popover-items .account-quick-tile { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; min-width: 0; min-height: 68px; padding: 10px 8px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 74%, transparent); border-radius: var(--ow-radius-16); background: var(--ow-color-surface);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: center; white-space: normal;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.account .popover-items .account-quick-tile:hover { background: color-mix(in srgb, var(--ow-color-primary) 7%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 34%, var(--ow-color-outline-variant)); box-shadow: var(--ow-elevation-control); }
+:root[data-theme="dark"] .popover.account .popover-items .account-quick-tile { border-color: color-mix(in srgb, var(--ow-color-on-surface) 11%, transparent); }
+:root[data-theme="dark"] .popover.account .popover-items .account-quick-tile:hover { background: color-mix(in srgb, var(--ow-color-primary) 12%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 38%, transparent); }
+.account-quick-tile svg { flex: none; color: var(--ow-color-primary); }
+.account-quick-tile > span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.account-section { margin-top: 12px; }
+.account-section-label { margin: 0 0 6px; padding-inline: 10px; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.account-card { box-sizing: border-box; display: flex; flex-direction: column; padding: 4px 0; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 58%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); overflow: hidden; }
+:root[data-theme="dark"] .account-card { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
+.popover.account .popover-items .account-row { box-sizing: border-box; gap: 12px; min-height: var(--ow-control-height-44); padding: 8px 14px; border: 0; border-radius: 0; background: transparent;
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); white-space: normal;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.account .popover-items .account-row:hover { background: var(--ow-color-state-hover); }
+.account-row svg { flex: none; color: var(--ow-color-on-surface-variant); }
+.account-row-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.account-chevron { flex: none; color: var(--ow-color-on-surface-muted); opacity: .7; }
+.account-row:hover .account-chevron { opacity: 1; color: var(--ow-color-on-surface-variant); }
+.account-app-mark { display: inline-grid; place-items: center; flex: none; overflow: hidden; border-radius: var(--ow-radius-circle); }
+.account-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; padding-top: 10px; border-top: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 68%, transparent); }
+.popover.account .popover-items .account-footer-action { display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: auto; min-height: var(--ow-control-height-36); padding: 6px 14px; border-radius: var(--ow-radius-pill); font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.popover.account .popover-items .account-footer-action:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.popover.account .popover-items .account-footer-action.destructive { color: var(--ow-color-on-surface-variant); }
+.popover.account .popover-items .account-footer-action.destructive:hover { background: color-mix(in srgb, var(--ow-color-error) 10%, transparent); color: var(--ow-color-error); }
+.account-note { margin: 12px 0 0; padding: 14px 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-20); color: var(--ow-color-on-surface-variant); }
 :root[data-theme="dark"] .account-note { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
-.account-person .account-organization { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.account-group { display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-28); background: var(--ow-color-surface); overflow: hidden; }
+.account-group { box-sizing: border-box; display: flex; flex-direction: column; margin-top: 12px; padding: 8px 0; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); overflow: hidden; }
 :root[data-theme="dark"] .account-group { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
-.account-group h3 { margin: 0; padding: 8px 20px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
-.popover.account .popover-items .account-group .account-row { height: var(--ow-control-height-48); margin: 0; border: 0; border-radius: 0; background: transparent; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-14); }
+.account-group h3 { margin: 0; padding: 6px 14px; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
+.popover.account .popover-items .account-group .account-row { min-height: var(--ow-control-height-44); margin: 0; border: 0; border-radius: 0; background: transparent; font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-14); }
 .popover.account .popover-items .account-group .account-row:hover { background: var(--ow-color-state-hover); }
-.account-group .account-row.current { display: flex; align-items: center; gap: 8px; height: var(--ow-control-height-48); padding: 0 16px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.account-group .account-row.current { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-44); padding: 8px 14px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
 .account-group .account-row.current svg { color: var(--ow-color-primary); }
-.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 16px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
+.account-invitation { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin-top: 12px; padding: 14px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); }
 :root[data-theme="dark"] .account-invitation { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-invitation > svg { color: var(--ow-color-primary); }
 .account-invitation p { margin: 0; font-size: var(--ow-font-size-14); line-height: var(--ow-control-height-20); white-space: normal; }
 .account-invitation div { display: flex; grid-column: 2; justify-content: flex-end; gap: 8px; }
 .popover.account .popover-items .account-invitation .account-text { width: auto; padding: 8px 16px; border-radius: var(--ow-radius-20); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-primary); }
 .popover.account .popover-items .account-invitation .account-text.primary { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+
+/* Persistent left-navigation shell for personal configuration pages (AccountShell.tsx). */
+.ac-shell { display: flex; flex-direction: column; min-height: 100dvh; background: var(--ow-color-page); }
+.ac-body { display: flex; flex: 1; min-width: 0; min-height: 0; }
+.ac-rail { width: 260px; flex: none; border-inline-end: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); background: var(--ow-color-surface); }
+:root[data-theme="dark"] .ac-rail { border-inline-end-color: color-mix(in srgb, var(--ow-color-on-surface) 10%, transparent); }
+.ac-nav { position: sticky; top: 0; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; max-height: calc(100dvh - 64px); overflow-y: auto; padding: 12px 12px 24px; }
+.ac-nav-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px 14px; margin-bottom: 4px; border-bottom: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 55%, transparent); }
+.ac-nav-head > div { display: grid; gap: 1px; min-width: 0; }
+.ac-nav-head strong { overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-head span:not(.avatar) { overflow: hidden; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-section { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.ac-nav-label { margin: 0 0 4px; padding-inline: 12px; font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display); letter-spacing: .04em; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
+.ac-nav-link { box-sizing: border-box; display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-40); padding: 6px 12px; border-radius: var(--ow-radius-pill); color: var(--ow-color-on-surface); text-decoration: none;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ac-nav-link svg { flex: none; color: var(--ow-color-on-surface-variant); }
+.ac-nav-link > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ac-nav-link:hover { background: var(--ow-color-state-hover); }
+.ac-nav-link[aria-current="page"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.ac-nav-link[aria-current="page"] svg { color: var(--ow-color-on-primary-container); }
+.ac-nav-foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 55%, transparent); }
+.ac-content { flex: 1; min-width: 0; }
+.ac-drawer-toggle { display: none; }
+.ac-drawer .ac-nav { position: static; max-height: none; padding: 8px 12px 24px; }
+@media (max-width: 960px) {
+  .ac-rail { display: none; }
+  .ac-drawer-toggle { display: inline-grid; }
+}
+:root[data-form-factor="mobile"] .ac-rail { display: none; }
+:root[data-form-factor="mobile"] .ac-drawer-toggle { display: inline-grid; }
 
 /* The sign-in page: architectural atmospheric backdrop; split-stage on desktop for SignInCard (.sign-in-staged), two-column card for consent and no-organization screens. */
 .sign-in { position: relative; isolation: isolate; display: grid; align-content: center; justify-items: center; box-sizing: border-box; min-height: 100dvh; padding: 32px 24px; background: var(--ow-color-page); color: var(--ow-color-on-surface); font-family: var(--ow-font-family-display); overflow-x: clip; }

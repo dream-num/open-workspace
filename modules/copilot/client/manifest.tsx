@@ -40,8 +40,10 @@ export const copilot: AppManifest = {
 };
 
 /**
- * The Agent entry (WA2; WSA-016, WAT-19): the person's agent under its own name and face in the launcher, offered while
- * its proactive mode is on, with its page at `#/agent`. It is Copilot's, so it goes when Copilot is turned off.
+ * The Agent entry (WA2; WSA-016, WAT-19): the person's autonomous workspace agent under its own name and face,
+ * placed in the personal account settings menu (alongside My agents) rather than duplicating Ask Copilot in the
+ * 9-dot app launcher. Offered while proactive mode is on, with its page at `#/agent`. It is Copilot's, so it goes
+ * when Copilot is turned off.
  */
 export const agent: AppManifest = {
   id: "agent",
@@ -52,6 +54,7 @@ export const agent: AppManifest = {
   icon: Assistant,
   Mark: PersonalAgentMark,
   Identity: PersonalIdentity,
+  account: (workspace) => workspace?.role !== "guest",
   requestIdentity: request => request.app?.client.startsWith("agent:") ? PersonalRequestIdentity : undefined,
   Page: lazy(() => import("./AgentPage")),
   offered: () => agentOffered().catch(() => false),

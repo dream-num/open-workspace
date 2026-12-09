@@ -1,4 +1,4 @@
-import type { AgentFace } from "./agent-face.ts";
+import type { AgentFace, AgentOwnerBadge } from "./agent-face.ts";
 import type { JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import {
@@ -216,7 +216,7 @@ export interface AttentionItemView {
   link?: string;
   resource?: { type: string; id: string };
   actor?: { id: string; name: string; picture?: string };
-  personalAgent?: { id: string; name: string; face?: AgentFace; state: "waiting" | "done" | "blocked" };
+  personalAgent?: { id: string; name: string; face?: AgentFace; owner?: AgentOwnerBadge; state: "waiting" | "done" | "blocked" };
   level: AttentionLevel;
   baseLevel: AttentionLevel;
   levelReason?: string;

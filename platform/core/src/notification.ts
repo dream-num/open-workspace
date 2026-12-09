@@ -1,5 +1,5 @@
 import type { JsonSchema } from "./capability.ts";
-import type { AgentFace } from "./agent-face.ts";
+import type { AgentFace, AgentOwnerBadge } from "./agent-face.ts";
 import type { AttentionLevel, AttentionState, NotificationAttentionInput } from "./attention.ts";
 import type { EventDefinition } from "./event.ts";
 import { instantSchema, timeZoneSchema, type Instant, type TimeZoneId } from "./localization.ts";
@@ -107,7 +107,7 @@ export interface NotificationView {
   resource?: { type: string; id: string };
   actor?: { id: string; name: string; picture?: string };
   /** The reader's own agent sent this. Its current name and the state of its face when shown. */
-  personalAgent?: { id: string; name: string; face?: AgentFace; state: "waiting" | "done" | "blocked" };
+  personalAgent?: { id: string; name: string; face?: AgentFace; owner?: AgentOwnerBadge; state: "waiting" | "done" | "blocked" };
   /** When it happened, in milliseconds since the epoch. */
   at: number;
   /** When its reader read it, or absent while it is unread. */

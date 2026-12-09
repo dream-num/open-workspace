@@ -23,6 +23,7 @@ interface Destination {
   key: string;
   ref: RecipientRef;
   name: string;
+  conversationId?: string;
   members: string[];
   target?: ChatTarget;
   routingVersion?: string;
@@ -78,7 +79,7 @@ export function chatForwarding(deps: ForwardDeps) {
         await chat.within(context, direct.id);
       }
       const person = (await chat.people(context.workspace, [ref.id])).get(ref.id);
-      return { key: directKey(me, ref.id), ref, name: person?.name ?? ref.id, members: [me, ref.id] };
+      return { key: directKey(me, ref.id), ref, name: person?.name ?? ref.id, ...(direct && !direct.deletedAt ? { conversationId: direct.id } : {}), members: [me, ref.id] };
     }
     if (ref.kind === "conversation") {
       const view = await chat.conversation(context, ref.id);
@@ -87,10 +88,10 @@ export function chatForwarding(deps: ForwardDeps) {
       if (view.kind === "direct") {
         const other = view.people.find(person => person.id !== me);
         if (!other) return blocked("unavailable");
-        return { key: directKey(me, other.id), ref: { kind: "member", id: other.id }, name: other.name, members: [me, other.id] };
+        return { key: directKey(me, other.id), ref: { kind: "member", id: other.id }, name: other.name, conversationId: view.id, members: [me, other.id] };
       }
       const members = await chat.repository.activeMemberIds(context.workspace, ref.id);
-      return { key: `room:${ref.id}`, ref, name: view.name || view.people.map(person => person.name).join(", "), members };
+      return { key: `room:${ref.id}`, ref, name: view.name || view.people.map(person => person.name).join(", "), conversationId: ref.id, members };
     }
     if (context.role === "guest") return blocked("guest");
     const targets = deps.targets();
@@ -128,7 +129,21 @@ export function chatForwarding(deps: ForwardDeps) {
     const files: ForwardFile[] = [];
     if (copies.some(id => !message.files.some(file => file.id === id))) return { files, refusal: "copyUnavailable" as const };
     const roles = await chat.rolesOf(context.workspace, destination.members);
+    const seenIds = new Set<string>();
+    const checkMembers = async (fileId: string) => {
+      if (destination.target || !documents) return { allCanOpen: false, cannotOpen: 0 };
+      let cannotOpen = 0;
+      for (const member of destination.members) {
+        const role = roles.get(member);
+        if (!role) { cannotOpen++; continue; }
+        const reader: ExecutionContext = { workspace: context.workspace, actor: { id: member, name: member, kind: "person" }, role,
+          scopes: ["read"], channel: "page", requestId: context.requestId };
+        if (!await documents.allowed(callerOf(reader), fileId, "read")) cannotOpen++;
+      }
+      return { allCanOpen: cannotOpen === 0, cannotOpen };
+    };
     for (const file of message.files) {
+      seenIds.add(file.id);
       if (file.state !== "ok" || !file.name) return { files, refusal: "unavailable" as const };
       const copy = copies.includes(file.id);
       if (copy) {
@@ -145,15 +160,34 @@ export function chatForwarding(deps: ForwardDeps) {
       if (destination.target && !deps.origin) return { files, refusal: "unavailable" as const };
       const path = `/#${documentRoute(file.id)}`;
       const url = deps.origin ? new URL(path, deps.origin).href : path;
-      let allCanOpen = !destination.target && Boolean(documents);
-      for (const member of destination.members) {
-        const role = roles.get(member);
-        if (!role || !allCanOpen) { allCanOpen = false; break; }
-        const reader: ExecutionContext = { workspace: context.workspace, actor: { id: member, name: member, kind: "person" }, role,
-          scopes: ["read"], channel: "page", requestId: context.requestId };
-        if (!await documents?.allowed(callerOf(reader), file.id, "read")) { allCanOpen = false; break; }
-      }
-      files.push({ id: file.id, name: file.name, mode: "link", url, allCanOpen });
+      const { allCanOpen, cannotOpen } = await checkMembers(file.id);
+      files.push({
+        id: file.id,
+        name: file.name,
+        mode: "link",
+        url,
+        allCanOpen,
+        ...(cannotOpen > 0 ? { cannotOpen } : {}),
+        ...(cannotOpen > 0 && file.canShare ? { canShare: true } : {}),
+      });
+    }
+    // Check per-recipient access for Drive/Office file links pasted in message text (CHAT-137).
+    for (const card of message.links ?? []) {
+      if (card.state !== "ok" || (card.ref.type !== "drive.file" && card.ref.type !== "office.link") || seenIds.has(card.ref.id)) continue;
+      seenIds.add(card.ref.id);
+      const path = `/#${documentRoute(card.ref.id)}`;
+      const url = card.url ?? (deps.origin ? new URL(path, deps.origin).href : path);
+      const { allCanOpen, cannotOpen } = await checkMembers(card.ref.id);
+      files.push({
+        id: card.ref.id,
+        name: card.name,
+        mode: "link",
+        url,
+        allCanOpen,
+        fromLink: true,
+        ...(cannotOpen > 0 ? { cannotOpen } : {}),
+        ...(cannotOpen > 0 && card.reader.canShare ? { canShare: true } : {}),
+      });
     }
     return { files };
   }
@@ -196,13 +230,18 @@ export function chatForwarding(deps: ForwardDeps) {
       const { files, refusal } = place.refusal || textOnly ? { files: [], refusal: place.refusal } : await attachments(context, source, place, copies, pins, prepare);
       const originalAuthor = source.forwarded?.authorName ?? source.sender.name;
       const quoted = platform && place.target ? originalAuthor + "\n" + source.text : source.text;
-      let text = refusal ? "" : [input.note, quoted, ...files.filter(file => file.mode === "link").map(file => `${file.name}: ${file.url}`)].filter(Boolean).join("\n\n");
+      // Bridged platforms receive bare link URLs, never resolved titles (CHAT-130); pasted links stay in `quoted`.
+      const appendedLinks = files
+        .filter((file) => file.mode === "link" && !file.fromLink)
+        .map((file) => (place.target ? (file.url ?? "") : `${file.name}: ${file.url}`))
+        .filter(Boolean);
+      let text = refusal ? "" : [input.note, quoted, ...appendedLinks].filter(Boolean).join("\n\n");
       if (pairedFields && place.target && !refusal && !files.length && deps.origin && !textFits(place, text)) {
         const original = new URL("/#" + conversationRoute(conversation.id, source.thread, source.id), deps.origin);
         text = deps.targets()?.shortenPaired?.(place.target, text, original.href) ?? text;
       }
       const blocked = refusal ?? (textFits(place, text) ? undefined : "textLimit");
-      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, files, text: blocked ? "" : text,
+      destinations.push({ place, copies, pins, shown: { recipient: place.ref, name: place.name, ...(place.conversationId ? { conversationId: place.conversationId } : {}), files, text: blocked ? "" : text,
         ...(platform && !place.target && !blocked && { originalAuthor }), ...(blocked ? { refusal: blocked } : {}) } });
     }
     function fingerprint(entries: typeof destinations) {

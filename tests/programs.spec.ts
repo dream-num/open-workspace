@@ -132,6 +132,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_judgment_list",
     // Discover's templates (F2). Drafting a flow from words is a tool only where a model serves it, and none is connected here.
     "automation_template_list",
+    // BP78: Cross-system W3C trace timeline, payload-free external record references, and declared process drivers (model-free ready).
+    "automation_driver_declare", "automation_driver_get", "automation_driver_list", "automation_driver_reportHandover",
+    "automation_externalRef_get", "automation_externalRef_list", "automation_externalRef_refreshStatus", "automation_externalRef_resolveAnchor", "automation_externalRef_upsert",
+    "automation_trace_list", "automation_trace_timeline",
     // BP52 Step C: incoming-webhook flow starters with HMAC signature verification and secret rotation.
     "automation_webhook_create", "automation_webhook_get", "automation_webhook_list", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -180,17 +184,18 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_forwardrule_create", "chat_forwardrule_customize", "chat_forwardrule_list", "chat_forwardrule_members",
     "chat_forwardrule_pause", "chat_forwardrule_preview", "chat_forwardrule_remove", "chat_forwardrule_resume",
     "chat_inactive_decide", "chat_inactive_list", "chat_inactive_scan", "chat_invitation_list", "chat_invitation_respond",
-    "chat_join_request", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
+    "chat_join_request", "chat_link_preview", "chat_link_resolve", "chat_meeting_confirm", "chat_meeting_get", "chat_meeting_list", "chat_meeting_minutes_post",
     "chat_meeting_propose", "chat_meeting_vote", "chat_member_add", "chat_member_list", "chat_member_remove",
     "chat_member_update", "chat_mention_list", "chat_message_edit", "chat_message_forward", "chat_message_get",
     "chat_message_list", "chat_message_locate", "chat_message_pin", "chat_message_remove", "chat_message_search",
-    "chat_message_send", "chat_message_unpin", "chat_notification_get", "chat_notification_list", "chat_pin_list",
+    "chat_message_send", "chat_message_star", "chat_message_to_inbox", "chat_message_to_task", "chat_message_unpin", "chat_message_unstar",
+    "chat_notification_get", "chat_notification_list", "chat_pin_list",
     "chat_poll_close", "chat_poll_create", "chat_poll_get", "chat_poll_list", "chat_poll_remind", "chat_poll_vote",
     "chat_preference_update", "chat_reaction_add", "chat_reaction_remove", "chat_read_mark", "chat_recipient_search",
     "chat_standup_compile", "chat_standup_get", "chat_standup_run", "chat_standup_set", "chat_standup_submit",
-    "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
+    "chat_starred_list", "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
     "chat_survey_list", "chat_thread_follow", "chat_thread_list", "chat_thread_resolve", "chat_todos_board",
-    "chat_todos_preferences_set", "chat_unread_get", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
+    "chat_todos_preferences_set", "chat_unread_get", "chat_unread_mark", "chat_upload_prepare", "chat_voice_get", "chat_voice_send",
     // Mail says how it stands and which mailboxes the caller may use, also before a mail server is set up (E1);
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
@@ -221,6 +226,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
     "knowledge_fact_record", "knowledge_facts_list", "knowledge_fact_history", "knowledge_conflict_list", "knowledge_conflict_resolve",
+    // BP92: Forward-only decision evidence extraction controls and status (zero retroactive mining; skips cleanly with zero failed tasks without a model).
+    "knowledge_extraction_evidence_configure", "knowledge_extraction_evidence_run", "knowledge_extraction_evidence_status",
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -351,11 +358,22 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_evidence_confirm", "decisions_evidence_explain", "decisions_evidence_mine",
     // BP90: Non-voting one-action stances, proposals, and S.1 stance measures (model-free ready).
     "decisions_stance_propose", "decisions_stance_set", "decisions_stance_withdraw", "decisions_stance_list", "decisions_stance_measures",
+    // BP75: Decision briefs (read/list/share), bitemporal rationale history/record, rights-filtered precedents, and explicit conditions (model-free ready; brief.generate & rationale.draft require a model for humans).
+    "decisions_brief_get", "decisions_brief_list", "decisions_brief_share",
+    "decisions_condition_add", "decisions_condition_list",
+    "decisions_precedent_exceptionCount", "decisions_precedent_search",
+    "decisions_rationale_history", "decisions_rationale_record",
+    // BP76: Decision types (read), context completeness, and post-decision reviews (model-free ready; admin type CRUD, holds, measures, and datasets are admin/model-gated).
+    "decisions_context_completeness",
+    "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
+    "decisions_type_get", "decisions_type_list",
+    // BP92: Batched inferred evidence extraction inbox for decision owners (model-free ready).
+    "decisions_extraction_inbox",
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
-    // The skills, and the rest of an answer cut for its length, are the host's too (X7).
-    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue"].sort());
+    // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
+    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };

@@ -39,8 +39,9 @@ export const joinPolicies: readonly JoinPolicy[] = ["invitation", "domain", "any
 export type GroupMembersVisibility = "organization" | "members";
 export const groupMembersVisibilities: readonly GroupMembersVisibility[] = ["organization", "members"];
 
-/** A member's standing. A suspended member keeps their files and grants and cannot sign in to the organization. */
-export type MembershipState = "active" | "suspended";
+/** A member's standing. Suspended members keep seats/grants but cannot sign in; departed members are archived for history and release seats (OFF1). */
+export type MembershipState = "active" | "suspended" | "departed";
+export const membershipStates: readonly MembershipState[] = ["active", "suspended", "departed"];
 
 export interface Organization {
   id: string;
@@ -88,6 +89,14 @@ export interface Member {
   hiddenFromDirectory?: boolean;
   /** Custom organization-defined directory attribute values keyed by attribute key (BP38). */
   customAttributes?: Record<string, string | number | boolean>;
+  /** When the member was marked as departed (OFF1). */
+  departedAt?: number;
+  /** Who marked the member as departed (OFF1). */
+  departedBy?: string;
+  /** When the departed member's personal snapshot was permanently erased (OFF1). */
+  erasedAt?: number;
+  /** True when the departed member's personal details have been anonymized/erased (OFF1). */
+  erased?: boolean;
 }
 
 /** An address asked to join an organization, until its person signs in with it or it is withdrawn. */

@@ -1,11 +1,15 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
-import { quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type RecalledText } from "@open-workspace/chat-contracts";
+import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { appById } from "@open-workspace/client-core/apps";
+import { parseResourceLink } from "@open-workspace/client-core/resource-links";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
+import { extractWorkspaceLinks, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
+import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/resource-links";
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
@@ -13,7 +17,7 @@ import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, ProgressActivit
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
@@ -24,6 +28,7 @@ import type { ChatStorage, MicrophoneSends } from "./local";
 import { createInputHistory, editMessage, readDraft, replaceText, spokenInto, type ComposerDraft, type TextSelection } from "./mentions";
 import { Avatar, External } from "./Message";
 import { canSendAttachments, createUploadRunner, MAX_CONCURRENT_UPLOADS, readyAttachmentIds, type QueuedAttachment, type UploadRunner } from "./upload-queue";
+import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
 /*
  * The composer, as Google Chat's: a rounded field with formatting, emoji, files from Drive or the device, a meeting, and
@@ -79,6 +84,10 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     return () => { runner.dispose(); };
   }, [conversation.id]);
   const [meeting, setMeeting] = useState<MeetingCard>();
+  const [dismissedLinks, setDismissedLinks] = useState<Set<string>>(() => new Set());
+  const [resolvedLinks, setResolvedLinks] = useState<Map<string, ResolvedCard>>(() => new Map());
+  const [linkPreview, setLinkPreview] = useState<OutsideLinkPreview | null | undefined>(undefined);
+  const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string>();
   const [formatting, setFormatting] = useState(false);
   const [emoji, setEmoji] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -138,8 +147,40 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   useEffect(() => {
     setEdited(undefined);
     setMention(undefined);
+    setLinkPreview(editing?.linkPreview);
+    setDismissedPreviewUrl(undefined);
     if (editing) field.current?.focus();
   }, [editing?.id]);
+
+  // Detect the first outside https URL (excluding workspace links) after a 500 ms typing pause (CHAT-131).
+  useEffect(() => {
+    if (conversation.encrypted || isEphemeral) {
+      setLinkPreview(undefined);
+      return;
+    }
+    const origin = typeof window !== "undefined" ? window.location.origin : undefined;
+    const detected = extractFirstOutsideUrl(text, origin);
+    const outsideUrl = detected && !parseResourceLink(detected, origin) ? detected : undefined;
+    if (!outsideUrl) {
+      setLinkPreview(editing?.linkPreview ? null : undefined);
+      setDismissedPreviewUrl(undefined);
+      return;
+    }
+    if (outsideUrl === dismissedPreviewUrl) {
+      setLinkPreview(null);
+      return;
+    }
+    if (linkPreview && linkPreview.url === outsideUrl) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      void chatApi.previewLink(outsideUrl, conversation.id).then(
+        (result) => { if (active) setLinkPreview(result.preview ?? undefined); },
+        () => { if (active) setLinkPreview(undefined); },
+      );
+    }, 500);
+    return () => { active = false; window.clearTimeout(timer); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, conversation.id, conversation.encrypted, isEphemeral, dismissedPreviewUrl]);
   useEffect(() => {
     if (!quotePick) return;
     setQuoteId(quotePick.message.id);
@@ -410,15 +451,48 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     if (dropped.length) enqueueFiles(dropped);
   }
 
+  const linkKeyOf = (link: Pick<StoredResourceLink, "ref" | "target">) => JSON.stringify([link.ref.type, link.ref.id, link.target ?? null]);
+  const extractedLinks = useMemo(() => isEphemeral ? [] : extractWorkspaceLinks(text, { limit: 5 }), [isEphemeral, text]);
+  const activeLinks = useMemo(
+    () => extractedLinks.filter((link) => !dismissedLinks.has(linkKeyOf(link))),
+    [extractedLinks, dismissedLinks],
+  );
+  const activeUrlsKey = activeLinks.map((link) => link.url).join("\n");
+  useEffect(() => {
+    if (!activeUrlsKey) return;
+    let live = true;
+    const urls = activeUrlsKey.split("\n");
+    const timer = window.setTimeout(() => {
+      void chatApi.resolveLinks(urls, conversation.id).then((res) => {
+        if (!live) return;
+        setResolvedLinks((prev) => {
+          const next = new Map(prev);
+          for (const card of res.cards) next.set(linkKeyOf(card), card);
+          return next;
+        });
+      }, () => {});
+    }, 180);
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [activeUrlsKey, conversation.id]);
+
   function draftOf(from: ComposerDraft = writing): Draft {
     const { text, picked } = from;
     const everyone = conversation.may.mentionEveryone.allowed && picked.some((entry) => entry.ref === undefined);
     const mentions = picked.flatMap(({ ref, start, length }) => ref ? [{ ref, start, length }] : []).sort((a, b) => a.start - b.start);
-    const readyFiles = readyAttachmentIds(attached);
+    const readyFiles = isEphemeral ? [] : readyAttachmentIds(attached);
+    const detected = isEphemeral ? [] : extractWorkspaceLinks(text, { limit: 5 });
+    const keptLinks: StoredResourceLink[] | undefined = detected.length > 0
+      ? detected
+        .filter((link) => !dismissedLinks.has(linkKeyOf(link)))
+        .map((link) => ({ url: link.url, ref: link.ref, ...(link.target ? { target: link.target } : {}) }))
+      : undefined;
     return {
       text: text.trim() ? text : "", mentions, ...(everyone ? { everyone: true } : {}),
       ...(readyFiles.length ? { files: readyFiles } : {}),
-      ...(meeting ? { meeting } : {}), ...(thread ? { thread } : {}), ...(!editing && quoteId && { quote: quoteId }),
+      ...(keptLinks !== undefined ? { links: keptLinks } : {}),
+      ...(meeting && !isEphemeral ? { meeting } : {}),
+      ...(!isEphemeral && linkPreview !== undefined ? { linkPreview } : {}),
+      ...(thread && !isEphemeral ? { thread } : {}), ...(!editing && !isEphemeral && quoteId && { quote: quoteId }),
     };
   }
   const uploadsSettled = canSendAttachments(attached);
@@ -460,13 +534,19 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       finally { setBusy(false); }
       return;
     }
-    // Before a card goes out, who cannot open it, and whether people from outside are here (CHAT-041, CHAT-063).
-    if (!checked && draft.files?.length) {
+    // Before a card goes out, who cannot open it, and whether people from outside are here (CHAT-041, CHAT-063, CHAT-130).
+    const filesToCheck = [
+      ...new Set([
+        ...(draft.files ?? []),
+        ...(draft.links ?? []).filter((link) => isDriveFileCardType(link.ref.type)).map((link) => link.ref.id),
+      ]),
+    ];
+    if (!checked && filesToCheck.length) {
       setBusy(true);
       try {
-        const check = await chatApi.checkFiles(conversation.id, draft.files);
+        const check = await chatApi.checkFiles(conversation.id, filesToCheck);
         if (check.external || check.files.some((entry) => entry.cannotOpen.length)) {
-          setChecking({ files: draft.files, draft, writing: sentText });
+          setChecking({ files: filesToCheck, draft, writing: sentText });
           return;
         }
       } catch (failure) {
@@ -480,7 +560,10 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     if (!spoken && reviewing.current) { reviewing.current = false; setTypedSends((count) => count + 1); }
     setMention(undefined);
     setAttached([]);
+    setDismissedLinks(new Set());
     setMeeting(undefined);
+    setLinkPreview(undefined);
+    setDismissedPreviewUrl(undefined);
     drafts.clear(conversation.id, thread);
     try {
       await onSend(draft);
@@ -623,6 +706,31 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         <small>{t("chat.formatPreview")}</small>
         <MessageText text={preview.text} mentions={preview.mentions ?? []} everyone={preview.everyone ?? false} people={new Map(people.map((person) => [person.id, person]))} me={me}/>
       </section>}
+      {activeLinks.length > 0 && (
+        <div className="ch-composer-links" data-testid="composer-link-previews">
+          {activeLinks.map((link) => {
+            const key = linkKeyOf(link);
+            const card = resolvedLinks.get(key);
+            return (
+              <div key={key} className="ch-composer-link-item">
+                <ResourceCard
+                  card={card ?? { ref: link.ref, state: "restricted", url: link.url }}
+                  loading={!card}
+                />
+                <button
+                  type="button"
+                  className="ch-composer-link-dismiss"
+                  aria-label={t("chat.removeLinkPreview")}
+                  title={t("chat.removeLinkPreview")}
+                  onClick={() => setDismissedLinks((prev) => new Set([...prev, key]))}
+                >
+                  <X size={16} aria-hidden="true"/>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
       <div className="ch-tools" data-empty={empty}>
         {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
@@ -648,6 +756,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       </div>
       <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { enqueueFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
     </div>
+    {linkPreview && <OutsideLinkPreviewCard preview={linkPreview} onRemove={() => { setDismissedPreviewUrl(linkPreview.url); setLinkPreview(null); }}/>}
     {error && <p className="ch-error" role="alert">{error}</p>}
     {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
       setPicking(false);

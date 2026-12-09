@@ -25,12 +25,14 @@ import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { BASE_RECORD_LOCKS, OFFICE_FORMS_PORT } from "@open-workspace/server-core/office-tables";
 import { ORGANIZATION_ROLES } from "@open-workspace/server-core/org-roles";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { RESOURCE_LINKS } from "@open-workspace/server-core/resource-links";
 import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { SERVER_SKILLS } from "@open-workspace/server-core/server-skills";
 import { formsAiFeatures, formsModelUses } from "./ai.ts";
 import { formCapabilities } from "./capabilities.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 import { FORMS_REPOSITORY } from "./repository.ts";
+import { formsResourceLinkResolver, formsResourceLinks } from "./resource-links.ts";
 import { registerFormsRoutes } from "./routes.ts";
 import { createFormsService } from "./service.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
@@ -167,10 +169,12 @@ export const forms: ServerModule = {
       MALWARE_SCANNER,
       SERVER_SKILLS,
       REGION_POLICY,
+      RESOURCE_LINKS,
       { ...RETENTION_PORT, lookup: "on-use" },
       { ...AI_DISCLOSURE_PORT, lookup: "on-use" },
     ],
     configuration: translateSettings(formsSettings, { "zh-CN": settingsZhCN }),
+    resourceLinks: [formsResourceLinks],
     events: [...allFormEvents],
     models: formsModelUses,
     aiFeatures: translateFeatures(formsAiFeatures, { "zh-CN": featuresZhCN }),
@@ -398,6 +402,12 @@ export const forms: ServerModule = {
     });
 
     services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
+    services.find(RESOURCE_LINKS)?.register(formsResourceLinkResolver({
+      repository,
+      documents,
+      service,
+      memberships: services.find(MEMBERSHIPS),
+    }));
 
     const RETENTION_SWEEP_MS = 60 * 60 * 1000;
     let retentionSweeper: NodeJS.Timeout | undefined;

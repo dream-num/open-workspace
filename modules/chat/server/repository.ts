@@ -1,8 +1,9 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SearchMessageType, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
+import type { StoredResourceLink } from "@open-workspace/core/resource-links";
 import type { SpaceMeetingSlot, SpaceMeetingState } from "@open-workspace/core/space-meeting";
 import type { ChatSurveyQuestion, ChatSurveyQuestionSummary, PollState, StandupAnswerEntry, StandupRoundState } from "@open-workspace/core/space-async";
 import { token } from "@open-workspace/server-core/module";
@@ -147,6 +148,8 @@ export interface StoredMessage {
   mentions: string[];
   everyone: boolean;
   files: string[];
+  /** Workspace resource links recognized on this message: URL, ResourceRef, and optional target only (CHAT-130). */
+  links?: StoredResourceLink[];
   /**
    * What its posting gave the conversation's members on each file, by file id (the owner's answer of 2026-12-04, item
    * 10): a document posted into a conversation is a card sent as "can view" or "can edit".
@@ -156,10 +159,13 @@ export interface StoredMessage {
   notice?: Notice;
   /** A voice message's recording. */
   voice?: StoredVoice;
+  /** Accepted outside https link preview stored on this message (CHAT-131). */
+  linkPreview?: OutsideLinkPreview;
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
-export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number }
+export interface ReadPosition { workspace: string; conversation: string; user: string; thread: string; position: number; at: number; markedUnread?: boolean }
+export interface StoredStarredMessage { workspace: string; personId: string; messageId: string; conversationId: string; starredAt: number }
 export interface Follow { workspace: string; conversation: string; thread: string; user: string; following: boolean; at: number }
 export interface StoredNotification {
   workspace: string; id: string; user: string; conversation: string; thread: string; message: string; position: number;
@@ -531,6 +537,19 @@ export interface StoredProviderMedia {
   createdAt: number;
 }
 
+/** Per-organization cached outside link preview entry (migration 776; CHAT-131, CHAT-132). */
+export interface StoredLinkPreviewCache {
+  workspace: string;
+  urlHash: string;
+  url: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+  faviconUrl?: string;
+  imageKey?: string;
+  fetchedAt: number;
+}
+
 export interface ChatRepository {
   /** Pinned messages of a conversation, newest pin first (CHAT-014, AGH-224). */
   pins(workspace: string, conversation: string): Promise<StoredPin[]>;
@@ -767,6 +786,14 @@ export interface ChatRepository {
   reads(workspace: string, user: string, conversation: string): Promise<ReadPosition[]>;
   /** Moves a read position forward. Answers whether it moved. */
   putRead(entry: ReadPosition): Promise<boolean>;
+  /** Sets a read position explicitly (allowing moving backward when marking as unread; CHAT-141). Answers whether it changed. */
+  setRead(entry: ReadPosition): Promise<boolean>;
+
+  /** Private per-person starred messages (CHAT-142). */
+  starMessage(entry: StoredStarredMessage): Promise<boolean>;
+  unstarMessage(workspace: string, personId: string, messageId: string): Promise<boolean>;
+  starredMessageIds(workspace: string, personId: string, messageIds: readonly string[]): Promise<string[]>;
+  starredMessages(workspace: string, personId: string, query: { beforeAt?: number; beforeId?: string; limit: number }): Promise<StoredStarredMessage[]>;
 
   follows(workspace: string, user: string, conversation: string): Promise<Follow[]>;
   followers(workspace: string, conversation: string, thread: string): Promise<Follow[]>;
@@ -832,7 +859,7 @@ export interface ChatRepository {
   putProviderMedia(entry: StoredProviderMedia): Promise<void>;
   providerMedia(workspace: string, id: string): Promise<StoredProviderMedia | undefined>;
 
-  /** Lifecycle, conversation controls, type-filtered search and ephemeral helpers (CL1; migration 780). */
+  /** Lifecycle, conversation controls, type-filtered search and ephemeral helpers (CL1; migration 800). */
   setPin(workspace: string, conversation: string, user: string, pinnedAt: number | null, at: number): Promise<void>;
   clearHistory(workspace: string, conversation: string, user: string, position: number, at: number): Promise<number>;
   dueForExpiry(workspace: string, now: number, limit: number): Promise<StoredMessage[]>;
@@ -842,6 +869,12 @@ export interface ChatRepository {
   searchByType(workspace: string, filter: { conversations: string[]; floors: Record<string, number>; type: SearchMessageType; sender?: string; after?: number; before?: number; beforePosition?: number; now: number; limit: number }): Promise<StoredMessage[]>;
   unclassifiedMessages(workspace: string, limit: number): Promise<StoredMessage[]>;
   setMessageClassifications(workspace: string, updates: { id: string; hasImage: boolean; hasVideo: boolean; hasLink: boolean; hasFile: boolean; classifiedAt: number }[]): Promise<void>;
+
+  /** Per-organization outside link preview cache and blob reference counting (migration 776; CHAT-131 to CHAT-133). */
+  linkPreviewCache(workspace: string, urlHash: string): Promise<StoredLinkPreviewCache | undefined>;
+  putLinkPreviewCache(entry: StoredLinkPreviewCache): Promise<void>;
+  deleteLinkPreviewCacheByImage(workspace: string, imageKey: string): Promise<void>;
+  linkPreviewImageReferences(workspace: string, imageKey: string): Promise<number>;
 }
 
 /** The database layer answers it, and the server entry binds it. */

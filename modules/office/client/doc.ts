@@ -1,7 +1,8 @@
 import {
-  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
-import { DocSelectionManagerService, DocStateChangeManagerService } from "@univerjs/docs";
+import { DocSelectionManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
+import { UnitAction } from "@univerjs/protocol";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
@@ -12,7 +13,9 @@ import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
 import { documentSurface } from "./doc-surface";
+import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
+import { findHeadingOffset } from "./link-target";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 
 export { menus, toolbar } from "./doc.menus";
@@ -25,6 +28,8 @@ export interface DocSession extends EditorSession {
   document: Document;
   /** Whether the document flows without page boundaries. Page features such as footnotes and breaks need pages. */
   pageless: () => boolean;
+  /** Reads the selected span or enclosing non-empty paragraph for "Use as evidence" (BP91). */
+  activeParagraph: () => (ExtractedDocParagraph & { segmentId?: string }) | undefined;
 }
 
 /**
@@ -43,7 +48,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const kind = flavor === DocumentFlavor.MODERN ? "smartdoc" : "doc";
-  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected, file.id, options.view, options.presentation);
+  const joined = together && await together.collaborationPlugins(kind, container, true, file.protected, file.id, options.view, options.presentation, file.capabilities);
   const type = univerLocale(locale);
   const packs = await docLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.doc"));
@@ -81,9 +86,13 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     }
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
-    const selections = univer.__getInjector().get(DocSelectionManagerService);
+    const injector = univer.__getInjector();
+    const selections = injector.get(DocSelectionManagerService);
+    const permissionService = injector.get(IPermissionService);
+    if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
     return {
       api: univerAPI, document, commands: commandBridge(univer),
+      readOnly: (locked) => setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
       focusPassage({ anchor, text }) {
@@ -116,6 +125,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
         try {
           if (segmentId) selections.replaceDocRanges([{ startOffset: start, endOffset: end, segmentId }], { unitId: file.id, subUnitId: file.id });
           else document.setSelection(start, end);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      focusLinkTarget(target) {
+        if (!target.heading) return false;
+        const range = findHeadingOffset(
+          document.save().body,
+          target.heading,
+          (style) => style === NamedStyleType.TITLE || style === NamedStyleType.SUBTITLE
+            || (style !== undefined && style >= NamedStyleType.HEADING_1 && style <= NamedStyleType.HEADING_5),
+        );
+        if (!range) return false;
+        try {
+          document.setSelection(range.start, range.end);
           return true;
         } catch {
           return false;
@@ -157,6 +182,22 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
       zoom: (ratio) => univerAPI.executeCommand(SetDocZoomRatioCommand.id, { documentId: file.id, zoomRatio: ratio }),
       watermark: watermarkControl(univerAPI),
       pageless,
+      activeParagraph: () => {
+        const range = selections.getActiveTextRange();
+        const snapshot = document.save();
+        const segmentId = range?.segmentId?.trim() || undefined;
+        const body = segmentId
+          ? (snapshot.headers?.[segmentId] ?? snapshot.footers?.[segmentId])?.body
+          : snapshot.body;
+        const stream = body?.dataStream ?? "";
+        const extracted = extractDocParagraphFromStream(
+          stream,
+          range?.startOffset ?? 0,
+          range?.endOffset ?? range?.startOffset ?? 0,
+        );
+        if (!extracted) return undefined;
+        return segmentId ? { ...extracted, segmentId } : extracted;
+      },
       // A stored document may be in the other format, from the time one product offered both.
       belongsTo: pageless() === (flavor === DocumentFlavor.MODERN) ? undefined : pageless() ? "smartdoc" : "doc",
     };

@@ -18,7 +18,9 @@ import type {
   EvidenceKind,
   EvidenceProvenance,
   GradedOutcomeState,
+  OutcomeStepDefinition,
   OutcomeStepState,
+  RecommendationAdoptionLabel,
   StanceKind,
 } from "@open-workspace/core/decisions";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
@@ -110,6 +112,19 @@ export interface DecisionSourceProvider {
   ): Promise<{ status: string; title?: string; href?: string; updatedAt?: string } | undefined>;
 }
 
+export interface ApprovalTemplateDecisionTypeSyncInput {
+  id: string;
+  slug: string;
+  name: string;
+  description?: string;
+  scopeDepartmentId?: string | null;
+  formTemplateId?: string;
+  requiredMaterials?: string[];
+  reviewPeriodDays?: number;
+  outcomeSteps?: OutcomeStepDefinition[];
+  enabled?: boolean;
+}
+
 /**
  * Provided by `modules/decisions/server`; consumed optionally (`on-use`) by Approvals, Pending Changes,
  * Minutes, Chat, Office Comments, Flows, AIOps, and AI Releases to register and emit decision proposals.
@@ -119,6 +134,8 @@ export interface DecisionSourcePort {
   propose(context: ExecutionContext, input: DecisionProposalInput): Promise<DecisionRecord>;
   syncResolution(context: ExecutionContext, input: DecisionSourceResolution): Promise<DecisionRecord | undefined>;
   findBySource(context: ExecutionContext, sourceRef: ResourceRef): Promise<DecisionRecord | undefined>;
+  /** Synchronizes a published BP55 approval template into its corresponding decision type (BP76; Z.10). */
+  syncApprovalTemplate?(context: ExecutionContext, input: ApprovalTemplateDecisionTypeSyncInput): Promise<void>;
 }
 
 export const DECISION_SOURCE_PORT = token<DecisionSourcePort>(
@@ -467,5 +484,79 @@ export interface DecisionAgentReviewPort {
 export const DECISION_AGENT_REVIEW_PORT = token<DecisionAgentReviewPort>(
   "decisions.agent-review",
   "synchronizes BP60 pending-change confirmations and discards back to delegated agent decisions",
+  "on-use",
+);
+
+// ---------------------------------------------------------------------------
+// 5. DECISION_TRACE_EXPORT_PORT (BP76 / BP54 follow-up; Z.9, Z.17 E.13)
+// ---------------------------------------------------------------------------
+
+export interface DecisionTraceExportEvidenceEntry {
+  item: EvidenceItem;
+  rootOriginId: string;
+  sameSourceGroupId: string;
+  isRestatement: boolean;
+  /** True when the root origin or any ancestor in `wasDerivedFrom` was withdrawn or rejected. */
+  rootWithdrawnOrRejected?: boolean;
+}
+
+export interface DecisionTraceExportRecommendationLabel {
+  id: string;
+  recommendationId: string;
+  optionId: string;
+  recommendedVersion: number;
+  chosenOptionId: string;
+  chosenVersion?: number;
+  adoptionLabel: RecommendationAdoptionLabel;
+  preferencePair?: {
+    optionId: string;
+    recommendedVersion: number;
+    finalVersion: number;
+    recommendedSummary?: string;
+    finalSummary?: string;
+    proposingEvidenceId?: string;
+  };
+  byId: string;
+  byKind: "person" | "agent";
+  onBehalfOf?: string;
+  decidedAt: number;
+}
+
+export interface DecisionTraceExportRecord {
+  decision: DecisionRecord;
+  typeSlug?: string;
+  typeName?: string;
+  /** Organization-wide decisions may enter training exports; restricted decisions are retrieval/evaluation-only (DEC-BP-044). */
+  audience: "org_wide" | "restricted";
+  /** True when the decision or its project is currently protected by an active BP21 or decision legal hold. */
+  underLegalHold: boolean;
+  /** Distinct contributor user ids participating in this decision trace (for opt-out & erasure checks; never exported). */
+  contributorUserIds: string[];
+  evidence: DecisionTraceExportEvidenceEntry[];
+  recommendationLabels: DecisionTraceExportRecommendationLabel[];
+  reviews: Array<{
+    id: string;
+    status: string;
+    verdict?: "kept" | "adjusted" | "reversed";
+    reviewedAt?: string;
+  }>;
+}
+
+export interface DecisionTraceExportPort {
+  listTracesForDataset(
+    context: ExecutionContext,
+    filter?: {
+      decisionTypeIds?: readonly string[];
+      departmentIds?: readonly string[];
+      sinceMs?: number;
+      untilMs?: number;
+      limit?: number;
+    },
+  ): Promise<DecisionTraceExportRecord[]>;
+}
+
+export const DECISION_TRACE_EXPORT_PORT = token<DecisionTraceExportPort>(
+  "decisions.trace-export",
+  "supplies structured decision traces with bitemporal evidence assertions, lineage, and E.2 option-version adoption labels for BP54 dataset export",
   "on-use",
 );

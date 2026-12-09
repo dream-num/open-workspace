@@ -76,14 +76,14 @@ const ajv = new Ajv();
 
 test("all DECISION_CAPABILITIES and DECISION_EVENTS satisfy CAPABILITY_ID and EVENT_TYPE while invalid IDs are rejected", () => {
   const capIds = Object.values(DECISION_CAPABILITIES);
-  assert.equal(capIds.length, 39);
+  assert.equal(capIds.length, 51);
   assert.equal(new Set(capIds).size, capIds.length);
   for (const id of [...capIds, ...Object.values(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES)]) {
     assert.match(id, CAPABILITY_ID, `capability id failed CAPABILITY_ID: ${id}`);
   }
 
   const eventTypes = Object.values(DECISION_EVENTS);
-  assert.equal(eventTypes.length, 20);
+  assert.equal(eventTypes.length, 23);
   assert.equal(new Set(eventTypes).size, eventTypes.length);
   for (const type of [...eventTypes, ...Object.values(AUTHORIZATION_DECISION_RIGHTS_EVENTS)]) {
     assert.match(type, EVENT_TYPE, `event type failed EVENT_TYPE: ${type}`);

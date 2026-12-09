@@ -366,13 +366,15 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await expect(authorRow).toBeVisible();
       const msgId = (await authorRow.getAttribute("data-message"))!;
 
-      // Author sees Edit disabled with refusal reason, Remove still enabled.
+      // Author sees Edit disabled with refusal reason (toolbar), Delete still enabled (More menu).
       await authorRow.hover();
       const editBtnDisabled = authorRow.getByRole("button", { name: "Edit", exact: true });
-      const removeBtnEnabled = authorRow.getByRole("button", { name: "Remove", exact: true });
       await expect(editBtnDisabled).toBeDisabled();
       await expect(editBtnDisabled).toHaveAttribute("title", "Your organization does not allow editing sent messages.");
-      await expect(removeBtnEnabled).toBeEnabled();
+      await authorRow.getByRole("button", { name: "More options", exact: true }).click();
+      const deleteItemEnabled = authorRow.getByRole("menuitem", { name: "Delete", exact: true });
+      await expect(deleteItemEnabled).toBeEnabled();
+      await ada.keyboard.press("Escape");
 
       // 3. Re-enable Edit, disable Delete only.
       await visit(hedy, "#/admin/p/chat.overview");
@@ -382,24 +384,26 @@ test.describe("Chat classified search, pinning, personal clear, and edit/delete 
       await hedy.getByRole("region", { name: "Chat policies" }).getByRole("button", { name: "Save policies" }).click();
       await expect(hedy.getByRole("region", { name: "Chat policies" }).getByText("Chat policies saved.")).toBeVisible();
 
-      // Author reloads space -> Edit is now enabled, Remove is disabled with refusal reason!
+      // Author reloads space -> Edit is now enabled, Delete is disabled with refusal reason in More menu!
       await openConversation(ada, space.id);
       const reloadedRow = timeline(ada).locator(`article[data-message="${msgId}"]`);
       await expect(reloadedRow).toBeVisible();
       await reloadedRow.hover();
       await expect(reloadedRow.getByRole("button", { name: "Edit", exact: true })).toBeEnabled();
-      const removeBtnDisabled = reloadedRow.getByRole("button", { name: "Remove", exact: true });
-      await expect(removeBtnDisabled).toBeDisabled();
-      await expect(removeBtnDisabled).toHaveAttribute("title", "Your organization does not allow deleting sent messages.");
+      await reloadedRow.getByRole("button", { name: "More options", exact: true }).click();
+      const deleteItemDisabled = reloadedRow.getByRole("menuitem", { name: /Delete/ });
+      await expect(deleteItemDisabled).toBeDisabled();
+      await expect(deleteItemDisabled).toHaveAttribute("title", "Your organization does not allow deleting sent messages.");
 
-      // Space manager Hedy STILL sees enabled Remove on Ada's message and can moderate it!
+      // Space manager Hedy STILL sees enabled Delete on Ada's message in More menu and can moderate it!
       await openConversation(hedy, space.id);
       const managerRow = timeline(hedy).locator(`article[data-message="${msgId}"]`);
       await expect(managerRow).toBeVisible();
       await managerRow.hover();
-      const managerRemove = managerRow.getByRole("button", { name: "Remove", exact: true });
-      await expect(managerRemove).toBeEnabled();
-      await managerRemove.click();
+      await managerRow.getByRole("button", { name: "More options", exact: true }).click();
+      const managerDelete = managerRow.getByRole("menuitem", { name: "Delete", exact: true });
+      await expect(managerDelete).toBeEnabled();
+      await managerDelete.click();
       await expect(managerRow.getByText("Message removed", { exact: true })).toBeVisible();
     } finally {
       await hedy.setViewportSize({ width: 1440, height: 900 }).catch(() => {});

@@ -1,20 +1,23 @@
-import { callCardState, chatRoute, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
+import { callCardState, chatRoute, DEFAULT_QUICK_REACTIONS, describeHistory, type CallNotice, type ChatApprovalCard, type ChatAuthor, type ChatMessage, type ChatPerson, type ConversationView, type FileCard, type Notice, type TakeBackPolicy, type TodoReminderCard } from "@open-workspace/chat-contracts";
 import { Quote } from "./Quote";
 import type { TranslatedMention } from "@open-workspace/core/translation";
 import { routes } from "@open-workspace/core/api";
+import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById, kindById } from "@open-workspace/client-core/apps";
+import { appById } from "@open-workspace/client-core/apps";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
-import type { Kind } from "@open-workspace/client-core/model";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Lock, Pencil, Play, Reply, SmilePlus, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
+import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
+import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
+import { FileCardAccess } from "./FileCardAccess";
 import { ImageLightbox, InlineVideoCard } from "./MediaViewer";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
@@ -22,6 +25,7 @@ import { ThreadTaskStatus } from "./Task";
 import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
 import { PollCard } from "./SpacePolls";
 import { SurveyCard } from "./SpaceSurveys";
+import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -52,56 +56,99 @@ export function External() {
   return <span className="ch-chip external" title={t("chat.externalMeans")}>{t("chat.external")}</span>;
 }
 
-/** The way back from a file to the message that sent it (CHAT-043). */
-export function fileLink(message: ChatMessage, file: string) {
+/** The way back from a file or resource link to the message that sent it (CHAT-043, CHAT-134). */
+export function fileLink(message: ChatMessage, file: string, target?: ResourceLinkTarget, type = DRIVE_FILE_TYPE) {
   const route = chatRoute({ conversation: message.conversation, ...(message.thread ? { thread: message.thread } : {}), message: message.id });
-  return `#${withReturn(`/file/${encodeURIComponent(file)}`, { route, label: message.thread ? "thread" : "conversation" })}`;
+  const params = new URLSearchParams();
+  if (target?.range) params.set("range", target.range);
+  if (target?.slide) params.set("slide", target.slide);
+  if (target?.heading) params.set("heading", target.heading);
+  const query = params.toString();
+  const basePath = type === DRIVE_FOLDER_TYPE
+    ? `/drive/folder/${encodeURIComponent(file)}`
+    : `/file/${encodeURIComponent(file)}`;
+  const withTarget = query ? `${basePath}?${query}` : basePath;
+  return `#${withReturn(withTarget, { route, label: message.thread ? "thread" : "conversation" })}`;
+}
+
+function cardFromFile(file: FileCard): ResolvedCard {
+  const ref = { workspace: "", type: DRIVE_FILE_TYPE, id: file.id };
+  if (file.card) {
+    if (file.card.state === "ok" && file.kind === "upload" && !file.card.cover && viewerFor({ name: file.name ?? "", mediaType: file.mediaType }) === "image") {
+      return { ...file.card, cover: { image: routes.fileContent(file.id) } };
+    }
+    return file.card;
+  }
+  if (file.state === "restricted") return { ref, state: "restricted" };
+  if (file.state === "deleted") return { ref, state: "deleted" };
+  if (file.state === "trashed") return { ref, state: "trashed", ...(file.name ? { name: file.name } : {}) };
+  const image = file.kind === "upload" && viewerFor({ name: file.name ?? "", mediaType: file.mediaType }) === "image";
+  const kind = (file.kind ?? "upload") as ResolvedCardKind;
+  return {
+    ref,
+    state: "ok",
+    kind,
+    name: file.name ?? "",
+    ...(image ? { cover: { image: routes.fileContent(file.id) } } : {}),
+    owner: { id: "", name: "", isCaller: false },
+    activity: { savedAt: 0 },
+    reader: { role: file.shared ?? "viewer", canShare: Boolean(file.canShare), canManage: false },
+    ...(file.shared ? { grant: { to: "conversation", role: file.shared } } : {}),
+    summarize: false,
+  };
+}
+
+export function MessageResourceCard({
+  card,
+  message,
+  conversation,
+  me,
+  aiDisclosure,
+}: {
+  card: ResolvedCard;
+  message: ChatMessage;
+  conversation?: ConversationView;
+  me?: string;
+  aiDisclosure?: FileCard["aiDisclosure"];
+}) {
+  const t = useT();
+  const [live, setLive] = useState<ResolvedCard>(card);
+  useEffect(() => setLive(card), [card]);
+  const href = isDriveFileCardType(live.ref.type) || live.ref.type === DRIVE_FOLDER_TYPE
+    ? fileLink(message, live.ref.id, live.target, live.ref.type)
+    : live.url;
+  const accessControl = live.state === "ok" && conversation && me !== undefined
+    ? <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
+    : undefined;
+  return (
+    <div className="ch-rc-wrap" onClick={(event) => event.stopPropagation()}>
+      <ResourceCard card={live} href={href} accessControl={accessControl}/>
+      {aiDisclosure?.containsAiGenerated && (
+        <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>
+          {t("chat.aiDisclosure.containsAi")}
+        </span>
+      )}
+    </div>
+  );
 }
 
 /**
- * The cover of a document posted into the conversation (the owner's answer of 2026-12-04, item 10): drawn by the server
- * from its saved content and asked for again each time the conversation is entered, never kept, so that it shows the
- * document as it is now and only to a reader who may open it. Without a cover, the kind's icon.
+ * Renders an uploaded media attachment (image with in-chat lightbox or video with click-to-play 206 Range streaming;
+ * CHAT-043, CHAT-152), or falls back to the unified LK3 ResourceCard for documents, non-media uploads, and restricted/
+ * trashed/deleted states so unauthorized readers never learn the filename or fetch media bytes.
  */
-function SharedCover({ card }: { card: FileCard }) {
-  const [url, setUrl] = useState<string>();
-  useEffect(() => {
-    const unit = card.kind ? kindById(card.kind as Kind)?.cover?.unit : undefined;
-    if (!unit) return;
-    let live = true;
-    let made: string | undefined;
-    void (async () => {
-      const content = await fetch(routes.fileContent(card.id), { cache: "no-store" });
-      if (!content.ok || content.status === 204 || content.headers.get("Content-Type")?.includes("json") === false) return;
-      const drawn = await fetch(window.location.origin + routes.cover(unit), { method: "POST", headers: { "Content-Type": "application/json" }, body: await content.text(), cache: "no-store" });
-      if (!drawn.ok) return;
-      made = URL.createObjectURL(await drawn.blob());
-      if (live) setUrl(made);
-      else URL.revokeObjectURL(made);
-    })().catch(() => {});
-    return () => { live = false; if (made) URL.revokeObjectURL(made); };
-  }, [card.id, card.kind]);
-  return url ? <img className="ch-card-cover" src={url} alt="" draggable={false}/> : <span className="ch-card-cover none" aria-hidden><ProductIcon kind={card.kind ?? ""} size={32}/></span>;
-}
-
-export function Card({ card, message }: { card: FileCard; message: ChatMessage }) {
+function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card: FileCard; message: ChatMessage; conversation?: ConversationView; me?: string; viewer: "image" | "video" }) {
   const t = useT();
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [live, setLive] = useState<ResolvedCard>(() => cardFromFile(card));
+  useEffect(() => setLive(cardFromFile(card)), [card]);
   const imageTriggerRef = useRef<HTMLButtonElement>(null);
-  if (card.state !== "ok") {
-    // A reader without access (or for trashed/deleted cards) learns nothing of the file: no preview, player or name (CHAT-040, CHAT-044, CHAT-152).
-    const text = card.state === "restricted" ? t("chat.fileRestricted") : card.state === "trashed" ? t("chat.fileTrashed") : t("chat.fileDeleted");
-    return <div className={`ch-card ${card.state}`} role="group" aria-label={text}><Lock size={20}/><span>{text}</span></div>;
-  }
-  const upload = card.kind === "upload";
-  const viewer = upload ? viewerFor({ name: card.name ?? "", mediaType: card.mediaType }) : "none";
-  const Icon = upload ? uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) : File;
-  const image = upload && viewer === "image";
-  const video = upload && viewer === "video";
+  const Icon = uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) ?? File;
+  const image = viewer === "image";
+  const video = viewer === "video";
   const driveHref = fileLink(message, card.id);
   const name = card.name ?? "";
   return <div className={`ch-card ${card.shared ? "shared" : ""} ${image ? "ch-card-image" : ""} ${video ? "ch-card-video" : ""}`} role="group" aria-label={t("chat.fileCard", { name })}>
-    {card.shared && !upload && <a className="ch-preview" href={driveHref} tabIndex={-1}><SharedCover card={card}/></a>}
     {image && (
       <button
         ref={imageTriggerRef}
@@ -115,14 +162,29 @@ export function Card({ card, message }: { card: FileCard; message: ChatMessage }
     )}
     {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
     <a className="ch-card-row" href={driveHref}>
-      {upload ? <Icon size={20} className="ch-card-icon"/> : <ProductIcon kind={card.kind ?? ""} size={20}/>}
+      <Icon size={20} className="ch-card-icon"/>
       <span className="ch-card-name">{name}</span>
       {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
-      {card.shared && <span className="ch-chip ch-card-shared" title={t("chat.shared.means")}>{t(`chat.shared.${card.shared}`)}</span>}
+      {card.shared && <span className="ch-chip ch-card-shared">{t(`chat.shared.${card.shared}`)}</span>}
       <span className="ch-card-open">{t("chat.open")}</span>
     </a>
+    {live.state === "ok" && conversation && me !== undefined && (
+      <div className="ch-media-access" onClick={(event) => event.stopPropagation()}>
+        <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
+      </div>
+    )}
     {lightboxOpen && image && <ImageLightbox card={card} driveHref={driveHref} triggerRef={imageTriggerRef} onClose={() => setLightboxOpen(false)}/>}
   </div>;
+}
+
+export function Card({ card, message, conversation, me }: { card: FileCard; message: ChatMessage; conversation?: ConversationView; me?: string }) {
+  if (card.state === "ok" && card.kind === "upload") {
+    const viewer = viewerFor({ name: card.name ?? "", mediaType: card.mediaType });
+    if (viewer === "image" || viewer === "video") {
+      return <MediaAttachmentCard card={card} message={message} conversation={conversation} me={me} viewer={viewer}/>;
+    }
+  }
+  return <MessageResourceCard card={cardFromFile(card)} message={message} conversation={conversation} me={me} aiDisclosure={card.aiDisclosure}/>;
 }
 
 /**
@@ -364,6 +426,8 @@ export interface MessageActions {
   translate?(message: ChatMessage): Promise<Translation>;
   /** Its translation for a reader who turned automatic translation on; nothing when it reads as written. */
   automatic?(message: ChatMessage): Promise<Translation | undefined>;
+  /** The caller's three recent quick-reaction emoji (CHAT-139). */
+  quickReactions?: readonly string[];
   react(message: ChatMessage, emoji: string, on: boolean): void;
   reply?(message: ChatMessage): void;
   edit?(message: ChatMessage): void;
@@ -371,9 +435,14 @@ export interface MessageActions {
   cancelTask(message: ChatMessage, task: string): Promise<void>;
   quote?(message: ChatMessage): void;
   forward?(message: ChatMessage): void;
+  markUnread?(message: ChatMessage): void;
+  toggleStar?(message: ChatMessage): void;
   pin?(message: ChatMessage): void;
+  toInbox?(message: ChatMessage): void;
+  toTask?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
+  useAsEvidence?(message: ChatMessage): void;
   copyLink?(message: ChatMessage): void;
 }
 
@@ -450,7 +519,7 @@ export function MessageView(props: MessageProps) {
   const { message, me } = props;
   // Matrix can deliver different edit events in the same millisecond.
   // A voice message keeps its player while its transcript arrives: what is playing goes on playing.
-  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, message.expiresAt, message.readTriggeredAt, locale]);
+  const version = JSON.stringify([me, message.conversation, message.id, message.edited, message.voice ? "" : message.text, message.unavailable, message.removed, locale]);
   return <MessageRow key={version} {...props} locale={locale}/>;
 }
 
@@ -505,6 +574,12 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     catch (failure) { setAsking({ error: errorText(failure) }); }
   }
   const [reacting, setReacting] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const moreTriggerRef = useRef<HTMLButtonElement>(null);
+  const moreMenuRef = useRef<HTMLDivElement>(null);
+  const longPressTimer = useRef<number | undefined>(undefined);
+  const longPressOrigin = useRef<{ x: number; y: number } | undefined>(undefined);
   const effectiveTakeBack = takeBack ?? conversation.takeBack;
   const messageWindows = conversation.messageWindows;
   const nonMessageCard = Boolean(message.notice || message.approvalCard || message.meetingProposal);
@@ -528,6 +603,44 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining + 250, 2_147_000_000));
     return () => window.clearTimeout(timer);
   }, [nextDeadline, mine, message.removed, nonMessageCard]);
+  useEffect(() => () => { if (longPressTimer.current !== undefined) window.clearTimeout(longPressTimer.current); }, []);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const focusFirst = window.requestAnimationFrame(() => {
+      const items = moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)');
+      items?.[0]?.focus();
+    });
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (moreMenuRef.current?.contains(target) || moreTriggerRef.current?.contains(target)) return;
+      setMoreOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMoreOpen(false);
+        moreTriggerRef.current?.focus();
+      }
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFirst);
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setSheetOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [sheetOpen]);
   const refreshClock = () => {
     if (nextDeadline !== undefined) setNow(Date.now());
   };
@@ -554,9 +667,155 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       : deleteDeadline !== undefined && now > deleteDeadline && messageWindows
         ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
         : undefined;
+  const quickEmojis = actions.quickReactions?.length ? actions.quickReactions.slice(0, 3) : [...DEFAULT_QUICK_REACTIONS];
+  const canEdit = Boolean(mine && actions.edit && !message.voice && !message.unavailable);
+  const threadInline = Boolean(actions.reply);
+
+  type MoreItem = {
+    key: string;
+    label: string;
+    icon: ReactNode;
+    onSelect?: () => void;
+    disabled?: boolean;
+    reason?: string;
+    danger?: boolean;
+    testId?: string;
+  };
+  const group1: MoreItem[] = [];
+  if (actions.reply && !threadInline) {
+    group1.push({ key: "replyInThread", label: t("chat.replyInThread"), icon: <MessageCircleReply size={18}/>, onSelect: () => actions.reply!(message) });
+  }
+  if (actions.quote && !message.unavailable) {
+    group1.push({ key: "quote", label: t("chat.quote.action"), icon: <Reply size={18}/>, onSelect: () => actions.quote!(message) });
+  }
+  if (actions.forward && !message.unavailable) {
+    group1.push({ key: "forward", label: t("chat.forward.action"), icon: <Reply size={18} className="ch-forward-icon"/>, onSelect: () => actions.forward!(message) });
+  }
+
+  const group2: MoreItem[] = [];
+  if (actions.markUnread) {
+    group2.push({ key: "markUnread", label: t("chat.markAsUnread"), icon: <Mail size={18}/>, onSelect: () => actions.markUnread!(message) });
+  }
+  if (actions.toggleStar) {
+    group2.push({
+      key: "star",
+      label: message.starred ? t("chat.message.unstar") : t("chat.message.star"),
+      icon: message.starred ? <StarFilled size={18}/> : <Star size={18}/>,
+      onSelect: () => actions.toggleStar!(message),
+    });
+  }
+  if (actions.pin && conversation.kind !== "self" && !message.unavailable) {
+    group2.push({ key: "pin", label: t("chat.pin.action"), icon: <Pin size={18}/>, onSelect: () => actions.pin!(message) });
+  }
+  if (actions.toInbox && !message.unavailable) {
+    group2.push({ key: "toInbox", label: t("chat.forwardToInbox"), icon: <MoveToInbox size={18}/>, onSelect: () => actions.toInbox!(message) });
+  }
+  if (actions.toTask && !message.unavailable) {
+    group2.push({ key: "toTask", label: t("chat.addToTasks"), icon: <CircleCheck size={18}/>, onSelect: () => actions.toTask!(message) });
+  }
+  if (actions.copyLink) {
+    group2.push({ key: "copyLink", label: t("chat.copyLink"), icon: <LinkIcon size={18}/>, onSelect: () => actions.copyLink!(message) });
+  }
+  if (canTranslate) {
+    group2.push({ key: "translate", label: t("chat.translateMessage"), icon: <Globe size={18}/>, disabled: asking === "loading", onSelect: () => void translate() });
+  }
+  if (actions.makeDecision && !message.unavailable) {
+    group2.push({ key: "makeDecision", label: t("chat.makeDecision"), icon: <ListChecks size={18}/>, testId: "chat-make-decision", onSelect: () => actions.makeDecision!(message) });
+  }
+  if (actions.proposeForDecision && !message.unavailable) {
+    group2.push({ key: "proposeForDecision", label: t("chat.proposeForDecision"), icon: <ListChecks size={18}/>, testId: "chat-propose-for-decision", onSelect: () => actions.proposeForDecision!(message) });
+  }
+  if (actions.useAsEvidence && !message.unavailable) {
+    group2.push({ key: "useAsEvidence", label: t("chat.useAsEvidence"), icon: <Bookmark size={18}/>, testId: "chat-use-as-evidence", onSelect: () => actions.useAsEvidence!(message) });
+  }
+
+  const group3: MoreItem[] = [];
+  if (!nonMessageCard && actions.remove) {
+    if (conversation.kind !== "ephemeral" && effectiveTakeBack?.mode === "recall") {
+      if (mine) {
+        if (!deleteDisabledReason && !recallExpired) {
+          group3.push({ key: "recall", label: t("chat.recall"), icon: <Undo2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+        } else if (manager) {
+          group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+        } else {
+          group3.push({ key: "recallDisabled", label: t("chat.recall"), icon: <Undo2 size={18}/>, disabled: true, reason: deleteDisabledReason ?? recallReason });
+        }
+      } else if (manager) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      }
+    } else if (mine) {
+      if (!deleteDisabledReason) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      } else if (manager) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      } else {
+        group3.push({ key: "deleteDisabled", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, disabled: true, reason: deleteDisabledReason });
+      }
+    } else if (manager) {
+      group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+    }
+  }
+  const moreGroups = [group1, group2, group3].filter((group) => group.length > 0);
+
+  function handleMoreMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = Array.from(moreMenuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ?? []);
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length].focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    } else if (event.key === "Tab") {
+      setMoreOpen(false);
+    }
+  }
+
+  function clearLongPress() {
+    if (longPressTimer.current !== undefined) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = undefined;
+    }
+    longPressOrigin.current = undefined;
+  }
+
+  function handlePointerDown(event: ReactPointerEvent<HTMLElement>) {
+    if (removed) return;
+    if (event.pointerType === "mouse" && !(window.matchMedia?.("(max-width: 600px)").matches)) return;
+    if ((event.target as HTMLElement | null)?.closest("button, a, input, textarea, [role='menu'], [role='dialog']")) return;
+    clearLongPress();
+    longPressOrigin.current = { x: event.clientX, y: event.clientY };
+    longPressTimer.current = window.setTimeout(() => {
+      longPressTimer.current = undefined;
+      refreshClock();
+      setSheetOpen(true);
+    }, 450);
+  }
+
+  function handlePointerMove(event: ReactPointerEvent<HTMLElement>) {
+    if (!longPressOrigin.current) return;
+    const dx = event.clientX - longPressOrigin.current.x;
+    const dy = event.clientY - longPressOrigin.current.y;
+    if (dx * dx + dy * dy > 100) clearLongPress();
+  }
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
-    onMouseEnter={refreshClock} onFocus={refreshClock}>
+    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
+    onMouseEnter={refreshClock} onFocus={refreshClock}
+    onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
+    onContextMenu={(event) => {
+      if (removed || !window.matchMedia?.("(max-width: 600px)").matches) return;
+      if ((event.target as HTMLElement | null)?.closest("a, input, textarea")) return;
+      event.preventDefault();
+      refreshClock();
+      setSheetOpen(true);
+    }}>
     <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
@@ -566,6 +825,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
           <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
         )}
+        {message.starred && !removed && <span className="ch-starred-mark" title={t("chat.message.starred")} aria-label={t("chat.message.starred")}><StarFilled size={12} aria-hidden/></span>}
       </div>}
       {compact && conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
         <div className="ch-head ch-head-ephemeral">
@@ -595,8 +855,23 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>}
         {app && message.thread && message.task && <ThreadTaskStatus key={message.task.task} conversation={conversation.id} task={message.task} me={me} onCancel={(id) => actions.cancelTask(message, id)}/>}
         {message.edited && <span className="ch-edited">{t("chat.edited")}</span>}
-        {/* The space agent's answer cites its files as cards, and a shared document it posts is shown as a card too, each opened under its reader's own access (AGH-210, AGH-243, CHAT-040). */}
-        {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => <Card key={card.id} card={card} message={message}/>)}
+        {/* File attachments and recognized workspace link cards hang underneath the bubble (CHAT-040, CHAT-130, CHAT-134). */}
+        {(message.files.filter((card) => !app || message.agentAnswer || card.shared).length > 0 || (message.links?.length ?? 0) > 0) && (
+          <div className="ch-cards">
+            {message.files.filter((card) => !app || message.agentAnswer || card.shared).map((card) => (
+              <Card key={`file:${card.id}`} card={card} message={message} conversation={conversation} me={me}/>
+            ))}
+            {(message.links ?? []).map((card, index) => (
+              <MessageResourceCard
+                key={`link:${card.ref.type}:${card.ref.id}:${index}`}
+                card={card}
+                message={message}
+                conversation={conversation}
+                me={me}
+              />
+            ))}
+          </div>
+        )}
         {message.agentAnswer && <AnswerFeedback message={message} conversation={conversation}/>}
         {message.todoReminder && <TodoReminderCardView card={message.todoReminder}/>}
         {message.approvalCard && <ApprovalCardView card={message.approvalCard} conversationId={conversation.id} messageId={message.id}/>}
@@ -604,6 +879,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}
@@ -613,50 +889,92 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       </>}
       {children}
     </div>
-    {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")}>
-      {["👍", "❤️", "🎉"].map((emoji) => {
-        const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
-        const label = t("chat.quickReaction", { emoji });
-        return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
-          onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
-      })}
-      <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => setReacting(!reacting)}><SmilePlus size={18}/></button>
-      {canTranslate && <button type="button" disabled={asking === "loading"} aria-label={t("chat.translateMessage")} title={t("chat.translateMessage")}
-        onClick={() => void translate()}><Globe size={18}/></button>}
-      {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><Reply size={18}/></button>}
-      {mine && actions.edit && !message.voice && (editDisabledReason
-        ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
-        : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
-      {!nonMessageCard && actions.remove && (conversation.kind !== "ephemeral" && effectiveTakeBack?.mode === "recall" ? (
-        mine ? (
-          !deleteDisabledReason && !recallExpired
-            ? <button type="button" aria-label={t("chat.recall")} title={t("chat.recall")} onClick={() => actions.remove!(message)}><Undo2 size={18}/></button>
-            : manager
-              ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-              : <button type="button" disabled aria-label={t("chat.recall")} title={deleteDisabledReason ?? recallReason} aria-description={deleteDisabledReason ?? recallReason}><Undo2 size={18}/></button>
-        ) : manager
-          ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-          : null
-      ) : (
-        mine ? (
-          !deleteDisabledReason
-            ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-            : manager
-              ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-              : <button type="button" disabled aria-label={t("chat.remove")} title={deleteDisabledReason} aria-description={deleteDisabledReason}><Trash2 size={18}/></button>
-        ) : manager
-          ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
-          : null
-      ))}
-      {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
-        {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
-        {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
-        {actions.pin && conversation.kind !== "self" && <button type="button" onClick={() => actions.pin!(message)}><Bookmark size={18}/>{t("chat.pin.action")}</button>}
-        {actions.makeDecision && <button type="button" data-testid="chat-make-decision" onClick={() => actions.makeDecision!(message)}><ListChecks size={18}/>{t("chat.makeDecision")}</button>}
-        {actions.proposeForDecision && <button type="button" data-testid="chat-propose-for-decision" onClick={() => actions.proposeForDecision!(message)}><ListChecks size={18}/>{t("chat.proposeForDecision")}</button>}
-      </Popover>}
-      {actions.copyLink && <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink!(message)}><LinkIcon size={18}/></button>}
+    {!removed && <div className="ch-actions" role="toolbar" aria-label={t("chat.messageActions")} data-menu-open={moreOpen || reacting ? "true" : undefined}>
+      <div className="ch-actions-pill ch-actions-reactions" role="group" aria-label={t("chat.quickReactions")}>
+        {quickEmojis.map((emoji) => {
+          const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+          const label = t("chat.quickReaction", { emoji });
+          return <button key={emoji} type="button" data-testid="chat-quick-reaction" aria-label={label} title={label} aria-pressed={pressed}
+            onClick={() => actions.react(message, emoji, !pressed)}>{emoji}</button>;
+        })}
+      </div>
+      <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
+        <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
+        {mine ? <>
+          {canEdit && (editDisabledReason
+            ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
+            : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
+          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
+        </> : <>
+          {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
+          {actions.quote && !message.unavailable && <button type="button" aria-label={t("chat.reply")} title={t("chat.reply")} onClick={() => actions.quote!(message)}><Reply size={18}/></button>}
+        </>}
+        {moreGroups.length > 0 && <div className="ch-more-wrap">
+          <button ref={moreTriggerRef} type="button" className="ch-more-trigger" aria-label={t("chat.moreOptions")} title={t("chat.moreOptions")}
+            aria-haspopup="menu" aria-expanded={moreOpen}
+            onClick={() => { setReacting(false); refreshClock(); setMoreOpen((open) => !open); }}>
+            <EllipsisVertical size={18}/>
+          </button>
+          {moreOpen && <div ref={moreMenuRef} className="ch-more-menu" role="menu" data-testid="chat-more-menu" aria-label={t("chat.moreOptions")} onKeyDown={handleMoreMenuKeyDown}>
+            {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-more-group" role="group">
+              {groupIndex > 0 && <hr className="ch-more-divider" role="separator"/>}
+              {group.map((item) => <button key={item.key} type="button" role="menuitem" className={item.danger ? "danger" : undefined}
+                data-testid={item.testId} data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}
+                onClick={() => {
+                  if (item.disabled) return;
+                  setMoreOpen(false);
+                  item.onSelect?.();
+                }}>
+                <span className="ch-more-icon" aria-hidden>{item.icon}</span>
+                <span className="ch-more-label">
+                  <span>{item.label}</span>
+                  {item.disabled && item.reason && <small className="ch-more-reason">{item.reason}</small>}
+                </span>
+              </button>)}
+            </div>)}
+          </div>}
+        </div>}
+      </div>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}
+    </div>}
+    {!removed && sheetOpen && <div className="ch-sheet-backdrop" onClick={() => setSheetOpen(false)}>
+      <div className="ch-message-sheet" role="dialog" aria-modal="true" aria-label={t("chat.messageActions")} data-testid="chat-message-sheet" onClick={(event) => event.stopPropagation()}>
+        <div className="ch-sheet-handle" aria-hidden/>
+        <div className="ch-sheet-reactions" role="group" aria-label={t("chat.quickReactions")}>
+          {quickEmojis.map((emoji) => {
+            const pressed = message.reactions.some((reaction) => reaction.emoji === emoji && reaction.mine);
+            const label = t("chat.quickReaction", { emoji });
+            return <button key={emoji} type="button" aria-label={label} title={label} aria-pressed={pressed}
+              onClick={() => { setSheetOpen(false); actions.react(message, emoji, !pressed); }}>{emoji}</button>;
+          })}
+          <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")}
+            onClick={() => { setSheetOpen(false); setReacting(true); }}><SmilePlus size={20}/></button>
+        </div>
+        <div className="ch-sheet-items">
+          {(canEdit || actions.reply) && <div className="ch-sheet-group">
+            {canEdit && (editDisabledReason
+              ? <button type="button" disabled title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={20}/><span className="ch-more-label"><span>{t("chat.edit")}</span><small className="ch-more-reason">{editDisabledReason}</small></span></button>
+              : <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>)}
+            {actions.reply && <button type="button" onClick={() => { setSheetOpen(false); actions.reply!(message); }}><MessageCircleReply size={20}/><span>{t("chat.replyInThread")}</span></button>}
+          </div>}
+          {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">
+            {(groupIndex > 0 || canEdit || actions.reply) && <hr className="ch-more-divider" role="separator"/>}
+            {group.map((item) => <button key={item.key} type="button" className={item.danger ? "danger" : undefined}
+              data-action={item.key} disabled={item.disabled} title={item.reason} aria-description={item.reason}
+              onClick={() => {
+                if (item.disabled) return;
+                setSheetOpen(false);
+                item.onSelect?.();
+              }}>
+              <span className="ch-more-icon" aria-hidden>{item.icon}</span>
+              <span className="ch-more-label">
+                <span>{item.label}</span>
+                {item.disabled && item.reason && <small className="ch-more-reason">{item.reason}</small>}
+              </span>
+            </button>)}
+          </div>)}
+        </div>
+      </div>
     </div>}
   </article>;
 }

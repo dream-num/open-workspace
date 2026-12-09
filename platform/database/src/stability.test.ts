@@ -141,7 +141,7 @@ async function seedCheckpoint250Data(driver: SqlDriver) {
     "INSERT INTO config_values (scope, scope_id, key, value, lock, version, changed_by, changed_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
     ["organization", "org-stable", "workspace.locale", JSON.stringify("en-US"), null, 1, "u-ada", SEED_NOW],
   );
-  // Pre-780 Chat direct conversation, member and message to verify CL1 migration 780 preserves direct_key
+  // Pre-800 Chat direct conversation, member and message to verify CL1 migration 800 preserves direct_key
   // and assigns no deletion deadlines or pin/clear state to existing rows.
   await driver.run(
     "INSERT INTO chat_conversations (workspace_id, id, kind, name, description, room_id, allows_guests, discoverable, settings, direct_key, created_by, created_at, changed_at, last_position, last_activity_at, deleted_at, version, encrypted) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -242,7 +242,7 @@ async function verifyUpgradedDatabase(driver: SqlDriver) {
   );
   assert.deepEqual(setting, { value: JSON.stringify("en-US"), version: 1 });
 
-  // 2b. Pre-780 Chat direct conversation, member and message survive migration 780 intact with no deletion deadlines.
+  // 2b. Pre-800 Chat direct conversation, member and message survive migration 800 intact with no deletion deadlines.
   const chatConv = await driver.get<{ direct_key: string; ephemeral_config: string | null; ephemeral_ended_at: number | null; ephemeral_ended_by: string | null }>(
     "SELECT direct_key, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by FROM chat_conversations WHERE workspace_id = ? AND id = ?",
     "SELECT direct_key, ephemeral_config, ephemeral_ended_at, ephemeral_ended_by FROM chat_conversations WHERE workspace_id = $1 AND id = $2",

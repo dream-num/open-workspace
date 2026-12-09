@@ -365,13 +365,13 @@ Built for `CHAT-112` to `CHAT-117` and `CHAT-AT-112` to `CHAT-AT-117` ([requirem
 
 Designed for `CHAT-012`, `CHAT-040` to `CHAT-045`, `CHAT-070`, `CHAT-071` and `CHAT-150` to `CHAT-162` ([requirements-chat.md](../../docs/requirements-chat.md#313-lifecycle-inline-media-conversation-controls-and-ephemeral-conversations-cl0cl5); decision stages `discuss` and `decide`).
 
-### Unified message visibility and expiry decision (`CL1`, migration `780`)
+### Unified message visibility and expiry decision (`CL1`, migration `800`)
 
 One shared lifecycle evaluator (`server/lifecycle.ts`) decides both:
 1. **Can reader R view message M at time T?** Requires active membership (`within()`), `M.position >= max(member.firstPosition, member.clearedBeforePosition ?? 0)`, `!M.removedAt`, and `(M.expiresAt === undefined || T < M.expiresAt)`.
 2. **Is message M due for removal at time T?** True when `M.expiresAt !== undefined && T >= M.expiresAt`, or when organization retention/policy sweep marks it eligible.
 
-Schema migration `780` (paired SQLite + PostgreSQL, updated snapshots and stability upgrade drill) extends existing Chat tables additively with nullable/default values so no existing message receives a deletion deadline and ordinary `direct_key` rows remain untouched:
+Schema migration `800` (paired SQLite + PostgreSQL, updated snapshots and stability upgrade drill) extends existing Chat tables additively with nullable/default values so no existing message receives a deletion deadline and ordinary `direct_key` rows remain untouched:
 - `chat_members`: `pinned_at BIGINT`, `cleared_before_position BIGINT NOT NULL DEFAULT 0`.
 - `chat_messages`: `history_enabled INTEGER`, `expires_at BIGINT`, `unread_expires_at BIGINT`, `read_triggered_at BIGINT`, `has_image INTEGER NOT NULL DEFAULT 0`, `has_video INTEGER NOT NULL DEFAULT 0`, `has_link INTEGER NOT NULL DEFAULT 0`, `has_file INTEGER NOT NULL DEFAULT 0`, plus partial due-time index `chat_messages_expires (workspace_id, expires_at) WHERE expires_at IS NOT NULL AND removed_at IS NULL` and classification indexes for type-only search.
 - `chat_conversations`: `ephemeral_config TEXT` (JSON `{ initiator, readSeconds, unreadSeconds }`), `ephemeral_ended_at BIGINT`, `ephemeral_ended_by TEXT`.

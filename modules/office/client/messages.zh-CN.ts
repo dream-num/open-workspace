@@ -444,4 +444,5 @@ export default {
   "office.comment.proposeCancel": "取消",
   "office.comment.proposeLoading": "正在加载决策…",
   "office.comment.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
+  "office.comment.useAsEvidence": "用作决策证据…",
 } satisfies Record<string, string>;

@@ -30,6 +30,16 @@ export const chatPolicySettingKeys = {
   ephemeralMinUnreadSeconds: "chat.ephemeral.minUnreadSeconds",
   ephemeralMaxUnreadSeconds: "chat.ephemeral.maxUnreadSeconds",
   ephemeralDefaultUnreadSeconds: "chat.ephemeral.defaultUnreadSeconds",
+  linkCardsWorkspace: "chat.linkCards.workspace",
+  outsideLinkPreviews: "chat.linkPreviews.outside",
+  outsideLinkPreviewsWithGuests: "chat.linkPreviews.withGuests",
+  linkPreviewBlockedDomains: "chat.linkPreviews.blockedDomains",
+  linkPreviewAllowedDomains: "chat.linkPreviews.allowedDomains",
+  linkPreviewCacheMinutes: "chat.linkPreviews.cacheMinutes",
+} as const;
+
+export const chatPersonalSettingKeys = {
+  outsideLinkPreviews: "chat.linkPreviews.personal",
 } as const;
 
 export const chatAdminManagedSettings: readonly string[] = [

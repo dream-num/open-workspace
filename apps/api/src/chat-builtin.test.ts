@@ -67,8 +67,11 @@ for (const engine of ["sqlite", "postgres"] as const) {
     };
 
     // 1. Out-of-the-box readiness & Admin overview without Matrix.
-    const status = await ok<{ configured: boolean; ready: boolean; ephemeral?: { enabled: boolean } }>("chat.status.get", {}, ada);
-    assert.deepEqual([status.configured, status.ready], [true, true]);
+    const status = await ok<{ configured: boolean; ready: boolean; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[]; ephemeral?: { enabled: boolean } }>("chat.status.get", {}, ada);
+    assert.equal(status.configured, true);
+    assert.equal(status.ready, true);
+    assert.equal(status.hasTasks, true);
+    assert.equal(Array.isArray(status.quickReactions) && status.quickReactions.length === 3, true);
     assert.equal(status.ephemeral?.enabled, false);
     const overview = await ok<{ provider: { configured: boolean; ready: boolean; server?: string } }>("chat.admin.overview.get", {}, ada);
     assert.equal(overview.provider.configured, true);

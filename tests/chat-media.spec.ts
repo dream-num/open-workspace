@@ -233,7 +233,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       const sentRow = message(timeline(ada), draftText);
       await expect(sentRow).toBeVisible({ timeout: 15_000 });
       await expect(sentRow.getByRole("group", { name: `File: ${alphaName}` })).toBeVisible();
-      await expect(sentRow.getByRole("group", { name: `File: ${retryName}` })).toBeVisible();
+      await expect(sentRow.getByRole("link", { name: retryName, exact: true })).toBeVisible();
       await expect(sentRow.getByRole("group", { name: /File: Pasted image/ })).toBeVisible();
       await expect(sentRow).not.toContainText(removeName);
 
@@ -386,7 +386,7 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
       // Non-media attachment (text file) still navigates to viewer and returns via Back to conversation.
       const returnRow = message(timeline(grace), anchorText);
       await returnRow.scrollIntoViewIfNeeded();
-      await returnRow.getByRole("group", { name: `File: ${textName}` }).getByRole("link").click();
+      await returnRow.getByRole("link", { name: textName, exact: true }).click();
       await expect(grace.getByRole("heading", { name: textName })).toBeVisible({ timeout: 15_000 });
       await expect(grace.getByText(`Spec body ${stamp}`)).toBeVisible();
       await grace.getByRole("link", { name: "Back to conversation" }).click();
@@ -580,8 +580,8 @@ test.describe("Chat inline media and multi-file upload queue (CL2: CHAT-AT-151, 
           await openConversation(grace, room.id);
           const afterRevokeRow = message(timeline(grace), msgText);
           await expect(afterRevokeRow).toBeVisible();
-          await expect(afterRevokeRow.locator(".ch-card.restricted")).toHaveCount(2);
-          await expect(afterRevokeRow.getByRole("group", { name: "You don't have access to this file" })).toHaveCount(2);
+          await expect(afterRevokeRow.locator('[data-testid="resource-card"][data-state="restricted"]')).toHaveCount(2);
+          await expect(afterRevokeRow.getByRole("group", { name: "You don't have access" })).toHaveCount(2);
           await expect(afterRevokeRow).not.toContainText(secretImageName);
           await expect(afterRevokeRow).not.toContainText(videoName);
           await expect(afterRevokeRow.locator(`img[alt="${secretImageName}"]`)).toHaveCount(0);

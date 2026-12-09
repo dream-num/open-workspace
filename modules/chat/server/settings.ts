@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
   historyDefaults, historyToggleRoles, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type HistoryToggleRole, type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
@@ -175,13 +175,31 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Maximum unread message lifetime in seconds allowed for ephemeral conversations (60 to 2592000, default 604800 / 7 days; CHAT-158)." }),
   setting({ key: "chat.ephemeral.defaultUnreadSeconds", scopes: [...organization], type: "integer", default: defaultEphemeralPolicy.defaultUnreadSeconds, minimum: 60, maximum: 2_592_000, label: "Default ephemeral unread lifetime (seconds)",
     description: "Default unread message lifetime in seconds offered when starting an ephemeral conversation (60 to 2592000, default 86400 / 24 hours; CHAT-158)." }),
+  // LK3 & LK4: workspace link cards and outside https link preview settings (CHAT-130 to CHAT-133).
+  setting({ key: "chat.linkCards.workspace", scopes: [...policyScopes], type: "boolean", default: true, label: "Workspace link cards",
+    description: "Whether recognized links to workspace files and resources render as permission-checked cards in Chat (CHAT-130, CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.outside", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Outside link previews",
+    description: "Whether outside https links fetch a server-side preview card for the sender, with images stored in workspace blob storage so readers never contact outside sites (CHAT-131, CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.withGuests", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Outside link previews in conversations with guests",
+    description: "When off, outside link previews are disabled in Chat conversations that include guests or external members (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.blockedDomains", scopes: [...policyScopes], type: "list", default: [], label: "Blocked domains for link previews",
+    description: "Domains (and their subdomains) that Chat will never fetch for outside link previews (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.allowedDomains", scopes: [...policyScopes], type: "list", default: [], label: "Allowed domains for link previews",
+    description: "Optional allowlist of domains permitted for outside link previews; leave empty to allow any non-blocked public https domain (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.cacheMinutes", scopes: [...policyScopes], type: "integer", default: 60, minimum: 0, maximum: 10080, label: "Link preview cache lifetime (minutes)",
+    description: "How many minutes each organization caches fetched outside link previews; 0 disables caching (default 60; CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.personal", scopes: ["user"], type: "boolean", default: true, label: "Preview outside links I send",
+    description: "Personal preference: when off, outside https links you send stay plain links without preview cards (CHAT-132)." }),
+  // CHAT-139: per-person most recently used quick reactions, synced across devices via user-scoped settings.
+  setting({ key: "chat.quickReactions", scopes: ["user"], type: "list", default: [...DEFAULT_QUICK_REACTIONS], label: "Quick reactions",
+    description: "The caller's three most recently used emoji shown on the message hover bar, filled with defaults until three have been used (CHAT-139)." }),
 ];
 
-/** How a module reads a setting for an organization or department. */
+/** How a module reads a setting for an organization, department or user. */
 export interface SettingsReader {
-  value<T extends ConfigValue>(key: string, at: { organization: string; department?: string }): Promise<T | undefined>;
+  value<T extends ConfigValue>(key: string, at: { organization: string; department?: string; user?: string }): Promise<T | undefined>;
   secret(key: string, at: { organization: string }): Promise<string | undefined>;
-  resolve?(key: string, at?: { organization: string; department?: string }): Promise<{ locked?: unknown } | undefined>;
+  resolve?(key: string, at?: { organization: string; department?: string; user?: string }): Promise<{ locked?: unknown } | undefined>;
 }
 
 const defaults = new Map(chatSettings.map((definition) => [definition.key, definition.default]));
@@ -336,6 +354,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         messageEditEnabled, messageEditWindowMinutes, messageDeleteEnabled, messageDeleteWindowMinutes,
         ephemeralEnabled, ephemeralMinReadSeconds, ephemeralMaxReadSeconds, ephemeralDefaultReadSeconds,
         ephemeralMinUnreadSeconds, ephemeralMaxUnreadSeconds, ephemeralDefaultUnreadSeconds,
+        linkCardsWorkspace, outsideLinkPreviews, outsideLinkPreviewsWithGuests, linkPreviewBlockedDomains, linkPreviewAllowedDomains, linkPreviewCacheMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -367,7 +386,16 @@ export function chatSettingsOf(reader: SettingsReader) {
         value<number>(workspace, "chat.ephemeral.minUnreadSeconds"),
         value<number>(workspace, "chat.ephemeral.maxUnreadSeconds"),
         value<number>(workspace, "chat.ephemeral.defaultUnreadSeconds"),
+        atValue<boolean>("chat.linkCards.workspace"),
+        atValue<boolean>("chat.linkPreviews.outside"),
+        atValue<boolean>("chat.linkPreviews.withGuests"),
+        atValue<string[]>("chat.linkPreviews.blockedDomains"),
+        atValue<string[]>("chat.linkPreviews.allowedDomains"),
+        atValue<number>("chat.linkPreviews.cacheMinutes"),
       ]);
+      const cleanDomains = (entries: unknown): string[] => (Array.isArray(entries) ? entries : typeof entries === "string" ? entries.split(/[,\n\s]+/) : [])
+        .map((entry) => String(entry).trim().toLowerCase())
+        .filter(Boolean);
       return {
         historyDefault,
         historyDefaultLocked: Boolean(historyDefaultLockedSetting || historyEffective?.locked),
@@ -400,10 +428,40 @@ export function chatSettingsOf(reader: SettingsReader) {
           maxUnreadSeconds: ephemeralMaxUnreadSeconds,
           defaultUnreadSeconds: ephemeralDefaultUnreadSeconds,
         },
+        linkCardsWorkspace: linkCardsWorkspace !== false,
+        outsideLinkPreviews: outsideLinkPreviews !== false,
+        outsideLinkPreviewsWithGuests: outsideLinkPreviewsWithGuests !== false,
+        linkPreviewBlockedDomains: cleanDomains(linkPreviewBlockedDomains),
+        linkPreviewAllowedDomains: cleanDomains(linkPreviewAllowedDomains),
+        linkPreviewCacheMinutes: typeof linkPreviewCacheMinutes === "number" && Number.isFinite(linkPreviewCacheMinutes) ? Math.max(0, Math.floor(linkPreviewCacheMinutes)) : 60,
+      };
+    },
+    async linkPreviews(workspace: string, user?: string) {
+      const cleanDomains = (entries: unknown): string[] => (Array.isArray(entries) ? entries : typeof entries === "string" ? entries.split(/[,\n\s]+/) : [])
+        .map((entry) => String(entry).trim().toLowerCase())
+        .filter(Boolean);
+      const [workspaceCards, outside, withGuests, blockedDomains, allowedDomains, cacheMinutes, personal] = await Promise.all([
+        value<boolean>(workspace, "chat.linkCards.workspace"),
+        value<boolean>(workspace, "chat.linkPreviews.outside"),
+        value<boolean>(workspace, "chat.linkPreviews.withGuests"),
+        value<string[]>(workspace, "chat.linkPreviews.blockedDomains"),
+        value<string[]>(workspace, "chat.linkPreviews.allowedDomains"),
+        value<number>(workspace, "chat.linkPreviews.cacheMinutes"),
+        user ? reader.value<boolean>("chat.linkPreviews.personal", { organization: workspace, user }).catch(() => undefined) : Promise.resolve(undefined),
+      ]);
+      return {
+        workspaceCards: workspaceCards !== false,
+        outside: outside !== false,
+        withGuests: withGuests !== false,
+        blockedDomains: cleanDomains(blockedDomains),
+        allowedDomains: cleanDomains(allowedDomains),
+        cacheMinutes: typeof cacheMinutes === "number" && Number.isFinite(cacheMinutes) ? Math.max(0, Math.floor(cacheMinutes)) : 60,
+        personal: personal !== false,
       };
     },
     historyOffExpiryHours: (workspace: string) => value<number>(workspace, "chat.historyOffExpiryHours"),
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),
+    linkCardsWorkspace: (workspace: string) => value<boolean>(workspace, "chat.linkCards.workspace"),
     /**
      * What the organization lets a space's managers do with an agent (AGH-030 gives these the four levels with AX6).
      * How long an appointment may last is the organization's rule for grants, Identity's settings, read by their names

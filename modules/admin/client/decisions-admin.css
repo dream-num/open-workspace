@@ -1,0 +1,218 @@
+/* GM3 styling for Admin › Apps › Decisions & Admin › Reporting › Decisions (BP76) */
+
+.da-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.da-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.da-banner {
+  border-radius: var(--ow-radius-12, 12px);
+  padding: 12px 16px;
+  margin: 12px 0 18px;
+  font-size: var(--ow-font-size-13, 13px);
+  line-height: 1.5;
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-container-low);
+  color: var(--ow-color-on-surface);
+}
+
+.da-banner--info {
+  background: var(--ow-color-primary-container);
+  border-color: var(--ow-color-primary);
+  color: var(--ow-color-on-primary-container);
+}
+
+.da-banner--warn {
+  background: var(--ow-color-warning-container);
+  border-color: var(--ow-color-warning);
+  color: var(--ow-color-on-warning-container);
+}
+
+.da-banner--error {
+  background: var(--ow-color-error-container);
+  border-color: var(--ow-color-error);
+  color: var(--ow-color-on-error-container);
+}
+
+.da-banner--success {
+  background: var(--ow-color-success-container);
+  border-color: var(--ow-color-on-success-container);
+  color: var(--ow-color-on-success-container);
+}
+
+.da-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.da-kpi {
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12, 12px);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.da-kpi-label {
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
+  font-weight: var(--ow-font-weight-medium, 500);
+}
+
+.da-kpi-value {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--ow-color-on-surface);
+  line-height: 1.25;
+}
+
+.da-kpi-sub {
+  font-size: var(--ow-font-size-12, 12px);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.da-card {
+  background: var(--ow-color-surface);
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: 14px;
+  padding: 18px 20px;
+  margin: 18px 0;
+}
+
+.da-card h2 {
+  margin: 0 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ow-color-on-surface);
+}
+
+.da-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--ow-font-size-13, 13px);
+}
+
+.da-table th,
+.da-table td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--ow-color-outline-variant);
+  vertical-align: top;
+}
+
+.da-table th {
+  font-weight: 600;
+  color: var(--ow-color-on-surface-variant);
+  background: var(--ow-color-surface-container-low);
+  font-size: var(--ow-font-size-12, 12px);
+}
+
+.da-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: var(--ow-font-weight-medium, 500);
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface);
+}
+
+.da-chip--starter {
+  background: var(--ow-color-primary-container);
+  color: var(--ow-color-on-primary-container);
+}
+
+.da-chip--suppressed {
+  background: var(--ow-color-warning-container);
+  color: var(--ow-color-on-warning-container);
+}
+
+.da-chip--active {
+  background: var(--ow-color-success-container);
+  color: var(--ow-color-on-success-container);
+}
+
+.da-chip--muted {
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
+}
+
+.da-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.da-form-full {
+  grid-column: 1 / -1;
+}
+
+.da-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  color: var(--ow-color-on-surface);
+}
+
+.da-field input,
+.da-field select,
+.da-field textarea {
+  font: inherit;
+  padding: 8px 10px;
+  border: 1px solid var(--ow-color-outline);
+  border-radius: var(--ow-radius-8, 8px);
+  background: var(--ow-color-surface);
+  color: var(--ow-color-on-surface);
+}
+
+.da-field textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+.da-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ow-font-size-13, 13px);
+  font-weight: var(--ow-font-weight-medium, 500);
+  padding-top: 22px;
+}
+
+.da-path-bars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.da-path-item {
+  border: 1px solid var(--ow-color-outline-variant);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.da-muted {
+  color: var(--ow-color-on-surface-variant);
+  font-size: var(--ow-font-size-12, 12px);
+}

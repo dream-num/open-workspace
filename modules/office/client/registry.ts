@@ -2,13 +2,16 @@ import { CommandType } from "@univerjs/core";
 import { DISABLE_AUTO_FOCUS_KEY } from "@univerjs/ui";
 import type { EditorEvents, EditorModule } from "@open-workspace/client-core/editor/session";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import { subscribeDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import { isPresentableKind } from "@open-workspace/core/call-presentation";
+import { contentRevision } from "@open-workspace/core/files";
 import { officeReviewCapabilities, type DocumentReviewSetting } from "@open-workspace/core/office-review";
 import type { OfficeKind } from "./kinds";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import type { EditorSession, OfficeMountOptions, ProductModule } from "./session";
 import { watchPassage } from "./knowledge-navigation";
 import { watchCommentStances } from "./comment-stances";
+import { watchOfficeLinkTarget } from "./link-target";
 import { comparisonOf } from "./compare";
 import { agentApp } from "./agent-page";
 
@@ -46,7 +49,8 @@ function watch({ api }: EditorSession, unitId: string, events: EditorEvents, gro
   // What the editor learns from the server after it opened, such as the document's review setting.
   const told = () => events.grew();
   grown.add(told);
-  return () => { commands.dispose(); lifecycle.dispose(); grown.delete(told); };
+  const stopEvidencePicker = subscribeDecisionEvidencePicker(() => events.grew());
+  return () => { stopEvidencePicker(); commands.dispose(); lifecycle.dispose(); grown.delete(told); };
 }
 
 /**
@@ -82,11 +86,12 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
       const grown = new Set<() => void>();
       const presenting = Boolean(options.presentation);
+      const viewer = Boolean((options as OfficeMountOptions).view || options.readOnly);
       // A browser agent's page works as its app, which the editor learnt while it opened.
-      const app = (options as OfficeMountOptions).view || presenting ? undefined : agentApp(file.id);
+      const app = viewer || presenting ? undefined : agentApp(file.id);
       if (app !== undefined) session.agent = { app };
-      // An editor that only shows a document, as a merge preview or call presentation, skips review lookup.
-      else if (options.collaboration && !(options as OfficeMountOptions).view && !presenting) void readReview(session, file.id, grown);
+      // An editor that only shows a document, as a merge preview, call presentation or read-only preview, skips review lookup.
+      else if (options.collaboration && !viewer && !presenting) void readReview(session, file.id, grown);
       if (presenting && isPresentableKind(file.kind)) {
         const { takePresentationTarget } = await import("./collaboration");
         const target = takePresentationTarget(container);
@@ -99,12 +104,21 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
         watch(events: EditorEvents) {
           const stop = watch(session, file.id, events, grown);
           // Temporary import/template editors are mounted too; only the shell's live session is watched.
-          const stopPassage = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
+          const isInteractive = app === undefined && !viewer && !presenting;
+          const stopPassage = !file.protected && isInteractive
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
-          const stopCommentStances = !file.protected && app === undefined && !(options as OfficeMountOptions).view && !presenting
-            ? watchCommentStances(container, session, file.id, Boolean(file.capabilities?.canComment || file.capabilities?.canEdit))
+          const stopCommentStances = !file.protected && isInteractive
+            ? watchCommentStances(
+                container,
+                session,
+                file.id,
+                Boolean(file.capabilities?.canComment || file.capabilities?.canEdit),
+                file.name,
+                () => String(contentRevision(file)),
+              )
             : undefined;
-          return () => { stopCommentStances?.(); stopPassage?.(); stop(); };
+          const stopTarget = isInteractive ? watchOfficeLinkTarget(session, file.id) : undefined;
+          return () => { stopTarget?.(); stopCommentStances?.(); stopPassage?.(); stop(); };
         },
         // The SDK's own switch for "do not reach for the keyboard". An editor that is still opening claims the
         // focus once, and a claim that fails against the shell's open menu is never made again: it then takes

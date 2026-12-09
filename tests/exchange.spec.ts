@@ -12,10 +12,11 @@ test("opens an uploaded file with an editor and exports a board as PowerPoint", 
   await page.getByLabel("File upload").setInputFiles({
     name: "stock.csv", mimeType: "text/csv", buffer: Buffer.from("Item,Quantity\nPens,82\nCards,42\n"),
   });
-  // The upload stays as it is; opening it with Sheets converts a copy on the server.
+  // The upload stays as it is; editing creates a collaborative copy converted on the server.
   await cell(page, "stock.csv").dblclick();
   await expect(page.locator(".dv-paper pre")).toContainText("Pens,82");
-  await page.getByRole("button", { name: "Open with Sheets" }).click();
+  await page.getByTestId("drive-preview-edit-btn").click();
+  await page.getByRole("button", { name: "Create copy & edit" }).click();
   await expect(page.getByLabel("File name")).toHaveValue("stock");
   // Before the first save the editor loads and the server converts the file, which a busy machine takes longer over.
   await saved(page, 20_000);

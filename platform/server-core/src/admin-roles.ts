@@ -19,7 +19,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isDescendantPath, type AdminScopeTarget, type Department } from "@open-workspace/core/departments";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { administers, type WorkspaceRole } from "@open-workspace/core/organization";
+import { administers, type MembershipState, type WorkspaceRole } from "@open-workspace/core/organization";
 import { createCache, noticeTopics, type Cache, type Notices } from "./bus/notices.ts";
 import { token, type ModuleManifest } from "./module.ts";
 
@@ -75,8 +75,8 @@ export interface AdminRoleRepository {
 
 /** Minimal directory reader needed by the central privilege evaluator (keeps `server-core` independent of `modules/organization`). */
 export interface AdminRoleDirectory {
-  member(workspace: string, userId: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended" } | undefined>;
-  members(workspace: string): Promise<{ userId: string; role: WorkspaceRole; state: "active" | "suspended"; name?: string; email?: string }[]>;
+  member(workspace: string, userId: string): Promise<{ userId: string; role: WorkspaceRole; state: MembershipState } | undefined>;
+  members(workspace: string): Promise<{ userId: string; role: WorkspaceRole; state: MembershipState; name?: string; email?: string }[]>;
   groups(workspace: string): Promise<{ id: string; name: string; email?: string; kind?: string; departmentId?: string; includeDescendants?: boolean }[]>;
   group?(workspace: string, id: string): Promise<{ id: string; name?: string; kind?: string; departmentId?: string; includeDescendants?: boolean } | undefined>;
   groupsOf(workspace: string, userId: string): Promise<string[]>;

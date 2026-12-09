@@ -1,3 +1,4 @@
+import type { AgentFace } from "@open-workspace/core/agent-face";
 import { token } from "./module.ts";
 
 /*
@@ -25,7 +26,7 @@ export interface SharedPlaces {
 }
 
 /** A member's Workspace Agent as the directory lists it. */
-export interface DirectoryAgent { id: string; name: string; picture?: string; of: string }
+export interface DirectoryAgent { id: string; name: string; picture?: string; of: string; face?: AgentFace }
 
 /** The members' agents. */
 export interface AgentSource {

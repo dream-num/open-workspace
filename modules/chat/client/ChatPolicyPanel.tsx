@@ -55,6 +55,12 @@ export function ChatPolicyPanel() {
   const [messageDeleteEnabled, setMessageDeleteEnabled] = useState(true);
   const [messageDeleteWindowMinutes, setMessageDeleteWindowMinutes] = useState(0);
   const [ephemeral, setEphemeral] = useState<EphemeralPolicy>(() => ({ ...defaultEphemeralPolicy }));
+  const [linkCardsWorkspace, setLinkCardsWorkspace] = useState(true);
+  const [outsideLinkPreviews, setOutsideLinkPreviews] = useState(true);
+  const [outsideLinkPreviewsWithGuests, setOutsideLinkPreviewsWithGuests] = useState(true);
+  const [blockedDomainsText, setBlockedDomainsText] = useState("");
+  const [allowedDomainsText, setAllowedDomainsText] = useState("");
+  const [linkPreviewCacheMinutes, setLinkPreviewCacheMinutes] = useState(60);
   const [saving, setSaving] = useState(false);
   const [sweeping, setSweeping] = useState(false);
   const [confirmingSweep, setConfirmingSweep] = useState(false);
@@ -87,6 +93,12 @@ export function ChatPolicyPanel() {
     setMessageDeleteEnabled(loaded.messageDeleteEnabled ?? true);
     setMessageDeleteWindowMinutes(loaded.messageDeleteWindowMinutes ?? 0);
     setEphemeral(loaded.ephemeral ? { ...loaded.ephemeral } : { ...defaultEphemeralPolicy });
+    setLinkCardsWorkspace(loaded.linkCardsWorkspace);
+    setOutsideLinkPreviews(loaded.outsideLinkPreviews);
+    setOutsideLinkPreviewsWithGuests(loaded.outsideLinkPreviewsWithGuests);
+    setBlockedDomainsText(loaded.linkPreviewBlockedDomains.join(", "));
+    setAllowedDomainsText(loaded.linkPreviewAllowedDomains.join(", "));
+    setLinkPreviewCacheMinutes(loaded.linkPreviewCacheMinutes);
   }, []);
 
   function changeRecallUnit(nextUnit: RecallWindowUnit) {
@@ -138,6 +150,12 @@ export function ChatPolicyPanel() {
           maxUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.maxUnreadSeconds) || defaultEphemeralPolicy.maxUnreadSeconds)),
           defaultUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.defaultUnreadSeconds) || defaultEphemeralPolicy.defaultUnreadSeconds)),
         },
+        linkCardsWorkspace,
+        outsideLinkPreviews,
+        outsideLinkPreviewsWithGuests,
+        linkPreviewBlockedDomains: blockedDomainsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean),
+        linkPreviewAllowedDomains: allowedDomainsText.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean),
+        linkPreviewCacheMinutes: Math.min(10080, Math.max(0, Math.floor(Number(linkPreviewCacheMinutes) || 0))),
       });
       apply(updated);
       setSaved(t("chat.policy.saved"));
@@ -396,6 +414,35 @@ export function ChatPolicyPanel() {
           </label>
         </div>}
         <p className="ch-policy-note">{t("chat.policy.ephemeral.note")}</p>
+      </fieldset>
+      <fieldset className="ch-link-policy-group">
+        <legend>{t("chat.policy.linkPreviews.title")}</legend>
+        <div className="ch-policy-grid">
+          <label className="ch-policy-check">
+            <input type="checkbox" checked={linkCardsWorkspace} onChange={(event) => setLinkCardsWorkspace(event.target.checked)}/>
+            <span>{t("chat.policy.linkPreviews.workspaceCards")}</span>
+          </label>
+          <label className="ch-policy-check">
+            <input type="checkbox" checked={outsideLinkPreviews} onChange={(event) => setOutsideLinkPreviews(event.target.checked)}/>
+            <span>{t("chat.policy.linkPreviews.outside")}</span>
+          </label>
+          <label className="ch-policy-check">
+            <input type="checkbox" checked={outsideLinkPreviewsWithGuests} onChange={(event) => setOutsideLinkPreviewsWithGuests(event.target.checked)}/>
+            <span>{t("chat.policy.linkPreviews.withGuests")}</span>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.linkPreviews.cacheMinutes")}</span>
+            <input type="number" min={0} max={10080} step={1} value={linkPreviewCacheMinutes} onChange={(event) => setLinkPreviewCacheMinutes(Number(event.target.value))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.linkPreviews.blockedDomains")}</span>
+            <input type="text" value={blockedDomainsText} placeholder={t("chat.policy.linkPreviews.domainsHint")} onChange={(event) => setBlockedDomainsText(event.target.value)}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.linkPreviews.allowedDomains")}</span>
+            <input type="text" value={allowedDomainsText} placeholder={t("chat.policy.linkPreviews.domainsHint")} onChange={(event) => setAllowedDomainsText(event.target.value)}/>
+          </label>
+        </div>
       </fieldset>
       {policy?.trustedDomainsOnly && <p className="ch-policy-note">{t("chat.policy.trustedDomainsActive")}</p>}
       {policy?.identityAppAccess === "trusted" && <p className="ch-policy-note">{t("chat.policy.identityTrustedAppsActive")}</p>}

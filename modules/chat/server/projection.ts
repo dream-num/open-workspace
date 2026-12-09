@@ -116,9 +116,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         ...(classified.hasFile ? { hasFile: true } : {}),
         classifiedAt,
       } : {}),
-      mentions, everyone: event.message.everyone, files: event.message.files, ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
+      mentions, everyone: event.message.everyone, files: event.message.files, ...(!isEphemeral && event.message.links?.length ? { links: event.message.links } : {}), ...(event.message.shared ? { shared: event.message.shared } : {}), ...(event.message.meeting ? { meeting: event.message.meeting } : {}),
       // The message says whether its transcript is being made; a recording another client sent has none coming.
       ...(event.message.voice ? { voice: { ...event.message.voice, transcript: event.message.voice.transcript ?? "none" } } : {}),
+      ...(!isEphemeral && event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(message);
     await store.putConversation({
@@ -208,7 +209,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
         hasLink: hasLinks(event.message.text, event.message.mentions, event.message.everyone),
         hasFile: Boolean(target.hasFile),
       };
-    const { hasImage: _hi, hasVideo: _hv, hasLink: _hl, hasFile: _hf, classifiedAt: _ca, ...targetBase } = target;
+    const { hasImage: _hi, hasVideo: _hv, hasLink: _hl, hasFile: _hf, classifiedAt: _ca, links: _priorLinks, linkPreview: _oldPreview, ...targetBase } = target;
     const edited: StoredMessage = {
       ...targetBase, ...(app?.sequence !== undefined ? { stateSequence: app.sequence } : {}),
       ...(app && target.app ? { app: { ...target.app, name: app.name, state: app.state, kept: app.kept } } : {}), editedAt: event.at, editEvent: event.eventId, mentions: mentionedPeople(event.message.mentions).filter((user) => memberIds.has(user)),
@@ -218,6 +219,8 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       ...(editClassified.hasLink ? { hasLink: true } : {}),
       ...(editClassified.hasFile ? { hasFile: true } : {}),
       ...(event.message.files.length === 0 || deps.fileMeta !== undefined || target.classifiedAt !== undefined ? { classifiedAt: editedAt } : {}),
+      ...(event.message.links?.length ? { links: event.message.links } : {}),
+      ...(event.message.linkPreview ? { linkPreview: event.message.linkPreview } : {}),
     };
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
@@ -265,7 +268,7 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
   const by: Removal = removal ?? (event.sender && event.sender === target.sender ? "author" : "manager");
   const removedKind: RemovalKind = kind ?? "remove";
   const removedMode: MessageTakeBackMode = mode ?? (removedKind === "recall" ? "recall" : "remove");
-  const { shared: _shared, meeting: _meeting, voice: _voice, hasImage: _rhi, hasVideo: _rhv, hasLink: _rhl, hasFile: _rhf, classifiedAt: _rca, ...rest } = target;
+  const { shared: _shared, meeting: _meeting, voice: _voice, links: _links, linkPreview: _linkPreview, hasImage: _rhi, hasVideo: _rhv, hasLink: _rhl, hasFile: _rhf, classifiedAt: _rca, ...rest } = target;
   const removed: StoredMessage = {
     ...rest,
     removedAt: event.at,

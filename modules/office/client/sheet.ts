@@ -10,6 +10,7 @@ import { capability, providerId } from "@open-workspace/client-core/surface";
 import { phoneFor, pluginsForPhone, presetsForPhone } from "./phone";
 import { sheetLocales, sheetPlugins, sheetPresets } from "./sheet.plugins";
 import { resolveLicense } from "./license";
+import { parseSheetRangeTarget } from "./link-target";
 
 export { menus, toolbar } from "./sheet.menus";
 
@@ -30,17 +31,18 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
-  const joined = together && await together.collaborationPlugins("sheet", container, true, file.protected, file.id, options.view, options.presentation);
+  const joined = together && await together.collaborationPlugins("sheet", container, true, file.protected, file.id, options.view, options.presentation, file.capabilities);
   const type = univerLocale(locale);
   const packs = await sheetLocales[packLanguage(locale)]();
   const phone = await phoneFor(formFactor, () => import("./phone.sheet"));
   const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
+  const presets = sheetPresets(container, Boolean(together), editorLicense, Boolean(options.readOnly));
   const { univer, univerAPI } = createUniver({
     ...editorTheme(),
     locale: type,
     ...resolvedLocale,
     locales: { [type]: mergeLocales(...packs.map((pack) => pack.default)) },
-    presets: phone ? presetsForPhone(phone, sheetPresets(container, Boolean(together), editorLicense)) : sheetPresets(container, Boolean(together), editorLicense),
+    presets: phone ? presetsForPhone(phone, presets) : presets,
     // The collaboration client's plugins are swapped too: version history has a mobile part in Sheets and none in Docs.
     plugins: phone ? pluginsForPhone(phone, [...sheetPlugins, ...joined?.plugins ?? []]) : [...sheetPlugins, ...joined?.plugins ?? []],
     ...(together ? { collaboration: true as const } : {}),
@@ -76,9 +78,11 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
       sheet.getRange(0, 0, 1, rows[0].length).setBackground(templateStyles[template.style].accent).setFontColor("#ffffff").setFontWeight("bold");
       for (let column = 0; column < rows[0].length; column++) sheet.setColumnWidth(column, 134);
     }
+    if (options.readOnly) workbook.setEditable(false);
 
     return {
       api: univerAPI, workbook, commands: commandBridge(univer),
+      readOnly: (locked) => workbook.setEditable(!locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       async focusPassage({ anchor }) {
         if (anchor.kind !== "cell" && anchor.kind !== "range" && anchor.kind !== "chart") return false;
@@ -100,18 +104,39 @@ export const mount: MountEditor<SheetSession> = async (container, file, data, op
         return true;
       },
       focusSelectionAnchor(anchor) {
-        const raw = anchor.trim();
-        if (!raw) return false;
-        const bang = raw.lastIndexOf("!");
-        const sheetName = bang > 0 ? raw.slice(0, bang) : undefined;
-        const rangeStr = bang > 0 ? raw.slice(bang + 1) : raw;
-        const target = sheetName ? workbook.getSheetByName(sheetName) : workbook.getActiveSheet();
+        const parsed = parseSheetRangeTarget(anchor);
+        if (!parsed) return false;
+        const target = parsed.sheetName ? workbook.getSheetByName(parsed.sheetName) : workbook.getActiveSheet();
         if (!target || target.isSheetHidden()) return false;
         workbook.setActiveSheet(target);
         try {
-          const range = target.getRange(rangeStr);
+          const range = target.getRange(parsed.range);
           range.activate();
-          target.scrollToCell(range.getRow(), range.getColumn(), 0);
+          try {
+            target.scrollToCell(range.getRow(), range.getColumn(), 0);
+          } catch {
+            // Render/scroll service may still be initializing right after mount; selection is already active.
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      focusLinkTarget(target) {
+        if (!target.range) return false;
+        const parsed = parseSheetRangeTarget(target.range);
+        if (!parsed) return false;
+        const targetSheet = parsed.sheetName ? workbook.getSheetByName(parsed.sheetName) : workbook.getActiveSheet();
+        if (!targetSheet || targetSheet.isSheetHidden()) return false;
+        workbook.setActiveSheet(targetSheet);
+        try {
+          const range = targetSheet.getRange(parsed.range);
+          range.activate();
+          try {
+            targetSheet.scrollToCell(range.getRow(), range.getColumn(), 0);
+          } catch {
+            // Render/scroll service may still be initializing right after mount; selection is already active.
+          }
           return true;
         } catch {
           return false;

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { CommandType } from "@univerjs/core";
 import type { PresentationViewOperation } from "@open-workspace/core/call-presentation";
-import { createOperationThrottle, normalizeCapturedOperation, parseLiveShareOperations } from "./presentation.ts";
+import { createOperationThrottle, normalizeCapturedOperation, parseLiveShareOperations, shouldDetachFollower } from "./presentation.ts";
 
 test("createOperationThrottle emits leading immediately and collapses rapid updates into one trailing emit per id", () => {
   let now = 1000;
@@ -70,4 +71,59 @@ test("normalizeCapturedOperation and parseLiveShareOperations enforce strict whi
     },
   });
   assert.deepEqual(parsed.map((o) => o.id), ["slide.operation.set-active-slide", "slide.operation.set-zoom-ratio"]);
+});
+
+test("shouldDetachFollower detaches on local edit, comment, selection, scroll or slide change and NEVER on pointer movement or remote ops (AGH-136)", () => {
+  // Pointer movement alone NEVER detaches.
+  assert.equal(shouldDetachFollower("slide", "u1", {
+    id: "slides-ui.operation.set-pointer",
+    type: CommandType.OPERATION,
+    params: { unitId: "u1", subUnitId: "s1", pointer: { x: 10, y: 20 } },
+  }), false);
+
+  // Remote collab operations and mutations NEVER detach.
+  assert.equal(shouldDetachFollower("slide", "u1", {
+    id: "slide.operation.set-active-slide",
+    type: CommandType.OPERATION,
+    params: { unitId: "u1", subUnitId: "s2" },
+  }, { fromCollab: true }), false);
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "sheet.mutation.set-range-values",
+    type: CommandType.MUTATION,
+    params: { unitId: "u1" },
+  }, { fromCollab: true }), false);
+
+  // Local edit, comment, selection, scroll, and slide switch DO detach.
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "sheet.mutation.set-range-values",
+    type: CommandType.MUTATION,
+    params: { unitId: "u1" },
+  }), true);
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "thread-comment.command.add-comment",
+    type: CommandType.COMMAND,
+    params: { unitId: "u1" },
+  }), true);
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "sheet.operation.set-selections",
+    type: CommandType.OPERATION,
+    params: { unitId: "u1" },
+  }), true);
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "sheet.operation.set-scroll",
+    type: CommandType.OPERATION,
+    params: { unitId: "u1", sheetId: "sh1", sheetViewStartRow: 10, sheetViewStartColumn: 0 },
+  }), true);
+  assert.equal(shouldDetachFollower("slide", "u1", {
+    id: "slide.operation.set-active-slide",
+    type: CommandType.OPERATION,
+    params: { unitId: "u1", subUnitId: "s2" },
+  }), true);
+
+  // Edits or selections on a different unitId do NOT detach.
+  assert.equal(shouldDetachFollower("sheet", "u1", {
+    id: "sheet.operation.set-selections",
+    type: CommandType.OPERATION,
+    params: { unitId: "other-unit" },
+  }), false);
 });

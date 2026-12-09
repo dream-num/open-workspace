@@ -20,6 +20,8 @@ const levels: Record<TranslationLevel, string> = {
 export function ChatSettings({ automatic, onChanged, onClose }: { automatic: AutomaticTranslation; onChanged(state: AutomaticTranslation): void; onClose(): void }) {
   const t = useT();
   const [busy, setBusy] = useState(false);
+  const [outsidePreviews, setOutsidePreviews] = useState(true);
+  const [previewBusy, setPreviewBusy] = useState(false);
   const [error, setError] = useState("");
   async function turn() {
     setBusy(true);
@@ -27,6 +29,19 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic: Aut
     try { onChanged(await chatApi.setAutomatic(!automatic.value, automatic.version)); }
     catch (failure) { setError(errorText(failure)); }
     finally { setBusy(false); }
+  }
+  async function toggleOutsidePreviews() {
+    setPreviewBusy(true);
+    setError("");
+    try {
+      const updated = await chatApi.preference({ outsideLinkPreviews: !outsidePreviews });
+      if (updated.outsideLinkPreviews !== undefined) setOutsidePreviews(updated.outsideLinkPreviews);
+      else setOutsidePreviews(!outsidePreviews);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setPreviewBusy(false);
+    }
   }
   const locked = automatic.locked;
   const note = locked ? t("chat.settings.locked", { level: locked.level, reason: locked.reason }) : t(levels[automatic.level]);
@@ -48,6 +63,14 @@ export function ChatSettings({ automatic, onChanged, onClose }: { automatic: Aut
           </div>
           <button type="button" role="switch" className={`ch-setting-switch ${automatic.value ? "on" : ""}`} aria-checked={automatic.value}
             aria-labelledby="ch-automatic-label" aria-describedby="ch-automatic-note" disabled={busy || Boolean(locked)} onClick={() => void turn()}><span/></button>
+        </div>
+        <div className="ch-settings-row">
+          <div>
+            <span id="ch-outside-preview-label">{t("chat.settings.outsideLinkPreviews")}</span>
+            <small id="ch-outside-preview-note">{t("chat.settings.outsideLinkPreviewsHint")}</small>
+          </div>
+          <button type="button" role="switch" className={`ch-setting-switch ${outsidePreviews ? "on" : ""}`} aria-checked={outsidePreviews}
+            aria-labelledby="ch-outside-preview-label" aria-describedby="ch-outside-preview-note" disabled={previewBusy} onClick={() => void toggleOutsidePreviews()}><span/></button>
         </div>
         {error && <p className="ch-error" role="alert">{error}</p>}
       </section>

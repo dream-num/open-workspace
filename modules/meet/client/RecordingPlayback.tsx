@@ -61,6 +61,7 @@ export function RecordingPlayback({ recording, compact = false, target }: { reco
           play={play}
           refresh={() => {}}
           highlightedSegmentId={passage.segmentId}
+          callId={recording.callId}
         />
       ) : (
         <div data-segment-id={passage.segmentId} data-anchor-highlight="true">

@@ -1,4 +1,4 @@
-import { CONVERSATION, CONVERSATION_SUBJECT, INBOX } from "@open-workspace/chat-contracts";
+import { CONVERSATION, CONVERSATION_SUBJECT, INBOX, MESSAGE } from "@open-workspace/chat-contracts";
 import { rank, roles, type Role } from "@open-workspace/core/access";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
 import type { Authorization, Placement } from "@open-workspace/server-core/authorization";
@@ -59,6 +59,29 @@ export function registerChatAccess(authorization: Authorization | undefined, rep
         if (role === "guest" && !admitsGuests(entry.conversation)) continue;
         const { post } = permissionsOf(entry.conversation, entry.member, role, guests);
         placements.set(id, { owner: "", parents: [root.conversation], boundary: { id: root.conversation, role: post.allowed ? "commenter" : "viewer" } });
+      }
+      return placements;
+    },
+  });
+
+  authorization.register({
+    type: MESSAGE,
+    async resolve(workspace, ids, context) {
+      const placements = new Map<string, Placement>();
+      if (context.workspace !== workspace) return placements;
+      const user = context.actor.id;
+      const role = (await rolesOf(workspace, [user])).get(user);
+      if (!role) return placements;
+      for (const id of ids) {
+        const message = await repository.message(workspace, id);
+        if (!message || message.removedAt || message.notice) { placements.set(id, hidden(id)); continue; }
+        const entry = await repository.conversationMembership(workspace, message.conversation, user);
+        if (!entry || entry.conversation.deletedAt || entry.member.state !== "active" || message.position < entry.member.firstPosition) {
+          placements.set(id, hidden(id));
+          continue;
+        }
+        if (role === "guest" && !admitsGuests(entry.conversation)) { placements.set(id, hidden(id)); continue; }
+        placements.set(id, { owner: message.sender, parents: [message.conversation], boundary: { id: message.conversation, role: entry.member.role === "manager" ? "manager" : "viewer" } });
       }
       return placements;
     },

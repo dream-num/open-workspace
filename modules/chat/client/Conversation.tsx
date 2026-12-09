@@ -2,6 +2,11 @@ import { chatRoute, DEFAULT_HISTORY_OFF_EXPIRY_HOURS, quoteOf, type ChatMessage,
 import { openedPartnerPlace } from "@open-workspace/client-core/account";
 import { appById } from "@open-workspace/client-core/apps";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import type { DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { API } from "@open-workspace/core/api";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
@@ -15,7 +20,7 @@ import {
 } from "@open-workspace/client-core/ui/icons";
 import type { Availability } from "@open-workspace/core/capability";
 import type { EventEnvelope } from "@open-workspace/core/event";
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { lastReached, threadSummaries, timelineArrivals } from "./arrivals";
 import { CatchUpOffer } from "./CatchUp";
@@ -35,6 +40,7 @@ import { StandupDialog } from "./SpaceStandup";
 import { messageId, type ChatStorage, type Pending } from "./local";
 import { AuthorName, Avatar, Card, External, MessageView, removedNoticeText, type MessageActions, type Translation } from "./Message";
 import { ProposeForDecisionDialog } from "./ProposeForDecisionDialog";
+import { buildChatMessageEvidenceTarget } from "./evidence-anchor";
 
 const STANCE_PROPOSED_EVENT = ["decisions", "stance", "proposed"].join(".");
 const STANCE_PROPOSED_EVENTS = [STANCE_PROPOSED_EVENT];
@@ -76,9 +82,9 @@ function usePending(outbox: ChatStorage["outbox"], conversation: string, user: s
   return { pending: confirmed.size ? pending.filter(entry => !confirmed.has(entry.id)) : pending, refresh };
 }
 
-function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
+function Timeline({ messages, formatTime, pending, conversation, me, people, actions, highlight, unreadFrom, unreadExplicit, onRetry, meetReady, threadLink, canReedit, onReedit, stanceTargets }: {
   messages: ChatMessage[]; formatTime(time: number): string; pending: Pending[]; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
-  highlight?: string; unreadFrom?: number; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
+  highlight?: string; unreadFrom?: number; unreadExplicit?: boolean; onRetry(entry: Pending): void; meetReady: boolean; threadLink?(message: ChatMessage): string;
   canReedit(message: ChatMessage): boolean; onReedit(message: ChatMessage): void;
   stanceTargets: ReadonlyMap<string, DecisionStanceProposalTarget>;
 }) {
@@ -95,7 +101,7 @@ function Timeline({ messages, formatTime, pending, conversation, me, people, act
       shown.push(<div key={`day-${today}-${message.id}`} className="ch-day" role="separator"><span>{displayDate(message.sentAt, locale, { weekday: "long", month: "long", day: "numeric" })}</span></div>);
       previous = undefined;
     }
-    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
+    if (!marked && unreadFrom !== undefined && message.position > unreadFrom && (unreadExplicit || message.sender.kind === "app" || message.sender.id !== me) && !message.notice) {
       marked = true;
       shown.push(<div key="unread" className="ch-unread-line" role="separator"><span>{t("chat.unread")}</span></div>);
       // A space whose agent makes summaries offers each reader a private catch-up here (AGH-240).
@@ -176,8 +182,11 @@ interface RecalledDraft extends RecalledText {
   expiresAt: number;
 }
 
-export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, onLeft, onChanged }: {
-  storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer; ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void; onLeft(): void; onChanged(): void;
+export function Conversation({ storage, id, thread, message, ask, me, catalog, translation, ephemeralPolicy, onStartEphemeral, quickReactions, onQuickReactionUsed, hasMailbox, hasTasks, onLeft, onChanged }: {
+  storage: ChatStorage; id: string; thread?: string; message?: string; ask?: string; me: string; catalog: WorkspaceFile[]; translation?: TranslationOffer;
+  ephemeralPolicy?: EphemeralPolicy; onStartEphemeral?(person: ChatPerson): void;
+  quickReactions?: readonly string[]; onQuickReactionUsed?(emoji: string): void; hasMailbox?: boolean; hasTasks?: boolean;
+  onLeft(): void; onChanged(): void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -196,6 +205,10 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   const [bridgeWarning, setBridgeWarning] = useState("");
   const [forwarding, setForwarding] = useState<ChatMessage>();
   const [proposing, setProposing] = useState<ChatMessage>();
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
   const [stanceTargets, setStanceTargets] = useState<Map<string, DecisionStanceProposalTarget>>(() => new Map());
   const loadStanceProposals = useCallback(async () => {
     try {
@@ -258,6 +271,16 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   }, [id]);
   const askRoute = (address?: string) => { location.hash = "#" + chatRoute({ conversation: id, thread, message, ask: address }); };
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | undefined>(undefined);
+  const showToast = useCallback((text: string) => {
+    setToast(text);
+    if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => { setToast(""); toastTimer.current = undefined; }, 3500);
+  }, []);
+  useEffect(() => () => { if (toastTimer.current !== undefined) window.clearTimeout(toastTimer.current); }, []);
+  const [unreadFromState, setUnreadFromState] = useState<number>();
+  const [unreadExplicit, setUnreadExplicit] = useState(false);
   const [calling, setCalling] = useState(false);
   const [translationRefused, setTranslationRefused] = useState("");
   const automatic = useMemo(() => translation?.automatic ? shownTranslations(id, locale, setTranslationRefused) : undefined, [id, locale, translation?.automatic]);
@@ -357,6 +380,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     displayAcked.current.clear();
     displayInFlight.current = false;
     readFrom.current = undefined;
+    setUnreadFromState(undefined);
+    setUnreadExplicit(false);
     void (async () => {
       try {
         const found = await chatApi.conversation(id);
@@ -364,6 +389,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         setView(found);
         if (found.kind === "space") void openedPartnerPlace({ type: "chat.conversation", id });
         readFrom.current = found.readPosition;
+        setUnreadFromState(found.readPosition);
+        setUnreadExplicit(Boolean(found.markedUnread));
         let target = message;
         let threadToOpen = thread;
         if (thread || message) {
@@ -830,12 +857,19 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       },
       ...(automatic ? { automatic } : {}),
     } : {}),
-    react: (entry, emoji, on) => void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
-      applyMessage(fresh);
-    }, (failure) => setError(errorText(failure))),
+    quickReactions,
+    react: (entry, emoji, on) => {
+      if (on) onQuickReactionUsed?.(emoji);
+      void chatApi.react(id, entry.id, emoji, on).then((fresh) => {
+        applyMessage(fresh);
+      }, (failure) => setError(errorText(failure)));
+    },
     ...(inThread ? {} : { reply: (entry: ChatMessage) => { location.hash = threadLink(entry); } }),
     ...(view?.may.post.allowed && { quote: (entry: ChatMessage) => {
       if (inThread) setThreadEditing(undefined); else setEditing(undefined);
+      const targetThread = inThread ? openThread : undefined;
+      const existing = storage.drafts.get(id, targetThread);
+      storage.drafts.set(id, targetThread, { ...(existing ?? { text: "", picked: [] }), quote: entry.id });
       setQuotePick({ message: entry, ...(inThread && { thread: openThread }) });
     } }),
     edit: (entry) => inThread ? setThreadEditing(entry) : setEditing(entry),
@@ -860,7 +894,41 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       await refreshMessage(entry.id, entry.thread ?? null);
     },
     forward: setForwarding,
+    markUnread: (entry) => void chatApi.markUnread(id, entry.id, entry.thread).then((res) => {
+      if (!entry.thread) {
+        readFrom.current = res.position;
+        setUnreadFromState(res.position);
+        setUnreadExplicit(true);
+      }
+      onChanged();
+      showToast(t("chat.markedAsUnread"));
+    }, (failure) => setError(errorText(failure))),
+    toggleStar: (entry) => {
+      const next = !entry.starred;
+      const updateStar = (list: ChatMessage[]) => list.map((item) => item.id === entry.id ? { ...item, ...(next ? { starred: true } : { starred: undefined }) } : item);
+      setMessages(updateStar);
+      setReplies(updateStar);
+      if (root?.id === entry.id) setRoot((current) => current ? { ...current, ...(next ? { starred: true } : { starred: undefined }) } : current);
+      void (next ? chatApi.starMessage(id, entry.id) : chatApi.unstarMessage(id, entry.id)).then(() => {
+        showToast(t(next ? "chat.message.starred" : "chat.message.unstarred"));
+      }, (failure) => {
+        const revert = (list: ChatMessage[]) => list.map((item) => item.id === entry.id ? { ...item, ...(entry.starred ? { starred: true } : { starred: undefined }) } : item);
+        setMessages(revert);
+        setReplies(revert);
+        setError(errorText(failure));
+      });
+    },
     pin: (entry) => void chatApi.pin(id, entry.id).then(() => setSide("pins"), (failure) => setError(errorText(failure))),
+    ...(hasMailbox ? {
+      toInbox: (entry: ChatMessage) => void chatApi.toInbox(id, entry.id).then(() => {
+        showToast(t("chat.forwardedToInbox"));
+      }, (failure) => setError(errorText(failure))),
+    } : {}),
+    ...(hasTasks ? {
+      toTask: (entry: ChatMessage) => void chatApi.toTask(id, entry.id).then(() => {
+        showToast(t("chat.addedToTasks"));
+      }, (failure) => setError(errorText(failure))),
+    } : {}),
     makeDecision: (entry) => {
       const params = new URLSearchParams();
       params.set("new", "1");
@@ -879,7 +947,24 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       location.hash = `#/decisions?${params.toString()}`;
     },
     proposeForDecision: (entry) => setProposing(entry),
-    copyLink: (entry) => void navigator.clipboard?.writeText(`${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`),
+    ...(evidencePickerReady
+      ? {
+          useAsEvidence: (entry: ChatMessage) => {
+            openDecisionEvidencePicker(
+              buildChatMessageEvidenceTarget({
+                workspace: storage.workspace,
+                conversationId: id,
+                conversationName: name,
+                message: entry,
+              }),
+            );
+          },
+        }
+      : {}),
+    copyLink: (entry) => {
+      const url = `${location.origin}${location.pathname}#${chatRoute({ conversation: id, ...(entry.thread ? { thread: entry.thread } : {}), message: entry.id })}`;
+      void Promise.resolve(navigator.clipboard?.writeText(url)).catch(() => {}).finally(() => showToast(t("chat.linkCopied")));
+    },
     };
   };
   const canReedit = (entry: ChatMessage) => Boolean(recalledDrafts[entry.id] && recalledDrafts[entry.id].expiresAt > Date.now());
@@ -898,7 +983,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     }
   }
   async function edit(entry: ChatMessage, draft: Draft) {
-    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone));
+    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone), draft.links, draft.linkPreview);
     applyMessage(fresh);
     if (!entry.thread) setEditing(undefined);
     else if (entry.thread === activeThread.current) setThreadEditing(undefined);
@@ -1039,7 +1124,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}
           <Timeline messages={messages} formatTime={formatTime} pending={main.pending} conversation={view} me={me} people={people} actions={actions(false)} highlight={openThread ? undefined : message}
-            unreadFrom={readFrom.current} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
+            unreadFrom={unreadFromState ?? readFrom.current} unreadExplicit={unreadExplicit} meetReady={meetReady} threadLink={threadLink} canReedit={canReedit} onReedit={handleReedit} stanceTargets={stanceTargets} onRetry={(entry) => void send(entry, undefined, entry).catch(() => {})}/>
         </div>
         <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
           reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
@@ -1141,6 +1226,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       }}/>}
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
+    {toast && <div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>}
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.remove(id); onLeft(); }}/>}
     {dialog === "ephemeralTimers" && ephemeralPolicy && <EphemeralTimerDialog conversation={view} policy={ephemeralPolicy} onClose={() => setDialog(undefined)}

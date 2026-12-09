@@ -7,7 +7,8 @@
   "description": "Knowledge on the server",
   "exports": {
     ".": "./index.ts",
-    "./repository": "./repository.ts"
+    "./repository": "./repository.ts",
+    "./evidence-extraction-repository": "./evidence-extraction-repository.ts"
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",

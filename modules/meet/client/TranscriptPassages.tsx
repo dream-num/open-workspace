@@ -1,16 +1,31 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSession } from "@open-workspace/client-core/account";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { searchTranscript, type Transcript, type TranscriptMatches } from "@open-workspace/core/call-artifacts";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { RecordingTime } from "./RecordingMinutes";
 import { TranscriptPassage } from "./TranscriptPassage";
+import { buildTranscriptSegmentEvidenceTarget } from "./evidence-anchor";
 import { currentPassages, passageTarget, type ReplayClocks } from "./recording-timeline";
 
-export function TranscriptPassages({ transcript, clocks, media, play, refresh, highlightedSegmentId }: {
-  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void; highlightedSegmentId?: string;
+export function TranscriptPassages({ transcript, clocks, media, play, refresh, highlightedSegmentId, callId }: {
+  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void; highlightedSegmentId?: string; callId?: string;
 }) {
   const t = useT();
+  const who = useSession();
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
+  const workspace = transcript.recordingRef?.workspace || who?.principal?.workspace?.id || DEFAULT_WORKSPACE;
+  const effectiveCallId = callId || transcript.liveSource?.call || "";
   const [query, setQuery] = useState(""), [page, setPage] = useState<(TranscriptMatches & { query: string })>();
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const list = useRef<HTMLOListElement>(null);
@@ -91,6 +106,24 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh, h
             <TranscriptPassage transcript={transcript.id} revision={transcript.revision} segment={segment} writable={Boolean(transcript.you?.edit)} refresh={refresh}
               seek={target && (() => play(target.object, target.seconds))}/>
             <button className="mr-original" type="button" disabled={!original} onClick={() => { if (original) play(original.object, original.seconds); }}>{t("meet.transcript.playOriginal")}</button>
+            {evidencePickerReady && effectiveCallId && (
+              <button
+                type="button"
+                className="mr-evidence-action"
+                data-testid={`transcript-segment-use-as-evidence-${segment.segmentId}`}
+                onClick={() => openDecisionEvidencePicker(
+                  buildTranscriptSegmentEvidenceTarget({
+                    workspace,
+                    transcript,
+                    callId: effectiveCallId,
+                    segment,
+                    title: t("meet.transcript.title"),
+                  }),
+                )}
+              >
+                {t("meet.evidence.useAsEvidence")}
+              </button>
+            )}
           </li>;
         })}
       </ol></>}

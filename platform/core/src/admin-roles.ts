@@ -18,6 +18,7 @@ export const ADMIN_ROLE_ASSIGNMENT_RESOURCE = "admin.role.assignment";
 
 /** Well-known privilege IDs referenced by client Admin navigation guards. */
 export const adminPrivilegeIds = {
+  adminDecisionsManage: "admin.decisions.manage",
   adminEmergencyStopManage: "admin.emergencystop.manage",
   adminIncidentsManage: "admin.incidents.manage",
   adminRetentionManage: "admin.retention.manage",
@@ -180,6 +181,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "admin.emergencystop.manage",
       "admin.incidents.manage",
       "admin.retention.manage",
+      "admin.decisions.manage",
       "admin.export.manage",
       "admin.roles.manage",
       "admin.access.read",
@@ -227,6 +229,7 @@ export const prebuiltAdminRoles: readonly PrebuiltAdminRoleDefinition[] = [
       "automation.flows.manage",
       "automation.connections.manage",
       "approvals.templates.manage",
+      "admin.decisions.manage",
       "copilot.agents.manage",
       "copilot.skills.manage",
       "models.connections.manage",

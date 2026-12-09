@@ -1,5 +1,5 @@
 import { agentDelegationSchema, type DelegatedAct } from "./agent-delegation.ts";
-import { agentFaceSchema, type AgentFace } from "./agent-face.ts";
+import { agentFaceSchema, type AgentFace, type AgentOwnerBadge } from "./agent-face.ts";
 import type { CapabilityAct, CapabilityDefinition, JsonSchema } from "./capability.ts";
 import type { EventDefinition } from "./event.ts";
 import { activitySkillRefSchema, ROLE_INSTRUCTIONS_LIMIT, roleSkillSummarySchema, type ActivitySkillRef } from "./skills.ts";
@@ -119,7 +119,7 @@ export interface SpaceAgentActView {
 export interface SpaceAgentView {
   conversation: string;
   /** The appointing manager's own agent, by its agent account, or the organization's, by its service account. */
-  agent: { kind: "personal" | "organization"; id: string; name: string; person?: string; face?: AgentFace };
+  agent: { kind: "personal" | "organization"; id: string; name: string; person?: string; face?: AgentFace; owner?: AgentOwnerBadge };
   mode: SpaceAgentMode;
   /** The duties turned on. */
   duties: SpaceAgentDuty[];

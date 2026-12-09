@@ -27,6 +27,11 @@ import type {
 } from "@open-workspace/server-core/outside-connections";
 import { scanOutsideContent } from "@open-workspace/server-core/prompt-injection";
 import { checkAddress, type AddressRules } from "@open-workspace/server-core/subscriptions/webhooks";
+import {
+  prepareOutboundTraceSync,
+  recordCrossSystemSpan,
+  type CrossSystemTracesRepository,
+} from "@open-workspace/server-core/trace-propagation";
 import type { Presented } from "./mcp-client.ts";
 import { enforceOutboundDlp } from "./outbound-dlp.ts";
 import type { OutsideTransport } from "./outside.ts";
@@ -54,6 +59,7 @@ const MAX_RESPONSE_BYTES = 1_500_000;
 export interface OutsideConnectionsPortDeps {
   repository: AutomationRepository;
   audit?: AuditRepository;
+  traces?: CrossSystemTracesRepository;
   fileLabels?: FileLabelsPort;
   rules(): Promise<AddressRules>;
   transport?: OutsideTransport;
@@ -337,44 +343,107 @@ export function createOutsideConnectionsPort(deps: OutsideConnectionsPortDeps): 
     const rules = await deps.rules();
     const safeUrl = await checkAddress(url, rules);
     const shown = await deps.presented(connector, link, context);
+    const outboundTrace = prepareOutboundTraceSync(context, {
+      spanSeed: `outside-http:${connector.id}:${init.method}:${now()}`,
+    });
     const headers: Record<string, string> = {
       Accept: "application/json",
       ...outboundAgentHeaders(context),
+      ...outboundTrace.headers,
       ...(init.headers ?? {}),
     };
     if (shown) {
       const authHeader = init.authHeaderOverride?.trim() || shown.header;
       headers[authHeader] = shown.value;
     }
+    const callStart = now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), HTTP_TIMEOUT_MS);
     try {
       let status: number;
       let text: string;
-      if (deps.transport) {
-        const answer = await deps.transport({
-          method: init.method,
-          url: safeUrl,
-          headers,
-          ...(init.body !== undefined ? { body: init.body } : {}),
-          timeoutMs: HTTP_TIMEOUT_MS,
-          rules,
-          signal: controller.signal,
-        });
-        status = answer.status;
-        text = answer.text.slice(0, MAX_RESPONSE_BYTES);
-      } else {
-        const response = await globalThis.fetch(safeUrl, {
-          method: init.method,
-          headers,
-          ...(init.body !== undefined ? { body: init.body } : {}),
-          redirect: "error",
-          signal: controller.signal,
-        });
-        status = response.status;
-        text = (await response.text()).slice(0, MAX_RESPONSE_BYTES);
+      try {
+        if (deps.transport) {
+          const answer = await deps.transport({
+            method: init.method,
+            url: safeUrl,
+            headers,
+            ...(init.body !== undefined ? { body: init.body } : {}),
+            timeoutMs: HTTP_TIMEOUT_MS,
+            rules,
+            signal: controller.signal,
+          });
+          status = answer.status;
+          text = answer.text.slice(0, MAX_RESPONSE_BYTES);
+        } else {
+          const response = await globalThis.fetch(safeUrl, {
+            method: init.method,
+            headers,
+            ...(init.body !== undefined ? { body: init.body } : {}),
+            redirect: "error",
+            signal: controller.signal,
+          });
+          status = response.status;
+          text = (await response.text()).slice(0, MAX_RESPONSE_BYTES);
+        }
+      } catch (err) {
+        const callEnd = now();
+        await recordCrossSystemSpan(deps.traces, undefined, context, {
+          traceId: outboundTrace.traceId,
+          spanId: outboundTrace.spanId,
+          ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+          correlationId: outboundTrace.correlationId,
+          traceparent: outboundTrace.traceparent,
+          direction: "outbound",
+          channel: "http",
+          operationName: `connector.${connector.name}.${init.method.toLowerCase()}`,
+          connectionId: connector.id,
+          stageTimeClass: "outside_call",
+          failureClass: "outside_error",
+          status: "error",
+          startedAt: callStart,
+          endedAt: callEnd,
+          durationMs: Math.max(0, callEnd - callStart),
+          sourceResourceType: "automation.connector",
+          sourceResourceId: connector.id,
+          metadata: {
+            method: init.method,
+            actorId: context.actor.id,
+            personalScope: true,
+            ...(link ? { linkKind: link.kind } : {}),
+          },
+        }).catch(() => undefined);
+        throw err;
       }
-      if (status < 200 || status >= 300) {
+      const callEnd = now();
+      const ok = status >= 200 && status < 300;
+      await recordCrossSystemSpan(deps.traces, undefined, context, {
+        traceId: outboundTrace.traceId,
+        spanId: outboundTrace.spanId,
+        ...(outboundTrace.parentSpanId ? { parentSpanId: outboundTrace.parentSpanId } : {}),
+        correlationId: outboundTrace.correlationId,
+        traceparent: outboundTrace.traceparent,
+        direction: "outbound",
+        channel: "http",
+        operationName: `connector.${connector.name}.${init.method.toLowerCase()}`,
+        connectionId: connector.id,
+        stageTimeClass: "outside_call",
+        ...(ok ? {} : { failureClass: "outside_error" as const }),
+        status: ok ? "ok" : "error",
+        startedAt: callStart,
+        endedAt: callEnd,
+        durationMs: Math.max(0, callEnd - callStart),
+        sourceResourceType: "automation.connector",
+        sourceResourceId: connector.id,
+        metadata: {
+          httpStatus: status,
+          method: init.method,
+          actorId: context.actor.id,
+          personalScope: true,
+          ...(link ? { linkKind: link.kind } : {}),
+        },
+      }).catch(() => undefined);
+      if (!ok) {
         throw new WorkspaceError("unavailable", `${connector.name} returned HTTP ${status}: ${text.slice(0, 200)}`);
       }
       try {

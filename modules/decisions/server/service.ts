@@ -90,7 +90,9 @@ export interface DecisionsServiceOptions {
     chosenOptionId: string,
     chosenOptionVersion: number | null,
     decidedAtMs: number,
+    versions: readonly StoredDecisionOptionVersion[],
   ) => Promise<void>;
+  onReopened?: (workspaceId: string, decisionId: string) => Promise<void>;
 }
 
 export interface DecisionProposalView {
@@ -1312,6 +1314,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
       });
     }
+    const clearedRecommendations = stored.recommendations.map((rec) => {
+      const { adoptionLabel: _stale, ...rest } = rec;
+      return rest;
+    });
     const nextState: DecisionState = input.state ?? "open";
     const next: StoredDecision = {
       ...stored,
@@ -1322,6 +1328,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       decidedBy: null,
       decidedByKind: null,
       decidedAt: null,
+      recommendations: clearedRecommendations,
       fields: {
         ...(stored.fields ?? {}),
         previousChoices: prevChoices,
@@ -1332,6 +1339,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     };
     await repository.atomically(async (store) => {
       await store.putDecision(next);
+      await options.onReopened?.(context.workspace, next.id);
       await events.publish(
         context,
         DECISION_EVENTS.decisionReopened,
@@ -1803,6 +1811,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
     await repository.atomically(async (store) => {
       await store.putDecision(next);
+      if (options.onDecided) {
+        const allVersions = await store.listOptionVersions(context.workspace, next.id);
+        await options.onDecided(context.workspace, next, input.optionId, chosenOptionVersion, at, allVersions);
+      }
       await events.publish(
         context,
         DECISION_EVENTS.decisionDecided,
@@ -1821,7 +1833,6 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: next.id },
       );
     });
-    await options.onDecided?.(context.workspace, next, input.optionId, chosenOptionVersion, at);
 
     return hydrateDecision(context, next);
   }
@@ -2658,6 +2669,10 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           });
         }
         if (input.state === "decided") {
+          if (options.onDecided) {
+            const allVersions = await store.listOptionVersions(context.workspace, next.id);
+            await options.onDecided(context.workspace, next, chosenOptionId ?? "none", chosenOptionVersion, at, allVersions);
+          }
           await events.publish(
             context,
             DECISION_EVENTS.decisionDecided,
@@ -2691,10 +2706,6 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           );
         }
       });
-
-      if (input.state === "decided") {
-        await options.onDecided?.(context.workspace, next, chosenOptionId ?? "none", chosenOptionVersion, at);
-      }
 
       const sysCtx: ExecutionContext = { ...context, actor: { kind: "system", id: "system:decisions", name: "Decisions" } };
       return hydrateDecision(sysCtx, next);

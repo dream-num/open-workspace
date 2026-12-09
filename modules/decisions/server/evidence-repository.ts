@@ -133,6 +133,10 @@ export interface DecisionEvidenceRepository {
     workspaceId: string,
     decisionId: string,
   ): Promise<StoredRecommendationLabel[]>;
+  deleteRecommendationLabels(
+    workspaceId: string,
+    decisionId: string,
+  ): Promise<void>;
 }
 
 export const DECISION_EVIDENCE_REPOSITORY = token<DecisionEvidenceRepository>(
@@ -262,6 +266,14 @@ export function memoryDecisionEvidenceRepository(): DecisionEvidenceRepository {
         .filter((l) => l.workspaceId === workspaceId && l.decisionId === decisionId)
         .sort((a, b) => a.decidedAt - b.decidedAt || a.id.localeCompare(b.id))
         .map((l) => structuredClone(l));
+    },
+
+    async deleteRecommendationLabels(workspaceId, decisionId) {
+      for (const [k, v] of labels) {
+        if (v.workspaceId === workspaceId && v.decisionId === decisionId) {
+          labels.delete(k);
+        }
+      }
     },
   };
 

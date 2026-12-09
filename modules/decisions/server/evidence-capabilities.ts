@@ -1,4 +1,4 @@
-import { pinnedAnchorSchema, type PinnedAnchor } from "@open-workspace/core/anchors";
+import { anchorResolutionResultSchema, pinnedAnchorSchema } from "@open-workspace/core/anchors";
 import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
@@ -14,16 +14,12 @@ import {
   PROVENANCE_ACTIVITY_KINDS,
   RECOMMENDATION_ADOPTION_LABELS,
   STANCE_KINDS,
-  type DecisionScope,
   type EvidenceAssertion,
   type EvidenceKind,
-  type EvidenceProvenance,
-  type GradedOutcomeState,
-  type ProvenanceActivity,
-  type StanceKind,
 } from "@open-workspace/core/decisions";
 import type { EventDefinition } from "@open-workspace/core/event";
-import { passageAnchorQuoteSchema, type PassageAnchorQuote } from "@open-workspace/core/knowledge";
+import { passageAnchorQuoteSchema } from "@open-workspace/core/knowledge";
+import type { ResourceUse } from "@open-workspace/core/resource";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import {
   DECISION_RESOURCE_TYPE,
@@ -34,9 +30,10 @@ import {
   type UpdateEvidenceCommandInput,
   type WithdrawEvidenceCommandInput,
 } from "./evidence-service.ts";
+import type { DecisionAnchorResolver } from "./knowledge-decision-anchor.ts";
 
 /*
- * Decision Evidence Capabilities & Events (BP89; Z.17 E.1–E.4, E.11, E.14, E.16):
+ * Decision Evidence & Anchor Capabilities & Events (BP89; Z.17 E.1–E.4, E.9, E.11, E.14, E.16):
  *   - Capabilities across HTTP, MCP, CLI, and Flows:
  *       decisions.evidence.add
  *       decisions.evidence.update
@@ -44,7 +41,8 @@ import {
  *       decisions.evidence.list
  *       decisions.evidence.confirm
  *       decisions.evidence.explain
- *       decisions.evidence.myInferred (strictly caller-scoped "My inferred positions", ZERO cross-person query)
+ *       decisions.evidence.mine (strictly caller-scoped "My inferred positions", ZERO cross-person query)
+ *       decisions.anchor.resolve (live-rights `decision` anchor resolution without existence oracle)
  *   - Declared events:
  *       decisions.evidence.added
  *       decisions.evidence.confirmed
@@ -305,18 +303,33 @@ export const decisionEvidenceEvents: EventDefinition[] = [
   },
 ];
 
-export function buildEvidenceCapabilities(
-  service: DecisionEvidenceService,
-  memberAvailability: (context: ExecutionContext) => Availability,
-): Capability[] {
+export interface BuildEvidenceCapabilitiesOptions {
+  service: DecisionEvidenceService;
+  anchorResolver: DecisionAnchorResolver;
+  resolveDecisionForEvidence: (workspaceId: string, evidenceId: string) => Promise<string | undefined>;
+  memberAvailability: (context: ExecutionContext) => Availability;
+}
+
+export function buildEvidenceCapabilities(options: BuildEvidenceCapabilitiesOptions): Capability[] {
+  const { service, anchorResolver, resolveDecisionForEvidence, memberAvailability } = options;
   const define = <Input,>(
     definition: CapabilityDefinition,
     run: (input: Input, context: ExecutionContext) => Promise<unknown>,
+    extra?: Pick<Capability<Input>, "resources">,
   ): Capability => ({
     definition,
     availability: memberAvailability,
+    ...(extra?.resources ? { resources: extra.resources as Capability["resources"] } : {}),
     run: run as Capability["run"],
   });
+
+  const evidenceTargetResources = (action: "read" | "edit") =>
+    async (input: { evidenceId: string }, context: ExecutionContext): Promise<ResourceUse[]> => {
+      if (!input.evidenceId) return [];
+      const decisionId = await resolveDecisionForEvidence(context.workspace, input.evidenceId);
+      if (!decisionId) return [];
+      return [{ resource: { workspace: context.workspace, type: DECISION_RESOURCE_TYPE, id: decisionId }, action }];
+    };
 
   return [
     define<AddEvidenceCommandInput>({
@@ -396,7 +409,9 @@ export function buildEvidenceCapabilities(
         },
       },
       output: evidenceItemSchema,
-    }, (input, context) => service.updateEvidence(context, input)),
+    }, (input, context) => service.updateEvidence(context, input), {
+      resources: evidenceTargetResources("edit"),
+    }),
 
     define<WithdrawEvidenceCommandInput>({
       ...base,
@@ -419,7 +434,9 @@ export function buildEvidenceCapabilities(
         },
       },
       output: evidenceItemSchema,
-    }, (input, context) => service.withdrawEvidence(context, input)),
+    }, (input, context) => service.withdrawEvidence(context, input), {
+      resources: evidenceTargetResources("read"),
+    }),
 
     define<{
       decisionId: string;
@@ -499,7 +516,9 @@ export function buildEvidenceCapabilities(
         },
       },
       output: evidenceItemSchema,
-    }, (input, context) => service.confirmEvidence(context, input)),
+    }, (input, context) => service.confirmEvidence(context, input), {
+      resources: evidenceTargetResources("read"),
+    }),
 
     define<{ evidenceId: string }>({
       ...base,
@@ -520,7 +539,9 @@ export function buildEvidenceCapabilities(
         },
       },
       output: evidenceExplanationSchema,
-    }, (input, context) => service.explainEvidence(context, input.evidenceId)),
+    }, (input, context) => service.explainEvidence(context, input.evidenceId), {
+      resources: evidenceTargetResources("read"),
+    }),
 
     define<{ limit?: number }>({
       ...base,
@@ -562,5 +583,34 @@ export function buildEvidenceCapabilities(
         },
       },
     }, async (input, context) => ({ items: await service.listMyInferredPositions(context, input.limit) })),
+
+    define<{
+      decisionId: string;
+      optionId?: string;
+      version?: number;
+      revision?: string;
+    }>({
+      ...base,
+      id: "decisions.anchor.resolve",
+      kind: "query",
+      effect: "none",
+      idempotent: true,
+      channels: [...allChannels],
+      requires: { scopes: ["read"] },
+      acts: [{ act: "read", resource: DECISION_RESOURCE_TYPE, target: "decisionId" }],
+      description: "Resolves a pinned decision PassageAnchor (targeting a decision or specific option version) under the caller's live permissions, returning unavailable/unreadable for both private and nonexistent decision IDs.",
+      input: {
+        type: "object",
+        additionalProperties: false,
+        required: ["decisionId"],
+        properties: {
+          decisionId: idProp,
+          optionId: idProp,
+          version: { type: "integer", minimum: 1 },
+          revision: { type: "string", minLength: 1, maxLength: 200 },
+        },
+      },
+      output: anchorResolutionResultSchema,
+    }, (input, context) => anchorResolver.resolve(context, input)),
   ];
 }

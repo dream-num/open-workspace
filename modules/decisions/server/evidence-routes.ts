@@ -1,22 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { API } from "@open-workspace/core/api";
-import type { EvidenceAssertion, EvidenceKind } from "@open-workspace/core/decisions";
-import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
-import { contextFor } from "@open-workspace/server-core/capabilities";
+import { DECISION_CAPABILITIES, type EvidenceAssertion, type EvidenceKind } from "@open-workspace/core/decisions";
+import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { ServerContext } from "@open-workspace/server-core/module";
-import type {
-  AddEvidenceCommandInput,
-  ConfirmEvidenceCommandInput,
-  DecisionEvidenceService,
-  WithdrawEvidenceCommandInput,
-} from "./evidence-service.ts";
-import type { DecisionAnchorResolver } from "./knowledge-decision-anchor.ts";
 
 /*
  * Authenticated HTTP routes for Decision Evidence & `decision` Anchor resolution (BP89).
- * Every route enforces identity via `allow("read")` / `allow("write")` and delegates to the
- * exact same service implementation as the capabilities served over HTTP, MCP, CLI, and Flows.
+ * Every route enforces identity via `allow("read")` / `allow("write")` and dispatches through
+ * `CapabilityRegistry.execute(...)` so AJV schema validation, `audited: true`, `GrantStore`,
+ * `memberAvailability`, and EN3 restore-hold gates apply uniformly across HTTP, MCP, CLI, and Flows.
  */
 
 const HTTP_STATUS: Record<ErrorCode, number> = {
@@ -54,13 +48,37 @@ function requestContext(request: FastifyRequest) {
   );
 }
 
+function asPlainBody(body: unknown): Record<string, unknown> {
+  if (body === undefined || body === null) return {};
+  if (typeof body !== "object" || Array.isArray(body)) {
+    throw new WorkspaceError("invalid_input", "Request body must be a JSON object.");
+  }
+  return body as Record<string, unknown>;
+}
+
+function parseOptionalInt(raw: string | undefined, name: string, min = 1): number | undefined {
+  if (raw === undefined || raw === "") return undefined;
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < min) {
+    throw new WorkspaceError("invalid_input", `${name} must be an integer >= ${min}.`);
+  }
+  return parsed;
+}
+
 export function registerEvidenceRoutes(options: {
   app: FastifyInstance;
   allow: ServerContext["allow"];
-  evidenceService: DecisionEvidenceService;
-  anchorResolver: DecisionAnchorResolver;
+  capabilities: () => CapabilityRegistry | undefined;
 }) {
-  const { app, allow, evidenceService, anchorResolver } = options;
+  const { app, allow, capabilities } = options;
+
+  const exec = async (request: FastifyRequest, capId: string, input: Record<string, unknown>) => {
+    const registry = capabilities();
+    if (!registry) {
+      throw new WorkspaceError("unavailable", "Capability registry is not available.");
+    }
+    return registry.execute(capId, input, requestContext(request));
+  };
 
   app.get<{
     Params: { decisionId: string };
@@ -82,20 +100,19 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
       const q = request.query;
-      const parsedVer = q.optionVersion !== undefined ? Number(q.optionVersion) : undefined;
-      const parsedLimit = q.limit !== undefined ? Number(q.limit) : undefined;
-      return await evidenceService.listEvidenceDetailed(ctx, {
+      const optionVersion = parseOptionalInt(q.optionVersion, "optionVersion", 1);
+      const limit = parseOptionalInt(q.limit, "limit", 1);
+      return await exec(request, DECISION_CAPABILITIES.evidenceList, {
         decisionId: request.params.decisionId,
         ...(q.asOf ? { asOf: q.asOf } : {}),
         ...(q.knownAt ? { knownAt: q.knownAt } : {}),
         ...(q.kind ? { kind: q.kind } : {}),
         ...(q.optionId ? { optionId: q.optionId } : {}),
-        ...(parsedVer !== undefined && Number.isInteger(parsedVer) ? { optionVersion: parsedVer } : {}),
+        ...(optionVersion !== undefined ? { optionVersion } : {}),
         ...(q.assertion ? { assertion: q.assertion } : {}),
         ...(q.includeSuperseded === "true" || q.includeSuperseded === "1" ? { includeSuperseded: true } : {}),
-        ...(parsedLimit !== undefined && Number.isInteger(parsedLimit) ? { limit: parsedLimit } : {}),
+        ...(limit !== undefined ? { limit } : {}),
       });
     } catch (error) {
       return sendError(request, reply, error);
@@ -104,7 +121,7 @@ export function registerEvidenceRoutes(options: {
 
   app.post<{
     Params: { decisionId: string };
-    Body: Omit<AddEvidenceCommandInput, "decisionId">;
+    Body: Record<string, unknown>;
   }>(`${API}/decisions/:decisionId/evidence`, {
     preHandler: allow("write"),
     schema: {
@@ -113,9 +130,8 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
-      const body = (request.body ?? {}) as Omit<AddEvidenceCommandInput, "decisionId">;
-      return await evidenceService.addEvidence(ctx, {
+      const body = asPlainBody(request.body);
+      return await exec(request, DECISION_CAPABILITIES.evidenceAdd, {
         ...body,
         decisionId: request.params.decisionId,
       });
@@ -134,13 +150,10 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
-      const parsedLimit = request.query.limit !== undefined ? Number(request.query.limit) : undefined;
-      const items = await evidenceService.listMyInferredPositions(
-        ctx,
-        parsedLimit !== undefined && Number.isInteger(parsedLimit) ? parsedLimit : undefined,
-      );
-      return { items };
+      const limit = parseOptionalInt(request.query.limit, "limit", 1);
+      return await exec(request, "decisions.evidence.mine", {
+        ...(limit !== undefined ? { limit } : {}),
+      });
     } catch (error) {
       return sendError(request, reply, error);
     }
@@ -154,8 +167,9 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
-      return await evidenceService.explainEvidence(ctx, request.params.evidenceId);
+      return await exec(request, DECISION_CAPABILITIES.evidenceExplain, {
+        evidenceId: request.params.evidenceId,
+      });
     } catch (error) {
       return sendError(request, reply, error);
     }
@@ -163,7 +177,7 @@ export function registerEvidenceRoutes(options: {
 
   app.post<{
     Params: { evidenceId: string };
-    Body: Omit<ConfirmEvidenceCommandInput, "evidenceId">;
+    Body: Record<string, unknown>;
   }>(`${API}/decisions/evidence/:evidenceId/confirm`, {
     preHandler: allow("write"),
     schema: {
@@ -172,9 +186,8 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
-      const body = (request.body ?? {}) as Omit<ConfirmEvidenceCommandInput, "evidenceId">;
-      return await evidenceService.confirmEvidence(ctx, {
+      const body = asPlainBody(request.body);
+      return await exec(request, DECISION_CAPABILITIES.evidenceConfirm, {
         ...body,
         evidenceId: request.params.evidenceId,
       });
@@ -185,7 +198,7 @@ export function registerEvidenceRoutes(options: {
 
   app.post<{
     Params: { evidenceId: string };
-    Body: Omit<WithdrawEvidenceCommandInput, "evidenceId">;
+    Body: Record<string, unknown>;
   }>(`${API}/decisions/evidence/:evidenceId/withdraw`, {
     preHandler: allow("write"),
     schema: {
@@ -194,9 +207,8 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
-      const body = (request.body ?? {}) as Omit<WithdrawEvidenceCommandInput, "evidenceId">;
-      return await evidenceService.withdrawEvidence(ctx, {
+      const body = asPlainBody(request.body);
+      return await exec(request, DECISION_CAPABILITIES.evidenceWithdraw, {
         ...body,
         evidenceId: request.params.evidenceId,
       });
@@ -216,13 +228,12 @@ export function registerEvidenceRoutes(options: {
     },
   }, async (request, reply) => {
     try {
-      const ctx = requestContext(request);
       const q = request.query;
-      const version = q.version !== undefined ? Number(q.version) : undefined;
-      return await anchorResolver.resolve(ctx, {
+      const version = parseOptionalInt(q.version, "version", 1);
+      return await exec(request, "decisions.anchor.resolve", {
         decisionId: request.params.decisionId,
         ...(q.option ? { optionId: q.option } : {}),
-        ...(version !== undefined && Number.isInteger(version) && version >= 1 ? { version } : {}),
+        ...(version !== undefined ? { version } : {}),
         ...(q.revision ? { revision: q.revision } : {}),
       });
     } catch (error) {

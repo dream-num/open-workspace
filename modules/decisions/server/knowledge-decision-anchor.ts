@@ -6,7 +6,9 @@ import {
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { DECISION_CAPABILITIES, DECISION_EVENTS } from "@open-workspace/core/decisions";
 import type { PassageAnchor, SourcePassage } from "@open-workspace/core/knowledge";
+import type { Authorization } from "@open-workspace/server-core/authorization";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
+import type { DecisionRightsPort } from "@open-workspace/server-core/decisions";
 import type { IndexedSource } from "@open-workspace/server-core/knowledge";
 import { needsProductGrant } from "@open-workspace/server-core/knowledge-query";
 import {
@@ -29,8 +31,16 @@ export type DecisionPassageAnchor = Extract<PassageAnchor, { kind: "decision" }>
 
 export interface DecisionPassageSourceOptions {
   repository: DecisionsRepository;
+  authorization?: Authorization;
+  decisionRights?: () => DecisionRightsPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
   isOn?: (workspace: string) => Promise<boolean>;
+}
+
+export interface DecisionAnchorResolverOptions {
+  repository: DecisionsRepository;
+  authorization?: Authorization;
+  decisionRights?: () => DecisionRightsPort | undefined;
 }
 
 export interface DecisionAnchorResolver {
@@ -51,6 +61,56 @@ function isDecisionReader(context: ExecutionContext, decision: StoredDecision): 
     || decision.consultedIds.includes(uid)
     || decision.informedIds.includes(uid)
   );
+}
+
+async function isDecisionReadableLive(
+  context: ExecutionContext,
+  decision: StoredDecision,
+  deps: { authorization?: Authorization; decisionRights?: () => DecisionRightsPort | undefined },
+): Promise<boolean> {
+  if (decision.workspaceId !== context.workspace) return false;
+  if (context.actor.kind === "system") return true;
+  if (context.role === "guest" || context.actor.kind === "service") return false;
+
+  let allowed = isDecisionReader(context, decision);
+  if (!allowed && decision.typeId) {
+    const rights = deps.decisionRights?.();
+    if (rights) {
+      try {
+        const resolved = await rights.whoDecides(context, {
+          decisionTypeId: decision.typeId,
+          departmentId: decision.departmentId,
+          sensitivityLabelId: decision.sensitivityLabelId ?? undefined,
+          reversibility: decision.reversibility,
+          fields: decision.fields ?? undefined,
+          requesterUserId: context.actor.id,
+        });
+        const uid = context.actor.id;
+        allowed =
+          resolved.callerMayDecide
+          || resolved.deciders.some((p) => p.userId === uid)
+          || resolved.consulted.some((p) => p.userId === uid)
+          || resolved.informed.some((p) => p.userId === uid)
+          || resolved.drivers.some((p) => p.userId === uid);
+      } catch {
+        allowed = false;
+      }
+    }
+  }
+  if (!allowed) return false;
+
+  if (deps.authorization) {
+    try {
+      await deps.authorization.check(
+        context,
+        { workspace: context.workspace, type: DECISION_ANCHOR_RESOURCE, id: decision.id },
+        "read",
+      );
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -82,8 +142,31 @@ export function createDecisionPassageSource(options: DecisionPassageSourceOption
     },
 
     async existing(workspace, after, limit) {
-      const rows = await repository.listDecisions(workspace, { limit: 500 });
-      const ordered = rows.sort((a, b) => a.id.localeCompare(b.id));
+      const pageSize = 500;
+      const seen = new Map<string, StoredDecision>();
+      let beforeUpdatedAt: number | undefined;
+      let beforeId: string | undefined;
+
+      while (true) {
+        const page = await repository.listDecisions(workspace, {
+          ...(beforeUpdatedAt !== undefined && beforeId !== undefined ? { beforeUpdatedAt, beforeId } : {}),
+          limit: pageSize,
+        });
+        if (page.length === 0) break;
+        let added = 0;
+        for (const row of page) {
+          if (!seen.has(row.id)) {
+            seen.set(row.id, row);
+            added += 1;
+          }
+        }
+        if (page.length < pageSize || added === 0) break;
+        const last = page[page.length - 1];
+        beforeUpdatedAt = last.updatedAt;
+        beforeId = last.id;
+      }
+
+      const ordered = [...seen.values()].sort((a, b) => a.id.localeCompare(b.id));
       const start = after ? ordered.findIndex((r) => r.id > after) : 0;
       const slice = start < 0 ? [] : ordered.slice(start, start + limit + 1);
       return {
@@ -180,7 +263,7 @@ export function createDecisionPassageSource(options: DecisionPassageSourceOption
           continue;
         }
         const stored = await repository.getDecision(context.workspace, ref.id);
-        if (!stored || !isDecisionReader(context, stored)) {
+        if (!stored || !(await isDecisionReadableLive(context, stored, options))) {
           out.push(undefined);
           continue;
         }
@@ -202,9 +285,11 @@ export function createDecisionPassageSource(options: DecisionPassageSourceOption
 
 /**
  * Deterministic four-step live-rights resolver for `kind: "decision"` anchors (E.8, E.9).
- * Re-checks caller decision read access FIRST before checking existence or option versions.
+ * Re-checks caller decision read access FIRST before checking existence or option versions,
+ * failing closed with `unavailable/unreadable` for both nonexistent and private decisions
+ * so non-participants cannot probe private decision IDs.
  */
-export function createDecisionAnchorResolver(options: { repository: DecisionsRepository }): DecisionAnchorResolver {
+export function createDecisionAnchorResolver(options: DecisionAnchorResolverOptions): DecisionAnchorResolver {
   const { repository } = options;
 
   return {
@@ -226,25 +311,20 @@ export function createDecisionAnchorResolver(options: { repository: DecisionsRep
       };
 
       const stored = await repository.getDecision(context.workspace, input.decisionId);
-      const readable = Boolean(stored && isDecisionReader(context, stored));
+      const readable = Boolean(stored && (await isDecisionReadableLive(context, stored, options)));
 
       return resolvePinnedAnchor(pinned, {
         canRead() {
-          // If the decision doesn't exist at all, distinguish readable-vs-missing only after verifying caller role;
-          // if the decision exists and the caller is NOT a participant, fail closed with `unreadable`!
-          if (context.role === "guest" || context.actor.kind === "service") return false;
-          if (stored && !readable) return false;
-          return true;
+          // Return false for BOTH nonexistent and unreadable decisions so callers cannot
+          // distinguish private existing decisions (`unreadable`) from nonexistent IDs (`deleted`).
+          return readable;
         },
         isDeleted() {
           return !stored;
         },
         async inspect() {
-          if (!stored) {
-            return { exists: false, readable: true };
-          }
-          if (!readable) {
-            return { exists: true, readable: false };
+          if (!stored || !readable) {
+            return { exists: false, readable: false };
           }
           const currentRevision = String(stored.version);
           if (!anchor.optionId) {

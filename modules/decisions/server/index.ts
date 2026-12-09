@@ -39,6 +39,7 @@ import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capab
 import {
   DECISIONS_PORT,
   DECISION_EVIDENCE_PORT,
+  DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
   type DecisionProposalOptionInput,
   type DecisionSourceKind,
@@ -302,7 +303,7 @@ export const decisions: ServerModule = {
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
     provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT],
-    optional: [DECISION_EVIDENCE_REPOSITORY, AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
+    optional: [DECISION_EVIDENCE_REPOSITORY, DECISION_RIGHTS_PORT, AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
     events: [...decisionEvents, ...decisionEvidenceEvents],
     knowledge: {
       facts: [
@@ -362,6 +363,7 @@ export const decisions: ServerModule = {
     const authorization = services.find(AUTHORIZATION);
     const events = services.get(EVENTS);
     const getCapabilities = () => services.find(CAPABILITIES);
+    const getDecisionRights = () => services.find(DECISION_RIGHTS_PORT);
     const isOn = (workspace: string) => server.isOn(workspace, { fresh: true });
 
     const evidenceService = createDecisionEvidenceService({
@@ -369,6 +371,7 @@ export const decisions: ServerModule = {
       decisionsRepository,
       events,
       authorization,
+      decisionRights: getDecisionRights,
       capabilities: getCapabilities,
       now: server.now,
     });
@@ -384,26 +387,39 @@ export const decisions: ServerModule = {
       now: server.now,
       hasEvidence: async (workspaceId, decisionId, evidenceId) => {
         const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
-        return Boolean(found && found.decisionId === decisionId);
+        if (!found || found.decisionId !== decisionId) return false;
+        if (found.supersededAt !== null) return false;
+        if (found.assertion === "rejected") return false;
+        if (found.validTo !== null && found.validTo <= (server.now ?? Date.now)()) return false;
+        if (found.metadata?.withdrawn === true) return false;
+        return true;
       },
-      onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs) => {
+      onDecided: async (workspaceId, decision, chosenOptionId, chosenOptionVersion, decidedAtMs, versions) => {
         await evidenceService.recordRecommendationLabelsForDecision(
           workspaceId,
           decision,
           chosenOptionId,
           chosenOptionVersion,
           decidedAtMs,
+          versions,
         );
+      },
+      onReopened: async (workspaceId, decisionId) => {
+        await evidenceService.clearRecommendationLabelsForDecision(workspaceId, decisionId);
       },
     });
 
     const decisionPassageSource = createDecisionPassageSource({
       repository: decisionsRepository,
+      authorization,
+      decisionRights: getDecisionRights,
       capabilities: getCapabilities,
       isOn,
     });
     const decisionAnchorResolver = createDecisionAnchorResolver({
       repository: decisionsRepository,
+      authorization,
+      decisionRights: getDecisionRights,
     });
 
     services.provide(DECISIONS_PORT, service.decisionsPort);
@@ -414,8 +430,7 @@ export const decisions: ServerModule = {
     registerEvidenceRoutes({
       app: server.app,
       allow: server.allow,
-      evidenceService,
-      anchorResolver: decisionAnchorResolver,
+      capabilities: getCapabilities,
     });
 
     const define = <Input,>(
@@ -1105,6 +1120,19 @@ export const decisions: ServerModule = {
       }, (input, context) => service.declineProposal(context, input)),
     ];
 
-    return { capabilities: [...capabilities, ...buildEvidenceCapabilities(evidenceService, memberAvailability)] };
+    return {
+      capabilities: [
+        ...capabilities,
+        ...buildEvidenceCapabilities({
+          service: evidenceService,
+          anchorResolver: decisionAnchorResolver,
+          resolveDecisionForEvidence: async (workspaceId, evidenceId) => {
+            const found = await evidenceRepository.getEvidence(workspaceId, evidenceId);
+            return found?.decisionId;
+          },
+          memberAvailability,
+        }),
+      ],
+    };
   },
 };

@@ -137,6 +137,9 @@ export function sqliteDecisionEvidence(database: SqliteDatabase): DecisionEviden
      WHERE workspace_id = ? AND decision_id = ?
      ORDER BY decided_at ASC, id ASC`,
   );
+  const deleteRecommendationLabels = sql(
+    "DELETE FROM decision_recommendation_labels WHERE workspace_id = ? AND decision_id = ?",
+  );
 
   return sqliteRepositoryOf<DecisionEvidenceRepository>(database, {
     insertEvidence: (item) => {
@@ -159,6 +162,12 @@ export function sqliteDecisionEvidence(database: SqliteDatabase): DecisionEviden
     },
     listRecommendationLabels: (workspaceId, decisionId) =>
       (listRecommendationLabels.all(workspaceId, decisionId) as DecisionRecommendationLabelRow[]).map(recommendationLabelFromRow),
+    deleteRecommendationLabels: (workspaceId, decisionId) => {
+      deleteRecommendationLabels.run(workspaceId, decisionId);
+    },
+  }, {
+    // Allow DecisionsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
+    joinMethods: ["putRecommendationLabel", "deleteRecommendationLabels"],
   });
 }
 
@@ -220,5 +229,14 @@ export function postgresDecisionEvidence(database: PostgresDatabase): DecisionEv
          ORDER BY decided_at ASC, id COLLATE "C" ASC`,
         [workspaceId, decisionId],
       )).rows.map(recommendationLabelFromRow),
+    deleteRecommendationLabels: async (on, workspaceId, decisionId) => {
+      await on.query(
+        "DELETE FROM decision_recommendation_labels WHERE workspace_id = $1 AND decision_id = $2",
+        [workspaceId, decisionId],
+      );
+    },
+  }, {
+    // Allow DecisionsService transactions (`decide`, `syncResolution`, `reopen`) to persist or clear labels atomically.
+    joinMethods: ["putRecommendationLabel", "deleteRecommendationLabels"],
   });
 }

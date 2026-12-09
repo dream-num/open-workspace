@@ -27,7 +27,7 @@ All shared types, JSON Schemas, capability/event constants, and pure helpers liv
   - `decisions.decide`
   - `decisions.action.link`
   - `decisions.proposal.list`, `confirm`, `decline`
-  - `decisions.evidence.add`, `update`, `withdraw`, `list`, `confirm`, `explain`, `mine` (`BP89`)
+  - `decisions.evidence.add`, `update`, `withdraw`, `list`, `confirm`, `explain`, `mine`, and `decisions.anchor.resolve` (`BP89`)
 - **Events published (`BP73`, `BP89`):** `decisions.decision.opened`, `changed`, `ready`, `decided`, `reopened`, `withdrawn`, `decisions.action.linked`, and `decisions.evidence.added`, `confirmed`, `withdrawn`, `corrected`.
 - **Attention kind:** `decisions.waiting` (`P1`, `decision: true`, default action `decisions.decide`, elevating to `P0` when deadline/closing time is imminent).
 

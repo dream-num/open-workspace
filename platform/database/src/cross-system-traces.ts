@@ -412,16 +412,25 @@ export function sqliteCrossSystemTraces(database: SqliteDatabase): CrossSystemTr
     WHERE workspace_id = ? AND connection_id = ? AND record_id = ?
     ORDER BY CASE WHEN field IS NULL THEN 0 ELSE 1 END, updated_at DESC, id ASC LIMIT 1`);
 
-  const insertDriver = sql(`INSERT INTO declared_process_drivers (
+  const upsertDriverSql = sql(`INSERT INTO declared_process_drivers (
       id, workspace_id, target_kind, target_id, driver_kind, driver_system_name, connection_id,
       start_handover_json, end_handover_json, retry_policy_json, handover_state,
       completed_at, completion_receipt_json, created_at, updated_at
-    ) VALUES (${marks(15)})`);
-  const updateDriver = sql(`UPDATE declared_process_drivers
-    SET driver_kind = ?, driver_system_name = ?, connection_id = ?,
-        start_handover_json = ?, end_handover_json = ?, retry_policy_json = ?,
-        handover_state = ?, completed_at = ?, completion_receipt_json = ?, updated_at = ?
-    WHERE workspace_id = ? AND id = ?`);
+    ) VALUES (${marks(15)})
+    ON CONFLICT (workspace_id, target_kind, target_id) DO UPDATE SET
+      driver_kind = excluded.driver_kind,
+      driver_system_name = excluded.driver_system_name,
+      connection_id = excluded.connection_id,
+      start_handover_json = excluded.start_handover_json,
+      end_handover_json = excluded.end_handover_json,
+      retry_policy_json = excluded.retry_policy_json,
+      handover_state = CASE
+        WHEN declared_process_drivers.handover_state = 'completed_reported' THEN 'completed_reported'
+        ELSE excluded.handover_state
+      END,
+      completed_at = COALESCE(declared_process_drivers.completed_at, excluded.completed_at),
+      completion_receipt_json = COALESCE(declared_process_drivers.completion_receipt_json, excluded.completion_receipt_json),
+      updated_at = excluded.updated_at`);
   const getDriver = sql("SELECT * FROM declared_process_drivers WHERE workspace_id = ? AND id = ?");
   const findDriver = sql("SELECT * FROM declared_process_drivers WHERE workspace_id = ? AND target_kind = ? AND target_id = ?");
   const completeDriverOnce = sql(`UPDATE declared_process_drivers
@@ -461,14 +470,18 @@ export function sqliteCrossSystemTraces(database: SqliteDatabase): CrossSystemTr
       if (filter.sinceMs !== undefined) { where.push("started_at >= ?"); params.push(filter.sinceMs); }
       if (filter.untilMs !== undefined) { where.push("started_at <= ?"); params.push(filter.untilMs); }
       params.push(Math.max(1, Math.min(5000, filter.limit ?? 1000)));
+      const orderSql = filter.order === "desc" ? "started_at DESC, id DESC" : "started_at ASC, id ASC";
       const rows = database.prepare(
-        `SELECT * FROM cross_system_trace_spans WHERE ${where.join(" AND ")} ORDER BY started_at ASC, id ASC LIMIT ?`,
+        `SELECT * FROM cross_system_trace_spans WHERE ${where.join(" AND ")} ORDER BY ${orderSql} LIMIT ?`,
       ).all(...params) as TraceSpanRow[];
       return rows.map(spanFromRow);
     },
 
     upsertExternalReference(record) {
       const existingById = getRef.get(record.workspaceId, record.id) as ExternalRefRow | undefined;
+      if (existingById && existingById.connection_id !== record.connectionId) {
+        throw new WorkspaceError("forbidden", "Cannot reassign an existing external record reference to a different connection.");
+      }
       const existing = existingById
         ?? (findRefExact.get(record.workspaceId, record.connectionId, record.recordId, record.field ?? "") as ExternalRefRow | undefined);
       if (existing) {
@@ -518,27 +531,8 @@ export function sqliteCrossSystemTraces(database: SqliteDatabase): CrossSystemTr
     },
 
     upsertDriver(record) {
-      const existing = (getDriver.get(record.workspaceId, record.id) as DeclaredDriverRow | undefined)
-        ?? (findDriver.get(record.workspaceId, record.targetKind, record.targetId) as DeclaredDriverRow | undefined);
-      if (existing) {
-        updateDriver.run(
-          record.driverKind,
-          record.driverSystemName ?? null,
-          record.connectionId ?? null,
-          record.startHandover ? JSON.stringify(record.startHandover) : null,
-          record.endHandover ? JSON.stringify(record.endHandover) : null,
-          record.retryPolicy ? JSON.stringify(record.retryPolicy) : null,
-          record.handoverState,
-          record.completedAt ?? null,
-          record.completionReceipt ? JSON.stringify(record.completionReceipt) : null,
-          record.updatedAt,
-          record.workspaceId,
-          existing.id,
-        );
-        return driverFromRow(getDriver.get(record.workspaceId, existing.id) as DeclaredDriverRow);
-      }
-      insertDriver.run(...driverValues(record));
-      return driverFromRow(getDriver.get(record.workspaceId, record.id) as DeclaredDriverRow);
+      upsertDriverSql.run(...driverValues(record));
+      return driverFromRow(findDriver.get(record.workspaceId, record.targetKind, record.targetId) as DeclaredDriverRow);
     },
     getDriver(workspaceId, id) {
       const row = getDriver.get(workspaceId, id) as DeclaredDriverRow | undefined;
@@ -622,8 +616,9 @@ export function postgresCrossSystemTraces(database: PostgresDatabase): CrossSyst
       if (filter.sinceMs !== undefined) { params.push(filter.sinceMs); where.push(`started_at >= $${params.length}`); }
       if (filter.untilMs !== undefined) { params.push(filter.untilMs); where.push(`started_at <= $${params.length}`); }
       params.push(Math.max(1, Math.min(5000, filter.limit ?? 1000)));
+      const orderSql = filter.order === "desc" ? `started_at DESC, id COLLATE "C" DESC` : `started_at ASC, id COLLATE "C" ASC`;
       return (await on.query<TraceSpanRow>(
-        `SELECT * FROM cross_system_trace_spans WHERE ${where.join(" AND ")} ORDER BY started_at ASC, id COLLATE "C" ASC LIMIT $${params.length}`,
+        `SELECT * FROM cross_system_trace_spans WHERE ${where.join(" AND ")} ORDER BY ${orderSql} LIMIT $${params.length}`,
         params,
       )).rows.map(spanFromRow);
     },
@@ -633,6 +628,9 @@ export function postgresCrossSystemTraces(database: PostgresDatabase): CrossSyst
         "SELECT * FROM external_record_references WHERE workspace_id = $1 AND id = $2",
         [record.workspaceId, record.id],
       )).rows[0];
+      if (byId && byId.connection_id !== record.connectionId) {
+        throw new WorkspaceError("forbidden", "Cannot reassign an existing external record reference to a different connection.");
+      }
       const existing = byId ?? (await on.query<ExternalRefRow>(
         `SELECT * FROM external_record_references
          WHERE workspace_id = $1 AND connection_id = $2 AND record_id = $3 AND COALESCE(field, '') = $4
@@ -713,48 +711,30 @@ export function postgresCrossSystemTraces(database: PostgresDatabase): CrossSyst
     },
 
     upsertDriver: async (on, record) => {
-      const byId = (await on.query<DeclaredDriverRow>(
-        "SELECT * FROM declared_process_drivers WHERE workspace_id = $1 AND id = $2",
-        [record.workspaceId, record.id],
-      )).rows[0];
-      const existing = byId ?? (await on.query<DeclaredDriverRow>(
-        "SELECT * FROM declared_process_drivers WHERE workspace_id = $1 AND target_kind = $2 AND target_id = $3",
-        [record.workspaceId, record.targetKind, record.targetId],
-      )).rows[0];
-      if (existing) {
-        const updated = (await on.query<DeclaredDriverRow>(
-          `UPDATE declared_process_drivers
-           SET driver_kind = $1, driver_system_name = $2, connection_id = $3,
-               start_handover_json = $4, end_handover_json = $5, retry_policy_json = $6,
-               handover_state = $7, completed_at = $8, completion_receipt_json = $9, updated_at = $10
-           WHERE workspace_id = $11 AND id = $12
-           RETURNING *`,
-          [
-            record.driverKind,
-            record.driverSystemName ?? null,
-            record.connectionId ?? null,
-            record.startHandover ? JSON.stringify(record.startHandover) : null,
-            record.endHandover ? JSON.stringify(record.endHandover) : null,
-            record.retryPolicy ? JSON.stringify(record.retryPolicy) : null,
-            record.handoverState,
-            record.completedAt ?? null,
-            record.completionReceipt ? JSON.stringify(record.completionReceipt) : null,
-            record.updatedAt,
-            record.workspaceId,
-            existing.id,
-          ],
-        )).rows[0];
-        return driverFromRow(updated);
-      }
-      const inserted = (await on.query<DeclaredDriverRow>(
+      const upserted = (await on.query<DeclaredDriverRow>(
         `INSERT INTO declared_process_drivers (
            id, workspace_id, target_kind, target_id, driver_kind, driver_system_name, connection_id,
            start_handover_json, end_handover_json, retry_policy_json, handover_state,
            completed_at, completion_receipt_json, created_at, updated_at
-         ) VALUES (${ph(15)}) RETURNING *`,
+         ) VALUES (${ph(15)})
+         ON CONFLICT (workspace_id, target_kind, target_id) DO UPDATE SET
+           driver_kind = EXCLUDED.driver_kind,
+           driver_system_name = EXCLUDED.driver_system_name,
+           connection_id = EXCLUDED.connection_id,
+           start_handover_json = EXCLUDED.start_handover_json,
+           end_handover_json = EXCLUDED.end_handover_json,
+           retry_policy_json = EXCLUDED.retry_policy_json,
+           handover_state = CASE
+             WHEN declared_process_drivers.handover_state = 'completed_reported' THEN 'completed_reported'
+             ELSE EXCLUDED.handover_state
+           END,
+           completed_at = COALESCE(declared_process_drivers.completed_at, EXCLUDED.completed_at),
+           completion_receipt_json = COALESCE(declared_process_drivers.completion_receipt_json, EXCLUDED.completion_receipt_json),
+           updated_at = EXCLUDED.updated_at
+         RETURNING *`,
         driverValues(record),
       )).rows[0];
-      return driverFromRow(inserted);
+      return driverFromRow(upserted);
     },
     getDriver: async (on, workspaceId, id) => {
       const row = (await on.query<DeclaredDriverRow>(

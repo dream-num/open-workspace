@@ -176,7 +176,7 @@ export function startMentionDispatch(options: Options) {
     signal?.throwIfAborted();
     // Once the first send leaves, keep its bounded response so a concurrent cancellation can learn the remote id.
     const responseSignal = request.method === "send" && !request.remote ? undefined : signal;
-    const outboundTrace = await resolveOutboundTrace(context, { repository: options.traces, spanSeed: `a2a-mention:${task.id}:${id}` });
+    const outboundTrace = await resolveOutboundTrace(context, { allowRepositoryInheritance: false, spanSeed: `a2a-mention:${task.id}:${id}` });
     const callStartedAt = options.now();
     let answer;
     try {
@@ -191,6 +191,7 @@ export function startMentionDispatch(options: Options) {
         connectionId: connector.id, stageTimeClass: "outside_call", failureClass: "outside_error", status: "error",
         startedAt: callStartedAt, endedAt, durationMs: Math.max(0, endedAt - callStartedAt),
         sourceResourceType: "automation.connector", sourceResourceId: connector.id,
+        metadata: { actorId: context.actor.id, personalScope: true, mentionTaskId: task.id },
       }).catch(() => undefined);
       signal?.throwIfAborted();
       throw new WorkspaceError("unavailable", "The outside agent could not be reached within the connection's time limit.");
@@ -205,7 +206,7 @@ export function startMentionDispatch(options: Options) {
         connectionId: connector.id, stageTimeClass: "outside_call", ...(ok ? {} : { failureClass: "outside_error" as const }), status: ok ? "ok" : "error",
         startedAt: callStartedAt, endedAt, durationMs: Math.max(0, endedAt - callStartedAt),
         sourceResourceType: "automation.connector", sourceResourceId: connector.id,
-        metadata: { httpStatus: answer.status, mentionTaskId: task.id },
+        metadata: { httpStatus: answer.status, mentionTaskId: task.id, actorId: context.actor.id, personalScope: true },
       }).catch(() => undefined);
     }
     if (answer.status < 200 || answer.status >= 300) {

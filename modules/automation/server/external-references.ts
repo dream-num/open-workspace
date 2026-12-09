@@ -14,6 +14,7 @@ import { externalRecordLocator } from "@open-workspace/core/resource";
 import {
   AUTOMATION_EXTERNAL_REF_CAPABILITIES,
   formatExternalStatusAsOf,
+  sanitizeCorrelationId,
   storedExternalRecordReferenceSchema,
   toExternalRecordReference,
   TRACE_REFS_DRIVERS_EVENTS,
@@ -215,13 +216,47 @@ export function createExternalReferencesService(options: ExternalReferencesServi
     return connectionId;
   }
 
-  async function assertDecisionAccessIfGiven(context: ExecutionContext, decisionId: string | undefined): Promise<void> {
+  function validateOptionalCorrelationId(raw?: string): string | undefined {
+    if (raw === undefined) return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const safe = sanitizeCorrelationId(trimmed);
+    if (!safe || safe !== trimmed) {
+      throw new WorkspaceError("invalid_input", "correlationId must contain only safe identifier characters (alphanumeric, '.', '_', ':', '/', '-').");
+    }
+    return safe;
+  }
+
+  async function assertDecisionReadAccessIfGiven(context: ExecutionContext, decisionId: string | undefined): Promise<void> {
     if (!decisionId) return;
+    if (context.actor.kind === "system") return;
     const port = decisions?.();
-    if (!port) return;
+    // Fail closed when DecisionsPort is unavailable!
+    if (!port) {
+      throw new WorkspaceError("forbidden", "Decision access verification is unavailable.");
+    }
     const decision = await port.getDecision(context, decisionId).catch(() => undefined);
     if (!decision) {
-      throw new WorkspaceError("forbidden", "You do not have permission to attach external record references to this decision.");
+      throw new WorkspaceError("forbidden", "You do not have permission to access this decision.");
+    }
+  }
+
+  async function assertDecisionEditAccessIfGiven(context: ExecutionContext, decisionId: string | undefined): Promise<void> {
+    if (!decisionId) return;
+    if (context.actor.kind === "system") return;
+    const port = decisions?.();
+    // Fail closed when DecisionsPort is unavailable!
+    if (!port) {
+      throw new WorkspaceError("forbidden", "Decision edit access verification is unavailable.");
+    }
+    const decision = await port.getDecision(context, decisionId).catch(() => undefined);
+    if (!decision) {
+      throw new WorkspaceError("forbidden", "You do not have permission to attach or modify external record references on this decision.");
+    }
+    const uid = context.actor.id;
+    const canEdit = decision.ownerId === uid || decision.deciderIds.includes(uid) || decision.consultedIds.includes(uid);
+    if (!canEdit) {
+      throw new WorkspaceError("forbidden", "Modifying external record references linked to a decision requires owner, decider, or consulted edit access.");
     }
   }
 
@@ -260,7 +295,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       throw new WorkspaceError("forbidden", `You do not have permission to access connection "${connectionId}".`);
     }
     const decisionId = input.decisionId?.trim() || undefined;
-    await assertDecisionAccessIfGiven(context, decisionId);
+    await assertDecisionEditAccessIfGiven(context, decisionId);
 
     const at = now();
     const systemName = await resolveSystemName(context.workspace, connectionId, input.systemName);
@@ -270,10 +305,45 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       ? normalizeIsoTimestamp(input.lastSeenAt, at)
       : undefined;
     const field = input.field?.trim() || undefined;
-    const correlationId = input.correlationId?.trim() || context.correlationId || undefined;
+    const explicitCorrelation = validateOptionalCorrelationId(input.correlationId);
+    const correlationId = explicitCorrelation ?? sanitizeCorrelationId(context.correlationId) ?? undefined;
+    const explicitId = input.id?.trim() || undefined;
+
+    // Anti-IDOR check (Fix 1): verify live read + decision edit access on ANY existing row matched by `id` OR natural key!
+    const existingById = explicitId
+      ? await repository.getExternalReference(context.workspace, explicitId)
+      : undefined;
+    if (existingById) {
+      if (existingById.connectionId !== connectionId) {
+        throw new WorkspaceError("forbidden", "You cannot overwrite an external record reference belonging to another connection.");
+      }
+      if (!(await isExternalReferenceReadableLive(context, existingById, accessDeps))) {
+        throw new WorkspaceError("forbidden", "You do not have permission to modify this external record reference.");
+      }
+      if (existingById.decisionId) {
+        await assertDecisionEditAccessIfGiven(context, existingById.decisionId);
+      }
+    }
+
+    const naturalCandidate = await repository.findExternalReference(context.workspace, {
+      connectionId,
+      recordId,
+      ...(field ? { field } : {}),
+    });
+    const existingByKey = naturalCandidate && (naturalCandidate.field ?? "") === (field ?? "")
+      ? naturalCandidate
+      : undefined;
+    if (existingByKey) {
+      if (!(await isExternalReferenceReadableLive(context, existingByKey, accessDeps))) {
+        throw new WorkspaceError("forbidden", "You do not have permission to modify this external record reference.");
+      }
+      if (existingByKey.decisionId) {
+        await assertDecisionEditAccessIfGiven(context, existingByKey.decisionId);
+      }
+    }
 
     const record: StoredExternalRecordReference = {
-      id: input.id?.trim() || randomUUID(),
+      id: explicitId || randomUUID(),
       workspaceId: context.workspace,
       connectionId,
       systemName,
@@ -292,18 +362,38 @@ export function createExternalReferencesService(options: ExternalReferencesServi
     };
 
     const saved = await repository.atomically(async (store) => {
-      const stored = await store.upsertExternalReference(record);
-      await emitObserved(context, stored);
-      return stored;
+      if (explicitId) {
+        const txById = await store.getExternalReference(context.workspace, explicitId);
+        if (txById) {
+          if (txById.connectionId !== connectionId) {
+            throw new WorkspaceError("forbidden", "You cannot overwrite an external record reference belonging to another connection.");
+          }
+          if (!existingById || (txById.decisionId && txById.decisionId !== existingById.decisionId)) {
+            throw new WorkspaceError("forbidden", "External record reference changed concurrently; re-verify permissions and retry.");
+          }
+        }
+      }
+      const txNatural = await store.findExternalReference(context.workspace, {
+        connectionId,
+        recordId,
+        ...(field ? { field } : {}),
+      });
+      const txByKey = txNatural && (txNatural.field ?? "") === (field ?? "") ? txNatural : undefined;
+      if (txByKey && txByKey.decisionId && txByKey.decisionId !== existingByKey?.decisionId) {
+        throw new WorkspaceError("forbidden", "External record reference changed concurrently; re-verify permissions and retry.");
+      }
+      return store.upsertExternalReference(record);
     });
+    await emitObserved(context, saved);
     return buildExternalReferenceView(saved);
   }
 
   async function get(context: ExecutionContext, input: GetExternalRefInput): Promise<ExternalReferenceView> {
     assertNonGuest(context);
+    const lookupById = Boolean(input.id?.trim());
     let stored: StoredExternalRecordReference | undefined;
-    if (input.id?.trim()) {
-      stored = await repository.getExternalReference(context.workspace, input.id.trim());
+    if (lookupById) {
+      stored = await repository.getExternalReference(context.workspace, input.id!.trim());
     } else if (input.connectionId?.trim() && input.recordId?.trim()) {
       const connectionId = input.connectionId.trim();
       if (!(await canAccessConnectionLive(context, connectionId, accessDeps))) {
@@ -318,10 +408,11 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       throw new WorkspaceError("invalid_input", "Provide either id or both connectionId and recordId.");
     }
 
-    if (!stored) {
-      throw new WorkspaceError("not_found", "External record reference was not found.");
-    }
-    if (!(await isExternalReferenceReadableLive(context, stored, accessDeps))) {
+    if (!stored || !(await isExternalReferenceReadableLive(context, stored, accessDeps))) {
+      // Uniform 404 on direct lookup by ID eliminates 404-vs-403 existence oracle!
+      if (lookupById || !stored) {
+        throw new WorkspaceError("not_found", "External record reference was not found.");
+      }
       throw new WorkspaceError("forbidden", "You do not have permission to read this external record reference.");
     }
     return buildExternalReferenceView(stored);
@@ -335,7 +426,7 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       }
     }
     if (input.decisionId?.trim()) {
-      await assertDecisionAccessIfGiven(context, input.decisionId.trim());
+      await assertDecisionReadAccessIfGiven(context, input.decisionId.trim());
     }
 
     const rows = await repository.listExternalReferences(context.workspace, {
@@ -361,9 +452,10 @@ export function createExternalReferencesService(options: ExternalReferencesServi
     const lastSeenStatus = input.lastSeenStatus?.trim();
     if (!lastSeenStatus) throw new WorkspaceError("invalid_input", "lastSeenStatus is required.");
 
+    const lookupById = Boolean(input.id?.trim());
     let existing: StoredExternalRecordReference | undefined;
-    if (input.id?.trim()) {
-      existing = await repository.getExternalReference(context.workspace, input.id.trim());
+    if (lookupById) {
+      existing = await repository.getExternalReference(context.workspace, input.id!.trim());
     } else if (input.connectionId?.trim() && input.recordId?.trim()) {
       const connectionId = input.connectionId.trim();
       if (!(await canAccessConnectionLive(context, connectionId, accessDeps))) {
@@ -378,18 +470,22 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       throw new WorkspaceError("invalid_input", "Provide either id or both connectionId and recordId.");
     }
 
-    if (!existing) {
-      throw new WorkspaceError("not_found", "External record reference was not found.");
-    }
-    if (!(await isExternalReferenceReadableLive(context, existing, accessDeps))) {
+    if (!existing || !(await isExternalReferenceReadableLive(context, existing, accessDeps))) {
+      if (lookupById || !existing) {
+        throw new WorkspaceError("not_found", "External record reference was not found.");
+      }
       throw new WorkspaceError("forbidden", "You do not have permission to refresh status for this external record reference.");
+    }
+    if (existing.decisionId) {
+      await assertDecisionEditAccessIfGiven(context, existing.decisionId);
     }
 
     const at = now();
     const lastSeenAt = normalizeIsoTimestamp(input.lastSeenAt, at);
     const href = input.href !== undefined ? sanitizeOptionalHref(input.href) : existing.href;
     const displayLabel = input.displayLabel?.trim() || existing.displayLabel;
-    const correlationId = input.correlationId?.trim() || existing.correlationId || context.correlationId;
+    const explicitCorrelation = validateOptionalCorrelationId(input.correlationId);
+    const correlationId = explicitCorrelation ?? existing.correlationId ?? sanitizeCorrelationId(context.correlationId);
 
     const updatedRecord: StoredExternalRecordReference = {
       ...existing,
@@ -401,11 +497,8 @@ export function createExternalReferencesService(options: ExternalReferencesServi
       updatedAt: at,
     };
 
-    const saved = await repository.atomically(async (store) => {
-      const stored = await store.upsertExternalReference(updatedRecord);
-      await emitObserved(context, stored);
-      return stored;
-    });
+    const saved = await repository.atomically(async (store) => store.upsertExternalReference(updatedRecord));
+    await emitObserved(context, saved);
     return buildExternalReferenceView(saved);
   }
 

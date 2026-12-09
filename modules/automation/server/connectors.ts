@@ -1004,8 +1004,10 @@ export function startConnectors(options: ConnectorsOptions) {
       }
       const shown = await presented(connector, link, context);
       const agentHeaders = outboundAgentHeaders(context);
+      const runId = "run" in maker ? maker.run : undefined;
+      const isPersonalScoped = Boolean(!runId || link?.kind === "personal" || "assistant" in maker);
       const outboundTrace = await resolveOutboundTrace(context, {
-        repository: options.traces,
+        ...(runId ? { repository: options.traces, allowRepositoryInheritance: true, flowRunId: runId } : { allowRepositoryInheritance: false }),
         spanSeed: `mcp:${connector.id}:${input.operation}:${now()}`,
       });
       const attribution = auditActorAttribution(context);
@@ -1068,7 +1070,11 @@ export function startConnectors(options: ConnectorsOptions) {
       await checkAndRecordUsage(connector, context);
       let answer;
       const mcpStartedAt = now();
-      const runId = "run" in maker ? maker.run : undefined;
+      const spanMetadata = {
+        actorId: context.actor.id,
+        personalScope: isPersonalScoped,
+        ...(link ? { linkKind: link.kind } : {}),
+      };
       try {
         answer = await mcp.call(connector.address, shown, operation.name, sentArguments, selected ? recheckSelection : undefined, mcpOptions);
       } catch (error) {
@@ -1092,6 +1098,7 @@ export function startConnectors(options: ConnectorsOptions) {
           durationMs: Math.max(0, mcpEndedAt - mcpStartedAt),
           sourceResourceType: "automation.connector",
           sourceResourceId: connector.id,
+          metadata: spanMetadata,
         }).catch(() => undefined);
         if (error instanceof SignInNeeded && link) throw new Lapsed(`${connector.name} did not take the sign-in: it ended or was taken back.`, link);
         throw error;
@@ -1118,6 +1125,7 @@ export function startConnectors(options: ConnectorsOptions) {
           ...(answer.records?.[0] ? { externalRecord: { ...answer.records[0], connectionId: connector.id, systemName: connector.name, lastSeenAt: new Date(mcpEndedAt).toISOString() } } : {}),
           sourceResourceType: "automation.connector",
           sourceResourceId: connector.id,
+          metadata: spanMetadata,
         }).catch(() => undefined);
       }
       if (selected) await recheckSelection();
@@ -2350,6 +2358,7 @@ export function startConnectors(options: ConnectorsOptions) {
   const outsideConnectionsPort = createOutsideConnectionsPort({
     repository,
     audit,
+    traces: options.traces,
     fileLabels: options.fileLabels,
     rules: options.rules,
     transport: options.transport,

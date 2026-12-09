@@ -791,6 +791,7 @@ export const automationModule = (transport?: OutsideTransport): ServerModule => 
       automationRepository: repository,
       events,
       adminPrivileges,
+      memberships: services.find(MEMBERSHIPS),
       decisions: () => services.find(DECISIONS_PORT),
       flowsVisible: flowsVisibleCheck,
       flowsEditable: flowsEditableCheck,

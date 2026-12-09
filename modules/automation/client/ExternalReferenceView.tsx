@@ -4,6 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { ArrowLeft, CircleAlert, CircleCheck, ExternalLink, Globe } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
+import { externalRecordLocator } from "@open-workspace/core/resource";
 import {
   AUTOMATION_EXTERNAL_REF_CAPABILITIES,
   type StoredExternalRecordReference,
@@ -114,7 +115,7 @@ export function ExternalReferenceView({ route }: { route: string }) {
   const ref = resolved?.reference;
   const unavailable = resolved?.resolution.status === "unavailable";
   const focusedField = target.field ?? ref?.field;
-  const safeHref = ref?.href && ref.href.startsWith("https://") ? ref.href : undefined;
+  const safeHref = externalRecordLocator(ref?.href, true);
 
   return (
     <section

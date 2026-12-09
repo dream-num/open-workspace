@@ -12,6 +12,8 @@ import {
   driverRetryPolicySchema,
   HANDOVER_STATES,
   handoverPointSpecSchema,
+  parseTraceparent,
+  sanitizeCorrelationId,
   TRACE_REFS_DRIVERS_EVENTS,
   type DeclaredProcessDriver,
   type DriverKind,
@@ -24,13 +26,17 @@ import type { AdminPrivilegeService } from "@open-workspace/server-core/admin-ro
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { DecisionsPort } from "@open-workspace/server-core/decisions";
 import type { Events } from "@open-workspace/server-core/events";
+import type { Memberships } from "@open-workspace/server-core/memberships";
 import {
   memoryCrossSystemTraces,
   recordCrossSystemSpan,
   resolveOutboundTrace,
   type CrossSystemTracesRepository,
 } from "@open-workspace/server-core/trace-propagation";
-import { hasConnectionsAdminPrivilege } from "./knowledge-outside-record-anchor.ts";
+import {
+  canAccessConnectionLive,
+  hasConnectionsAdminPrivilege,
+} from "./knowledge-outside-record-anchor.ts";
 import type { AutomationRepository } from "./repository.ts";
 
 /*
@@ -125,6 +131,7 @@ export interface ProcessDriversServiceOptions {
   automationRepository?: AutomationRepository;
   events: Events;
   adminPrivileges?: () => AdminPrivilegeService | undefined;
+  memberships?: Pick<Memberships, "groupsOf">;
   decisions?: () => DecisionsPort | undefined;
   flowsVisible?: (context: ExecutionContext, flowId: string) => Promise<boolean>;
   flowsEditable?: (context: ExecutionContext, flowId: string) => Promise<boolean>;
@@ -139,8 +146,9 @@ function assertNonGuest(context: ExecutionContext): void {
 
 export function createProcessDriversService(options: ProcessDriversServiceOptions) {
   const repository = options.repository ?? memoryCrossSystemTraces();
-  const { automationRepository, events, adminPrivileges, decisions, flowsVisible, flowsEditable } = options;
+  const { automationRepository, events, adminPrivileges, memberships, decisions, flowsVisible, flowsEditable } = options;
   const now = options.now ?? Date.now;
+  const accessDeps = { automationRepository, adminPrivileges, memberships, decisions };
 
   async function canAccessTarget(
     context: ExecutionContext,
@@ -150,14 +158,15 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
   ): Promise<boolean> {
     if (context.actor.kind === "system") return true;
     if (context.role === "guest") return false;
-    if (await hasConnectionsAdminPrivilege(context, adminPrivileges)) return true;
 
     if (targetKind === "flow" || targetKind === "subflow") {
+      if (await hasConnectionsAdminPrivilege(context, adminPrivileges)) return true;
+      // Authoritative when provided (no owner fallback override when flowsEditable/flowsVisible refuses!).
       if (mode === "write" && flowsEditable) {
-        if (await flowsEditable(context, targetId).catch(() => false)) return true;
+        return flowsEditable(context, targetId).catch(() => false);
       }
       if (mode === "read" && flowsVisible) {
-        if (await flowsVisible(context, targetId).catch(() => false)) return true;
+        return flowsVisible(context, targetId).catch(() => false);
       }
       if (automationRepository) {
         const docFlow = await automationRepository.documentFlow(context.workspace, targetId).catch(() => undefined);
@@ -173,17 +182,32 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
     }
 
     if (targetKind === "decision_action") {
+      // Never bypass decision visibility/ownership for automation/connections admins!
       const decisionId = targetId.includes(":") ? targetId.split(":")[0] : targetId;
       const port = decisions?.();
       if (!port) return false;
       const decision = await port.getDecision(context, decisionId).catch(() => undefined);
       if (!decision) return false;
       if (mode === "read") return true;
+      // Restrict decision_action driver declarations and handover reporting strictly to owner or deciders (NOT consultedIds!).
       const uid = context.actor.id;
-      return decision.ownerId === uid || decision.deciderIds.includes(uid) || decision.consultedIds.includes(uid);
+      return decision.ownerId === uid || decision.deciderIds.includes(uid);
     }
 
     return false;
+  }
+
+  async function canAccessFlowRun(context: ExecutionContext, flowRunId: string): Promise<boolean> {
+    if (context.actor.kind === "system") return true;
+    if (context.role === "guest") return false;
+    if (!automationRepository) return false;
+    const docRun = await automationRepository.documentRun(context.workspace, flowRunId).catch(() => undefined);
+    if (!docRun) return false;
+    if (await hasConnectionsAdminPrivilege(context, adminPrivileges)) return true;
+    if (flowsEditable) {
+      return flowsEditable(context, docRun.flow).catch(() => false);
+    }
+    return docRun.actor.id === context.actor.id;
   }
 
   async function declare(context: ExecutionContext, input: DeclareDriverInput): Promise<DeclaredProcessDriver> {
@@ -195,15 +219,25 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
       throw new WorkspaceError("forbidden", `You do not have permission to declare a process driver for ${input.targetKind} "${targetId}".`);
     }
 
+    const connectionId = input.connectionId?.trim() || undefined;
+    if (connectionId && !(await canAccessConnectionLive(context, connectionId, accessDeps))) {
+      throw new WorkspaceError("forbidden", `You do not have permission to bind connection "${connectionId}" to this process driver.`);
+    }
+
     const driverSystemName = input.driverSystemName?.trim() || undefined;
     if (input.driverKind === "outside_system") {
       if (!driverSystemName) {
         throw new WorkspaceError("invalid_input", "driverSystemName is required when driverKind is outside_system.");
       }
-      if (input.retryPolicy && ((input.retryPolicy.maxRetries ?? 0) > 0 || (input.retryPolicy.timeoutMs ?? 0) > 0)) {
+      if (
+        input.retryPolicy
+        && ((input.retryPolicy.maxRetries ?? 0) > 0
+          || (input.retryPolicy.timeoutMs ?? 0) > 0
+          || (input.retryPolicy.backoffMs ?? 0) > 0)
+      ) {
         throw new WorkspaceError(
           "invalid_input",
-          `Cannot configure workspace retries or timeouts on an outside-system driven target (${driverSystemName} owns retries and timeouts).`,
+          `Cannot configure workspace retries, backoff, or timeouts on an outside-system driven target (${driverSystemName} owns retries and timeouts).`,
         );
       }
     }
@@ -217,7 +251,7 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
       targetId,
       driverKind: input.driverKind,
       ...(driverSystemName ? { driverSystemName } : {}),
-      ...(input.connectionId?.trim() ? { connectionId: input.connectionId.trim() } : {}),
+      ...(connectionId ? { connectionId } : {}),
       ...(input.startHandover ? { startHandover: input.startHandover } : {}),
       ...(input.endHandover ? { endHandover: input.endHandover } : {}),
       ...(input.driverKind === "workspace" && input.retryPolicy ? { retryPolicy: input.retryPolicy } : {}),
@@ -233,18 +267,20 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
 
   async function get(context: ExecutionContext, input: GetDriverInput): Promise<DeclaredProcessDriver> {
     assertNonGuest(context);
+    const lookupById = Boolean(input.id?.trim());
     let found: DeclaredProcessDriver | undefined;
-    if (input.id?.trim()) {
-      found = await repository.getDriver(context.workspace, input.id.trim());
+    if (lookupById) {
+      found = await repository.getDriver(context.workspace, input.id!.trim());
     } else if (input.targetKind && input.targetId?.trim()) {
       found = await repository.findDriverByTarget(context.workspace, input.targetKind, input.targetId.trim());
     } else {
       throw new WorkspaceError("invalid_input", "Provide either id or both targetKind and targetId.");
     }
-    if (!found) {
-      throw new WorkspaceError("not_found", "Declared process driver was not found.");
-    }
-    if (!(await canAccessTarget(context, found.targetKind, found.targetId, "read"))) {
+    if (!found || !(await canAccessTarget(context, found.targetKind, found.targetId, "read"))) {
+      // Uniform 404 on direct lookup by ID eliminates 404-vs-403 existence oracle!
+      if (lookupById || !found) {
+        throw new WorkspaceError("not_found", "Declared process driver was not found.");
+      }
       throw new WorkspaceError("forbidden", "You do not have permission to inspect this declared process driver.");
     }
     return found;
@@ -271,19 +307,51 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
 
   async function reportHandover(context: ExecutionContext, input: ReportHandoverInput) {
     assertNonGuest(context);
+    const lookupById = Boolean(input.id?.trim());
     let found: DeclaredProcessDriver | undefined;
-    if (input.id?.trim()) {
-      found = await repository.getDriver(context.workspace, input.id.trim());
+    if (lookupById) {
+      found = await repository.getDriver(context.workspace, input.id!.trim());
     } else if (input.targetKind && input.targetId?.trim()) {
       found = await repository.findDriverByTarget(context.workspace, input.targetKind, input.targetId.trim());
     } else {
       throw new WorkspaceError("invalid_input", "Provide either id or both targetKind and targetId.");
     }
-    if (!found) {
-      throw new WorkspaceError("not_found", "Declared process driver was not found.");
+    if (!found || !(await canAccessTarget(context, found.targetKind, found.targetId, "read"))) {
+      if (lookupById || !found) {
+        throw new WorkspaceError("not_found", "Declared process driver was not found.");
+      }
+      throw new WorkspaceError("forbidden", "You do not have permission to report handover for this process driver.");
     }
     if (!(await canAccessTarget(context, found.targetKind, found.targetId, "write"))) {
       throw new WorkspaceError("forbidden", "You do not have permission to report handover for this process driver.");
+    }
+
+    // Strictly validate caller-supplied traceparent, correlationId, decisionId, and flowRunId (Fix 2)!
+    let explicitTraceparent: string | undefined;
+    if (input.traceparent !== undefined && input.traceparent.trim().length > 0) {
+      const parsed = parseTraceparent(input.traceparent);
+      if (!parsed) {
+        throw new WorkspaceError("invalid_input", "traceparent must be a valid W3C traceparent (00-<32hex>-<16hex>-<2hex>).");
+      }
+      explicitTraceparent = parsed.raw;
+    }
+    let explicitCorrelationId: string | undefined;
+    if (input.correlationId !== undefined && input.correlationId.trim().length > 0) {
+      const trimmed = input.correlationId.trim();
+      const safe = sanitizeCorrelationId(trimmed);
+      if (!safe || safe !== trimmed) {
+        throw new WorkspaceError("invalid_input", "correlationId contains invalid characters.");
+      }
+      explicitCorrelationId = safe;
+    }
+
+    const linkedDecisionId = input.decisionId?.trim() || undefined;
+    if (linkedDecisionId && !(await canAccessTarget(context, "decision_action", linkedDecisionId, "write"))) {
+      throw new WorkspaceError("forbidden", "You do not have permission to attach handover spans to this decision.");
+    }
+    const linkedFlowRunId = input.flowRunId?.trim() || undefined;
+    if (linkedFlowRunId && !(await canAccessFlowRun(context, linkedFlowRunId))) {
+      throw new WorkspaceError("forbidden", "You do not have permission to attach handover spans to this flow run.");
     }
 
     const action = input.action ?? "complete";
@@ -307,14 +375,16 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
     }
 
     const at = now();
+    // Never inherit another user's traceId from workspace spans via arbitrary correlationId!
     const trace = await resolveOutboundTrace(
       {
         workspace: context.workspace,
-        correlationId: input.correlationId?.trim() || context.correlationId || found.targetId,
-        traceparent: input.traceparent?.trim() || context.traceparent,
+        actor: context.actor,
+        correlationId: explicitCorrelationId ?? sanitizeCorrelationId(context.correlationId) ?? found.targetId,
+        traceparent: explicitTraceparent ?? context.traceparent,
         requestId: context.requestId,
       },
-      { repository, spanSeed: `handover:${found.id}:${at}` },
+      { allowRepositoryInheritance: false, spanSeed: `handover:${found.id}:${at}` },
     );
 
     const outcome = await repository.completeHandoverOnce(context.workspace, found.id, at, input.receipt);
@@ -333,8 +403,8 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
         channel,
         operationName: outcome.driver.endHandover?.name ?? `driver.handover.${outcome.driver.targetKind}`,
         ...(outcome.driver.connectionId ? { connectionId: outcome.driver.connectionId } : {}),
-        ...(input.decisionId?.trim() ? { decisionId: input.decisionId.trim() } : {}),
-        ...(input.flowRunId?.trim() ? { flowRunId: input.flowRunId.trim() } : {}),
+        ...(linkedDecisionId ? { decisionId: linkedDecisionId } : {}),
+        ...(linkedFlowRunId ? { flowRunId: linkedFlowRunId } : {}),
         stageTimeClass: "outside_call",
         status: "ok",
         startedAt: at,
@@ -366,8 +436,8 @@ export function createProcessDriversService(options: ProcessDriversServiceOption
           reportedOnce: true,
           correlationId: trace.correlationId,
           traceparent: trace.traceparent,
-          ...(input.decisionId?.trim() ? { decisionId: input.decisionId.trim() } : {}),
-          ...(input.flowRunId?.trim() ? { flowRunId: input.flowRunId.trim() } : {}),
+          ...(linkedDecisionId ? { decisionId: linkedDecisionId } : {}),
+          ...(linkedFlowRunId ? { flowRunId: linkedFlowRunId } : {}),
         },
         { subject: outcome.driver.targetId },
       );

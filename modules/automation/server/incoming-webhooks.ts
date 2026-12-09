@@ -526,7 +526,7 @@ export interface IncomingWebhooksOptions {
     editable(context: ExecutionContext, id: string): Promise<{ flow: DocumentFlow }>;
   };
   runner: {
-    startIncomingWebhook(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, runsPerDay: number): Promise<{ state: "started" | "day" | "duplicate"; taskId?: string }>;
+    startIncomingWebhook(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, runsPerDay: number, traceparent?: string): Promise<{ state: "started" | "day" | "duplicate"; taskId?: string }>;
   };
   limits(workspace: string): Promise<{ runsPerDay: number }>;
   origin(): string;
@@ -1104,40 +1104,8 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
       input: validated.payload,
     };
 
-    const queued = await repository.atomically(async (store) => {
-      const currentFlow = await store.documentFlow(webhook.workspace, webhook.flowId, "share");
-      const currentBinding = await verifyActiveFlowBinding(store, webhook, currentFlow);
-      if (!currentBinding.ok) {
-        return { state: "binding_failed" as const, failure: currentBinding };
-      }
-      if (currentBinding.activeRevision !== binding.activeRevision) {
-        return {
-          state: "binding_failed" as const,
-          failure: { ok: false as const, status: 409, code: "precondition_failed" as const, reason: "flow_changed", message: "The active revision of this flow changed concurrently. Retry delivery." },
-        };
-      }
-      const started = await runner.startIncomingWebhook(store, currentBinding.flow, run, runsPerDay);
-      if (started.state !== "started") return started;
-      await store.recordIncomingWebhookTriggered(webhook.workspace, webhook.id, at);
-      await events.publish(tracedSysCtx, incomingWebhookEvents.triggered.type, {
-        webhookId: webhook.id,
-        flowId: binding.flow.id,
-        runId: run.id,
-        deliveryId: sigResult.deliveryId,
-      }, { subject: webhook.id });
-      return started;
-    });
-
-    if (queued.state === "binding_failed") {
-      return reject(queued.failure.status, queued.failure.code, queued.failure.reason, queued.failure.message);
-    }
-    if (queued.state === "day") {
-      return reject(429, "rate_limited", "daily_limit", "This flow has reached its daily run limit.", { headers: { "retry-after": "60" } });
-    }
-    if (queued.state === "duplicate") {
-      return reject(401, "unauthenticated", "replayed_webhook_id", "This webhook delivery ID has already been processed.");
-    }
-
+    // Record the inbound webhook span BEFORE enqueueing the async flow task so the parent inbound span
+    // is already persisted and ordered strictly before any downstream worker spans (Fix 7).
     await recordCrossSystemSpan(options.traces, events, tracedSysCtx, {
       traceId: webhookTrace.traceId,
       spanId: webhookTrace.spanId,
@@ -1161,6 +1129,40 @@ export function startIncomingWebhooks(options: IncomingWebhooksOptions) {
         ...(inboundTrace.traceparent ? { inboundTraceparent: inboundTrace.traceparent } : {}),
       },
     }).catch(() => undefined);
+
+    const queued = await repository.atomically(async (store) => {
+      const currentFlow = await store.documentFlow(webhook.workspace, webhook.flowId, "share");
+      const currentBinding = await verifyActiveFlowBinding(store, webhook, currentFlow);
+      if (!currentBinding.ok) {
+        return { state: "binding_failed" as const, failure: currentBinding };
+      }
+      if (currentBinding.activeRevision !== binding.activeRevision) {
+        return {
+          state: "binding_failed" as const,
+          failure: { ok: false as const, status: 409, code: "precondition_failed" as const, reason: "flow_changed", message: "The active revision of this flow changed concurrently. Retry delivery." },
+        };
+      }
+      const started = await runner.startIncomingWebhook(store, currentBinding.flow, run, runsPerDay, webhookTrace.traceparent);
+      if (started.state !== "started") return started;
+      await store.recordIncomingWebhookTriggered(webhook.workspace, webhook.id, at);
+      await events.publish(tracedSysCtx, incomingWebhookEvents.triggered.type, {
+        webhookId: webhook.id,
+        flowId: binding.flow.id,
+        runId: run.id,
+        deliveryId: sigResult.deliveryId,
+      }, { subject: webhook.id });
+      return started;
+    });
+
+    if (queued.state === "binding_failed") {
+      return reject(queued.failure.status, queued.failure.code, queued.failure.reason, queued.failure.message);
+    }
+    if (queued.state === "day") {
+      return reject(429, "rate_limited", "daily_limit", "This flow has reached its daily run limit.", { headers: { "retry-after": "60" } });
+    }
+    if (queued.state === "duplicate") {
+      return reject(401, "unauthenticated", "replayed_webhook_id", "This webhook delivery ID has already been processed.");
+    }
 
     await recordAudit(tracedSysCtx, "automation.webhook.receive", "done", {
       webhookId: webhook.id,

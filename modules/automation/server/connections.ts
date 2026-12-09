@@ -213,7 +213,7 @@ export function startConnections(options: ConnectionsOptions) {
       await beforeSend(connection);
       const agentHeaders = outboundAgentHeaders(context);
       const outboundTrace = await resolveOutboundTrace(context, {
-        repository: options.traces,
+        allowRepositoryInheritance: false,
         spanSeed: `http-read:${connection.id}:${operation.name}:${context.requestId}`,
       });
       const callStart = now();
@@ -243,7 +243,13 @@ export function startConnections(options: ConnectionsOptions) {
         durationMs: Math.max(0, callEnd - callStart),
         sourceResourceType: "automation.connection",
         sourceResourceId: connection.id,
-        metadata: { httpStatus: response.status, method: operation.method, path: operation.path },
+        metadata: {
+          httpStatus: response.status,
+          method: operation.method,
+          path: operation.path,
+          actorId: context.actor.id,
+          personalScope: true,
+        },
       }).catch(() => undefined);
       if (error) throw error;
       await authorize();
@@ -394,6 +400,8 @@ export function startConnections(options: ConnectionsOptions) {
       const agentHeaders = outboundAgentHeaders(context);
       const outboundTrace = await resolveOutboundTrace(context, {
         repository: options.traces,
+        allowRepositoryInheritance: true,
+        flowRunId: run.id,
         spanSeed: `http:${run.id}:${key}:${now()}`,
       });
       if (!waits) {
@@ -576,6 +584,8 @@ export function startConnections(options: ConnectionsOptions) {
       const ask = async (body: unknown, requestId: string): Promise<AgentAnswer> => {
         const a2aTrace = await resolveOutboundTrace(context, {
           repository: options.traces,
+          allowRepositoryInheritance: true,
+          flowRunId: run.id,
           spanSeed: `a2a:${run.id}:${key}:${attempt}`,
         });
         const callStart = now();

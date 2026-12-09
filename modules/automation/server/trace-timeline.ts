@@ -43,8 +43,8 @@ import {
 import { buildExternalReferenceView } from "./external-references.ts";
 import {
   canAccessConnectionLive,
-  hasConnectionsAdminPrivilege,
   isExternalReferenceReadableLive,
+  isUnrestrictedAdminPrivilege,
 } from "./knowledge-outside-record-anchor.ts";
 import type { AutomationRepository } from "./repository.ts";
 
@@ -141,28 +141,54 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
   const { outcomesRepository, automationRepository, adminPrivileges, memberships, decisions, flowsVisible } = options;
   const accessDeps = { automationRepository, adminPrivileges, memberships, decisions };
 
-  async function hasOpsAdminAccess(context: ExecutionContext): Promise<boolean> {
-    if (context.actor.kind === "system") return true;
-    if (context.role === "guest") return false;
-    if (context.delegation && !context.delegation.administer) return false;
-    if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
-    const svc = adminPrivileges?.();
-    if (svc) {
-      if (await svc.isUnrestrictedAdmin(context)) return true;
-      const scope = await svc.scopeForPrivileges(context, ["admin.aiops.manage", "automation.flows.manage", "automation.connections.manage"]);
-      return scope?.mode === "organization";
+  interface TracePermissions {
+    isUnrestrictedAdmin: boolean;
+    canViewIncidents: boolean;
+    canManageAutomation: boolean;
+  }
+
+  async function resolveTracePermissions(context: ExecutionContext): Promise<TracePermissions> {
+    if (context.actor.kind === "system") {
+      return { isUnrestrictedAdmin: true, canViewIncidents: true, canManageAutomation: true };
     }
-    return hasConnectionsAdminPrivilege(context, adminPrivileges);
+    if (context.role === "guest") {
+      return { isUnrestrictedAdmin: false, canViewIncidents: false, canManageAutomation: false };
+    }
+    const isUnrestrictedAdmin = await isUnrestrictedAdminPrivilege(context, adminPrivileges);
+    if (isUnrestrictedAdmin) {
+      return { isUnrestrictedAdmin: true, canViewIncidents: true, canManageAutomation: true };
+    }
+    if (context.delegation && !context.delegation.administer) {
+      return { isUnrestrictedAdmin: false, canViewIncidents: false, canManageAutomation: false };
+    }
+    if (context.actor.kind === "service" && !context.scopes.includes("admin")) {
+      return { isUnrestrictedAdmin: false, canViewIncidents: false, canManageAutomation: false };
+    }
+    const svc = adminPrivileges?.();
+    if (!svc) {
+      return { isUnrestrictedAdmin: false, canViewIncidents: false, canManageAutomation: false };
+    }
+    const [incidentScope, automationScope] = await Promise.all([
+      svc.scopeForPrivileges(context, ["admin.incidents.manage", "ops.aiops.view"]),
+      svc.scopeForPrivileges(context, ["automation.flows.manage", "automation.connections.manage"]),
+    ]);
+    return {
+      isUnrestrictedAdmin: false,
+      canViewIncidents: incidentScope?.mode === "organization",
+      canManageAutomation: automationScope?.mode === "organization",
+    };
   }
 
   /** Per-request memoized permission checks so large timelines verify live ACLs quickly. */
-  function createAccessCache(context: ExecutionContext, isOpsAdmin: boolean) {
+  function createAccessCache(context: ExecutionContext, perms: TracePermissions) {
     const decisionCache = new Map<string, boolean>();
+    const flowCache = new Map<string, boolean>();
     const runCache = new Map<string, { allowed: boolean; flowId?: string }>();
     const connCache = new Map<string, boolean>();
 
     const canReadDecision = async (decisionId: string): Promise<boolean> => {
-      if (isOpsAdmin) return true;
+      // NEVER let automation or incident admins bypass private decision ACLs!
+      if (context.actor.kind === "system") return true;
       const cached = decisionCache.get(decisionId);
       if (cached !== undefined) return cached;
       const port = decisions?.();
@@ -176,28 +202,33 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       return allowed;
     };
 
+    const canReadFlow = async (flowId: string): Promise<boolean> => {
+      if (perms.canManageAutomation) return true;
+      const cached = flowCache.get(flowId);
+      if (cached !== undefined) return cached;
+      let allowed = false;
+      if (flowsVisible) {
+        allowed = await flowsVisible(context, flowId).catch(() => false);
+      } else if (automationRepository) {
+        const docFlow = await automationRepository.documentFlow(context.workspace, flowId).catch(() => undefined);
+        allowed = Boolean(docFlow && (docFlow.owner.id === context.actor.id || docFlow.enabledBy?.id === context.actor.id));
+      }
+      flowCache.set(flowId, allowed);
+      return allowed;
+    };
+
     const canReadRun = async (flowRunId: string): Promise<{ allowed: boolean; flowId?: string }> => {
       const cached = runCache.get(flowRunId);
       if (cached !== undefined) return cached;
       const docRun = automationRepository
         ? await automationRepository.documentRun(context.workspace, flowRunId).catch(() => undefined)
         : undefined;
-      if (isOpsAdmin) {
-        const res = { allowed: true, ...(docRun?.flow ? { flowId: docRun.flow } : {}) };
-        runCache.set(flowRunId, res);
-        return res;
-      }
       if (!docRun) {
         const res = { allowed: false };
         runCache.set(flowRunId, res);
         return res;
       }
-      if (docRun.actor.id === context.actor.id) {
-        const res = { allowed: true, flowId: docRun.flow };
-        runCache.set(flowRunId, res);
-        return res;
-      }
-      if (flowsVisible && (await flowsVisible(context, docRun.flow).catch(() => false))) {
+      if (perms.canManageAutomation || docRun.actor.id === context.actor.id || (await canReadFlow(docRun.flow))) {
         const res = { allowed: true, flowId: docRun.flow };
         runCache.set(flowRunId, res);
         return res;
@@ -208,7 +239,7 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     };
 
     const canReadConnection = async (connectionId: string): Promise<boolean> => {
-      if (isOpsAdmin) return true;
+      if (perms.canManageAutomation) return true;
       const cached = connCache.get(connectionId);
       if (cached !== undefined) return cached;
       const allowed = await canAccessConnectionLive(context, connectionId, accessDeps);
@@ -217,12 +248,12 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     };
 
     const canReadSpan = async (span: CrossSystemTraceSpan): Promise<boolean> => {
-      if (isOpsAdmin) return true;
-      // Non-admins NEVER see AIOps incident spans or incidentIds!
-      if (span.channel === "incident" || span.incidentId) return false;
+      // Incident spans & incidentIds strictly require `canViewIncidents` (`admin.incidents.manage` / `ops.aiops.view`).
+      const isIncidentSpan = span.channel === "incident" || Boolean(span.incidentId);
+      if (isIncidentSpan && !perms.canViewIncidents) return false;
 
       // Every attached resource must be readable by the caller (fail closed on ANY unreadable link!).
-      let hasPositiveGrant = false;
+      let hasPositiveGrant = isIncidentSpan && perms.canViewIncidents;
       if (span.decisionId) {
         if (!(await canReadDecision(span.decisionId))) return false;
         hasPositiveGrant = true;
@@ -236,12 +267,21 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
         if (!(await canReadConnection(span.connectionId))) return false;
         hasPositiveGrant = true;
       }
-      // If a span carries no decision/flowRun/connection linkage, only ops admins may see it.
-      return hasPositiveGrant;
+
+      // Isolate personal / private assistant connector spans on shared connectors (Fix 3):
+      // Colleagues sharing a connector audience MUST NEVER read each other's non-flow personal/assistant spans!
+      const isPersonalScoped = span.metadata?.personalScope === true
+        || (!span.flowRunId && !span.decisionId && Boolean(span.connectionId) && !isIncidentSpan);
+      if (isPersonalScoped && !perms.isUnrestrictedAdmin) {
+        const spanActorId = typeof span.metadata?.actorId === "string" ? span.metadata.actorId : undefined;
+        if (!spanActorId || spanActorId !== context.actor.id) return false;
+      }
+
+      if (hasPositiveGrant) return true;
+      return perms.isUnrestrictedAdmin || perms.canViewIncidents;
     };
 
     const canReadStage = async (stage: ProcessStageTimingRecord): Promise<boolean> => {
-      if (isOpsAdmin) return true;
       let hasPositiveGrant = false;
       if (stage.decisionId) {
         if (!(await canReadDecision(stage.decisionId))) return false;
@@ -256,16 +296,28 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
         if (!(await canReadConnection(stage.connectionId))) return false;
         hasPositiveGrant = true;
       }
-      return hasPositiveGrant;
+      if (hasPositiveGrant) return true;
+      return perms.isUnrestrictedAdmin;
     };
 
-    return { canReadDecision, canReadRun, canReadConnection, canReadSpan, canReadStage };
+    return { canReadDecision, canReadFlow, canReadRun, canReadConnection, canReadSpan, canReadStage };
   }
 
-  function sanitizeSpanForCaller(span: CrossSystemTraceSpan, isOpsAdmin: boolean): CrossSystemTraceSpan {
-    if (isOpsAdmin) return span;
+  function sanitizeSpanForCaller(span: CrossSystemTraceSpan, canViewIncidents: boolean): CrossSystemTraceSpan {
+    if (canViewIncidents) return span;
     const { incidentId: _incidentId, ...safe } = span;
     return safe;
+  }
+
+  function sanitizeStageForCaller(stage: ProcessStageTimingRecord, canViewIncidents: boolean): ProcessStageTimingRecord {
+    if (canViewIncidents || !stage.metadata || !("aiopsIncidentId" in stage.metadata)) {
+      return stage;
+    }
+    const { aiopsIncidentId: _aiopsIncidentId, ...cleanMeta } = stage.metadata;
+    return {
+      ...stage,
+      ...(Object.keys(cleanMeta).length > 0 ? { metadata: cleanMeta } : { metadata: undefined }),
+    };
   }
 
   async function timeline(context: ExecutionContext, input: TraceTimelineInput): Promise<UnifiedTraceTimeline> {
@@ -287,12 +339,12 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       throw new WorkspaceError("invalid_input", "traceId must be a valid non-zero 32-character lowercase hex W3C trace ID.");
     }
 
-    const isOpsAdmin = await hasOpsAdminAccess(context);
-    const access = createAccessCache(context, isOpsAdmin);
+    const perms = await resolveTracePermissions(context);
+    const access = createAccessCache(context, perms);
 
     // Explicit direct selector ACL checks (fail fast before probing!)
-    if (incidentId && !isOpsAdmin) {
-      throw new WorkspaceError("forbidden", "Inspecting incident traces requires administrator or operations privileges.");
+    if (incidentId && !perms.canViewIncidents) {
+      throw new WorkspaceError("forbidden", "Inspecting incident traces requires incident or AIOps operations privileges.");
     }
     if (decisionId && !(await access.canReadDecision(decisionId))) {
       throw new WorkspaceError("forbidden", "You do not have permission to view traces for this decision.");
@@ -312,63 +364,74 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     }
 
     const limit = Math.max(1, Math.min(2000, input.limit ?? 500));
-    const candidateSpansMap = new Map<string, CrossSystemTraceSpan>();
-    const addSpans = (list: readonly CrossSystemTraceSpan[]) => {
-      for (const s of list) candidateSpansMap.set(s.id, s);
+    const initialSpansMap = new Map<string, CrossSystemTraceSpan>();
+    const addTo = (target: Map<string, CrossSystemTraceSpan>, list: readonly CrossSystemTraceSpan[]) => {
+      for (const s of list) target.set(s.id, s);
     };
 
     if (rawTraceId) {
-      addSpans(await repository.listSpans(context.workspace, { traceId: rawTraceId, limit }));
+      addTo(initialSpansMap, await repository.listSpans(context.workspace, { traceId: rawTraceId, limit }));
     }
     const effectiveCorrelation = correlationId ?? runCorrelation;
     if (effectiveCorrelation) {
-      addSpans(await repository.listSpans(context.workspace, { correlationId: effectiveCorrelation, limit }));
+      addTo(initialSpansMap, await repository.listSpans(context.workspace, { correlationId: effectiveCorrelation, limit }));
     }
     if (flowRunId) {
-      addSpans(await repository.listSpans(context.workspace, { flowRunId, limit }));
+      addTo(initialSpansMap, await repository.listSpans(context.workspace, { flowRunId, limit }));
     }
     if (decisionId) {
-      addSpans(await repository.listSpans(context.workspace, { decisionId, limit }));
+      addTo(initialSpansMap, await repository.listSpans(context.workspace, { decisionId, limit }));
     }
     if (incidentId) {
-      addSpans(await repository.listSpans(context.workspace, { incidentId, limit }));
+      addTo(initialSpansMap, await repository.listSpans(context.workspace, { incidentId, limit }));
     }
 
-    // Expand across discovered traceIds / correlationIds so all hops of one trace stitch together.
-    const discoveredTraceIds = new Set<string>([...(rawTraceId ? [rawTraceId] : [])]);
-    const discoveredCorrelations = new Set<string>([...(effectiveCorrelation ? [effectiveCorrelation] : [])]);
-    for (const s of candidateSpansMap.values()) {
-      discoveredTraceIds.add(s.traceId);
-      discoveredCorrelations.add(s.correlationId);
+    // Filter initial spans FIRST — NEVER derive traceIds/correlationIds from unauthorized spans (Fix 2)!
+    const readableSpansMap = new Map<string, CrossSystemTraceSpan>();
+    const evaluatedSpanIds = new Set<string>();
+    let hiddenCount = 0;
+
+    const evaluateSpans = async (spans: Iterable<CrossSystemTraceSpan>) => {
+      for (const span of spans) {
+        if (evaluatedSpanIds.has(span.id)) continue;
+        evaluatedSpanIds.add(span.id);
+        if (await access.canReadSpan(span)) {
+          readableSpansMap.set(span.id, sanitizeSpanForCaller(span, perms.canViewIncidents));
+        } else {
+          hiddenCount += 1;
+        }
+      }
+    };
+
+    await evaluateSpans(initialSpansMap.values());
+
+    // Expand strictly across ALREADY-AUTHORIZED traceIds so all readable hops of an authorized trace stitch together.
+    const authorizedTraceIds = new Set<string>([...(rawTraceId ? [rawTraceId] : [])]);
+    const authorizedCorrelations = new Set<string>([...(effectiveCorrelation ? [effectiveCorrelation] : [])]);
+    for (const s of readableSpansMap.values()) {
+      authorizedTraceIds.add(s.traceId);
+      authorizedCorrelations.add(s.correlationId);
     }
-    if (discoveredTraceIds.size > 0 && candidateSpansMap.size < limit) {
-      for (const tid of discoveredTraceIds) {
-        addSpans(await repository.listSpans(context.workspace, { traceId: tid, limit }));
+    if (authorizedTraceIds.size > 0 && readableSpansMap.size < limit) {
+      for (const tid of authorizedTraceIds) {
+        const expanded = await repository.listSpans(context.workspace, { traceId: tid, limit });
+        await evaluateSpans(expanded);
+      }
+      for (const s of readableSpansMap.values()) {
+        authorizedCorrelations.add(s.correlationId);
       }
     }
 
-    const allCandidates = [...candidateSpansMap.values()].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
-    const readableSpans: CrossSystemTraceSpan[] = [];
-    let redactedSpanCount = 0;
+    const readableSpans = [...readableSpansMap.values()].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id));
 
-    for (const span of allCandidates) {
-      if (await access.canReadSpan(span)) {
-        readableSpans.push(sanitizeSpanForCaller(span, isOpsAdmin));
-      } else {
-        redactedSpanCount += 1;
-      }
-    }
-
-    // Stitch BP77 stage timings (Y.2) for discovered correlations / decisionId / flowRunId.
+    // Stitch BP77 stage timings (Y.2) strictly from authorized correlations / decisionId / flowRunId,
+    // and only add stage correlationIds AFTER verifying `canReadStage`!
     const stageMap = new Map<string, ProcessStageTimingRecord>();
     if (outcomesRepository) {
       const addStages = (rows: readonly ProcessStageTimingRecord[]) => {
-        for (const r of rows) {
-          stageMap.set(r.id, r);
-          if (r.correlationId) discoveredCorrelations.add(r.correlationId);
-        }
+        for (const r of rows) stageMap.set(r.id, r);
       };
-      for (const cid of discoveredCorrelations) {
+      for (const cid of authorizedCorrelations) {
         addStages(await outcomesRepository.listStageTimings(context.workspace, { correlationId: cid, limit }));
       }
       if (decisionId) {
@@ -382,13 +445,14 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     const readableStages: ProcessStageTimingRecord[] = [];
     for (const st of [...stageMap.values()].sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))) {
       if (await access.canReadStage(st)) {
-        readableStages.push(st);
+        readableStages.push(sanitizeStageForCaller(st, perms.canViewIncidents));
+        if (st.correlationId) authorizedCorrelations.add(st.correlationId);
       } else {
-        redactedSpanCount += 1;
+        hiddenCount += 1;
       }
     }
 
-    // Stitch Y.4 ExternalRecordReferences touched in this trace/correlation/decision.
+    // Stitch Y.4 ExternalRecordReferences touched in authorized correlations / decision.
     const refMap = new Map<string, ReturnType<typeof buildExternalReferenceView>>();
     const addRefs = async (rows: Awaited<ReturnType<CrossSystemTracesRepository["listExternalReferences"]>>) => {
       for (const row of rows) {
@@ -398,14 +462,14 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
         }
       }
     };
-    for (const cid of discoveredCorrelations) {
+    for (const cid of authorizedCorrelations) {
       await addRefs(await repository.listExternalReferences(context.workspace, { correlationId: cid, limit: 200 }));
     }
     if (decisionId) {
       await addRefs(await repository.listExternalReferences(context.workspace, { decisionId, limit: 200 }));
     }
 
-    // Stitch Y.5 Declared Process Drivers for any flows / decisions linked to this trace.
+    // Stitch Y.5 Declared Process Drivers — re-checking caller's live read access on every flow & decision (Fix 6)!
     const flowIds = new Set<string>([...(runFlowId ? [runFlowId] : [])]);
     const decisionIds = new Set<string>([...(decisionId ? [decisionId] : [])]);
     for (const s of readableSpans) {
@@ -416,10 +480,12 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     }
     const driversMap = new Map<string, DeclaredProcessDriver>();
     for (const fid of flowIds) {
+      if (!(await access.canReadFlow(fid))) continue;
       const drv = await repository.findDriverByTarget(context.workspace, "flow", fid);
       if (drv) driversMap.set(drv.id, drv);
     }
     for (const did of decisionIds) {
+      if (!(await access.canReadDecision(did))) continue;
       const listByDec = await repository.listDrivers(context.workspace, { targetKind: "decision_action", limit: 200 });
       for (const drv of listByDec) {
         if (drv.targetId === did || drv.targetId.startsWith(`${did}:`)) {
@@ -428,19 +494,29 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       }
     }
 
-    // Strict non-admin privacy guard: if records exist for a queried traceId/correlationId and caller can read NONE -> forbidden!
+    // Zero existence-oracle privacy guard (Fix 2):
+    // When a non-unrestricted caller queries by `traceId` or `correlationId` and has ZERO readable items,
+    // ALWAYS return uniform `404 not_found` whether hidden unauthorized spans exist or nothing exists at all!
     if (
-      !isOpsAdmin
+      !perms.isUnrestrictedAdmin
       && (rawTraceId || correlationId)
       && readableSpans.length === 0
       && readableStages.length === 0
       && refMap.size === 0
-      && redactedSpanCount > 0
     ) {
-      throw new WorkspaceError("forbidden", "You do not have permission to view this distributed trace.");
+      throw new WorkspaceError("not_found", "Distributed trace was not found.");
     }
 
-    const primaryCorrelation = [...discoveredCorrelations][0] ?? effectiveCorrelation ?? flowRunId ?? decisionId ?? "trace";
+    // Only report correlationIds actually attested by readable items (or explicit caller/run selector when items exist).
+    const exposedCorrelations = new Set<string>();
+    for (const sp of readableSpans) exposedCorrelations.add(sp.correlationId);
+    for (const st of readableStages) if (st.correlationId) exposedCorrelations.add(st.correlationId);
+    for (const rf of refMap.values()) if (rf.correlationId) exposedCorrelations.add(rf.correlationId);
+    if (exposedCorrelations.size === 0 && effectiveCorrelation) {
+      exposedCorrelations.add(effectiveCorrelation);
+    }
+
+    const primaryCorrelation = [...exposedCorrelations][0] ?? effectiveCorrelation ?? flowRunId ?? decisionId ?? "trace";
     const resolvedTraceId = readableSpans[0]?.traceId ?? rawTraceId ?? deriveTraceId(primaryCorrelation);
     const resolvedTraceparent = readableSpans[0]?.traceparent ?? formatTraceparent(resolvedTraceId, generateSpanId(), true);
 
@@ -480,7 +556,7 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     return {
       traceId: resolvedTraceId,
       traceparent: resolvedTraceparent,
-      correlationIds: [...discoveredCorrelations],
+      correlationIds: [...exposedCorrelations],
       spans: readableSpans,
       stages: readableStages,
       externalReferences: [...refMap.values()].map((v) => ({
@@ -507,7 +583,8 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       summary: {
         totalSpans: readableSpans.length,
         totalDurationMs,
-        redactedSpanCount,
+        // Never leak hidden span counts to non-unrestricted callers (Fix 2)!
+        redactedSpanCount: perms.isUnrestrictedAdmin ? hiddenCount : 0,
         byStageTimeClass: STAGE_TIME_CLASSES.map((cls) => bucketMap.get(cls)!),
         byChannel,
         hasErrors,
@@ -517,8 +594,8 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
 
   async function list(context: ExecutionContext, input: TraceListInput): Promise<{ traces: TraceSummaryEntry[] }> {
     assertNonGuest(context);
-    const isOpsAdmin = await hasOpsAdminAccess(context);
-    const access = createAccessCache(context, isOpsAdmin);
+    const perms = await resolveTracePermissions(context);
+    const access = createAccessCache(context, perms);
 
     if (input.decisionId?.trim() && !(await access.canReadDecision(input.decisionId.trim()))) {
       throw new WorkspaceError("forbidden", "You do not have permission to list traces for this decision.");
@@ -530,6 +607,7 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       throw new WorkspaceError("forbidden", "You do not have permission to list traces for this connection.");
     }
 
+    // Fetch newest spans first (`order: "desc"`) so recent traces remain visible past 2,000 workspace spans (Fix 8)!
     const spans = await repository.listSpans(context.workspace, {
       ...(input.decisionId?.trim() ? { decisionId: input.decisionId.trim() } : {}),
       ...(input.flowRunId?.trim() ? { flowRunId: input.flowRunId.trim() } : {}),
@@ -539,6 +617,7 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
       ...(input.status ? { status: input.status } : {}),
       ...(input.sinceMs !== undefined ? { sinceMs: input.sinceMs } : {}),
       ...(input.untilMs !== undefined ? { untilMs: input.untilMs } : {}),
+      order: "desc",
       limit: 2000,
     });
 
@@ -546,7 +625,7 @@ export function createTraceTimelineService(options: TraceTimelineServiceOptions)
     for (const sp of spans) {
       if (!(await access.canReadSpan(sp))) continue;
       const bucket = grouped.get(sp.traceId) ?? [];
-      bucket.push(sanitizeSpanForCaller(sp, isOpsAdmin));
+      bucket.push(sanitizeSpanForCaller(sp, perms.canViewIncidents));
       grouped.set(sp.traceId, bucket);
     }
 

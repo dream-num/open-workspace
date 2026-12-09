@@ -45,6 +45,7 @@ export interface TraceSpanFilter {
   status?: TraceSpanStatus;
   sinceMs?: number;
   untilMs?: number;
+  order?: "asc" | "desc";
   limit?: number;
 }
 
@@ -141,14 +142,19 @@ export interface PreparedOutboundTrace extends OutboundTraceContext {
 
 /**
  * Resolves the active W3C `traceparent` + `X-Open-Workspace-Correlation` for an outbound hop.
- * If `context.traceparent` is absent, checks `repository` for any previously captured span
- * sharing `(workspace, correlationId)` so inbound external traces survive async worker hops;
- * otherwise deterministically derives `traceId` from `correlationId`.
+ * By default, NEVER inherits `traceparent` from arbitrary workspace spans matching a caller-supplied
+ * `correlationId` (preventing cross-user trace hijacking / `traceId` theft).
+ * Repository traceparent inheritance is restricted strictly to trusted internal/system contexts or
+ * callers that explicitly pass `allowRepositoryInheritance: true` (e.g. flow worker / callback continuations).
  */
 export async function resolveOutboundTrace(
-  context: Pick<ExecutionContext, "workspace" | "correlationId" | "traceparent" | "requestId">,
+  context: Pick<ExecutionContext, "workspace" | "correlationId" | "traceparent" | "requestId"> & {
+    actor?: ExecutionContext["actor"];
+  },
   options?: {
     repository?: CrossSystemTracesRepository;
+    allowRepositoryInheritance?: boolean;
+    flowRunId?: string;
     spanId?: string;
     spanSeed?: string;
   },
@@ -158,10 +164,15 @@ export async function resolveOutboundTrace(
     ?? sanitizeCorrelationId(context.requestId)
     ?? randomUUID();
 
-  if (!parentTraceparent && options?.repository && context.workspace) {
-    const existing = await options.repository
-      .listSpans(context.workspace, { correlationId, limit: 1 })
-      .catch(() => []);
+  const canInheritFromStore = options?.allowRepositoryInheritance === true || context.actor?.kind === "system";
+  if (!parentTraceparent && canInheritFromStore && options?.repository && context.workspace) {
+    const existing = options.flowRunId
+      ? await options.repository
+          .listSpans(context.workspace, { flowRunId: options.flowRunId, limit: 1 })
+          .catch(() => [])
+      : await options.repository
+          .listSpans(context.workspace, { correlationId, limit: 1 })
+          .catch(() => []);
     if (existing[0]?.traceparent) {
       parentTraceparent = parseTraceparent(existing[0].traceparent)?.raw;
     }
@@ -256,6 +267,9 @@ export async function recordCrossSystemSpan(
   if (!repository) return undefined;
   const endedAt = input.endedAt ?? input.startedAt;
   const durationMs = input.durationMs ?? Math.max(0, endedAt - input.startedAt);
+  const metadata = context.actor.kind !== "system" && input.metadata?.actorId === undefined
+    ? { ...(input.metadata ?? {}), actorId: context.actor.id }
+    : input.metadata;
   const span: CrossSystemTraceSpan = {
     id: randomUUID(),
     workspaceId: context.workspace,
@@ -280,7 +294,7 @@ export async function recordCrossSystemSpan(
     ...(input.externalRecord ? { externalRecord: input.externalRecord } : {}),
     ...(input.sourceResourceType ? { sourceResourceType: input.sourceResourceType } : {}),
     ...(input.sourceResourceId ? { sourceResourceId: input.sourceResourceId } : {}),
-    ...(input.metadata ? { metadata: input.metadata } : {}),
+    ...(metadata ? { metadata } : {}),
   };
 
   await repository.putSpan(span);
@@ -360,14 +374,22 @@ export function memoryCrossSystemTraces(): CrossSystemTracesRepository {
           && (filter.sinceMs === undefined || s.startedAt >= filter.sinceMs)
           && (filter.untilMs === undefined || s.startedAt <= filter.untilMs),
         )
-        .sort((a, b) => a.startedAt - b.startedAt || a.id.localeCompare(b.id))
+        .sort((a, b) =>
+          filter.order === "desc"
+            ? b.startedAt - a.startedAt || b.id.localeCompare(a.id)
+            : a.startedAt - b.startedAt || a.id.localeCompare(b.id),
+        )
         .slice(0, limit)
         .map(clone);
     },
 
     async upsertExternalReference(record) {
       // Match existing by ID or by (workspaceId, connectionId, recordId, field)
-      let existing = refs.get(key(record.workspaceId, record.id));
+      const existingById = refs.get(key(record.workspaceId, record.id));
+      if (existingById && existingById.connectionId !== record.connectionId) {
+        throw new WorkspaceError("forbidden", "Cannot reassign an existing external record reference to a different connection.");
+      }
+      let existing = existingById;
       if (!existing) {
         for (const item of refs.values()) {
           if (
@@ -386,6 +408,10 @@ export function memoryCrossSystemTraces(): CrossSystemTracesRepository {
             ...existing,
             ...record,
             id: existing.id,
+            connectionId: existing.connectionId,
+            recordId: existing.recordId,
+            ...((record.decisionId ?? existing.decisionId) ? { decisionId: record.decisionId ?? existing.decisionId } : {}),
+            ...((record.correlationId ?? existing.correlationId) ? { correlationId: record.correlationId ?? existing.correlationId } : {}),
             createdAt: existing.createdAt,
             createdBy: existing.createdBy,
           }

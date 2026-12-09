@@ -70,8 +70,8 @@ test("BP78: Unified Trace Timeline (traceparent + stage badges + outside driver 
     deciderIds: [adaId],
   });
 
-  // Declare ERP-driven outside_system process driver and report completion strictly once!
-  const declared = await call<{ id: string }>(hedy, "automation.driver.declare", {
+  // Declare ERP-driven outside_system process driver and report completion strictly once (as decision owner Ada)!
+  const declared = await call<{ id: string }>(ada, "automation.driver.declare", {
     targetKind: "decision_action",
     targetId: `${decision.id}:erp-purchase`,
     driverKind: "outside_system",
@@ -81,7 +81,7 @@ test("BP78: Unified Trace Timeline (traceparent + stage badges + outside driver 
     endHandover: { kind: "cloudevent", name: "erp.purchase.handoverCompleted", eventType: "automation.driver.handoverCompleted" },
   });
 
-  const reported = await call<{ reported: boolean; traceparent: string }>(hedy, "automation.driver.reportHandover", {
+  const reported = await call<{ reported: boolean; traceparent: string }>(ada, "automation.driver.reportHandover", {
     id: declared.id,
     correlationId,
     decisionId: decision.id,

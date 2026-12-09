@@ -21,6 +21,7 @@ import { sheetSubscriptions } from "./sheet-ranges.ts";
 import { startsOnAgent } from "@open-workspace/automation-contracts/judgment";
 import { createTimeService, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { StageTimeClass } from "@open-workspace/core/outcomes-stages";
+import { parseTraceparent } from "@open-workspace/core/trace-propagation";
 import { recordCrossSystemSpan, resolveOutboundTrace, type CrossSystemTracesRepository } from "@open-workspace/server-core/trace-propagation";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventEnvelope } from "@open-workspace/core/event";
@@ -223,9 +224,9 @@ export function startRunner(options: RunnerOptions) {
   };
 
   /** The context a run's work is asked for in: as whom it runs. */
-  const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext => ({
+  const runContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string, traceparent?: string): ExecutionContext => ({
     workspace: run.workspace, actor: { id: run.actor.id, name: run.actor.name, kind: run.actor.kind === "service" ? "service" : "person" }, scopes: ["read", "write"], channel: "automation",
-    requestId: randomUUID(), correlationId: run.correlationId, ...(causation ?? run.event ? { causationId: causation ?? run.event } : {}),
+    requestId: randomUUID(), correlationId: run.correlationId, ...(causation ?? run.event ? { causationId: causation ?? run.event } : {}), ...(traceparent ? { traceparent } : {}),
   });
 
   /**
@@ -233,19 +234,25 @@ export function startRunner(options: RunnerOptions) {
    * service account: the queue asks nothing of the account, and the runner asks whether it may still run (`standing`)
    * each time the run starts or goes on, so that a run of an account turned off stops with the reason.
    */
-  const taskContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string): ExecutionContext =>
-    run.actor.kind === "service" ? { ...runContext(run, causation), actor: SYSTEM_ACTOR } : runContext(run, causation);
+  const taskContext = (run: Pick<DocumentRun, "workspace" | "actor" | "correlationId" | "event">, causation?: string, traceparent?: string): ExecutionContext =>
+    run.actor.kind === "service" ? { ...runContext(run, causation, traceparent), actor: SYSTEM_ACTOR } : runContext(run, causation, traceparent);
 
   const eventOf = (run: DocumentRun) => ({ id: run.id, flow: run.flow, revision: run.revision });
 
-  /** Queues a run that is kept: its task runs it as its actor. */
+  /** Queues a run that is kept: its task runs it as its actor and preserves validated inbound traceparent across async worker hops. */
   async function queueIn(store: AutomationRepository, run: DocumentRun, key: string, requester = runContext(run), like?: string) {
+    const validatedTraceparent = parseTraceparent(requester.traceparent)?.raw;
     // An organization's run is the service account's work, whoever of its administrators started or resumed it.
-    const as = run.actor.kind === "service" ? taskContext(run) : requester;
-    const task = await tasks.enqueue(EXECUTE, { run: run.id }, as, { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) });
+    const as = run.actor.kind === "service" ? taskContext(run, undefined, validatedTraceparent) : requester;
+    const task = await tasks.enqueue(
+      EXECUTE,
+      { run: run.id, ...(validatedTraceparent ? { traceparent: validatedTraceparent } : {}) },
+      as,
+      { idempotencyKey: key, priority: run.mode === "test" ? "interactive" : "batch", ...(like ? { like } : {}) },
+    );
     const queued = { ...run, task: task.id, state: "queued" as const };
     await store.putDocumentRun(queued);
-    await events.publish(runContext(run), flowEvents.queued.type, eventOf(queued), { subject: run.id });
+    await events.publish(runContext(run, undefined, validatedTraceparent), flowEvents.queued.type, eventOf(queued), { subject: run.id });
     return { run: queued, task };
   }
 
@@ -422,7 +429,7 @@ export function startRunner(options: RunnerOptions) {
   tasks.define({
     kind: EXECUTE, queue: "automation", maxAttempts: 5,
     description: "Runs a flow kept as a file, step by step, as whom it runs as; a step already done is not done again.",
-    async run(input: { run: string }, { context, task, signal }) {
+    async run(input: { run: string; traceparent?: string }, { context, task, signal }) {
       const kept = await repository.documentRun(context.workspace, input.run);
       if (!kept) return { skipped: "The run is no longer kept." };
       if (kept.state === "done" || kept.state === "cancelled" || kept.state === "suppressed") return { state: kept.state };
@@ -483,10 +490,37 @@ export function startRunner(options: RunnerOptions) {
       // Y.5 (XSY-BP-AT-05): when an outside system drives the process, Open Workspace NEVER schedules retries.
       const outsideDriven = declaredDriver?.driverKind === "outside_system";
       const last = outsideDriven || task.attempts >= task.maxAttempts;
+      const inheritedTraceparent = parseTraceparent(input.traceparent)?.raw
+        ?? parseTraceparent(context.traceparent)?.raw
+        ?? parseTraceparent(trigger?.traceparent)?.raw;
       const runTrace = await resolveOutboundTrace(
-        { workspace: run.workspace, correlationId: run.correlationId, traceparent: context.traceparent, requestId: run.id },
-        { repository: options.traces, spanSeed: `run:${run.id}` },
+        { workspace: run.workspace, correlationId: run.correlationId, traceparent: inheritedTraceparent, requestId: run.id },
+        { repository: options.traces, allowRepositoryInheritance: true, flowRunId: run.id, spanSeed: `run:${run.id}` },
       );
+      if (inheritedTraceparent && options.traces) {
+        const existingRunSpans = await options.traces.listSpans(run.workspace, { flowRunId: run.id, limit: 1 }).catch(() => []);
+        if (existingRunSpans.length === 0) {
+          await recordCrossSystemSpan(options.traces, events, { ...context, correlationId: run.correlationId, traceparent: runTrace.traceparent }, {
+            traceId: runTrace.traceId,
+            spanId: runTrace.spanId,
+            ...(runTrace.parentSpanId ? { parentSpanId: runTrace.parentSpanId } : {}),
+            correlationId: runTrace.correlationId,
+            traceparent: runTrace.traceparent,
+            direction: "internal",
+            channel: "flow",
+            operationName: `flow.run.started:${run.flow}`,
+            flowRunId: run.id,
+            status: "ok",
+            startedAt: run.at,
+            endedAt: now(),
+            durationMs: Math.max(0, now() - run.at),
+            sourceResourceType: "automation.flow",
+            sourceResourceId: run.flow,
+            metadata: { flow: run.flow },
+            emitEvent: false,
+          }).catch(() => undefined);
+        }
+      }
       /** Failures a `catch` took, by the key of the step that failed: read again, the step fails there again without being called. */
       const caughtAt = new Map<string, FlowRunError>();
       const waitDays = (await options.waitDays?.(run.workspace)) ?? DAY_LIMIT;
@@ -865,6 +899,8 @@ export function startRunner(options: RunnerOptions) {
                   : "queued";
             const stepTrace = await resolveOutboundTrace(step, {
               repository: options.traces,
+              allowRepositoryInheritance: true,
+              flowRunId: run.id,
               spanSeed: `step:${run.id}:${key}:${finishedAt}`,
             });
             await recordCrossSystemSpan(options.traces, events, step, {
@@ -1032,7 +1068,7 @@ export function startRunner(options: RunnerOptions) {
               suppressed: reason === "loop" ? "loop" : "limit" });
           }
         } else if (await store.addDocumentRun(run)) {
-          const { task } = await queueIn(store, run, `${flow.id}:${event.id}`);
+          const { task } = await queueIn(store, run, `${flow.id}:${event.id}`, runContext(run, event.id, event.traceparent));
           if (migrated) await store.addRun({ id: run.id, workspace: run.workspace, flow: run.flow, correlationId: run.correlationId, event: event.id, at, task: task.id });
         }
       });
@@ -1080,7 +1116,7 @@ export function startRunner(options: RunnerOptions) {
    * Starts one run of a live flow triggered by a verified incoming HTTP webhook (BP52 Step C),
    * honoring the organization's daily run cap and strictly preserving `run.actor` (owner or service account).
    */
-  async function startIncomingWebhook(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, runsPerDay: number): Promise<{ state: "started" | "day" | "duplicate"; taskId?: string }> {
+  async function startIncomingWebhook(store: AutomationRepository, flow: DocumentFlow, run: DocumentRun, runsPerDay: number, traceparent?: string): Promise<{ state: "started" | "day" | "duplicate"; taskId?: string }> {
     if (flow.service?.reviewActivation && run.actor.kind === "service") {
       run = { ...run, reviewActivation: flow.service.reviewActivation };
     }
@@ -1090,7 +1126,7 @@ export function startRunner(options: RunnerOptions) {
     if (!await store.addDocumentRun(run)) {
       return { state: "duplicate" };
     }
-    const { task } = await queueIn(store, run, `${flow.id}:${run.event}`);
+    const { task } = await queueIn(store, run, `${flow.id}:${run.event}`, runContext(run, run.event, traceparent));
     return { state: "started", taskId: task.id };
   }
 

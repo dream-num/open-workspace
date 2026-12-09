@@ -58,7 +58,7 @@ export interface OutsideRecordAnchorResolver {
   ): Promise<{ resolution: AnchorResolutionResult; reference?: StoredExternalRecordReference }>;
 }
 
-export async function hasConnectionsAdminPrivilege(
+export async function isUnrestrictedAdminPrivilege(
   context: ExecutionContext,
   adminPrivileges?: () => AdminPrivilegeService | undefined,
 ): Promise<boolean> {
@@ -68,16 +68,31 @@ export async function hasConnectionsAdminPrivilege(
   if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
   const svc = adminPrivileges?.();
   if (svc) {
-    if (await svc.isUnrestrictedAdmin(context)) return true;
-    const scope = await svc.scopeForPrivileges(context, ["automation.connections.manage", "automation.flows.manage"]);
-    return scope?.mode === "organization";
+    return svc.isUnrestrictedAdmin(context);
   }
   return administers(context.role) || context.scopes.includes("admin");
 }
 
+export async function hasConnectionsAdminPrivilege(
+  context: ExecutionContext,
+  adminPrivileges?: () => AdminPrivilegeService | undefined,
+): Promise<boolean> {
+  if (await isUnrestrictedAdminPrivilege(context, adminPrivileges)) return true;
+  if (context.role === "guest") return false;
+  if (context.delegation && !context.delegation.administer) return false;
+  if (context.actor.kind === "service" && !context.scopes.includes("admin")) return false;
+  const svc = adminPrivileges?.();
+  if (svc) {
+    const scope = await svc.scopeForPrivileges(context, ["automation.connections.manage", "automation.flows.manage"]);
+    return scope?.mode === "organization";
+  }
+  return false;
+}
+
 /**
  * Live caller access check for an outside connection or connector (fail-closed).
- * Guests are always refused; non-admins must hold live audience/user membership on the registered connection or connector.
+ * Guests are always refused; non-admins must hold live audience/user membership on an ENABLED
+ * connection or connector and must not have a disabled/revoked link (`link.state === "off"`).
  */
 export async function canAccessConnectionLive(
   context: ExecutionContext,
@@ -93,6 +108,7 @@ export async function canAccessConnectionLive(
   // 1. Check X6 flow outside connections.
   const conn = await deps.automationRepository.connection(context.workspace, connectionId).catch(() => undefined);
   if (conn) {
+    if (!conn.enabled) return false;
     if (conn.users.everyone || conn.users.people.includes(uid)) return true;
     if (conn.users.groups.length > 0 && deps.memberships?.groupsOf) {
       const groups = await deps.memberships.groupsOf(context.workspace, uid).catch((): string[] => []);
@@ -104,15 +120,23 @@ export async function canAccessConnectionLive(
   // 2. Check X8 connectors (MCP / HTTP / A2A).
   const connector = await deps.automationRepository.connector(context.workspace, connectionId).catch(() => undefined);
   if (connector) {
-    if (connector.addedBy?.id === uid) return true;
-    if (connector.audience.everyone || connector.audience.people.includes(uid)) return true;
-    if (connector.audience.groups.length > 0 && deps.memberships?.groupsOf) {
-      const groups = await deps.memberships.groupsOf(context.workspace, uid).catch((): string[] => []);
-      if (connector.audience.groups.some((g) => groups.includes(g))) return true;
-    }
+    if (!connector.enabled) return false;
     const links = await deps.automationRepository.connectorLinks(context.workspace, { connector: connector.id }).catch(() => []);
-    if (links.some((link) => link.kind === "personal" && link.person?.id === uid)) return true;
-    return false;
+    const personalLinks = links.filter((link) => link.kind === "personal" && link.person?.id === uid);
+    if (personalLinks.some((link) => link.state === "off")) return false;
+
+    // Personal connector: strictly limited to the person who added it.
+    if (connector.addedBy) {
+      return connector.addedBy.id === uid;
+    }
+
+    // Organization connector: MUST pass live `connector.audience` membership (stale personal links never grant access!).
+    let inAudience = connector.audience.everyone || connector.audience.people.includes(uid);
+    if (!inAudience && connector.audience.groups.length > 0 && deps.memberships?.groupsOf) {
+      const groups = await deps.memberships.groupsOf(context.workspace, uid).catch((): string[] => []);
+      inAudience = connector.audience.groups.some((g) => groups.includes(g));
+    }
+    return inAudience;
   }
 
   return false;
@@ -129,12 +153,10 @@ export async function isExternalReferenceReadableLive(
   if (!(await canAccessConnectionLive(context, ref.connectionId, deps))) return false;
   if (ref.decisionId) {
     const decisionPort = deps.decisions?.();
-    if (decisionPort) {
-      const decision = await decisionPort.getDecision(context, ref.decisionId).catch(() => undefined);
-      if (!decision && !(await hasConnectionsAdminPrivilege(context, deps.adminPrivileges))) {
-        return false;
-      }
-    }
+    // Fail closed when DecisionsPort is unavailable; never allow automation/connection admins to bypass private decision ACLs.
+    if (!decisionPort) return false;
+    const decision = await decisionPort.getDecision(context, ref.decisionId).catch(() => undefined);
+    if (!decision) return false;
   }
   return true;
 }

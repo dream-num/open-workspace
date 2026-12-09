@@ -447,9 +447,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(bobResolved.resolution.reason, "unreadable");
     assert.equal(bobResolved.reference, undefined);
 
-    // Bob is ALSO forbidden on direct get/list for crmConnId
+    // Bob gets uniform 404 on direct get by ID (same as nonexistent ID — zero existence oracle!) and empty list
     const bobGetRef = await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: upsertedRef.id }, bob);
-    assert.equal(bobGetRef.status, 403);
+    const bobGetNonexistent = await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: "nonexistent-ref-id" }, bob);
+    assert.equal(bobGetRef.status, 404);
+    assert.equal(bobGetNonexistent.status, 404);
+    assert.deepEqual(bobGetRef.body, bobGetNonexistent.body, "Direct get by ID MUST return uniform 404 without existence oracle");
     const bobListRefs = await okHttp<{ items: unknown[] }>(AUTOMATION_EXTERNAL_REF_CAPABILITIES.list, {}, bob);
     assert.equal(bobListRefs.items.length, 0);
 
@@ -486,13 +489,34 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(timelineMcp.traceId, parsedReadTp.traceId);
     assert.equal(timelineMcp.spans.length, timelineHttp.spans.length);
 
-    // STRICT RIGHTS FILTERING: Bob cannot inspect Grace's trace, flowRunId, decisionId, or list Grace's traces!
+    // STRICT RIGHTS FILTERING & ZERO EXISTENCE ORACLE:
+    // Bob querying Grace's traceId or correlationId gets uniform 404 identical to a nonexistent traceId/correlationId!
     const bobTimelineByTrace = await callHttp(
       AUTOMATION_TRACE_CAPABILITIES.timeline,
       { traceId: parsedReadTp.traceId },
       bob,
     );
-    assert.equal(bobTimelineByTrace.status, 403, "Unauthorized caller MUST NOT read another user's private trace");
+    const bobTimelineNonexistent = await callHttp(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      bob,
+    );
+    assert.equal(bobTimelineByTrace.status, 404, "Unauthorized traceId query MUST return uniform 404");
+    assert.equal(bobTimelineNonexistent.status, 404);
+    assert.deepEqual(bobTimelineByTrace.body, bobTimelineNonexistent.body, "Secret vs nonexistent traceId MUST be indistinguishable");
+
+    const bobTimelineByCorr = await callHttp(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { correlationId: readCorr },
+      bob,
+    );
+    const bobTimelineBadCorr = await callHttp(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { correlationId: "nonexistent-correlation-xyz" },
+      bob,
+    );
+    assert.equal(bobTimelineByCorr.status, 404);
+    assert.deepEqual(bobTimelineByCorr.body, bobTimelineBadCorr.body);
 
     const bobTimelineByRun = await callHttp(
       AUTOMATION_TRACE_CAPABILITIES.timeline,
@@ -641,9 +665,12 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.ok(listedDrivers.items.some((d) => d.id === erpDriver.id));
 
-    // Bob cannot inspect Grace's private decision_action driver
+    // Bob gets uniform 404 on direct driver.get by ID (identical to nonexistent ID — zero existence oracle!)
     const bobDriverRes = await callHttp(AUTOMATION_DRIVER_CAPABILITIES.get, { id: erpDriver.id }, bob);
-    assert.equal(bobDriverRes.status, 403);
+    const bobDriverMissing = await callHttp(AUTOMATION_DRIVER_CAPABILITIES.get, { id: "nonexistent-driver-id" }, bob);
+    assert.equal(bobDriverRes.status, 404);
+    assert.equal(bobDriverMissing.status, 404);
+    assert.deepEqual(bobDriverRes.body, bobDriverMissing.body);
 
     // Attempting to schedule a retry or timeout on ERP-driven process is REFUSED (412 precondition_failed)
     const refusedRetry = await callHttp(
@@ -732,5 +759,404 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(wsDriver.driverKind, "workspace");
     assert.equal(wsDriver.retryPolicy?.maxRetries, 3);
+
+    // -----------------------------------------------------------------------
+    // 7. Adversarial Security & Hardening Regressions (Review Findings #1-#9)
+    // -----------------------------------------------------------------------
+    const carol = await harness.person("carol", "member", "default"); // read-only informed on decision
+    const dave = await harness.person("dave", "member", "default");   // consulted on decision (cannot declare/report driver)
+    const autoAdmin = await harness.person("eve", "member", "default"); // delegated automation admin (NO incident/decision bypass!)
+    const bobId = await getUserId(bob);
+    const carolId = await getUserId(carol);
+    const daveId = await getUserId(dave);
+    const autoAdminId = await getUserId(autoAdmin);
+
+    const delegatedAutoRole = await okHttp<{ id: string }>(
+      "admin.role.create",
+      {
+        name: "Delegated Automation Only Admin",
+        description: "Holds automation.flows.manage and automation.connections.manage without incident or decision bypass",
+        privileges: ["automation.flows.manage", "automation.connections.manage"],
+      },
+      ada,
+    );
+    await okHttp(
+      "admin.role.assignment.assign",
+      { roleId: delegatedAutoRole.id, principalKind: "user", principalId: autoAdminId, scopeKind: "organization" },
+      ada,
+    );
+
+    // Create a Bob-only connection + a shared connection for everyone
+    const bobConn = await okHttp<{ id: string; version: number }>(
+      "automation.admin.connection.create",
+      {
+        name: "Bob Private ERP",
+        address: crmAddress,
+        proof: { kind: "signed" },
+        operations: [{ name: "opportunity.get", method: "GET", path: "/crm/opportunities" }],
+        users: { everyone: false, people: [bobId], groups: [] },
+        data: { kinds: ["input", "outside"] },
+        approval: { firstUse: false },
+      },
+      ada,
+    );
+    const sharedConn = await okHttp<{ id: string; version: number }>(
+      "automation.admin.connection.create",
+      {
+        name: "Shared Team CRM",
+        address: crmAddress,
+        proof: { kind: "signed" },
+        operations: [{ name: "opportunity.get", method: "GET", path: "/crm/opportunities" }],
+        users: { everyone: true, people: [], groups: [] },
+        data: { kinds: ["input", "outside"] },
+        approval: { firstUse: false },
+      },
+      ada,
+    );
+
+    // Finding #1 (CRITICAL): IDOR overwrite by `id` across connections MUST fail with 403 and leave Grace's row untouched!
+    const idorAttempt = await callHttp(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.upsert,
+      {
+        id: upsertedRef.id,
+        connectionId: bobConn.id,
+        recordId: "OPP-9001",
+        displayLabel: "HIJACKED BY BOB",
+        lastSeenStatus: "Pwned",
+      },
+      bob,
+    );
+    assert.equal(idorAttempt.status, 403, "Cross-connection IDOR overwrite by id MUST be refused");
+    const intactRef = await okHttp<{ displayLabel: string; connectionId: string; lastSeenStatus: string }>(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.get,
+      { id: upsertedRef.id },
+      grace,
+    );
+    assert.equal(intactRef.displayLabel, "Acme Q4 Opportunity");
+    assert.equal(intactRef.connectionId, crmConnId);
+    assert.equal(intactRef.lastSeenStatus, "Approved by Customer");
+
+    // Finding #1 + #5 (CRITICAL/HIGH): Decision with informed (Carol) & consulted (Dave) participants
+    const richDecision = await okHttp<{ id: string }>(
+      "decisions.decision.create",
+      {
+        question: "Approve Enterprise Tier Renewal?",
+        ownerId: graceId,
+        deciderIds: [graceId],
+        consultedIds: [daveId],
+        informedIds: [carolId],
+      },
+      grace,
+    );
+    const sharedDecRef = await okHttp<{ id: string }>(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.upsert,
+      {
+        connectionId: sharedConn.id,
+        recordId: "REN-500",
+        displayLabel: "Enterprise Renewal 500",
+        lastSeenStatus: "Draft",
+        decisionId: richDecision.id,
+      },
+      grace,
+    );
+    // Bob (sharedConn user, NOT on richDecision) cannot overwrite by natural key OR by id!
+    const bobNaturalOverwrite = await callHttp(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.upsert,
+      {
+        connectionId: sharedConn.id,
+        recordId: "REN-500",
+        displayLabel: "Bob Natural Key Hijack",
+      },
+      bob,
+    );
+    assert.equal(bobNaturalOverwrite.status, 403, "Natural-key upsert over unreadable decision ref MUST fail closed");
+    // Carol (read-only informed) CAN read `sharedDecRef`, CANNOT upsert/refreshStatus!
+    const carolReadRef = await okHttp<{ id: string }>(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: sharedDecRef.id }, carol);
+    assert.equal(carolReadRef.id, sharedDecRef.id);
+    const carolWriteRef = await callHttp(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.upsert,
+      { connectionId: sharedConn.id, recordId: "REN-500", displayLabel: "Carol Informed Overwrite", decisionId: richDecision.id },
+      carol,
+    );
+    assert.equal(carolWriteRef.status, 403, "Read-only informed member MUST NOT upsert decision-linked externalRef");
+    const carolRefreshRef = await callHttp(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.refreshStatus,
+      { id: sharedDecRef.id, lastSeenStatus: "Mutated by informed" },
+      carol,
+    );
+    assert.equal(carolRefreshRef.status, 403, "Read-only informed member MUST NOT refreshStatus on decision-linked externalRef");
+
+    // Finding #4 + #5 (HIGH): Delegated automation admin (`autoAdmin`) CANNOT bypass private decision ACLs OR incident ACLs!
+    const autoAdminDecRef = await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: sharedDecRef.id }, autoAdmin);
+    assert.equal(autoAdminDecRef.status, 404, "Automation admin MUST NOT bypass private decision ACL on externalRef");
+    const autoAdminDecTrace = await callHttp(AUTOMATION_TRACE_CAPABILITIES.timeline, { decisionId: richDecision.id }, autoAdmin);
+    assert.equal(autoAdminDecTrace.status, 403, "Automation admin MUST NOT bypass private decision ACL on trace.timeline");
+    const autoAdminIncidentTrace = await callHttp(AUTOMATION_TRACE_CAPABILITIES.timeline, { incidentId: "inc-secret-42" }, autoAdmin);
+    assert.equal(autoAdminIncidentTrace.status, 403, "Automation admin without incident privilege MUST NOT query incidentId traces");
+
+    // Finding #4 (HIGH): Strip `stages[].metadata.aiopsIncidentId` from non-incident callers & Finding #2: redactedSpanCount === 0!
+    const stripCorr = "corr-strip-aiops-1";
+    const stripTraceId = deriveTraceId(stripCorr);
+    await harness.database.crossSystemTraces.putSpan({
+      id: `inc-span-${engine}`,
+      workspaceId: "default",
+      traceId: stripTraceId,
+      spanId: "1111222233334444",
+      correlationId: stripCorr,
+      traceparent: `00-${stripTraceId}-1111222233334444-01`,
+      direction: "internal",
+      channel: "incident",
+      operationName: "aiops.incident.opened",
+      incidentId: "inc-secret-42",
+      status: "error",
+      startedAt: nowMs - 2000,
+      endedAt: nowMs - 1900,
+      durationMs: 100,
+    });
+    await okHttp("automation.stages.record", {
+      correlationId: stripCorr,
+      decisionId: richDecision.id,
+      stepKey: "outside-failure-step",
+      stageTimeClass: "outside_call",
+      failureClass: "outside_error",
+      durationMs: 450,
+      startedAt: nowMs - 1800,
+      endedAt: nowMs - 1350,
+      metadata: { aiopsIncidentId: "inc-secret-42", visibleTag: "kept" },
+    }, grace);
+    const graceStripTimeline = await okHttp<UnifiedTraceTimeline>(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { decisionId: richDecision.id, correlationId: stripCorr },
+      grace,
+    );
+    assert.equal(graceStripTimeline.summary.redactedSpanCount, 0, "Non-unrestricted caller MUST NOT see raw redactedSpanCount");
+    assert.equal(graceStripTimeline.spans.some((s) => s.channel === "incident"), false);
+    assert.equal(graceStripTimeline.stages.length, 1);
+    assert.equal(graceStripTimeline.stages[0].metadata?.visibleTag, "kept");
+    assert.equal(graceStripTimeline.stages[0].metadata?.aiopsIncidentId, undefined, "aiopsIncidentId MUST be stripped for non-incident callers");
+
+    // Finding #3 (HIGH): Personal / private assistant spans on a shared connector are isolated to their actor!
+    const personalTraceId = "77777777777777777777777777777777";
+    await harness.database.crossSystemTraces.putSpan({
+      id: `personal-span-${engine}`,
+      workspaceId: "default",
+      traceId: personalTraceId,
+      spanId: "777788889999aaaa",
+      correlationId: "personal-copilot-read-1",
+      traceparent: `00-${personalTraceId}-777788889999aaaa-01`,
+      direction: "outbound",
+      channel: "http",
+      operationName: "Shared Team CRM.opportunity.get",
+      connectionId: sharedConn.id,
+      stageTimeClass: "outside_call",
+      status: "ok",
+      startedAt: nowMs + 5000,
+      endedAt: nowMs + 5100,
+      durationMs: 100,
+      metadata: { actorId: graceId, personalScope: true },
+    });
+    const gracePersonalTimeline = await okHttp<UnifiedTraceTimeline>(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { traceId: personalTraceId },
+      grace,
+    );
+    assert.equal(gracePersonalTimeline.spans.length, 1, "Grace CAN read her own personal span on shared connection");
+    const bobPersonalTimeline = await callHttp(
+      AUTOMATION_TRACE_CAPABILITIES.timeline,
+      { traceId: personalTraceId },
+      bob,
+    );
+    assert.equal(bobPersonalTimeline.status, 404, "Bob MUST NOT read Grace's personal span on shared connection");
+    const bobSharedList = await okHttp<{ traces: TraceSummaryEntry[] }>(
+      AUTOMATION_TRACE_CAPABILITIES.list,
+      { connectionId: sharedConn.id },
+      bob,
+    );
+    assert.equal(
+      bobSharedList.traces.some((tr) => tr.traceId === personalTraceId),
+      false,
+      "Bob MUST NOT see Grace's personal trace in trace.list on shared connection",
+    );
+
+    // Finding #6 + #9 (HIGH/LOW): Consulted member (Dave) CANNOT declare/reportHandover on decision_action;
+    // unauthorized connectionId on declare is refused; backoffMs > 0 on outside_system is refused!
+    const daveDeclareDriver = await callHttp(
+      AUTOMATION_DRIVER_CAPABILITIES.declare,
+      {
+        targetKind: "decision_action",
+        targetId: `${richDecision.id}:consulted-attempt`,
+        driverKind: "outside_system",
+        driverSystemName: "SAP ERP",
+      },
+      dave,
+    );
+    assert.equal(daveDeclareDriver.status, 403, "Consulted member MUST NOT declare decision_action driver");
+    const graceForbiddenConnDriver = await callHttp(
+      AUTOMATION_DRIVER_CAPABILITIES.declare,
+      {
+        targetKind: "decision_action",
+        targetId: `${richDecision.id}:bad-conn`,
+        driverKind: "outside_system",
+        driverSystemName: "SAP ERP",
+        connectionId: bobConn.id,
+      },
+      grace,
+    );
+    assert.equal(graceForbiddenConnDriver.status, 403, "Cannot bind inaccessible connectionId to process driver");
+    const badBackoffDriver = await callHttp(
+      AUTOMATION_DRIVER_CAPABILITIES.declare,
+      {
+        targetKind: "decision_action",
+        targetId: `${richDecision.id}:bad-backoff`,
+        driverKind: "outside_system",
+        driverSystemName: "SAP ERP",
+        retryPolicy: { backoffMs: 500 },
+      },
+      grace,
+    );
+    assert.equal(badBackoffDriver.status, 400, "Must reject backoffMs > 0 on outside_system driver");
+
+    // Finding #2 + #6 (CRITICAL/HIGH): Consulted Dave cannot reportHandover; Bob cannot forge decisionId/flowRunId or steal Grace's traceId!
+    const richDriver = await okHttp<DeclaredProcessDriver>(
+      AUTOMATION_DRIVER_CAPABILITIES.declare,
+      {
+        targetKind: "decision_action",
+        targetId: `${richDecision.id}:erp-stage`,
+        driverKind: "outside_system",
+        driverSystemName: "SAP ERP",
+      },
+      grace,
+    );
+    const daveReadDriver = await okHttp<DeclaredProcessDriver>(AUTOMATION_DRIVER_CAPABILITIES.get, { id: richDriver.id }, dave);
+    assert.equal(daveReadDriver.id, richDriver.id);
+    const daveReportDriver = await callHttp(
+      AUTOMATION_DRIVER_CAPABILITIES.reportHandover,
+      { id: richDriver.id, receipt: { forged: true } },
+      dave,
+    );
+    assert.equal(daveReportDriver.status, 403, "Consulted member MUST NOT reportHandover on decision_action");
+
+    // Bob's own flow + driver to test cross-user traceId theft & forged decisionId/flowRunId in reportHandover
+    const bobFlowDef = {
+      document: { dsl: "1.0.0", namespace: "default", name: "bob-erp-flow", version: "1.0.0", title: "Bob ERP Flow" },
+      do: [{ readBob: { call: "automation.connection.call:1@default", with: { connection: bobConn.id, operation: "opportunity.get" } } }],
+    };
+    const bobFlow = await okHttp<{ id: string; draftRevision: number }>("automation.flow.create", { definition: bobFlowDef }, bob);
+    await okHttp("automation.flow.turnon", { id: bobFlow.id, revision: bobFlow.draftRevision }, bob);
+    const bobDriver = await okHttp<DeclaredProcessDriver>(
+      AUTOMATION_DRIVER_CAPABILITIES.declare,
+      { targetKind: "flow", targetId: bobFlow.id, driverKind: "outside_system", driverSystemName: "Bob ERP" },
+      bob,
+    );
+
+    // Forged decisionId / flowRunId / invalid traceparent / invalid correlationId MUST be rejected
+    assert.equal(
+      (await callHttp(AUTOMATION_DRIVER_CAPABILITIES.reportHandover, { id: bobDriver.id, decisionId: graceDecision.id }, bob)).status,
+      403,
+      "reportHandover MUST reject unauthorized decisionId",
+    );
+    assert.equal(
+      (await callHttp(AUTOMATION_DRIVER_CAPABILITIES.reportHandover, { id: bobDriver.id, flowRunId: runId }, bob)).status,
+      403,
+      "reportHandover MUST reject unauthorized flowRunId",
+    );
+    assert.equal(
+      (await callHttp(AUTOMATION_DRIVER_CAPABILITIES.reportHandover, { id: bobDriver.id, traceparent: "not-a-valid-traceparent" }, bob)).status,
+      400,
+    );
+    assert.equal(
+      (await callHttp(AUTOMATION_DRIVER_CAPABILITIES.reportHandover, { id: bobDriver.id, correlationId: "bad spaces" }, bob)).status,
+      400,
+    );
+
+    // Finding #7 (MEDIUM): Async flow run preserves explicit inbound W3C `traceparent` across queued worker task!
+    // AND Finding #2 (CRITICAL): Bob supplying that same correlationId in `reportHandover` NEVER steals the secret inbound traceId!
+    const explicitInboundTraceId = "fedcba9876543210fedcba9876543210";
+    const explicitInboundTp = `00-${explicitInboundTraceId}-1122334455667788-01`;
+    const explicitCorr = "async-inbound-corr-78";
+    const singleHopFlow = await okHttp<{ id: string; draftRevision: number }>(
+      "automation.flow.create",
+      {
+        definition: {
+          document: { dsl: "1.0.0", namespace: "default", name: "single-hop-inbound", version: "1.0.0", title: "Single Hop Inbound" },
+          do: [{ readOnce: { call: "automation.connection.call:1@default", with: { connection: crmConnId, operation: "opportunity.get", body: { tag: "inbound-test" } } } }],
+        },
+      },
+      grace,
+    );
+    await okHttp("automation.flow.turnon", { id: singleHopFlow.id, revision: singleHopFlow.draftRevision }, grace);
+    const reqCountBefore = capturedRequests.length;
+    const inboundRun = await okHttp<{ run: string }>(
+      "automation.flow.run",
+      { id: singleHopFlow.id, mode: "live" },
+      { ...grace, [TRACEPARENT_HEADER]: explicitInboundTp, [CORRELATION_HEADER]: explicitCorr },
+    );
+    await waitFor(async () => {
+      const r = await okHttp<{ state: string }>("automation.run.get", { id: inboundRun.run }, grace);
+      if (r.state === "failed") throw new Error("Single-hop inbound flow failed");
+      return r.state === "done" ? r : undefined;
+    }, 30_000, "single-hop inbound flow completion");
+    const inboundCrmCalls = capturedRequests.slice(reqCountBefore).filter((r) => r.url.startsWith("/crm/opportunities"));
+    assert.ok(inboundCrmCalls.length >= 1, "Expected outbound CRM call from async worker");
+    const asyncOutboundTp = parseTraceparent(String(inboundCrmCalls[0].headers[TRACEPARENT_HEADER] ?? ""));
+    assert.equal(
+      asyncOutboundTp?.traceId,
+      explicitInboundTraceId,
+      "Async flow task MUST preserve the exact inbound W3C traceId instead of deriving a fresh one!",
+    );
+
+    // Bob supplies `explicitCorr` to `reportHandover` — MUST NOT inherit/steal Grace's `explicitInboundTraceId`!
+    const bobHijackAttempt = await okHttp<{ traceparent: string }>(
+      AUTOMATION_DRIVER_CAPABILITIES.reportHandover,
+      { id: bobDriver.id, correlationId: explicitCorr },
+      bob,
+    );
+    assert.notEqual(
+      parseTraceparent(bobHijackAttempt.traceparent)?.traceId,
+      explicitInboundTraceId,
+      "User reportHandover MUST NEVER steal another user's traceId via correlationId inheritance!",
+    );
+
+    // Finding #5 (HIGH): Disabling a connection immediately revokes non-admin access to external references & anchor resolution!
+    await okHttp(
+      "automation.admin.connection.update",
+      { id: sharedConn.id, expectedVersion: sharedConn.version, enabled: false },
+      ada,
+    );
+    const disabledResolve = await okHttp<{ resolution: { status: string; reason?: string } }>(
+      AUTOMATION_EXTERNAL_REF_CAPABILITIES.resolveAnchor,
+      { connectionId: sharedConn.id, recordId: "REN-500" },
+      grace,
+    );
+    assert.equal(disabledResolve.resolution.status, "unavailable");
+    assert.equal(disabledResolve.resolution.reason, "unreadable");
+    assert.equal((await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.get, { id: sharedDecRef.id }, grace)).status, 404);
+
+    // Finding #8 (MEDIUM): `listSpans(..., { order: "desc" })` returns newest spans first & `trace.list` returns newest trace first!
+    const newestSpans = await harness.database.crossSystemTraces.listSpans("default", { order: "desc", limit: 3 });
+    assert.ok(newestSpans.length >= 2);
+    assert.ok(newestSpans[0].startedAt >= newestSpans[1].startedAt, "order: 'desc' MUST return newest spans first");
+    const graceLatestTraces = await okHttp<{ traces: TraceSummaryEntry[] }>(AUTOMATION_TRACE_CAPABILITIES.list, { limit: 10 }, grace);
+    assert.ok(graceLatestTraces.traces.length >= 2);
+    assert.ok(graceLatestTraces.traces[0].startedAt >= graceLatestTraces.traces[1].startedAt);
+
+    // Finding #9 (LOW): `externalRef.upsert` & `refreshStatus` reject invalid correlationId characters!
+    assert.equal(
+      (await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.upsert, {
+        connectionId: crmConnId,
+        recordId: "OPP-BAD-CORR",
+        displayLabel: "Bad Correlation",
+        correlationId: "invalid spaces\r\n",
+      }, grace)).status,
+      400,
+    );
+    assert.equal(
+      (await callHttp(AUTOMATION_EXTERNAL_REF_CAPABILITIES.refreshStatus, {
+        id: upsertedRef.id,
+        lastSeenStatus: "Checked",
+        correlationId: "invalid spaces",
+      }, grace)).status,
+      400,
+    );
   });
 }

@@ -2,6 +2,7 @@ import type { ComponentType } from "react";
 import type { CommandCatalog, EditorArrangement } from "./ui/arrange";
 import type { EditorFrameProps, HomeFrameProps, ShellBarFrameProps } from "./frames/places";
 import type { NavigationArrangement, NavigationEntry, NavigationPlace } from "./navigation";
+import type { IconComponent } from "./ui/symbol";
 
 /*
  * What an interface pack is built against (U2, docs/design/interface.md, section 2). A pack decides how the workspace
@@ -52,6 +53,18 @@ export interface InterfacePack {
    * outermost element (`ph-bar`, `editor-shell`, `ph-file-home`, `data-print-restricted`), which the apps' stylesheets
    * and the print restriction read.
    */
+  /**
+   * The pack's icon set declaration and optional per-symbol overrides. The platform ships Material Symbols Outlined
+   * (weight 400, optical sizes 20/24/48) as the default used by `google`; another pack (such as Microsoft 365) can
+   * resolve overrides by symbol name without modifying any module.
+   */
+  icons?: {
+    family: string;
+    style: "outlined" | "rounded" | "sharp";
+    weight: number;
+    opticalSizes: readonly number[];
+    resolve?: (name: string) => IconComponent | undefined;
+  };
   frames?: {
     bar?: ComponentType<ShellBarFrameProps>;
     editor?: ComponentType<EditorFrameProps>;
@@ -128,3 +141,6 @@ export function installPack(pack: InterfacePack): boolean {
 
 /** The pack installed on this page, if any. */
 export const currentPack = (): InterfacePack | undefined => installed;
+
+/** Optional icon override provided by the installed interface pack for a semantic symbol name. */
+export const packIcon = (name: string): IconComponent | undefined => installed?.icons?.resolve?.(name);

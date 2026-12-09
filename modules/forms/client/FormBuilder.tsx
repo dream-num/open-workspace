@@ -357,7 +357,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
               {orderedSections.length > 1 && (
                 <div className="fm-row">
                   <label style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)" }} htmlFor={`fm-sec-next-${sec.id}`}>
-                    <GitBranch size={13} /> {t("forms.builder.afterSection")}
+                    <GitBranch size={14} /> {t("forms.builder.afterSection")}
                   </label>
                   <select
                     id={`fm-sec-next-${sec.id}`}
@@ -923,10 +923,10 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                       </label>
                       <div className="fm-row">
                         <button type="button" className="fm-btn fm-btn-sm" aria-label={t("forms.builder.moveUp")} onClick={() => moveQuestion(q.id, -1)}>
-                          <ArrowUp size={13} />
+                          <ArrowUp size={14} />
                         </button>
                         <button type="button" className="fm-btn fm-btn-sm" aria-label={t("forms.builder.moveDown")} onClick={() => moveQuestion(q.id, 1)}>
-                          <ArrowDown size={13} />
+                          <ArrowDown size={14} />
                         </button>
                         <button
                           type="button"
@@ -934,7 +934,7 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
                           aria-label={t("forms.builder.deleteQuestion")}
                           onClick={() => removeQuestion(q.id)}
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={14} />
                         </button>
                       </div>
                     </div>
@@ -957,10 +957,10 @@ export function FormBuilder({ form, canEdit, onSaved }: FormBuilderProps) {
       {canEdit && (
         <div className="fm-row" style={{ justifyContent: "space-between" }}>
           <button type="button" className="fm-btn" onClick={addSection}>
-            <Layers size={15} /> {t("forms.builder.addSection")}
+            <Layers size={16} /> {t("forms.builder.addSection")}
           </button>
           <button type="button" className="fm-btn fm-btn-primary" disabled={busy} onClick={() => void handleSave()}>
-            <Check size={15} /> {t("forms.action.save")}
+            <Check size={16} /> {t("forms.action.save")}
           </button>
         </div>
       )}

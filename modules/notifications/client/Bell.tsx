@@ -48,7 +48,7 @@ export default function Bell() {
   const shown = unread > 99 ? "99+" : String(unread);
   return <>
     <Popover className="nt-bell" label={unread ? t("notifications.bellUnread", { count: unread }) : t("notifications.title")} offset={8}
-      icon={<><BellIcon size={24}/>{unread > 0 && <span className="nt-badge" aria-hidden>{shown}</span>}</>}>
+      icon={<><BellIcon size={24} filled={unread > 0}/>{unread > 0 && <span className="nt-badge" aria-hidden>{shown}</span>}</>}>
       <div className="nt-panel">
         <div className="nt-head">
           <h2>{t("notifications.title")}</h2>

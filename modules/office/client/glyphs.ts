@@ -1,23 +1,25 @@
-import { createLucideIcon } from "lucide-react";
+import { symbol } from "@open-workspace/client-core/ui/symbol";
 
 /*
- * The product glyphs no icon set has. They are drawn on lucide's grid, 24 units with a stroke of 2, so they
- * sit with the glyphs of the other products on the same tile.
+ * Product glyphs no Material Symbol covers directly. Drawn as filled paths on Material Symbols'
+ * `0 -960 960 960` optical grid (wght=400, opsz=20/24, FILL=0/1) so they sit beside the other
+ * workspace product marks with matching weight, padding, and solid/outlined states.
  */
 
-const solid = { fill: "currentColor" };
+/** Smart Docs: a flowing document page with a four-point spark at its top-right corner. */
+export const SmartDoc = /*#__PURE__*/ symbol({
+  name: "SmartDoc",
+  d20: "M468-840v72H264v600h408v-348h72v348q0 29.7-21.15 50.85Q701.7-96 672-96H264q-29.7 0-50.85-21.15Q192-138.3 192-168v-600q0-29.7 21.15-50.85Q234.3-840 264-840h204ZM324-444h276v72H324v-72Zm0 144h192v72H324v-72Zm380-624Q720-772 872-756Q720-740 704-588Q688-740 536-756Q688-772 704-924Z",
+  d24: "M460-840v80H240v600h440v-360h80v360q0 33-23.5 56.5T680-80H240q-33 0-56.5-23.5T160-160v-600q0-33 23.5-56.5T240-840h220ZM320-460h280v80H320v-80Zm0 160h200v80H320v-80Zm380-636Q716-776 876-760Q716-744 700-584Q684-744 524-760Q684-776 700-936Z",
+  f20: "M264-840h204c0 208 96 324 276 324v348q0 29.7-21.15 50.85Q701.7-96 672-96H264q-29.7 0-50.85-21.15Q192-138.3 192-168v-600q0-29.7 21.15-50.85Q234.3-840 264-840Zm60 468h276v-72H324v72Zm0 144h192v-72H324v72Zm380-696Q720-772 872-756Q720-740 704-588Q688-740 536-756Q688-772 704-924Z",
+  f24: "M240-840h220c0 210 100 320 300 320v360q0 33-23.5 56.5T680-80H240q-33 0-56.5-23.5T160-160v-600q0-33 23.5-56.5T240-840Zm60 480h300v-80H300v80Zm0 160h200v-80H300v80Zm400-736Q716-776 876-760Q716-744 700-584Q684-744 524-760Q684-776 700-936Z",
+});
 
-/** Smart Docs: a page of blocks with a spark at its corner. */
-export const SmartDoc = createLucideIcon("smart-doc", [
-  ["path", { d: "M12 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7", key: "page" }],
-  ["path", { d: "M9 13h6", key: "first" }],
-  ["path", { d: "M9 17h4", key: "second" }],
-  ["path", { ...solid, strokeWidth: "1", d: "M17.5 1.8l1.2 3 3 1.2-3 1.2-1.2 3-1.2-3-3-1.2 3-1.2z", key: "spark" }],
-]);
-
-/** Whiteboard: what lies on one. A note, a shape and a line drawn by hand. */
-export const Whiteboard = createLucideIcon("whiteboard", [
-  ["rect", { ...solid, stroke: "none", x: "3", y: "3", width: "9.5", height: "9.5", rx: "2.2", key: "note" }],
-  ["circle", { cx: "17.6", cy: "7.75", r: "3.4", key: "shape" }],
-  ["path", { d: "M3.5 19c1.8-4.6 4-4.6 5.6-1.4 1.5 3 3.4 3 4.9-.6 1.6-3.8 3.9-4 6.5-.8", key: "line" }],
-]);
+/** Whiteboard: a sticky note, a geometric circle, and a freehand marker wave. */
+export const Whiteboard = /*#__PURE__*/ symbol({
+  name: "Whiteboard",
+  d20: "M204-816h216q25 0 42.5 17.5T480-756v216q0 25-17.5 42.5T420-480H204q-25 0-42.5-17.5T144-540v-216q0-25 17.5-42.5T204-816Zm12 264h192v-192H216v192Zm460-236a140 140 0 1 1 0 280 140 140 0 1 1 0-280Zm0 72a68 68 0 1 0 0 136 68 68 0 1 0 0-136ZM158.4-224.8C218-302 280-376 360-376C472-376 528-216 600-216C660-216 708-268 758.4-332.8A36 36 0 0 1 801.6-275.2C742-198 680-144 600-144C488-144 432-304 360-304C302-304 252-238 201.6-167.2A36 36 0 0 1 158.4-224.8Z",
+  d24: "M184-840h232q27 0 45.5 18.5T480-776v232q0 27-18.5 45.5T416-480H184q-27 0-45.5-18.5T120-544v-232q0-27 18.5-45.5T184-840Zm16 280h200v-200H200v200Zm490-250a150 150 0 1 1 0 300 150 150 0 1 1 0-300Zm0 80a70 70 0 1 0 0 140 70 70 0 1 0 0-140ZM136-212C200-298 265-380 350-380C475-380 535-200 610-200C672-200 722-260 776-332A40 40 0 0 1 824-268C758-182 695-120 610-120C485-120 425-300 350-300C295-300 242-226 184-148A40 40 0 0 1 136-212Z",
+  f20: "M204-816h216q25 0 42.5 17.5T480-756v216q0 25-17.5 42.5T420-480H204q-25 0-42.5-17.5T144-540v-216q0-25 17.5-42.5T204-816Zm472 28a140 140 0 1 1 0 280 140 140 0 1 1 0-280ZM158.4-224.8C218-302 280-376 360-376C472-376 528-216 600-216C660-216 708-268 758.4-332.8A36 36 0 0 1 801.6-275.2C742-198 680-144 600-144C488-144 432-304 360-304C302-304 252-238 201.6-167.2A36 36 0 0 1 158.4-224.8Z",
+  f24: "M184-840h232q27 0 45.5 18.5T480-776v232q0 27-18.5 45.5T416-480H184q-27 0-45.5-18.5T120-544v-232q0-27 18.5-45.5T184-840Zm506 30a150 150 0 1 1 0 300 150 150 0 1 1 0-300ZM136-212C200-298 265-380 350-380C475-380 535-200 610-200C672-200 722-260 776-332A40 40 0 0 1 824-268C758-182 695-120 610-120C485-120 425-300 350-300C295-300 242-226 184-148A40 40 0 0 1 136-212Z",
+});

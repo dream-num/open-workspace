@@ -449,7 +449,7 @@ export function FormFieldsInput({ schema, values, onChange, disabled }: FormFiel
                 disabled={disabled || field.readOnly}
                 onClick={() => setField(field.id, n)}
               >
-                <Star size={14} />
+                <Star size={14} filled={current >= n} />
               </button>
             ))}
           </div>

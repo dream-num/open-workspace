@@ -310,7 +310,7 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
                 title={t("calendar.tasks.delete")}
                 onClick={() => void removeTask(todo)}
               >
-                <Trash2 size={15}/>
+                <Trash2 size={16}/>
               </button>}
             </div>
           </li>;

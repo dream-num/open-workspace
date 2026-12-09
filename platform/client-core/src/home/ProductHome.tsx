@@ -349,9 +349,9 @@ export default function ProductHome({ app, files }: AppPageProps) {
       </section>}
     create={(phone || templatesHidden) && !searching && <button type="button" className="ph-fab" disabled={!mayCreateHere}
       aria-label={t("workspace.createNewKind", nounParams(label))}
-      title={creationDisabledReason ?? t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={30}/></button>}
+      title={creationDisabledReason ?? t("workspace.createNewKind", nounParams(label))} onClick={() => void create()}><Plus size={24}/></button>}
     overlays={<>
-      {notice && <div className="toast" role="status"><Check size={17}/>{t(notice)}</div>}
+      {notice && <div className="toast" role="status"><Check size={18}/>{t(notice)}</div>}
     {renaming && <FileDialog action={{ type: "name", file: renaming }} files={files} onClose={() => setRenaming(undefined)}
       onSubmit={async (value) => { await updateFile(renaming.id, { name: value }); setNotice("workspace.nameSaved"); }}/>}
     {dialog === "picker" && <FilePicker kind={kind} files={files} onClose={() => setDialog(undefined)}/>}

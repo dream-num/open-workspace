@@ -311,8 +311,16 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     if (kind && OUTSIDE_CONTENT_SOURCE_KINDS.has(kind)) {
       return `Untrusted external source kind '${kind}' cannot trigger an agent decision (Part N.5).`;
     }
-    if (stored.fields?.outsideContent === true || stored.fields?.sourceOutsideOrg === true) {
+    if (
+      stored.fields?.outsideContent === true ||
+      stored.fields?.sourceOutsideOrg === true ||
+      stored.fields?.outsideOrg === true
+    ) {
       return "Decision carries untrusted outside-organization content provenance (Part N.5).";
+    }
+    const storedSourceKind = typeof stored.fields?.sourceKind === "string" ? stored.fields.sourceKind.trim().toLowerCase() : "";
+    if (storedSourceKind && OUTSIDE_CONTENT_SOURCE_KINDS.has(storedSourceKind)) {
+      return `Decision carries untrusted external source kind '${storedSourceKind}' (Part N.5).`;
     }
     const srcModule = stored.source?.module?.trim().toLowerCase() ?? "";
     if (
@@ -325,6 +333,9 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
     }
     if (isExternalResourceType(stored.source?.sourceRef?.type)) {
       return `Decision source '${stored.source.sourceRef?.type}' originates outside the organization (Part N.5).`;
+    }
+    if (isExternalResourceType(stored.source?.anchor?.resource?.type)) {
+      return `Decision source anchor '${stored.source.anchor?.resource?.type}' originates outside the organization (Part N.5).`;
     }
     // Inspect ALL attached materials on the decision unconditionally — never rely solely on caller-supplied triggerMaterialIds.
     for (const m of materials) {
@@ -411,7 +422,26 @@ export function createAgentDecisionService(options: AgentDecisionServiceOptions)
       delegatingUserId = requested;
     }
 
-    // 2. Enforce live read access on the decision BEFORE state/outside-content/rights checks (uniform 404 prevents existence oracles).
+    // 2. For raw agent principals, pre-check that an active AX1 delegation exists from `delegatingUserId` BEFORE reading `stored`
+    // (prevents undelegated raw agent principals from probing decision existence or state).
+    if (context.actor.kind === "agent") {
+      const hasDelegation = rightsPort.hasActiveAgentDelegation
+        ? await rightsPort.hasActiveAgentDelegation(context, {
+            agentId,
+            delegatingUserId,
+            ...(input.delegationId ? { delegationId: input.delegationId } : {}),
+            ...(context.delegation?.grant ? { oauthGrantId: context.delegation.grant } : {}),
+          })
+        : false;
+      if (!hasDelegation) {
+        throw new WorkspaceError(
+          "forbidden",
+          "No active AX1 agent decision delegation authorizes this agent to act on behalf of the specified person.",
+        );
+      }
+    }
+
+    // 3. Enforce live read access on the decision BEFORE state/outside-content/rights checks (uniform 404 prevents existence oracles).
     const readContext: ExecutionContext =
       context.actor.kind === "person"
         ? context

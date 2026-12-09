@@ -476,24 +476,44 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     return pending?.delegatingUserId === userId;
   }
 
+  const SERVER_OWNED_AGENT_FIELD_KEYS = [
+    "pendingAgentDecision",
+    "reopenedAgentDecisions",
+    "unreviewedAgentDecision",
+    "agentDecisionReviewStatus",
+    "lastReopenedAt",
+    "lastReopenedBy",
+  ] as const;
+
   async function isResolvedRightsDecider(context: ExecutionContext, d: StoredDecision): Promise<boolean> {
     if (isDelegatedParticipant(context.actor.id, d)) return true;
     const port = options.decisionRights?.();
     if (!port) return false;
     const rawAmount = d.fields?.amount;
     const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
-    const currency = typeof d.fields?.currency === "string" ? d.fields.currency : undefined;
-    const resolved = await port.whoDecides(context, {
-      decisionTypeId: d.typeId ?? "default",
-      departmentId: d.departmentId,
-      ...(amount !== undefined ? { amount } : {}),
-      ...(currency ? { currency } : {}),
-      ...(d.sensitivityLabelId ? { sensitivityLabelId: d.sensitivityLabelId } : {}),
-      reversibility: d.reversibility,
-      fields: d.fields ?? undefined,
-      requesterUserId: context.actor.id,
-    });
-    return resolved.matchedRuleIds.length > 0 && resolved.deciders.some((p) => p.userId === context.actor.id);
+    const currency = typeof d.fields?.currency === "string" && d.fields.currency.trim() ? d.fields.currency.trim() : undefined;
+    let safeFields: Record<string, unknown> | undefined;
+    if (d.fields) {
+      safeFields = { ...d.fields };
+      if (amount === undefined) delete safeFields.amount;
+      if (currency === undefined) delete safeFields.currency;
+    }
+    try {
+      const resolved = await port.whoDecides(context, {
+        decisionTypeId: d.typeId ?? "default",
+        departmentId: d.departmentId,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
+        ...(d.sensitivityLabelId ? { sensitivityLabelId: d.sensitivityLabelId } : {}),
+        reversibility: d.reversibility,
+        ...(safeFields ? { fields: safeFields } : {}),
+        requesterUserId: context.actor.id,
+      });
+      return resolved.matchedRuleIds.length > 0 && resolved.deciders.some((p) => p.userId === context.actor.id);
+    } catch (err) {
+      if (err instanceof WorkspaceError && err.code === "invalid_input") return false;
+      throw err;
+    }
   }
 
   function canReadDecision(context: ExecutionContext, d: StoredDecision): boolean {
@@ -1018,7 +1038,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       assumptions: [],
       dependsOnIds: uniqueStrings(input.dependsOnIds),
       outcomeSteps: [],
-      fields: input.fields ?? null,
+      fields: (() => {
+        if (!input.fields) return null;
+        if (context.actor.kind === "system") return { ...input.fields };
+        const sanitized: Record<string, unknown> = { ...input.fields };
+        for (const key of SERVER_OWNED_AGENT_FIELD_KEYS) {
+          delete sanitized[key];
+        }
+        return sanitized;
+      })(),
       version: 1,
       createdBy: context.actor.id,
       createdAt: at,
@@ -1276,21 +1304,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       // Part N.5: outside-content provenance flags are monotonic once set and cannot be cleared via updateDecision.
       if (stored.fields?.outsideContent === true) mergedFields.outsideContent = true;
       if (stored.fields?.sourceOutsideOrg === true) mergedFields.sourceOutsideOrg = true;
-      // Preserve server-owned agent decision tracking fields against manual forgery or clobbering.
-      if (stored.fields?.pendingAgentDecision !== undefined) {
-        mergedFields.pendingAgentDecision = stored.fields.pendingAgentDecision;
-      } else {
-        delete mergedFields.pendingAgentDecision;
-      }
-      if (stored.fields?.reopenedAgentDecisions !== undefined) {
-        mergedFields.reopenedAgentDecisions = stored.fields.reopenedAgentDecisions;
-      } else {
-        delete mergedFields.reopenedAgentDecisions;
-      }
-      if (stored.fields?.unreviewedAgentDecision !== undefined) {
-        mergedFields.unreviewedAgentDecision = stored.fields.unreviewedAgentDecision;
-      } else {
-        delete mergedFields.unreviewedAgentDecision;
+      if (stored.fields?.outsideOrg === true) mergedFields.outsideOrg = true;
+      // Preserve/strip all server-owned agent decision tracking fields against manual forgery or clobbering.
+      if (context.actor.kind !== "system") {
+        for (const key of SERVER_OWNED_AGENT_FIELD_KEYS) {
+          if (stored.fields?.[key] !== undefined) {
+            mergedFields[key] = stored.fields[key];
+          } else {
+            delete mergedFields[key];
+          }
+        }
       }
       next.fields = mergedFields;
       changedFields.push("fields");

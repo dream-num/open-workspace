@@ -1583,6 +1583,45 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     return { revoked, id };
   }
 
+  async function hasActiveAgentDelegation(
+    context: ExecutionContext,
+    input: { agentId: string; delegatingUserId: string; delegationId?: string; oauthGrantId?: string },
+  ): Promise<boolean> {
+    const at = clock();
+    const candidates: StoredAgentDecisionDelegation[] = [];
+    if (input.delegationId) {
+      const single = await repository.getDelegation(context.workspace, input.delegationId);
+      if (single) candidates.push(single);
+    } else {
+      const list = await repository.listDelegations(context.workspace, {
+        delegatingUserId: input.delegatingUserId,
+        agentId: input.agentId,
+        status: "active",
+      });
+      candidates.push(...list);
+    }
+    for (const candidate of candidates) {
+      if (candidate.status !== "active") continue;
+      if (candidate.expiresAt !== undefined && candidate.expiresAt <= at) continue;
+      if (candidate.delegatingUserId !== input.delegatingUserId) continue;
+      if (candidate.agentId !== input.agentId && candidate.agentId !== "*") continue;
+      if (candidate.oauthGrantId && (!input.oauthGrantId || candidate.oauthGrantId !== input.oauthGrantId)) continue;
+      if (candidate.appointmentId) {
+        const appt = await agentDelegations()?.get(context.workspace, candidate.appointmentId);
+        if (
+          !appt ||
+          !delegationInForce(appt, at) ||
+          appt.appointedBy !== candidate.delegatingUserId ||
+          (candidate.agentId !== "*" && appt.agent.id !== candidate.agentId)
+        ) {
+          continue;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
   async function checkAgentDelegation(
     context: ExecutionContext,
     input: AgentDelegationCheckInput,
@@ -1838,6 +1877,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     canUserDecide,
     agentDecisionMode,
     checkAgentDelegation,
+    hasActiveAgentDelegation,
     consumeAgentWithoutReviewQuota,
     releaseAgentWithoutReviewQuota,
     recordAgentDecisionUsage,
@@ -1858,6 +1898,7 @@ export function createDecisionRightsService(options: DecisionRightsServiceOption
     listDelegations,
     revokeDelegation,
     checkAgentDelegation,
+    hasActiveAgentDelegation,
     consumeAgentWithoutReviewQuota,
     releaseAgentWithoutReviewQuota,
     recordAgentDecisionUsage,

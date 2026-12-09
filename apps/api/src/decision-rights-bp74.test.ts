@@ -1400,5 +1400,177 @@ for (const engine of ["sqlite", "postgres"] as const) {
     );
     assert.equal(helenUnreviewed.items.length, 0, "Non-participant admin must NOT see other users' unreviewed agent decisions");
     assert.equal(helenUnreviewed.pendingReviews.length, 0, "Non-participant admin must NOT see other users' pending agent reviews");
+
+    // -------------------------------------------------------------------------
+    // 9. Round 2 Regression Suite (Cross-user DoS, Field Forgery, Outside Provenance & Pre-Check)
+    // -------------------------------------------------------------------------
+
+    // Round 2 Fix #1: Malformed `fields.amount` ("TBD" / negative) MUST NOT DoS other users' `list` or `DECISION_RESOURCE` authz,
+    // while `decisions.agent.decide` STILL fails closed (400)!
+    const tbdAmountDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Expense exception with non-numeric TBD amount?",
+      typeId: "expense-exception",
+      state: "ready",
+      fields: { amount: "TBD", currency: "USD" },
+      options: [{ title: "Approve", summary: "Amount TBD" }],
+    }, frank);
+    await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Expense exception with negative amount?",
+      typeId: "expense-exception",
+      state: "ready",
+      fields: { amount: -10, currency: "USD" },
+      options: [{ title: "Approve", summary: "Negative amount" }],
+    }, frank);
+
+    // Other users' `decisions.decision.list` and `decisions.decision.get` MUST NOT crash with 400!
+    const bobListRes = await callHttp(DECISION_CAPABILITIES.decisionList, {}, bob);
+    assert.equal(bobListRes.status, 200, "Malformed fields.amount must never crash another user's decisions.decision.list");
+    const eveListRes = await callHttp(DECISION_CAPABILITIES.decisionList, {}, eve);
+    assert.equal(eveListRes.status, 200, "Malformed fields.amount must never crash OOO delegate's decisions.decision.list");
+    const bobGetTbd = await callHttp(DECISION_CAPABILITIES.decisionGet, { id: tbdAmountDec.id }, bob);
+    assert.equal(bobGetTbd.status, 404, "DECISION_RESOURCE authorization check on TBD-amount decision must return clean 404, not 400");
+
+    // Strict fail-closed on `decisions.agent.decide` when stored amount is "TBD"!
+    const adaTbdDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Ada decision with TBD amount?",
+      typeId: "expense-exception",
+      state: "ready",
+      fields: { amount: "TBD", currency: "USD" },
+      options: [{ title: "Approve", summary: "TBD" }],
+    }, ada);
+    const tbdAgentDecide = await callHttp(DECISION_CAPABILITIES.agentDecide, {
+      decisionId: adaTbdDec.id,
+      optionId: adaTbdDec.options[0].id,
+      delegationId: delegation.id,
+    }, outsideAgent.headers);
+    assert.equal(tbdAgentDecide.status, 400, "decisions.agent.decide must still fail closed (400) on non-numeric stored amount");
+
+    // Round 2 Fix #2: `decisions.decision.create` & `updateDecision` strip ALL 6 server-owned agent tracking keys!
+    const forgedCreate = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Crafted decision trying to forge pendingAgentDecision?",
+      typeId: "expense-exception",
+      state: "ready",
+      fields: {
+        customNote: "legitimate",
+        pendingAgentDecision: {
+          pendingChangeId: "pc-forged-1",
+          status: "pending",
+          optionId: "opt-forged",
+          optionTitle: "Forged",
+          optionVersion: 1,
+          agentId: "fake-agent",
+          delegationId: "fake-del",
+          delegatingUserId: adaId,
+          matchedRuleIds: [],
+          effectiveRightsSummary: "forged",
+          conditions: [],
+          scope: "this_case_only",
+          proposedAt: new Date().toISOString(),
+        },
+        unreviewedAgentDecision: true,
+        agentDecisionReviewStatus: "unreviewed",
+        reopenedAgentDecisions: [{ optionId: "forged" }],
+        lastReopenedAt: new Date().toISOString(),
+        lastReopenedBy: adaId,
+      },
+      options: [{ title: "Option A", summary: "Test" }],
+    }, frank);
+    assert.equal(forgedCreate.fields?.customNote, "legitimate");
+    assert.equal(forgedCreate.fields?.pendingAgentDecision, undefined, "createDecision must strip forged pendingAgentDecision");
+    assert.equal(forgedCreate.fields?.unreviewedAgentDecision, undefined, "createDecision must strip forged unreviewedAgentDecision");
+    assert.equal(forgedCreate.fields?.agentDecisionReviewStatus, undefined, "createDecision must strip forged agentDecisionReviewStatus");
+    assert.equal(forgedCreate.fields?.reopenedAgentDecisions, undefined, "createDecision must strip forged reopenedAgentDecisions");
+    assert.equal(forgedCreate.fields?.lastReopenedAt, undefined, "createDecision must strip forged lastReopenedAt");
+    assert.equal(forgedCreate.fields?.lastReopenedBy, undefined, "createDecision must strip forged lastReopenedBy");
+
+    // Forged decision must NOT appear in Ada's unreviewed/pending list and cannot be reviewed!
+    const adaListAfterForge = await okHttp<{ items: DecisionRecord[]; pendingReviews: DecisionRecord[] }>(
+      DECISION_CAPABILITIES.agentListUnreviewed,
+      {},
+      ada,
+    );
+    assert.ok(!adaListAfterForge.items.some((d) => d.id === forgedCreate.id));
+    assert.ok(!adaListAfterForge.pendingReviews.some((d) => d.id === forgedCreate.id));
+    const reviewForgedRes = await callHttp(DECISION_CAPABILITIES.agentReview, {
+      decisionId: forgedCreate.id,
+      action: "confirm",
+    }, frank);
+    assert.equal(reviewForgedRes.status, 409, "Forged decision must not be reviewable as a pending agent decision");
+
+    // `updateDecision` must also strip ALL 6 forged server-owned keys!
+    const forgedUpdate = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionUpdate, {
+      id: forgedCreate.id,
+      fields: {
+        agentDecisionReviewStatus: "unreviewed",
+        lastReopenedAt: new Date().toISOString(),
+        lastReopenedBy: adaId,
+        unreviewedAgentDecision: true,
+      },
+    }, frank);
+    assert.equal(forgedUpdate.fields?.agentDecisionReviewStatus, undefined, "updateDecision must strip forged agentDecisionReviewStatus");
+    assert.equal(forgedUpdate.fields?.lastReopenedAt, undefined, "updateDecision must strip forged lastReopenedAt");
+    assert.equal(forgedUpdate.fields?.lastReopenedBy, undefined, "updateDecision must strip forged lastReopenedBy");
+    assert.equal(forgedUpdate.fields?.unreviewedAgentDecision, undefined, "updateDecision must strip forged unreviewedAgentDecision");
+
+    // Round 2 Fix #4: `outsideOrg: true` (monotonic) & `fields.sourceKind: "external_mail"` trigger Part N.5 refusal!
+    const outsideOrgDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Approve outsideOrg flagged decision?",
+      typeId: "field-bounded-auto",
+      state: "ready",
+      fields: { score: 3, outsideOrg: true },
+      options: [{ title: "Approve", summary: "Outside org" }],
+    }, ada);
+    await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionUpdate, {
+      id: outsideOrgDec.id,
+      fields: { outsideOrg: false },
+    }, ada);
+    const outsideOrgAfterUpdate = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionGet, { id: outsideOrgDec.id }, ada);
+    assert.equal(outsideOrgAfterUpdate.fields?.outsideOrg, true, "updateDecision must preserve outsideOrg: true monotonically");
+    const outsideOrgBlocked = await callHttp(DECISION_CAPABILITIES.agentDecide, {
+      decisionId: outsideOrgDec.id,
+      optionId: outsideOrgDec.options[0].id,
+      delegationId: emptyStrDel.id,
+    }, outsideAgent.headers);
+    assert.equal(outsideOrgBlocked.status, 403, "outsideOrg: true must trigger Part N.5 refusal");
+
+    const storedSourceKindDec = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
+      question: "Approve external_mail sourceKind decision?",
+      typeId: "field-bounded-auto",
+      state: "ready",
+      fields: { score: 3, sourceKind: "external_mail" },
+      options: [{ title: "Approve", summary: "External mail" }],
+    }, ada);
+    const storedSourceKindBlocked = await callHttp(DECISION_CAPABILITIES.agentDecide, {
+      decisionId: storedSourceKindDec.id,
+      optionId: storedSourceKindDec.options[0].id,
+      delegationId: emptyStrDel.id,
+    }, outsideAgent.headers);
+    assert.equal(storedSourceKindBlocked.status, 403, "fields.sourceKind='external_mail' must trigger Part N.5 refusal");
+
+    // Round 2 Fix #3: `hasActiveAgentDelegation` pre-check distinguishes active delegated vs undelegated agent!
+    const rights = getRightsPort();
+    assert.ok(rights.hasActiveAgentDelegation, "DECISION_RIGHTS_PORT must expose hasActiveAgentDelegation");
+    const fakeCtx = {
+      workspace: "default",
+      actor: { kind: "agent" as const, id: "rogue-agent-999", name: "Rogue" },
+      role: "member" as const,
+      channel: "mcp" as const,
+      requestId: "req-r2-precheck",
+      scopes: ["read", "write"] as ("read" | "write")[],
+    };
+    assert.equal(
+      await rights.hasActiveAgentDelegation!(fakeCtx, { agentId: "rogue-agent-999", delegatingUserId: adaId }),
+      false,
+      "Undelegated raw agent must fail hasActiveAgentDelegation pre-check",
+    );
+    assert.equal(
+      await rights.hasActiveAgentDelegation!(fakeCtx, {
+        agentId: outsideAgent.client,
+        delegatingUserId: adaId,
+        delegationId: delegation.id,
+      }),
+      true,
+      "Actively delegated agent must pass hasActiveAgentDelegation pre-check",
+    );
   });
 }

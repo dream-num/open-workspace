@@ -868,6 +868,9 @@ function RuleEditorDialog({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const existingFieldBounds =
+    initial?.agentWithoutReviewLimits?.fieldBounds ?? initial?.agentWithoutReviewLimits?.fieldLimits;
+  const hasExistingFieldBounds = Boolean(existingFieldBounds && Object.keys(existingFieldBounds).length > 0);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -1004,8 +1007,6 @@ function RuleEditorDialog({
         .map((s) => s.trim())
         .filter(Boolean);
       const parsedPriority = priority.trim() === "" ? 100 : Number(priority);
-      const existingFieldBounds =
-        initial?.agentWithoutReviewLimits?.fieldBounds ?? initial?.agentWithoutReviewLimits?.fieldLimits;
 
       await callCapability(AUTHORIZATION_DECISION_RIGHTS_CAPABILITIES.upsert, {
         ...(initial ? { id: initial.id, expectedVersion: initial.version } : {}),
@@ -1400,7 +1401,7 @@ function RuleEditorDialog({
               <input
                 type="number"
                 className="ad-input"
-                required
+                required={!hasExistingFieldBounds}
                 step="any"
                 min={0.01}
                 value={wrMaxAmount}

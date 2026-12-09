@@ -424,6 +424,10 @@ export interface DecisionRightsPort {
     context: ExecutionContext,
     input: AgentDelegationCheckInput,
   ): Promise<AgentDelegationCheckResult>;
+  hasActiveAgentDelegation?(
+    context: ExecutionContext,
+    input: { agentId: string; delegatingUserId: string; delegationId?: string; oauthGrantId?: string },
+  ): Promise<boolean>;
   consumeAgentWithoutReviewQuota?(
     context: ExecutionContext,
     input: AgentWithoutReviewQuotaInput,

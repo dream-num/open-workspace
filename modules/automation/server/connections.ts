@@ -145,6 +145,7 @@ export function startConnections(options: ConnectionsOptions) {
         name: operation.name, method: operation.method, path: operation.path, ...(operation.description?.trim() ? { description: operation.description.trim() } : {}),
         writes: operation.writes ?? operation.method !== "GET", ...(operation.secretaryRead ? { secretaryRead: true } : {}),
         ...(operation.queryParameters?.length && { queryParameters: operation.queryParameters }),
+        ...(operation.confirmationMethod?.trim() ? { confirmationMethod: operation.confirmationMethod.trim() } : {}),
       };
     });
   }

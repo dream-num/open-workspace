@@ -46,6 +46,7 @@ import {
   type RecommendationLabelView,
 } from "./api";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
+import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import {
   decisionAnchorHref,
@@ -867,6 +868,7 @@ function DecisionDetailView({
   onBack(): void;
 }) {
   const t = useT();
+  const session = useSession();
   const [decision, setDecision] = useState<DecisionRecord>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1180,6 +1182,20 @@ function DecisionDetailView({
               )}
             </section>
           )}
+
+          {/* Z.17 E.6 Bitemporal Outcome Ladder & Decision-scoped Stage Breakdown */}
+          <OutcomeLadderPanel
+            decisionId={decision.id}
+            locale={locale}
+            canEdit={Boolean(
+              session?.principal?.user.id && (
+                decision.ownerId === session.principal.user.id
+                || decision.deciderIds.includes(session.principal.user.id)
+                || decision.consultedIds.includes(session.principal.user.id)
+              ),
+            )}
+            onUpdated={reload}
+          />
 
           {/* Options & immutable versions */}
           <section className="dc-section-box">

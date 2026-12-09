@@ -31,6 +31,12 @@ import {
   type WorkFailureClass,
 } from "@open-workspace/core/decisions";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
+import type {
+  DecisionOutcomeLadderResult,
+  DecisionOutcomeStepView,
+  GradedOutcomeSummary,
+  ProcessStageSummary,
+} from "@open-workspace/core/outcomes-stages";
 import type { ExternalRecordReference, ResourceRef } from "@open-workspace/core/resource";
 
 export type DecisionProposalStatus = "pending" | "confirmed" | "declined";
@@ -476,4 +482,32 @@ export const decisionsApi = {
       DECISION_CAPABILITIES.agentListUnreviewed,
       input,
     ),
+
+  listOutcomeSteps: (input: { decisionId: string; asOf?: string; knownAt?: string }) =>
+    callCapability<DecisionOutcomeLadderResult>("decisions.outcome.list", input),
+
+  recordOutcomeStep: (input: {
+    decisionId: string;
+    stepKey: string;
+    label?: string;
+    stepOrder?: number;
+    gradedOutcome?: GradedOutcomeState;
+    sourceAnchor?: PinnedAnchor;
+    externalRecord?: ExternalRecordReference;
+    validFrom?: string;
+    reason?: string;
+  }) => callCapability<{ step: DecisionOutcomeStepView; ladder: DecisionOutcomeLadderResult }>("decisions.outcome.recordStep", input),
+
+  withdrawOutcomeStep: (input: {
+    decisionId: string;
+    stepKey: string;
+    validFrom?: string;
+    reason?: string;
+  }) => callCapability<{ withdrawal: DecisionOutcomeStepView; endedValidTo: string; ladder: DecisionOutcomeLadderResult }>("decisions.outcome.withdrawStep", input),
+
+  decisionStageSummary: (decisionId: string) =>
+    callCapability<ProcessStageSummary>("automation.stages.summary", { decisionId }),
+
+  decisionOutcomeSummary: (decisionId: string) =>
+    callCapability<GradedOutcomeSummary>("automation.outcomes.summary", { decisionId }),
 };

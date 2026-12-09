@@ -118,6 +118,7 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
       recipient_user_id = COALESCE(excluded.recipient_user_id, ai_output_registry.recipient_user_id),
       output_text_redacted = COALESCE(excluded.output_text_redacted, ai_output_registry.output_text_redacted)`);
   const getOutput = sql("SELECT * FROM ai_output_registry WHERE workspace_id = ? AND output_id = ?");
+  const listOutputsByCorrelation = sql("SELECT * FROM ai_output_registry WHERE workspace_id = ? AND correlation_id = ? ORDER BY created_at ASC, output_id ASC");
   const deleteOutputsByUser = sql("DELETE FROM ai_output_registry WHERE workspace_id = ? AND recipient_user_id = ?");
 
   const putChatLink = sql(`INSERT INTO chat_platform_output_links (
@@ -268,6 +269,10 @@ export function sqliteAiFeedback(database: SqliteDatabase): AiFeedbackRepository
     getOutput(workspace, outputId) {
       const row = getOutput.get(workspace, outputId) as AiOutputRegistryRow | undefined;
       return row ? aiOutputRegistryFromRow(row) : undefined;
+    },
+    listOutputsByCorrelation(workspace, correlationId) {
+      const rows = listOutputsByCorrelation.all(workspace, correlationId) as AiOutputRegistryRow[];
+      return rows.map(aiOutputRegistryFromRow);
     },
     deleteOutputsByUser(workspace, userId) {
       return Number(deleteOutputsByUser.run(workspace, userId).changes ?? 0);

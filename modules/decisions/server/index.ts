@@ -47,6 +47,7 @@ import {
   type DecisionProposalOptionInput,
   type DecisionSourceKind,
 } from "@open-workspace/server-core/decisions";
+import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -63,6 +64,10 @@ import { buildEvidenceCapabilities, decisionEvidenceEvents } from "./evidence-ca
 import { registerEvidenceRoutes } from "./evidence-routes.ts";
 import { createDecisionAnchorResolver, createDecisionPassageSource } from "./knowledge-decision-anchor.ts";
 import { createDecisionsService, DECISION_RESOURCE, PROPOSAL_RESOURCE } from "./service.ts";
+import { outcomeLadderFromCrossSystem } from "./outcome-ladder-repository.ts";
+import { createOutcomeLadderService } from "./outcome-ladder-service.ts";
+import { createOutcomeLadderCapabilities, outcomeLadderEvents } from "./outcome-ladder-capabilities.ts";
+import { registerOutcomeLadderRoutes } from "./outcome-ladder-routes.ts";
 
 /*
  * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
@@ -320,6 +325,7 @@ export const decisions: ServerModule = {
     provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT],
     optional: [
       DECISION_EVIDENCE_REPOSITORY,
+      CROSS_SYSTEM_OUTCOMES_REPOSITORY,
       AUTHORIZATION,
       NOTIFICATIONS,
       MEMBERSHIPS,
@@ -330,7 +336,7 @@ export const decisions: ServerModule = {
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...AUDIT_LOG, lookup: "on-use" },
     ],
-    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents],
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents, ...outcomeLadderEvents],
     knowledge: {
       facts: [
         {
@@ -474,6 +480,17 @@ export const decisions: ServerModule = {
       allow: server.allow,
       capabilities: getCapabilities,
     });
+
+    const outcomeLadder = createOutcomeLadderService({
+      decisionsRepository: services.get(DECISIONS_REPOSITORY),
+      ladderRepository: outcomeLadderFromCrossSystem(services.find(CROSS_SYSTEM_OUTCOMES_REPOSITORY)),
+      events: services.get(EVENTS),
+      authorization: services.find(AUTHORIZATION),
+      capabilities: () => services.find(CAPABILITIES),
+      evidencePort: () => evidenceService.evidencePort,
+      now: server.now,
+    });
+    registerOutcomeLadderRoutes(server, () => services.find(CAPABILITIES));
 
     const define = <Input,>(
       definition: CapabilityDefinition,
@@ -1164,6 +1181,7 @@ export const decisions: ServerModule = {
         ...cap,
         availability: memberAvailability,
       })),
+      ...createOutcomeLadderCapabilities(outcomeLadder),
     ];
 
     return {

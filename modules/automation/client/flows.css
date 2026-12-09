@@ -410,3 +410,35 @@
   .fl-wh-two-col { grid-template-columns: minmax(0, 1fr); }
   .fl-wh-copy-row { flex-direction: column; }
 }
+
+/* BP77 Separated Stage Times & Graded Outcomes (GM3 tokens) */
+.fl-stages-card {
+  display: flex; flex-direction: column; gap: 14px; margin-top: 24px; padding: 18px 20px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-16);
+  background: var(--ow-color-surface);
+}
+.fl-stages-card h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.fl-stages-card h3 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.fl-stages-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fl-stages-section { display: flex; flex-direction: column; gap: 10px; }
+.fl-stage-bar {
+  display: flex; height: 14px; width: 100%; border-radius: var(--ow-radius-pill);
+  overflow: hidden; background: var(--ow-color-surface-tonal); gap: 2px;
+}
+.fl-stage-seg { display: block; height: 100%; min-width: 4px; }
+.fl-stage-legend { display: flex; flex-wrap: wrap; gap: 8px 16px; font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.fl-stage-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.fl-stage-legend-item strong { color: var(--ow-color-on-surface); }
+.fl-stage-dot { display: inline-block; width: 10px; height: 10px; border-radius: var(--ow-radius-circle); }
+.fl-stage-model_processing { background: var(--ow-color-primary); }
+.fl-stage-outside_call { background: var(--ow-color-tertiary); }
+.fl-stage-waiting_for_person { background: var(--ow-color-warning); }
+.fl-stage-waiting_for_approval { background: var(--ow-color-error); }
+.fl-stage-waiting_for_outside_system { background: var(--ow-color-secondary); }
+.fl-stage-queued { background: var(--ow-color-outline); }
+.fl-stage-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.fl-failure-row { display: flex; flex-direction: column; gap: 4px; }
+.fl-badge-unknown {
+  background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container);
+  border: 1px dashed var(--ow-color-outline);
+}

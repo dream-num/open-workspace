@@ -93,6 +93,7 @@ export interface AiFeedbackStore {
 
   putOutput(output: RegisteredAiOutput): Promise<void>;
   getOutput(workspace: string, outputId: string): Promise<RegisteredAiOutput | undefined>;
+  listOutputsByCorrelation(workspace: string, correlationId: string): Promise<RegisteredAiOutput[]>;
   deleteOutputsByUser(workspace: string, userId: string): Promise<number>;
 
   putChatPlatformLink(link: ChatPlatformOutputLink): Promise<void>;
@@ -294,6 +295,12 @@ export function memoryAiFeedback(): AiFeedbackRepository {
     async getOutput(workspace, outputId) {
       const found = outputs.get(scopedKey(workspace, outputId));
       return found ? clone(found) : undefined;
+    },
+    async listOutputsByCorrelation(workspace, correlationId) {
+      return [...outputs.values()]
+        .filter((o) => o.workspace === workspace && o.correlationId === correlationId)
+        .sort((a, b) => a.createdAt - b.createdAt || a.outputId.localeCompare(b.outputId))
+        .map(clone);
     },
     async deleteOutputsByUser(workspace, userId) {
       let deleted = 0;

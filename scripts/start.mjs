@@ -4,7 +4,7 @@
 // and serves LAN HTTPS (`--https`, `--ip`, `--trust`), respects existing environment / `.env.local`
 // settings, and prints one clean startup summary box.
 import { spawn, spawnSync } from "node:child_process";
-import { X509Certificate } from "node:crypto";
+import { randomBytes, X509Certificate } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, isIP } from "node:net";
 import { homedir, networkInterfaces, tmpdir } from "node:os";
@@ -12,10 +12,16 @@ import { join, relative, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { complete, loadFeatures, without as withoutFeature } from "./features.mjs";
 import { writeModuleLists } from "./modules.mjs";
 
 const DEFAULT_PORT_START = 3010;
 const DEFAULT_PORT_END = 3030;
+const MEDIA_PORT_START = 3030;
+const MEDIA_PORT_END = 3049;
+const CALL_VOICE_PORT_START = 3070;
+const CALL_VOICE_PORT_END = 3089;
+const COMPANION_READY_TIMEOUT_MS = 15_000;
 const ANSI_PATTERN = /\x1b\[[0-9;]*[A-Za-z]/g;
 
 /** Removes ANSI escape codes from terminal output so log lines match reliably. */
@@ -157,6 +163,15 @@ export function isRootTrustedLocally({ sha1, fingerprint, platform = process.pla
   }
 }
 
+/** Parses a comma-separated feature list flag (`--only` / `--without`). */
+function parseFeatureList(raw, flag) {
+  const items = typeof raw === "string" ? raw.split(",").map((item) => item.trim()).filter(Boolean) : [];
+  if (!items.length) {
+    throw new Error(`${flag} requires a comma-separated list of features (for example: ${flag} office,chat).`);
+  }
+  return items;
+}
+
 /** Parses command-line arguments for `scripts/start.mjs`. */
 export function parseStartArgs(argv = []) {
   const result = {
@@ -171,6 +186,10 @@ export function parseStartArgs(argv = []) {
     open: false,
     build: false,
     port: undefined,
+    only: undefined,
+    without: undefined,
+    minimal: false,
+    noMedia: false,
     devArgs: [],
   };
 
@@ -211,6 +230,22 @@ export function parseStartArgs(argv = []) {
     } else if (arg.startsWith("--ip=")) {
       result.ip = parsePrivateIp(arg.slice("--ip=".length), "--ip");
       result.https = true;
+    } else if (arg === "--only") {
+      const next = argv[++index];
+      if (isDev && next !== undefined) result.devArgs.push(next);
+      result.only = parseFeatureList(next, "--only");
+    } else if (arg.startsWith("--only=")) {
+      result.only = parseFeatureList(arg.slice("--only=".length), "--only");
+    } else if (arg === "--without") {
+      const next = argv[++index];
+      if (isDev && next !== undefined) result.devArgs.push(next);
+      result.without = parseFeatureList(next, "--without");
+    } else if (arg.startsWith("--without=")) {
+      result.without = parseFeatureList(arg.slice("--without=".length), "--without");
+    } else if (arg === "--minimal") {
+      result.minimal = true;
+    } else if (arg === "--no-media") {
+      result.noMedia = true;
     } else if (arg === "--open") {
       result.open = true;
     } else if (arg === "--build") {
@@ -228,6 +263,9 @@ export function parseStartArgs(argv = []) {
 
   if (result.local && result.accounts) {
     throw new Error("Choose either --local or --accounts, not both.");
+  }
+  if (result.only && result.without) {
+    throw new Error("Choose either --only or --without, not both.");
   }
   if (result.https && result.local) {
     throw new Error("LAN HTTPS requires multi-user accounts mode. Remove --local to use --https.");
@@ -260,6 +298,8 @@ export function resolveStartEnv({
   root,
   freshDir,
   lanIp,
+  modules,
+  companionEnv,
 } = {}) {
   const valueFrom = (source, key) => {
     const raw = source?.[key];
@@ -352,6 +392,19 @@ export function resolveStartEnv({
     childEnv.WORKSPACE_WEB_ROOT = webRoot;
   }
 
+  if (modules?.length) {
+    childEnv.WORKSPACE_MODULES = modules.join(",");
+  }
+
+  // Inject auto-managed local companion settings only where the user has not explicitly configured them.
+  if (companionEnv) {
+    for (const [key, value] of Object.entries(companionEnv)) {
+      if (value && !defined(key)) {
+        childEnv[key] = value;
+      }
+    }
+  }
+
   const database = defined("WORKSPACE_DATABASE") ?? "sqlite";
 
   return {
@@ -410,7 +463,7 @@ function formatMode({ auth = "accounts", database = "sqlite", data = ".data" }) 
 }
 
 /** Formats the uncluttered startup summary box printed once the server is ready. */
-export function formatBanner({ url, setupUrl, auth = "accounts", database = "sqlite", data = ".data", https = false, fingerprint, trusted }) {
+export function formatBanner({ url, setupUrl, auth = "accounts", database = "sqlite", data = ".data", https = false, fingerprint, trusted, services }) {
   const rule = "=".repeat(60);
   const lines = [
     rule,
@@ -424,6 +477,7 @@ export function formatBanner({ url, setupUrl, auth = "accounts", database = "sql
       ? ["  Trust tip:  Run `pnpm start --https --trust` once, or open Admin › HTTPS and device trust"]
       : []),
     `  Mode:       ${formatMode({ auth, database, data })}`,
+    ...(services ? [`  Services:   ${services}`] : []),
     "  Stop:       Press Ctrl+C",
     rule,
   ];
@@ -435,19 +489,90 @@ export function formatHelp() {
   return [
     "Usage: pnpm start [options]",
     "",
-    "  (default)        Build if needed and start Open Workspace (multi-user accounts)",
-    "  --https          Serve LAN HTTPS on your private IPv4 with an enrolled local CA",
-    "  --ip <ipv4>      Pin the private IPv4 for LAN HTTPS (implies --https)",
-    "  --trust          Trust the local HTTPS root CA on this device once (macOS/Windows/Linux; implies --https)",
-    "  --fresh          Use a clean temporary data directory under .data/fresh-*",
-    "  --local          Start in single-user local mode without accounts",
-    "  --accounts       Force multi-user accounts mode (WORKSPACE_AUTH=accounts)",
-    "  --port <number>  Pin a listening port (default: first free in 3010-3030)",
-    "  --open           Open the setup link or workspace URL in your browser",
-    "  --build          Force rebuilding the web app before starting",
-    "  --dev            Run Vite + API dev servers via scripts/dev.mjs",
-    "  --help, -h       Show this help message",
+    "  (default)          Build if needed and start full Open Workspace (built-in Chat + Meet media)",
+    "  --https            Serve LAN HTTPS on your private IPv4 with an enrolled local CA",
+    "  --ip <ipv4>        Pin the private IPv4 for LAN HTTPS (implies --https)",
+    "  --trust            Trust the local HTTPS root CA on this device once (implies --https)",
+    "  --only <list>      Start core plus only the named features (comma-separated)",
+    "  --without <list>   Start all features except the named ones (comma-separated)",
+    "  --minimal          Skip local Meet media and call-voice companion services",
+    "  --no-media         Alias to skip local Meet media and call-voice companion services",
+    "  --fresh            Use a clean temporary data directory under .data/fresh-*",
+    "  --local            Start in single-user local mode without accounts",
+    "  --accounts         Force multi-user accounts mode (WORKSPACE_AUTH=accounts)",
+    "  --port <number>    Pin a listening port (default: first free in 3010-3030)",
+    "  --open             Open the setup link or workspace URL in your browser",
+    "  --build            Force rebuilding the web app before starting",
+    "  --dev              Run Vite + API dev servers via scripts/dev.mjs",
+    "  --help, -h         Show this help message",
   ].join("\n");
+}
+
+/** Decides which optional local companion services `pnpm start` should auto-manage. */
+export function shouldStartCompanions({ args = {}, env = {}, envFile = {}, selectedFeatures } = {}) {
+  const defined = (key) => {
+    const fromEnv = typeof env[key] === "string" ? env[key].trim() : "";
+    if (fromEnv) return fromEnv;
+    const fromFile = typeof envFile[key] === "string" ? envFile[key].trim() : "";
+    return fromFile || undefined;
+  };
+  if (args.minimal || args.noMedia || args.dev) return { media: false, callVoice: false };
+  if (defined("WORKSPACE_LOCAL_COMPANIONS")?.toLowerCase() === "off") return { media: false, callVoice: false };
+  const roles = defined("WORKSPACE_ROLES")?.split(",").map((r) => r.trim()).filter(Boolean);
+  if (roles?.length && !roles.includes("api")) return { media: false, callVoice: false };
+  const hasRtc = !selectedFeatures || selectedFeatures.has("rtc") || selectedFeatures.has("meet");
+  if (!hasRtc) return { media: false, callVoice: false };
+  const externalMedia = Boolean(defined("WORKSPACE_RTC_MEDIA_URL"));
+  const externalCallVoice = Boolean(defined("WORKSPACE_RTC_CALL_VOICE_URL"));
+  return {
+    media: !externalMedia,
+    callVoice: !externalCallVoice,
+  };
+}
+
+/** Resolves `--only` / `--without` feature overrides against module manifests. */
+export function resolveStartFeatures(root, { only, without } = {}) {
+  const features = loadFeatures(root);
+  const allOptional = features.filter((feature) => !feature.core).map((feature) => feature.id);
+  const validate = (ids) => {
+    const unknown = ids.filter((id) => !features.some((feature) => feature.id === id));
+    if (unknown.length) {
+      throw new Error(`Unknown feature${unknown.length === 1 ? "" : "s"}: ${unknown.join(", ")}. Available: ${features.map((feature) => feature.id).join(", ")}.`);
+    }
+  };
+  if (only?.length) {
+    validate(only);
+    return complete(features, only);
+  }
+  if (without?.length) {
+    validate(without);
+    return without.reduce((choice, id) => withoutFeature(features, choice, id), complete(features, allOptional));
+  }
+  return undefined;
+}
+
+/** Loads or creates private local companion shared secrets under `<dataDir>/local-services.json`. */
+export function ensureLocalServiceSecrets(dataDir) {
+  mkdirSync(dataDir, { recursive: true });
+  const filePath = join(dataDir, "local-services.json");
+  let existing = {};
+  if (existsSync(filePath)) {
+    try {
+      existing = JSON.parse(readFileSync(filePath, "utf8")) ?? {};
+    } catch {
+      existing = {};
+    }
+  }
+  const secret = (value) => (typeof value === "string" && Buffer.byteLength(value) >= 32 ? value : randomBytes(36).toString("base64url"));
+  const next = {
+    mediaSecret: secret(existing.mediaSecret),
+    grantKey: secret(existing.grantKey),
+    callVoiceSecret: secret(existing.callVoiceSecret),
+  };
+  if (next.mediaSecret !== existing.mediaSecret || next.grantKey !== existing.grantKey || next.callVoiceSecret !== existing.callVoiceSecret || !existsSync(filePath)) {
+    writeFileSync(filePath, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
+  }
+  return next;
 }
 
 /** Returns the OS command and arguments to open `url` in the default browser. */
@@ -470,9 +595,11 @@ export function openInBrowser(url, platform = process.platform) {
 }
 
 /** Probes `start..end` on `host` (and any extra bind hosts) and returns the first port free on all of them. */
-export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_PORT_END, host = "127.0.0.1", extraHosts = []) {
+export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_PORT_END, host = "127.0.0.1", extraHosts = [], excludePorts = []) {
   const hosts = [...new Set([host, ...extraHosts].filter(Boolean))];
+  const excluded = new Set(excludePorts);
   for (let port = start; port <= end; port++) {
+    if (excluded.has(port)) continue;
     let free = true;
     for (const bindHost of hosts) {
       const ok = await new Promise((resolvePort) => {
@@ -493,19 +620,178 @@ export async function findFreePort(start = DEFAULT_PORT_START, end = DEFAULT_POR
 }
 
 /** Runs `pnpm <args>` cross-platform and resolves when the command exits with code 0. */
-function runPnpm(args, { cwd }) {
+function runPnpm(args, { cwd, stdio = "inherit" }) {
   return new Promise((resolveRun, rejectRun) => {
     const execPath = process.env.npm_execpath;
     const isJsExec = Boolean(execPath && /\.(c|m)?js$/i.test(execPath));
     const child = isJsExec
-      ? spawn(process.execPath, [execPath, ...args], { cwd, stdio: "inherit" })
-      : spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", args, { cwd, stdio: "inherit", shell: process.platform === "win32" });
+      ? spawn(process.execPath, [execPath, ...args], { cwd, stdio })
+      : spawn(process.platform === "win32" ? "pnpm.cmd" : "pnpm", args, { cwd, stdio, shell: process.platform === "win32" });
+    let capturedErr = "";
+    if (stdio === "pipe" && child.stderr) {
+      child.stderr.on("data", (chunk) => { capturedErr += String(chunk); });
+    }
     child.once("error", rejectRun);
     child.once("exit", (code, signal) => {
       if (code === 0) resolveRun();
-      else rejectRun(new Error(`pnpm ${args.join(" ")} failed${signal ? ` (${signal})` : ` with exit code ${code ?? 1}`}.`));
+      else rejectRun(new Error(capturedErr.trim() || `pnpm ${args.join(" ")} failed${signal ? ` (${signal})` : ` with exit code ${code ?? 1}`}.`));
     });
   });
+}
+
+/** Resolves server module IDs for a selected feature set via `scripts/resolve-modules.ts`. */
+function resolveServerModules(root, selectedFeatures) {
+  const helper = fileURLToPath(new URL("./resolve-modules.ts", import.meta.url));
+  const result = spawnSync(
+    process.execPath,
+    ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", helper, [...selectedFeatures].sort().join(",")],
+    { cwd: root, encoding: "utf8" },
+  );
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    throw new Error(result.stderr?.trim() || "Failed to resolve feature modules.");
+  }
+  return JSON.parse(result.stdout.trim());
+}
+
+/** Ensures a standalone service under `services/<name>` has its isolated dependencies installed. */
+async function ensureServiceInstalled(root, serviceName, requiredPkgPath, label) {
+  const serviceDir = join(root, "services", serviceName);
+  if (!existsSync(join(serviceDir, "package.json"))) return false;
+  if (existsSync(join(serviceDir, "node_modules", ...requiredPkgPath))) return true;
+  console.log(`Preparing ${label} (first-time setup)...`);
+  await runPnpm(["--dir", serviceDir, "install", "--ignore-workspace", "--frozen-lockfile", "--prefer-offline"], {
+    cwd: root,
+    stdio: "pipe",
+  });
+  return existsSync(join(serviceDir, "node_modules", ...requiredPkgPath));
+}
+
+/** Spawns a local companion service (`services/media` or `services/call-voice`) and waits for IPC `"ready"`. */
+function spawnCompanionService({ serviceDir, env, label, timeoutMs = COMPANION_READY_TIMEOUT_MS }) {
+  return new Promise((resolveStart, rejectStart) => {
+    const child = spawn(
+      process.execPath,
+      ["--experimental-strip-types", "--no-warnings=ExperimentalWarning", "main.ts"],
+      { cwd: serviceDir, env, stdio: ["ignore", "pipe", "pipe", "ipc"] },
+    );
+    let settled = false;
+    let stderr = "";
+    const finish = (err) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (err) {
+        try { child.kill("SIGTERM"); } catch {}
+        rejectStart(err);
+      } else {
+        resolveStart(child);
+      }
+    };
+    const timer = setTimeout(() => finish(new Error(`${label} did not become ready within ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs);
+    timer.unref?.();
+    child.stderr?.on("data", (chunk) => {
+      if (stderr.length < 2000) stderr += String(chunk);
+    });
+    child.once("error", (error) => finish(error));
+    child.once("message", (message) => {
+      if (message === "ready") finish(null);
+    });
+    child.once("exit", (code, signal) => {
+      finish(new Error(stderr.trim() || `${label} exited before becoming ready (${signal ?? code ?? 1}).`));
+    });
+  });
+}
+
+/** Auto-starts local Meet companion services (`services/media`, `services/call-voice`) when enabled; degrades gracefully. */
+async function startLocalCompanions({ root, dataDir, plan, env, envFile, apiPort, lanIp }) {
+  const started = [];
+  const injectedEnv = {};
+  let mediaReady = false;
+  let callVoiceReady = false;
+  if (!plan.media && !plan.callVoice) {
+    return { children: started, env: injectedEnv, mediaReady, callVoiceReady };
+  }
+
+  const secrets = ensureLocalServiceSecrets(dataDir);
+  const defined = (key) => env[key]?.trim() || envFile[key]?.trim();
+  const usedPorts = [apiPort].filter((p) => typeof p === "number");
+
+  if (plan.media) {
+    try {
+      const installed = await ensureServiceInstalled(root, "media", ["mediasoup"], "Meet media service");
+      if (installed) {
+        const mediaPort = await findFreePort(MEDIA_PORT_START, MEDIA_PORT_END, "127.0.0.1", [], usedPorts);
+        usedPorts.push(mediaPort);
+        const mediaSecret = defined("WORKSPACE_RTC_MEDIA_SECRET") || secrets.mediaSecret;
+        const grantKey = defined("WORKSPACE_RTC_GRANT_KEY") || secrets.grantKey;
+        const child = await spawnCompanionService({
+          serviceDir: join(root, "services", "media"),
+          label: "Meet media service",
+          env: {
+            ...env,
+            HOST: "127.0.0.1",
+            PORT: String(mediaPort),
+            WORKSPACE_RTC_MEDIA_SECRET: mediaSecret,
+            WORKSPACE_RTC_WORKERS: defined("WORKSPACE_RTC_WORKERS") || "2",
+            WORKSPACE_RTC_LISTEN_IP: defined("WORKSPACE_RTC_LISTEN_IP") || "0.0.0.0",
+            WORKSPACE_RTC_ANNOUNCED_ADDRESS: defined("WORKSPACE_RTC_ANNOUNCED_ADDRESS") || lanIp || "127.0.0.1",
+          },
+        });
+        started.push(child);
+        injectedEnv.WORKSPACE_RTC_MEDIA_URL = `http://127.0.0.1:${mediaPort}`;
+        injectedEnv.WORKSPACE_RTC_MEDIA_SECRET = mediaSecret;
+        injectedEnv.WORKSPACE_RTC_GRANT_KEY = grantKey;
+        mediaReady = true;
+      }
+    } catch (error) {
+      console.warn(`Meet media service skipped (${error instanceof Error ? error.message : String(error)}). Pass --minimal or --no-media to hide this.`);
+    }
+  }
+
+  if (plan.callVoice && (mediaReady || Boolean(defined("WORKSPACE_RTC_MEDIA_URL")))) {
+    try {
+      const installed = await ensureServiceInstalled(root, "call-voice", ["@open-workspace", "core"], "Meet call-voice service");
+      if (installed) {
+        const voicePort = await findFreePort(CALL_VOICE_PORT_START, CALL_VOICE_PORT_END, "127.0.0.1", [], usedPorts);
+        usedPorts.push(voicePort);
+        const callVoiceSecret = defined("WORKSPACE_RTC_CALL_VOICE_SECRET") || secrets.callVoiceSecret;
+        const child = await spawnCompanionService({
+          serviceDir: join(root, "services", "call-voice"),
+          label: "Meet call-voice service",
+          env: {
+            ...env,
+            HOST: "127.0.0.1",
+            PORT: String(voicePort),
+            WORKSPACE_RTC_CALL_VOICE_SECRET: callVoiceSecret,
+            WORKSPACE_CALL_VOICE_RECEIVE_IP: defined("WORKSPACE_CALL_VOICE_RECEIVE_IP") || "127.0.0.1",
+          },
+        });
+        started.push(child);
+        injectedEnv.WORKSPACE_RTC_CALL_VOICE_URL = `http://127.0.0.1:${voicePort}`;
+        injectedEnv.WORKSPACE_RTC_CALL_VOICE_SECRET = callVoiceSecret;
+        callVoiceReady = true;
+      }
+    } catch (error) {
+      console.warn(`Meet call-voice service skipped (${error instanceof Error ? error.message : String(error)}).`);
+    }
+  }
+
+  return { children: started, env: injectedEnv, mediaReady, callVoiceReady };
+}
+
+/** Summarizes active workspace capabilities for the startup banner. */
+export function formatServicesSummary({ chatIncluded = true, matrixConfigured = false, meetIncluded = true, mediaReady = false, callVoiceReady = false, externalMedia = false, minimal = false }) {
+  const parts = [];
+  if (chatIncluded) parts.push(matrixConfigured ? "Chat (Matrix)" : "Chat (built-in)");
+  if (meetIncluded) {
+    if (externalMedia) parts.push("Meet media (configured)");
+    else if (mediaReady && callVoiceReady) parts.push("Meet media & voice (ready)");
+    else if (mediaReady) parts.push("Meet media (ready)");
+    else if (minimal) parts.push("Meet media (skipped)");
+    else parts.push("Meet signaling only");
+  }
+  return parts.length ? parts.join(" · ") : undefined;
 }
 
 function isSuppressedServerLine(line) {
@@ -608,6 +894,9 @@ async function main() {
 
   writeModuleLists(root, { quiet: true, mode: "production" });
 
+  const selectedFeatures = resolveStartFeatures(root, { only: args.only, without: args.without });
+  const selectedModules = selectedFeatures ? resolveServerModules(root, selectedFeatures) : undefined;
+
   const envFile = readEnvFile(join(root, ".env.local"));
   const customWebRoot = process.env.WORKSPACE_WEB_ROOT?.trim() || envFile.WORKSPACE_WEB_ROOT?.trim();
   const distIndex = join(root, "dist", "index.html");
@@ -657,6 +946,23 @@ async function main() {
   const probedPort = args.port === undefined && !envPort
     ? await findFreePort(DEFAULT_PORT_START, DEFAULT_PORT_END, host, lanInfo ? [lanInfo.ip] : [])
     : undefined;
+  const apiPort = args.port ?? (envPort ? parsePort(envPort, "PORT") : probedPort);
+
+  const companionPlan = shouldStartCompanions({
+    args,
+    env: process.env,
+    envFile,
+    selectedFeatures,
+  });
+  const companions = await startLocalCompanions({
+    root,
+    dataDir: resolvedDataDir,
+    plan: companionPlan,
+    env: process.env,
+    envFile,
+    apiPort,
+    lanIp: lanInfo?.ip,
+  });
 
   const { env: childEnv, summary } = resolveStartEnv({
     args,
@@ -666,6 +972,18 @@ async function main() {
     root,
     freshDir,
     lanIp: lanInfo?.ip,
+    modules: selectedModules,
+    companionEnv: companions.env,
+  });
+
+  const servicesSummary = formatServicesSummary({
+    chatIncluded: !selectedFeatures || selectedFeatures.has("chat"),
+    matrixConfigured: Boolean(process.env.WORKSPACE_CHAT_MATRIX_URL?.trim() || envFile.WORKSPACE_CHAT_MATRIX_URL?.trim()),
+    meetIncluded: !selectedFeatures || selectedFeatures.has("meet") || selectedFeatures.has("rtc"),
+    mediaReady: companions.mediaReady,
+    callVoiceReady: companions.callVoiceReady,
+    externalMedia: Boolean(process.env.WORKSPACE_RTC_MEDIA_URL?.trim() || envFile.WORKSPACE_RTC_MEDIA_URL?.trim()),
+    minimal: Boolean(args.minimal || args.noMedia),
   });
 
   const displayData = summary.data.startsWith(root)
@@ -696,6 +1014,7 @@ async function main() {
       setupUrl,
       fingerprint: lanInfo?.fingerprint,
       trusted: trustedLocally,
+      services: servicesSummary,
     })}\n`);
     if (args.open) {
       openInBrowser(setupUrl ?? summary.url);
@@ -736,6 +1055,14 @@ async function main() {
     }
   });
 
+  const stopCompanions = (signal = "SIGTERM") => {
+    for (const child of companions.children) {
+      if (child.exitCode === null && !child.killed) {
+        try { child.kill(signal); } catch {}
+      }
+    }
+  };
+
   let closing = false;
   let forceExitTimer;
   const shutdown = (signal) => {
@@ -743,6 +1070,7 @@ async function main() {
     closing = true;
     if (bannerTimer) clearTimeout(bannerTimer);
     server.kill(signal);
+    stopCompanions(signal);
     forceExitTimer = setTimeout(() => process.exit(0), 10_000);
     forceExitTimer.unref();
   };
@@ -753,6 +1081,7 @@ async function main() {
   server.on("exit", (code) => {
     if (bannerTimer) clearTimeout(bannerTimer);
     if (forceExitTimer) clearTimeout(forceExitTimer);
+    stopCompanions("SIGTERM");
     stdoutLines.close();
     process.exit(closing ? 0 : (code ?? 1));
   });

@@ -25,6 +25,8 @@ export interface VoiceInputProps {
   language?: string;
   hints?: string[];
   encrypted?: boolean;
+  /** Whether to show the inline voice settings trigger in the composer. Defaults to true. */
+  showSettings?: boolean;
   /**
    * What the composer adds to the voice input's menu, under its own choices: Chat's choice between sending text and
    * sending a voice message (VOI-034). The menu is shown for it even where voice input itself cannot be asked.
@@ -32,7 +34,9 @@ export interface VoiceInputProps {
   children?: ReactNode;
 }
 
-export function VoiceInput({ use, editor, onText, language, hints, encrypted, children }: VoiceInputProps) {
+const WAVEFORM_BARS = [0.45, 0.85, 1, 0.72, 0.52] as const;
+
+export function VoiceInput({ use, editor, onText, language, hints, encrypted, showSettings = true, children }: VoiceInputProps) {
   const t = useT();
   const [settings, setSettings] = useState<VoiceState>();
   const [phase, setPhase] = useState<VoicePhase>();
@@ -247,7 +251,7 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
       onClick={() => { if (suppressClick.current) { suppressClick.current = false; return; } begin(); }}>
       <Mic aria-hidden="true" size={22} />
     </button>
-    {!phase && (settings || children) && <details className="ow-voice-settings">
+    {showSettings && !phase && (settings || children) && <details className="ow-voice-settings">
       <summary aria-label={t("workspace.voice.settings")} title={t("workspace.voice.settings")}><Settings aria-hidden="true" size={18} /></summary>
       <div>
         {settings && <><label>{t("workspace.voice.language")}<input key={settings.language} defaultValue={settings.language ?? ""} maxLength={35}
@@ -268,7 +272,11 @@ export function VoiceInput({ use, editor, onText, language, hints, encrypted, ch
       </div>
     </details>}
     {phase && <>
-      <span className="ow-voice-meter" aria-hidden="true"><i style={{ transform: `scaleY(${Math.min(1, .15 + level * 5)})` }} /></span>
+      <span className="ow-voice-meter" aria-hidden="true">
+        {WAVEFORM_BARS.map((weight, index) => (
+          <i key={index} style={{ transform: `scaleY(${Math.min(1, 0.18 + level * 5 * weight)})` }} />
+        ))}
+      </span>
       <span className="ow-voice-time" aria-hidden="true">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</span>
       <span className="ow-voice-words" aria-live="off">{text}</span>
       <button type="button" aria-label={t("workspace.voice.cancel")} onClick={cancel}><X aria-hidden="true" size={18} /></button>

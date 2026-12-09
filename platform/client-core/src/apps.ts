@@ -127,8 +127,13 @@ export interface FileKind {
   convertsOnUpload?: string[];
 }
 
-/** What an app's side panel is given: its app, and how to close it. */
-export interface SidePanelProps { app: AppManifest; close: () => void }
+/** What an app's side panel is given: its app, how to close it, and optional full-window expansion controls. */
+export interface SidePanelProps {
+  app: AppManifest;
+  close: () => void;
+  expanded?: boolean;
+  toggleExpand?: () => void;
+}
 
 /** A personalized app supplies its current identity to the surfaces where it appears. */
 export interface AppIdentity { id: string; name: string; active: boolean }

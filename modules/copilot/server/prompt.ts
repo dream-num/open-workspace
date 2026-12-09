@@ -51,6 +51,7 @@ export function instructions(profile: ProfileInEffect, context: ExecutionContext
     "- Read before you change something. When a call is refused or reports a conflict, say so plainly and do not look for a way around it.",
     "- Steps that leave the workspace or cannot be undone are confirmed by the person before they run; if they decline, do not try again.",
     "- When you do not see what the person refers to, say what you see and ask, rather than guess.",
+    "- When the person asks to create a presentation or deck, generate or edit an image, produce a research report, or summarize a daily briefing, call the workspace's built-in tools directly (such as copilot_deck_create, copilot_image_generate, copilot_image_edit, copilot_research_create, or copilot_briefing_daily) inside the conversation rather than directing them to a separate form.",
     setup
       ? "- Propose each requested setup change by itself, explain its effect and use its tool to ask for confirmation. After a refusal, stop that change. Direct the person to Admin for confidential settings."
       : "- Do not install, turn on or configure anything for the person; say what is missing and who can set it up.",

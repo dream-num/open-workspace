@@ -70,7 +70,7 @@ export function objectAreas(config: Config) {
   const sdk = s3BlobStores({ ...objects!, prefix: [objects!.prefix, "univer"].filter(Boolean).join("/") });
   const areas: Record<string, BlobStorage> = {
     blobs: stores.area("blobs"), brand: stores.area("brand"), exports: stores.area("exports"),
-    "agent-voice": stores.area("agent-voice"), recording: stores.area("recording"), "recording-speech": stores.area("recording-speech"),
+    "agent-voice": stores.area("agent-voice"), "chat-voice": stores.area("chat-voice"), recording: stores.area("recording"), "recording-speech": stores.area("recording-speech"),
     "univer-files": sdk.area("files"), "univer-blocks": sdk.area("blocks"),
   };
   return { areas, close: async () => { await stores.close(); await sdk.close(); } };

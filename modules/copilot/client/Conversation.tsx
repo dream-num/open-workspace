@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalSt
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { appById, appName } from "@open-workspace/client-core/apps";
 import { requestPage } from "@open-workspace/core/request";
 import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
@@ -11,7 +12,7 @@ import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, de
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { AtSign, Build, CircleAlert, CircleCheck, Clock3, Copy, Mic, ProgressActivity, Send, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, Copy, Layers, Mic, Plus, ProgressActivity, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
 import { capability, useAvailability, useOffered } from "./availability";
 import { DocCondense } from "./DocCondense";
@@ -28,7 +29,7 @@ import { SlideNarration } from "./SlideNarration";
 import { SpokenDoc } from "./SpokenDoc";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
 import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentBlocked, documentPassage, driveDocument, openDocument, openPresentation, openSheet, presentationBlocked, sheetBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
-import { attend, chooseReading, read, stopReading, useReading } from "./speech";
+import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
 import { useAgent } from "./agent-store";
@@ -91,7 +92,10 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const t = useT();
   if (resolved === undefined) return null;
   const main = resolved?.resources[0];
-  const name = main?.name ?? main?.ref.id ?? "";
+  const name = (main?.name ?? main?.ref.id ?? "").trim();
+  const app = resolved ? appById(resolved.moduleId) : undefined;
+  const appLabel = (app ? appName(app) : resolved?.moduleId ?? "").trim();
+  const fallbackSight = () => appLabel ? t("copilot.sight.app", { app: appLabel }) : t("copilot.sight.page");
   if (resolved && hasDriveDocuments(resolved)) return <details className="cp-context cp-source-list">
     <summary>{t("copilot.sight.driveDocuments", { count: resolved.resources.length })}</summary>
     <ul>{resolved.resources.map(({ ref, name }) => <li key={ref.id}>{name ?? ref.id}</li>)}</ul>
@@ -119,17 +123,23 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
       data-admin-alert={adminCtx?.openAlertId}
     >{label}</p>;
   }
+  const pdfName = ((resolved?.viewState as { pdf?: { name?: string } } | undefined)?.pdf?.name ?? name).trim();
+  const folderName = ((resolved?.viewState as { folder?: { name?: string } } | undefined)?.folder?.name ?? name).trim();
+  const fileName = ((resolved?.viewState as { file?: { name?: string } } | undefined)?.file?.name ?? name).trim();
   const text = !resolved ? t("copilot.sight.none")
     : resolved.providerId === providerId("drive", "documents") ? t("copilot.sight.chooseDocuments")
-    : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) ? t("copilot.sight.driveDocument", { name }) : t("copilot.sight.page"))
-    : resolved.providerId === providerId("drive", "pdf") ? t("copilot.sight.drivePdf", { name: (resolved.viewState as { pdf?: { name?: string } } | undefined)?.pdf?.name ?? name })
-    : resolved.providerId === providerId("drive", "folder") ? t("copilot.sight.driveFolder", { name: (resolved.viewState as { folder?: { name?: string } } | undefined)?.folder?.name ?? name })
-    : resolved.providerId === providerId("drive", "file") ? t("copilot.sight.driveDocument", { name: (resolved.viewState as { file?: { name?: string } } | undefined)?.file?.name ?? name })
+    : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) && name ? t("copilot.sight.driveDocument", { name }) : fallbackSight())
+    : resolved.providerId === providerId("drive", "pdf") ? (pdfName ? t("copilot.sight.drivePdf", { name: pdfName }) : fallbackSight())
+    : resolved.providerId === providerId("drive", "folder") ? (folderName ? t("copilot.sight.driveFolder", { name: folderName }) : fallbackSight())
+    : resolved.providerId === providerId("drive", "file") ? (fileName ? t("copilot.sight.driveDocument", { name: fileName }) : fallbackSight())
     : resolved.providerId === providerId("chat", "unread") && resolved.sight === "content" ? t("copilot.sight.unreadChat")
     : resolved.providerId === providerId("chat", "conversation") && resolved.sight === "content" ? t("copilot.sight.chat")
     : resolved.providerId === providerId("mail", "thread") && resolved.sight === "content" ? t("copilot.sight.mail")
-    : resolved.sight === "content" ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name }))
-      : resolved.sight === "file" ? t("copilot.sight.file", { name }) : t("copilot.sight.page");
+    : resolved.sight === "content"
+      ? (name ? (selection ? t("copilot.sight.selection", { name, range: selection }) : t("copilot.sight.content", { name })) : fallbackSight())
+      : resolved.sight === "file"
+        ? (name ? t("copilot.sight.file", { name }) : fallbackSight())
+        : t("copilot.sight.page");
   return <p className={`cp-context cp-context-${resolved?.sight ?? "none"}`} role="status" data-sight={resolved?.sight ?? "none"}>{text}</p>;
 }
 
@@ -354,7 +364,7 @@ interface PrivateThread {
   recorder(selection: RunSourceSelection[], sent: () => void): ReactNode;
 }
 
-export function Conversation({ wide = false, onAgent, setupStore, privateThread }: {
+export function Conversation({ wide = false, onAgent: _onAgent, setupStore, privateThread }: {
   wide?: boolean; onAgent?: () => void; setupStore?: typeof conversationStore; privateThread?: PrivateThread;
 }) {
   const store = privateThread?.store ?? setupStore ?? conversationStore;
@@ -498,9 +508,25 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
   const [tidying, setTidying] = useState(false);
   // Raised by whatever settles the composer's text, so that a tidying answer that comes after it is dropped.
   const settled = useRef(0);
-  const reading = useReading();
   // While this view shows the conversation, a new answer may be read aloud; when it goes, the reading ends.
   useEffect(() => attend(store.voiceOwner), [store]);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const plusRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!plusOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!plusRef.current?.contains(event.target as Node)) setPlusOpen(false);
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setPlusOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [plusOpen]);
   const end = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -605,6 +631,24 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     options: (turnSources.catalog?.entries ?? []).filter(option => !turnSources.chosen.has(sourceKey(option.selection)) && turnSources.canAdd(option)),
     add: turnSources.add,
   } : undefined);
+  const insertSkillMention = () => {
+    setPlusOpen(false);
+    const el = field.current;
+    const pos = el?.selectionStart ?? draft.length;
+    const before = draft.slice(0, pos);
+    const after = draft.slice(el?.selectionEnd ?? pos);
+    const prefix = before && !/\s$/.test(before) ? " " : "";
+    const next = `${before}${prefix}@${after}`;
+    const caret = before.length + prefix.length + 1;
+    write(next);
+    requestAnimationFrame(() => {
+      const target = field.current;
+      if (!target) return;
+      target.focus();
+      target.setSelectionRange(caret, caret);
+      mention.follow();
+    });
+  };
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While the microphone listens, Enter ends the listening and is the voice input's: it has taken the key already.
     if (event.defaultPrevented) return;
@@ -727,10 +771,9 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
               ? <SlideNarration deck={planning.deck} onClose={() => setPlanning(undefined)}/>
               : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
   return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
-    {!privateThread && <ContextChip {...active}/>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
       {!entries.length && <div className="cp-empty">
-        {!setupStore && !privateThread && <AgentIntro {...(onAgent ? { onSettings: onAgent } : {})}/>}
+        {!setupStore && !privateThread && <AgentIntro/>}
         {!setupStore && <h2 className="cp-greeting">{first ? t("copilot.greeting", { name: first }) : t("copilot.greetingNoName")}</h2>}
         <p className="cp-help">{t(setupStore ? "copilot.setup.help.intro" : "copilot.howCanIHelp")}</p>
         {inSlides && (generation !== null || slideNarration !== null || slideImageOffered !== null) && <div className="cp-suggestions">
@@ -868,22 +911,50 @@ export function Conversation({ wide = false, onAgent, setupStore, privateThread 
     {privateThread && !going && <SelectedSources sources={turnSources} disabled={submitting}/>}
     {privateThread && !going && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
-    <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
-      <textarea ref={field} rows={1} value={draft} disabled={blocked || submitting} aria-label={promptLabel}
-        aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
-        aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
-        placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
-      {privateThread && !going && <SourceTrigger open={picking} onOpen={() => setPicking(true)} disabled={submitting}/>}
-      {!blocked && (privateThread ? privateRecorder : <Suspense fallback={null}><VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} {...(hints.length ? { hints } : {})}>
-        {/* The person's choice of having each new answer read aloud, in the voice input's menu with their other voice choices. */}
-        {reading.choice && <label className="cp-read-choice"><input type="checkbox" checked={reading.choice.readAloud} disabled={!reading.choice.may.readAloud}
-          onChange={(event) => void chooseReading(event.target.checked)}/>{t("copilot.read.always")}
-          {!reading.choice.may.readAloud && <small>{t("copilot.read.locked")}</small>}</label>}
-      </VoiceInput></Suspense>)}
-      {going && !draft.trim()
-        ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={24}/></button>
-        : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked || submitting || (!going && !turnSources.ready)}><Send size={22}/></button>}
-    </form>
-    <p className="cp-notice">{t("copilot.notice")}</p>
+    <div className="cp-dock">
+      {!privateThread && <ContextChip {...active}/>}
+      <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <textarea ref={field} rows={1} value={draft} disabled={blocked || submitting} aria-label={promptLabel}
+          aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
+          aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
+          placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
+        <div className="cp-composer-bar">
+          <div className="cp-composer-start">
+            <div className="cp-menu-wrap" ref={plusRef}>
+              <button
+                type="button"
+                className="cp-plus-trigger"
+                disabled={blocked || submitting}
+                aria-label={t("copilot.composer.add")}
+                title={t("copilot.composer.add")}
+                aria-haspopup="menu"
+                aria-expanded={plusOpen}
+                onClick={() => setPlusOpen((open) => !open)}
+              >
+                <Plus size={18} aria-hidden/>
+              </button>
+              {plusOpen && <div className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}>
+                <button type="button" role="menuitem" className="cp-menu-item" onClick={insertSkillMention}>
+                  <AtSign size={16} aria-hidden/>
+                  <span>{t("copilot.composer.skills")}</span>
+                </button>
+                {privateThread && !going && <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setPlusOpen(false); setPicking(true); }}>
+                  <Layers size={16} aria-hidden/>
+                  <span>{t("copilot.sources")}</span>
+                </button>}
+              </div>}
+            </div>
+            {privateThread && !going && <SourceTrigger open={picking} onOpen={() => setPicking(true)} disabled={submitting}/>}
+          </div>
+          {!blocked && (privateThread ? privateRecorder : <Suspense fallback={null}>
+            <VoiceInput key={sends} use={COPILOT_VOICE_USE} editor={field} onText={heard} showSettings={false} {...(hints.length ? { hints } : {})}/>
+          </Suspense>)}
+          {going && !draft.trim()
+            ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={20} aria-hidden/></button>
+            : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked || submitting || (!going && !turnSources.ready)}><ArrowUp size={18} aria-hidden/></button>}
+        </div>
+      </form>
+      <p className="cp-notice">{t("copilot.notice")}</p>
+    </div>
   </div>;
 }

@@ -46,7 +46,7 @@ export const skinClasses: readonly string[] = [
   "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
   "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip", "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
   "ow-voice-send", "ow-voice-settings", "ow-voice-status", "ow-voice-time", "ow-voice-words", "own", "panel-button",
-  "panel-open", "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
+  "panel-expanded", "panel-open", "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
   "pc-mention", "pc-name", "pc-names", "pc-popup", "pc-sections", "pc-trigger", "pc-unavailable", "ph", "ph-bar", "ph-bar-end",
   "ph-bar-navigation", "ph-bar-start", "ph-brand-logo", "ph-card", "ph-card-meta", "ph-card-row", "ph-card-thumb",
   "ph-card-title", "ph-check", "ph-drawer", "ph-drawer-foot", "ph-drawer-head", "ph-empty", "ph-fab", "ph-file-home",
@@ -69,7 +69,7 @@ export const skinClasses: readonly string[] = [
   "setup-typed-rest", "sh-add", "sh-avatar", "sh-check", "sh-chip",
   "sh-dialog", "sh-error", "sh-field", "sh-filled", "sh-fixed", "sh-foot", "sh-general", "sh-head", "sh-icon",
   "sh-locked", "sh-note", "sh-outlined", "sh-people", "sh-plain", "sh-role", "sh-setting", "sh-settings", "sh-small",
-  "sh-suggestions", "sh-text", "sh-toast", "sh-who", "side-panel", "side-panel-error", "side-panel-loading", "sign-in", "sign-in-actions",
+  "sh-suggestions", "sh-text", "sh-toast", "sh-who", "side-panel", "side-panel-error", "side-panel-loading", "side-panel-resizer", "side-panel-resizing", "sign-in", "sign-in-actions",
   "sign-in-brand", "sign-in-brand-name", "sign-in-card", "sign-in-check", "sign-in-chip", "sign-in-error", "sign-in-field", "sign-in-foot",
   "sign-in-head", "sign-in-invitation", "sign-in-lead", "sign-in-or", "sign-in-out", "sign-in-person",
   "sign-in-pillars", "sign-in-shell", "sign-in-showcase", "sign-in-stage", "sign-in-staged", "sign-in-tagline",
@@ -84,7 +84,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-popup-open", "data-print-restricted", "data-theme"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-panel-expanded", "data-popup-open", "data-print-restricted", "data-theme"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

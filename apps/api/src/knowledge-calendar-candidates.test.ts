@@ -66,8 +66,10 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": Calendar 
   const current = await calls();
   const [hit] = await find("cafe", { ...range("2031-05-16"), person: "bob" }, bob);
   assert.equal(hit?.resource.id, following.id);
-  assert.equal(hit.anchor.kind, "source");
-  assert.equal(new URLSearchParams(hit.anchor.href.split("?")[1]).get("start"), slot("2031-05-16").start);
+  assert.equal(hit.anchor.kind, "calendarEvent");
+  assert.equal(hit.anchor.calendarId, calendar);
+  assert.equal(hit.anchor.eventId, following.id);
+  assert.equal(hit.anchor.occurrence, slot("2031-05-16").start);
   const opened = await calls();
   // The provider opens the candidate; the aggregate reopens the selected passage before returning its text.
   assert.equal(opened["event.get"] - current["event.get"], 2);

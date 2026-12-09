@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError } from "@open-workspace/core/errors";
+import type { PassageAnchor } from "@open-workspace/core/knowledge";
 import { expandSeries } from "@open-workspace/intl/recurrence";
 import { dateOf, instant, type ITimeService } from "@open-workspace/intl/time";
 import type { CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -13,6 +14,25 @@ const type = "calendar.event";
 const day = 86_400_000;
 const earliest = Date.parse("0001-01-01T00:00:00Z"), latest = Date.parse("9999-12-31T00:00:00Z");
 
+export type CalendarEventAnchor = Extract<PassageAnchor, { kind: "calendarEvent" }>;
+
+/** Constructs a canonical `calendarEvent` `PassageAnchor` for a readable calendar event & occurrence (Z.17 E.8, E.9). */
+export function buildCalendarEventAnchor(
+  event: Pick<EventView, "id" | "calendar">,
+  occurrence?: Pick<OccurrenceView, "start"> | string,
+): CalendarEventAnchor | undefined {
+  const calendarId = event.calendar.trim();
+  const eventId = event.id.trim();
+  if (!calendarId || !eventId) return undefined;
+  const occurrenceValue = typeof occurrence === "string" ? occurrence.trim() : occurrence?.start.trim();
+  return {
+    kind: "calendarEvent",
+    calendarId,
+    eventId,
+    ...(occurrenceValue ? { occurrence: occurrenceValue } : {}),
+  };
+}
+
 export function calendarKnowledge(registry: CapabilityRegistry, repository: CalendarRepository, time: ITimeService): NativeKnowledgeSource {
   function occurrences(context: ExecutionContext, from: number, to: number) {
     return productRead<{ occurrences: OccurrenceView[] }>(registry, context, "calendar.event.list", {
@@ -21,13 +41,16 @@ export function calendarKnowledge(registry: CapabilityRegistry, repository: Cale
   }
   function passages(context: ExecutionContext, event: EventView, occurrence: OccurrenceView) {
     if (event.hidden || occurrence.hidden || event.calendar !== occurrence.calendar) return [];
+    const anchor = buildCalendarEventAnchor(event, occurrence);
+    if (!anchor) return [];
     const people = [event.createdBy, ...event.attendees.map(p => p.id),
       ...(event.occurrences?.find(item => item.recurrenceId === occurrence.recurrenceId)?.attendees.map(p => p.id) ?? [])];
     const date = dateOf(time.toLocal(occurrence.start, context.localization?.timeZone ?? "UTC"));
     const query = new URLSearchParams({ event: event.id, start: occurrence.start });
     return productPassages({ context, type, id: event.id, revision: String(event.version), at: Date.parse(occurrence.start),
       places: [{ type: "calendar.calendar", id: event.calendar }], href: "#/calendar/day/" + date + "?" + query,
-      people, prefix: occurrence.start, fields: [["title", occurrence.title], ["description", event.description], ["location", occurrence.location]] });
+      people, prefix: occurrence.start, fields: [["title", occurrence.title], ["description", event.description], ["location", occurrence.location]] })
+      .map(hit => ({ ...hit, anchor }));
   }
   return {
     module: "calendar", placeTypes: ["calendar.calendar"],

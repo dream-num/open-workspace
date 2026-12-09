@@ -26,8 +26,8 @@ export interface TodoDraft { date?: PlainDate; list?: string; parent?: string }
 const pad = (value: number) => String(value).padStart(2, "0");
 const plusHour = (clock: string) => { const [hours, minutes] = clock.split(":").map(Number); return `${pad(Math.min(23, hours + 1))}:${pad(minutes)}`; };
 
-export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChanged }: {
-  todo?: Todo; draft?: TodoDraft; lists: TodoList[]; zone: TimeZoneId; me: string; onClose: () => void; onChanged: (message: string, keepOpen?: boolean) => void;
+export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, onClose, onChanged }: {
+  todo?: Todo; draft?: TodoDraft; highlighted?: boolean; lists: TodoList[]; zone: TimeZoneId; me: string; onClose: () => void; onChanged: (message: string, keepOpen?: boolean) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -141,8 +141,8 @@ export function TodoPanel({ todo: given, draft, lists, zone, me, onClose, onChan
   const waitsForMe = pending && (todo?.assignedTo ? todo.assignedTo.id === me : todo?.owner.id === me);
   const link = sourceLink(todo?.source);
 
-  return <Modal className="cal-details cal-todo" labelledBy={heading} onClose={onClose}>
-    <form onSubmit={save}>
+  return <Modal className={highlighted ? "cal-details cal-todo cal-anchor-detail" : "cal-details cal-todo"} labelledBy={heading} onClose={onClose}>
+    <form onSubmit={save} data-anchor-highlight={highlighted ? "true" : undefined} data-task-id={todo?.id} data-list-id={todo?.list}>
       <div className="cal-details-actions">
         {editable && !pending && <button type="button" className={`cal-round cal-star ${starred ? "starred" : ""}`} aria-pressed={starred}
           aria-label={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")} title={t(starred ? "calendar.tasks.unstar" : "calendar.tasks.star")}

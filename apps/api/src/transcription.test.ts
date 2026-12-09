@@ -94,8 +94,9 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": authorize
   };
   const [spoken] = await speechSearch("meeting");
   assert.equal(spoken.resource.id, transcript);
-  assert.equal(spoken.anchor.kind, "source");
-  assert.equal(spoken.anchor.href, "#/meet/transcript/" + transcript + "/" + expectedRevision + "?segment=mic-1%3A0");
+  assert.equal(spoken.anchor.kind, "transcriptSegment");
+  assert.equal(spoken.anchor.transcriptRevision, String(expectedRevision));
+  assert.equal(spoken.anchor.segmentId, "mic-1:0");
   assert.deepEqual(await speechSearch("meeting", { person: "ada" }), [], "a microphone or unconfirmed model label does not identify the speaker");
   const place = { workspace: "default", type: "recording.recording", id: recording };
   assert.equal((await speechSearch("meeting", { place, from: spoken.updatedAt, to: spoken.updatedAt + 1 }))[0].id, spoken.id);

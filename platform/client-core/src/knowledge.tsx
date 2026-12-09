@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
-import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspace/core/navigation";
+import { passageAnchorHref } from "@open-workspace/core/anchors";
+import { conversationRoute, isInternalRoute } from "@open-workspace/core/navigation";
 import { passageFields, type KnowledgeAnswer, type KnowledgePassage, type KnowledgeSearchInput, type KnowledgeSearchPage, type PassageField } from "@open-workspace/core/knowledge";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
@@ -21,7 +21,7 @@ export function passageHref(passage: KnowledgePassage) {
   const { anchor, resource } = passage;
   if (anchor.kind === "minutes" || anchor.kind === "source") return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
   if (anchor.kind === "message") return "#" + conversationRoute(anchor.conversation, anchor.thread, resource.id);
-  if (resource.type === FILE_RESOURCE_TYPE) return "#" + documentRoute(resource.id) + "?" + new URLSearchParams({ passage: passage.id, revision: passage.revision });
+  return passageAnchorHref(resource, anchor, { passageId: passage.id, revision: passage.revision });
 }
 
 function columnName(column: number) {
@@ -73,7 +73,7 @@ export function PassageLinks({ passages, name, newTab, highlight, action }: {
     const position = anchor.kind === "cell" ? columnName(anchor.column) + (anchor.row + 1)
       : anchor.kind === "range" ? columnName(anchor.startColumn) + (anchor.startRow + 1) + "–" + columnName(anchor.endColumn) + (anchor.endRow + 1)
       : anchor.kind === "page" ? t("workspace.search.page", { number: anchor.page })
-      : anchor.kind === "minutes" ? Math.floor(anchor.startMs / 60000) + ":" + String(Math.floor(anchor.startMs / 1000) % 60).padStart(2, "0") : "";
+      : anchor.kind === "minutes" || anchor.kind === "transcriptSegment" ? Math.floor(anchor.startMs / 60000) + ":" + String(Math.floor(anchor.startMs / 1000) % 60).padStart(2, "0") : "";
     const when = source.updatedAt > 0 ? new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(source.updatedAt) : "";
     return <li key={source.id} className="ws-result-card">
       <div className="ws-result-head">

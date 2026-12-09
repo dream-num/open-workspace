@@ -453,10 +453,12 @@ audio.mr-player { background: transparent; }
 .mr-anchor-notice { margin-block: 0 12px; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-14); }
 .mr-passage-head { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 .mr-passage-head strong { color: var(--ow-color-on-primary-container); }
-.mr-passage-head button, .mr-original { padding: 4px; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; cursor: pointer; }
+.mr-passage-head button, .mr-original, .mr-evidence-action { padding: 4px; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; cursor: pointer; }
 .mr-passage-head button { font-variant-numeric: tabular-nums; font-weight: 600; }
 .mr-passage-words { display: block; padding: 4px 0; border: 0; background: transparent; color: var(--ow-color-on-surface); font: inherit; line-height: 1.5; text-align: start; white-space: pre-wrap; cursor: pointer; }
-.mr-original { font-size: var(--ow-font-size-13); }
+.mr-original, .mr-evidence-action { font-size: var(--ow-font-size-13); }
+.mr-evidence-action { margin-inline-start: 8px; }
+.mr-evidence-action:hover { text-decoration: underline; }
 .mr-passages button:enabled:hover { text-decoration: underline; }
 .mr-passages button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .mr-passages :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }

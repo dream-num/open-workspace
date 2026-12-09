@@ -347,6 +347,7 @@ export interface MessageActions {
   pin?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
+  useAsEvidence?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
 }
 
@@ -544,12 +545,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
           ? <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>
           : null
       ) : (mine || manager) && <button type="button" aria-label={t("chat.remove")} title={t("chat.remove")} onClick={() => actions.remove!(message)}><Trash2 size={18}/></button>)}
-      {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
+      {(actions.quote || actions.forward || actions.pin || actions.makeDecision || actions.proposeForDecision || actions.useAsEvidence) && !message.unavailable && <Popover className="ch-forward-options" label={t("chat.moreOptions")} icon={<EllipsisVertical size={18}/>}>
         {actions.quote && <button type="button" onClick={() => actions.quote!(message)}><Reply size={18}/>{t("chat.quote.action")}</button>}
         {actions.forward && <button type="button" onClick={() => actions.forward!(message)}><Reply size={18} className="ch-forward-icon"/>{t("chat.forward.action")}</button>}
         {actions.pin && conversation.kind !== "self" && <button type="button" onClick={() => actions.pin!(message)}><Bookmark size={18}/>{t("chat.pin.action")}</button>}
         {actions.makeDecision && <button type="button" data-testid="chat-make-decision" onClick={() => actions.makeDecision!(message)}><ListChecks size={18}/>{t("chat.makeDecision")}</button>}
         {actions.proposeForDecision && <button type="button" data-testid="chat-propose-for-decision" onClick={() => actions.proposeForDecision!(message)}><ListChecks size={18}/>{t("chat.proposeForDecision")}</button>}
+        {actions.useAsEvidence && <button type="button" data-testid="chat-use-as-evidence" onClick={() => actions.useAsEvidence!(message)}><Bookmark size={18}/>{t("chat.useAsEvidence")}</button>}
       </Popover>}
       <button type="button" aria-label={t("chat.copyLink")} title={t("chat.copyLink")} onClick={() => actions.copyLink(message)}><LinkIcon size={18}/></button>
       {reacting && <EmojiPicker onPick={(emoji) => { setReacting(false); actions.react(message, emoji, true); }} onClose={() => setReacting(false)}/>}

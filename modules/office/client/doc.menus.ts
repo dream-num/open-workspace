@@ -1,4 +1,12 @@
+import { session as readAccountSession } from "@open-workspace/client-core/account";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
+import { buildDocParagraphEvidenceTarget } from "./evidence-anchor";
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Highlighter, ImagePlus, IndentDecrease,
   IndentIncrease, Italic, Link, List, ListChecks, ListOrdered, MessageSquarePlus, PaintRoller, Printer,
@@ -272,6 +280,30 @@ function allMenus(session: DocSession): MenuGroup<Context>[] {
       { id: "tools.word-count", label: "Word count", shortcut: "Mod+Shift+C", run: wordCount },
       "separator",
       translateEntry("doc", "Translate document"),
+      ...(hasDecisionEvidencePicker() ? [{
+        id: "tools.use-as-evidence.paragraph",
+        label: "Use paragraph as evidence…",
+        phone: true,
+        blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
+        run: async ({ session: currentSession, file }: Context) => {
+          const active = currentSession.activeParagraph();
+          const account = await readAccountSession().catch(() => undefined);
+          const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+          return openDecisionEvidencePicker(
+            buildDocParagraphEvidenceTarget({
+              workspace,
+              fileId: file.id,
+              fileName: file.name,
+              start: active?.start ?? 0,
+              segmentId: active?.segmentId,
+              text: active?.text,
+              prefix: active?.prefix,
+              suffix: active?.suffix,
+              revision: String(contentRevision(file)),
+            }),
+          );
+        },
+      }] : []),
       unavailable("tools.notifications", "Notification settings", "server"),
       unavailable("tools.accessibility", "Accessibility", "unsupported"),
     ] },

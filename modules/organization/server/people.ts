@@ -5,7 +5,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { LocaleTag } from "@open-workspace/core/localization";
 import { administers, type Group, type Member } from "@open-workspace/core/organization";
 import {
-  GET_LIMIT, GROUP_CARD_MEMBERS, peopleCapabilities, SEARCH_LIMIT, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryRank,
+  GET_LIMIT, GROUP_CARD_MEMBERS, peopleCapabilities, SEARCH_LIMIT, type DirectoryCard, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState, type DirectoryRank,
   type GroupCardMember, type PeopleSearchInput, type PeopleSearchResult,
 } from "@open-workspace/core/people";
 import { contentLanguage, indexText, searchQuery, type IndexedText } from "@open-workspace/intl/search";
@@ -75,6 +75,8 @@ export interface DirectorySources {
   visibleDepartments?(context: ExecutionContext): Promise<Set<string> | undefined>;
   /** Effective employee directory administration rules for the workspace (BP38; ORG-BP-002). */
   directorySettings?(workspace: string): Promise<DirectoryAdminSettings>;
+  /** Whether departed (not erased) members keep their last profile photo (`organization.departed.showAvatar`, OFF1). */
+  showDepartedAvatar?(workspace: string): Promise<boolean>;
   log?(error: unknown): void;
 }
 
@@ -208,7 +210,19 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       const active = new Map(members.map((member) => [member.userId, member]));
       for (const agent of await agents(context, seen)) {
         const person = active.get(agent.of);
-        if (person) candidates.push({ kind: "agent", id: agent.id, name: agent.name, ...(agent.picture ? { picture: agent.picture } : {}), of: agent.of, ofName: person.name });
+        if (person) {
+          candidates.push({
+            kind: "agent",
+            id: agent.id,
+            name: agent.name,
+            ...(agent.picture ? { picture: agent.picture } : {}),
+            of: agent.of,
+            ofName: person.name,
+            ...(person.picture ? { ofPicture: person.picture } : {}),
+            ofState: "active",
+            ...(agent.face ? { face: agent.face } : {}),
+          });
+        }
       }
     }
 
@@ -331,26 +345,27 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       }
     }
 
-    const org = members.length > 0 ? await repository.organization(context.workspace) : undefined;
+    const org = members.length > 0 || asked.length > 0 ? await repository.organization(context.workspace) : undefined;
     const rules = sources.directorySettings ? await sources.directorySettings(context.workspace).catch(() => undefined) : undefined;
     const adminViewer = isDirectoryAdmin(context);
     const visibleFields = new Set<string>(rules?.visibleFields ?? ["title", "department", "manager", "phone", "location", "customAttributes"]);
     const attrDefsByKey = new Map((rules?.customAttributes ?? []).map((attr) => [attr.key, attr]));
     const isGuest = context.role === "guest";
     const externalMode = rules?.externalSharing ?? "organization_users";
+    const canSeeFieldFor = (fullView: boolean, field: string) => {
+      if (fullView) return true;
+      if (isGuest) {
+        if (externalMode === "none") return false;
+        if (externalMode === "organization_users") return (field === "title" || field === "department") && visibleFields.has(field);
+        return visibleFields.has(field);
+      }
+      return visibleFields.has(field);
+    };
 
     for (const member of members) {
       const selfView = member.userId === context.actor.id;
       const fullView = adminViewer || selfView;
-      const canSeeField = (field: string) => {
-        if (fullView) return true;
-        if (isGuest) {
-          if (externalMode === "none") return false;
-          if (externalMode === "organization_users") return (field === "title" || field === "department") && visibleFields.has(field);
-          return visibleFields.has(field);
-        }
-        return visibleFields.has(field);
-      };
+      const canSeeField = (field: string) => canSeeFieldFor(fullView, field);
       const card: DirectoryCard = personEntry(member, isGuest && externalMode === "none" && !selfView);
       if (member.bio) card.bio = member.bio;
       if (org?.name) card.organizationName = org.name;
@@ -396,6 +411,53 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
       if (zone) card.timeZone = zone;
       found.set(member.userId, card);
     }
+    // Resolve departed/erased member ids into read-only historical cards (OFF1). Active organization members resolve
+    // any departed member in the workspace; guests resolve only departed people they share a place with.
+    const unresolvedPeople = asked.filter((id) => !found.has(id) && (seen.organization || seen.people?.has(id)));
+    let departedAvatarAllowed: boolean | undefined;
+    const allowDepartedAvatar = async () => {
+      if (departedAvatarAllowed === undefined) {
+        departedAvatarAllowed = sources.showDepartedAvatar
+          ? await sources.showDepartedAvatar(context.workspace).catch(() => true)
+          : true;
+      }
+      return departedAvatarAllowed;
+    };
+    if (unresolvedPeople.length > 0) {
+      const snapshots = await repository.memberSnapshots(context.workspace, unresolvedPeople);
+      const departedSnapshots = snapshots.filter((entry) => entry.state === "departed");
+      if (departedSnapshots.length > 0) {
+        const keepAvatar = await allowDepartedAvatar();
+        for (const snapshot of departedSnapshots) {
+          if (snapshot.erased || snapshot.erasedAt !== undefined) {
+            found.set(snapshot.userId, {
+              kind: "person",
+              id: snapshot.userId,
+              name: "Former user",
+              memberState: "erased",
+              ...(snapshot.departedAt !== undefined ? { departedAt: snapshot.departedAt } : {}),
+              ...(org?.name ? { organizationName: org.name } : {}),
+            });
+            continue;
+          }
+          const card: DirectoryCard = {
+            kind: "person",
+            id: snapshot.userId,
+            name: snapshot.name || "Former user",
+            ...(snapshot.email && !(isGuest && externalMode === "none") ? { email: snapshot.email } : {}),
+            ...(keepAvatar && snapshot.picture ? { picture: snapshot.picture } : {}),
+            ...(snapshot.role === "guest" ? { guest: true as const } : {}),
+            memberState: "departed",
+            ...(snapshot.departedAt !== undefined ? { departedAt: snapshot.departedAt } : {}),
+            ...(org?.name ? { organizationName: org.name } : {}),
+            ...(snapshot.title && canSeeFieldFor(adminViewer, "title") ? { title: snapshot.title } : {}),
+            ...(snapshot.departmentPath && canSeeFieldFor(adminViewer, "department") ? { departmentPath: snapshot.departmentPath } : {}),
+          };
+          found.set(snapshot.userId, card);
+        }
+      }
+    }
+
     const cards = groups.filter((group) => asked.includes(group.id) && !found.has(group.id));
     if (cards.length && sees) {
       const active = new Map((await people(context, seen)).map((member) => [member.userId, member]));
@@ -405,10 +467,44 @@ export function peopleDirectory(repository: OrganizationRepository, sources: Dir
     const missing = asked.filter((id) => !found.has(id));
     if (missing.length && seen.organization) {
       const active = new Map((await people(context, seen)).map((member) => [member.userId, member]));
-      for (const agent of await agents(context, seen)) {
-        const person = active.get(agent.of);
-        if (person && missing.includes(agent.id)) {
-          found.set(agent.id, { kind: "agent", id: agent.id, name: agent.name, ...(agent.picture ? { picture: agent.picture } : {}), of: agent.of, ofName: person.name });
+      const listedAgents = await agents(context, seen);
+      const matchedAgents = listedAgents.filter((agent) => missing.includes(agent.id));
+      const nonActiveOwners = [...new Set(matchedAgents.map((agent) => agent.of).filter((ownerId) => !active.has(ownerId)))];
+      const departedOwners = nonActiveOwners.length > 0
+        ? new Map((await repository.memberSnapshots(context.workspace, nonActiveOwners)).filter((entry) => entry.state === "departed").map((entry) => [entry.userId, entry]))
+        : new Map<string, Member>();
+      const keepAvatar = departedOwners.size > 0 ? await allowDepartedAvatar() : true;
+      for (const agent of matchedAgents) {
+        const activeOwner = active.get(agent.of);
+        if (activeOwner) {
+          found.set(agent.id, {
+            kind: "agent",
+            id: agent.id,
+            name: agent.name,
+            ...(agent.picture ? { picture: agent.picture } : {}),
+            of: agent.of,
+            ofName: activeOwner.name,
+            ...(activeOwner.picture ? { ofPicture: activeOwner.picture } : {}),
+            ofState: "active",
+            ...(agent.face ? { face: agent.face } : {}),
+          });
+          continue;
+        }
+        const departedOwner = departedOwners.get(agent.of);
+        if (departedOwner) {
+          const erased = Boolean(departedOwner.erased || departedOwner.erasedAt !== undefined);
+          const ofState: DirectoryMemberState = erased ? "erased" : "departed";
+          found.set(agent.id, {
+            kind: "agent",
+            id: agent.id,
+            name: agent.name,
+            ...(agent.picture ? { picture: agent.picture } : {}),
+            of: agent.of,
+            ofName: erased ? "Former user" : (departedOwner.name || "Former user"),
+            ...(!erased && keepAvatar && departedOwner.picture ? { ofPicture: departedOwner.picture } : {}),
+            ofState,
+            ...(agent.face ? { face: agent.face } : {}),
+          });
         }
       }
     }

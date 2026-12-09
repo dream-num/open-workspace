@@ -34,10 +34,13 @@ import {
 } from "@open-workspace/core/decisions";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
+import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
+import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
 import {
   DECISIONS_PORT,
+  DECISION_AGENT_REVIEW_PORT,
   DECISION_EVIDENCE_PORT,
   DECISION_RIGHTS_PORT,
   DECISION_SOURCE_PORT,
@@ -49,6 +52,10 @@ import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { PENDING_CHANGES_PORT } from "@open-workspace/server-core/pending-changes";
+import { agentDecisionCapabilities, agentDecisionEvents } from "./agent-decision-capabilities.ts";
+import { registerAgentDecisionRoutes } from "./agent-decision-routes.ts";
+import { createAgentDecisionService } from "./agent-decision-service.ts";
 import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
 import { DECISION_EVIDENCE_REPOSITORY, memoryDecisionEvidenceRepository } from "./evidence-repository.ts";
 import { createDecisionEvidenceService } from "./evidence-service.ts";
@@ -67,10 +74,18 @@ const notificationTexts = {
   "en-US": {
     "decisions.notify.waiting": "Decision waiting for you: {question}",
     "decisions.notify.waitingBody": "Current state: {state}. Review options, materials, and record your decision.",
+    "decisions.notify.agentPending": "Agent proposed a decision for your review: {question}",
+    "decisions.notify.agentPendingBody": "Proposed choice: {option}. Confirm or decline in one click.",
+    "decisions.notify.agentDecided": "Decided by an agent without review: {question}",
+    "decisions.notify.agentDecidedBody": "Chosen option: {option}. Review or reopen during the review window.",
   },
   "zh-CN": {
     "decisions.notify.waiting": "待您决策：{question}",
     "decisions.notify.waitingBody": "当前状态：{state}。请查看选项与依据材料并记录您的决定。",
+    "decisions.notify.agentPending": "智能体提交了待您确认的决策：{question}",
+    "decisions.notify.agentPendingBody": "建议方案：{option}。您可一键确认或退回。",
+    "decisions.notify.agentDecided": "智能体已在授权范围内自动决策：{question}",
+    "decisions.notify.agentDecidedBody": "所选方案：{option}。可在复核期内随时查看或重开。",
   },
 };
 
@@ -302,9 +317,20 @@ export const decisions: ServerModule = {
     version: "0.1.0",
     platform: PLATFORM_API,
     requires: [DECISIONS_REPOSITORY, EVENTS],
-    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT],
-    optional: [DECISION_EVIDENCE_REPOSITORY, DECISION_RIGHTS_PORT, AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
-    events: [...decisionEvents, ...decisionEvidenceEvents],
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT, DECISION_EVIDENCE_PORT, DECISION_AGENT_REVIEW_PORT],
+    optional: [
+      DECISION_EVIDENCE_REPOSITORY,
+      AUTHORIZATION,
+      NOTIFICATIONS,
+      MEMBERSHIPS,
+      PASSAGE_SOURCES,
+      CAPABILITIES,
+      { ...DECISION_RIGHTS_PORT, lookup: "on-use" },
+      { ...PENDING_CHANGES_PORT, lookup: "on-use" },
+      { ...ADMIN_PRIVILEGES, lookup: "on-use" },
+      { ...AUDIT_LOG, lookup: "on-use" },
+    ],
+    events: [...decisionEvents, ...decisionEvidenceEvents, ...agentDecisionEvents],
     knowledge: {
       facts: [
         {
@@ -382,6 +408,7 @@ export const decisions: ServerModule = {
       authorization,
       notifications,
       memberships: services.find(MEMBERSHIPS),
+      decisionRights: getDecisionRights,
       capabilities: getCapabilities,
       isOn,
       now: server.now,
@@ -422,9 +449,24 @@ export const decisions: ServerModule = {
       decisionRights: getDecisionRights,
     });
 
+    const agentDecisions = createAgentDecisionService({
+      repository: services.get(DECISIONS_REPOSITORY),
+      events: services.get(EVENTS),
+      decisionRights: () => services.find(DECISION_RIGHTS_PORT),
+      pendingChanges: () => services.find(PENDING_CHANGES_PORT),
+      adminPrivileges: () => services.find(ADMIN_PRIVILEGES),
+      notifications,
+      audit: services.find(AUDIT_LOG),
+      hydrateDecision: service.hydrateDecision,
+      requireReadableDecision: service.requireReadableDecision,
+      now: server.now,
+    });
+    if (server.app) registerAgentDecisionRoutes(server, () => services.find(CAPABILITIES));
+
     services.provide(DECISIONS_PORT, service.decisionsPort);
     services.provide(DECISION_SOURCE_PORT, service.sourcePort);
     services.provide(DECISION_EVIDENCE_PORT, evidenceService.evidencePort);
+    services.provide(DECISION_AGENT_REVIEW_PORT, agentDecisions.reviewPort);
     services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, decisionPassageSource);
 
     registerEvidenceRoutes({
@@ -1118,6 +1160,10 @@ export const decisions: ServerModule = {
         },
         output: proposalViewSchema,
       }, (input, context) => service.declineProposal(context, input)),
+      ...agentDecisionCapabilities(agentDecisions).map((cap) => ({
+        ...cap,
+        availability: memberAvailability,
+      })),
     ];
 
     return {

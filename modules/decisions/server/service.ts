@@ -35,6 +35,7 @@ import type {
   DecisionListQuery,
   DecisionProposalInput,
   DecisionProposalOptionInput,
+  DecisionRightsPort,
   DecisionSourceKind,
   DecisionSourcePort,
   DecisionSourceProvider,
@@ -80,6 +81,7 @@ export interface DecisionsServiceOptions {
   authorization?: Authorization;
   notifications?: Notifications;
   memberships?: Memberships;
+  decisionRights?: () => DecisionRightsPort | undefined;
   capabilities?: () => CapabilityRegistry | undefined;
   isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
@@ -383,11 +385,16 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, role: "manager" } });
           continue;
         }
-        if (context.role === "guest" || context.actor.kind === "service" || !canReadDecision(context, d)) {
+        if (context.role === "guest" || context.actor.kind === "service") {
           placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
           continue;
         }
-        if (canManageGovernance(context, d)) {
+        const resolvedDecider = await isResolvedRightsDecider(context, d);
+        if (!canReadDecision(context, d) && !resolvedDecider) {
+          placements.set(id, { owner: d.ownerId, parents: [], boundary: { id, hidden: true } });
+          continue;
+        }
+        if (canManageGovernance(context, d) || resolvedDecider) {
           placements.set(id, {
             owner: d.ownerId,
             parents: [],
@@ -473,11 +480,57 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     );
   }
 
+  function isDelegatedParticipant(userId: string, d: StoredDecision): boolean {
+    if (d.agentDecision?.delegatingUserId === userId) return true;
+    const pending = d.fields?.pendingAgentDecision as { delegatingUserId?: string } | undefined;
+    return pending?.delegatingUserId === userId;
+  }
+
+  const SERVER_OWNED_AGENT_FIELD_KEYS = [
+    "pendingAgentDecision",
+    "reopenedAgentDecisions",
+    "unreviewedAgentDecision",
+    "agentDecisionReviewStatus",
+    "lastReopenedAt",
+    "lastReopenedBy",
+  ] as const;
+
+  async function isResolvedRightsDecider(context: ExecutionContext, d: StoredDecision): Promise<boolean> {
+    if (isDelegatedParticipant(context.actor.id, d)) return true;
+    const port = options.decisionRights?.();
+    if (!port) return false;
+    const rawAmount = d.fields?.amount;
+    const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+    const currency = typeof d.fields?.currency === "string" && d.fields.currency.trim() ? d.fields.currency.trim() : undefined;
+    let safeFields: Record<string, unknown> | undefined;
+    if (d.fields) {
+      safeFields = { ...d.fields };
+      if (amount === undefined) delete safeFields.amount;
+      if (currency === undefined) delete safeFields.currency;
+    }
+    try {
+      const resolved = await port.whoDecides(context, {
+        decisionTypeId: d.typeId ?? "default",
+        departmentId: d.departmentId,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
+        ...(d.sensitivityLabelId ? { sensitivityLabelId: d.sensitivityLabelId } : {}),
+        reversibility: d.reversibility,
+        ...(safeFields ? { fields: safeFields } : {}),
+        requesterUserId: context.actor.id,
+      });
+      return resolved.matchedRuleIds.length > 0 && resolved.deciders.some((p) => p.userId === context.actor.id);
+    } catch (err) {
+      if (err instanceof WorkspaceError && err.code === "invalid_input") return false;
+      throw err;
+    }
+  }
+
   function canReadDecision(context: ExecutionContext, d: StoredDecision): boolean {
     if (d.workspaceId !== context.workspace) return false;
     if (context.actor.kind === "system") return true;
     // Z.1 & KNO-003: No blanket admin bypass; workspace admins only see decisions they participate in.
-    return isParticipant(context.actor.id, d);
+    return isParticipant(context.actor.id, d) || isDelegatedParticipant(context.actor.id, d);
   }
 
   function canManageGovernance(context: ExecutionContext, d: StoredDecision): boolean {
@@ -835,7 +888,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
 
   async function requireReadableDecision(context: ExecutionContext, decisionId: string): Promise<StoredDecision> {
     const stored = await repository.getDecision(context.workspace, decisionId);
-    if (!stored || !canReadDecision(context, stored)) {
+    if (!stored || (!canReadDecision(context, stored) && !(await isResolvedRightsDecider(context, stored)))) {
       throw new WorkspaceError("not_found", "Decision not found.");
     }
     if (authorization && context.actor.kind !== "system") {
@@ -995,7 +1048,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       assumptions: [],
       dependsOnIds: uniqueStrings(input.dependsOnIds),
       outcomeSteps: [],
-      fields: input.fields ?? null,
+      fields: (() => {
+        if (!input.fields) return null;
+        if (context.actor.kind === "system") return { ...input.fields };
+        const sanitized: Record<string, unknown> = { ...input.fields };
+        for (const key of SERVER_OWNED_AGENT_FIELD_KEYS) {
+          delete sanitized[key];
+        }
+        return sanitized;
+      })(),
       version: 1,
       createdBy: context.actor.id,
       createdAt: at,
@@ -1106,10 +1167,17 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       });
       if (batch.length === 0) break;
       for (const d of batch) {
-        if (!canReadDecision(context, d)) continue;
+        let resolvedDecider: boolean | undefined;
+        const checkResolvedDecider = async (): Promise<boolean> => {
+          if (resolvedDecider === undefined) {
+            resolvedDecider = await isResolvedRightsDecider(context, d);
+          }
+          return resolvedDecider;
+        };
+        if (!canReadDecision(context, d) && !(await checkResolvedDecider())) continue;
         if (query.participantUserId && !isParticipant(query.participantUserId, d)) continue;
         if (query.deciderUserId && !d.deciderIds.includes(query.deciderUserId)) continue;
-        if (query.role === "decider" && !d.deciderIds.includes(uid)) continue;
+        if (query.role === "decider" && !d.deciderIds.includes(uid) && !(await checkResolvedDecider())) continue;
         if (query.role === "owner" && d.ownerId !== uid) continue;
         if (query.role === "consulted" && !d.consultedIds.includes(uid)) continue;
         if (query.role === "informed" && !d.informedIds.includes(uid)) continue;
@@ -1241,7 +1309,25 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (input.sensitivityLabelId !== undefined) { next.sensitivityLabelId = input.sensitivityLabelId; changedFields.push("sensitivityLabelId"); }
     if (input.expectedOutcome !== undefined) { next.expectedOutcome = input.expectedOutcome; changedFields.push("expectedOutcome"); }
     if (input.dependsOnIds !== undefined) { next.dependsOnIds = uniqueStrings(input.dependsOnIds); changedFields.push("dependsOnIds"); }
-    if (input.fields !== undefined) { next.fields = { ...(stored.fields ?? {}), ...input.fields }; changedFields.push("fields"); }
+    if (input.fields !== undefined) {
+      const mergedFields: Record<string, unknown> = { ...(stored.fields ?? {}), ...input.fields };
+      // Part N.5: outside-content provenance flags are monotonic once set and cannot be cleared via updateDecision.
+      if (stored.fields?.outsideContent === true) mergedFields.outsideContent = true;
+      if (stored.fields?.sourceOutsideOrg === true) mergedFields.sourceOutsideOrg = true;
+      if (stored.fields?.outsideOrg === true) mergedFields.outsideOrg = true;
+      // Preserve/strip all server-owned agent decision tracking fields against manual forgery or clobbering.
+      if (context.actor.kind !== "system") {
+        for (const key of SERVER_OWNED_AGENT_FIELD_KEYS) {
+          if (stored.fields?.[key] !== undefined) {
+            mergedFields[key] = stored.fields[key];
+          } else {
+            delete mergedFields[key];
+          }
+        }
+      }
+      next.fields = mergedFields;
+      changedFields.push("fields");
+    }
 
     const becameReady = stored.state !== "ready" && next.state === "ready";
     await repository.atomically(async (store) => {
@@ -1329,9 +1415,11 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       decidedByKind: null,
       decidedAt: null,
       recommendations: clearedRecommendations,
+      agentDecision: null,
       fields: {
         ...(stored.fields ?? {}),
         previousChoices: prevChoices,
+        ...(stored.agentDecision ? { unreviewedAgentDecision: false, agentDecisionReviewStatus: "reopened" } : {}),
         ...(input.reason?.trim() ? { lastReopenReason: input.reason.trim() } : {}),
       },
       version: stored.version + 1,
@@ -1755,7 +1843,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     // Hard invariant (Z.3a / Z.14 / AC 9a): outside agents / delegated tokens cannot finalize `decided` directly in BP73.
     assertHumanDecider(context, "finalize a decision");
     const stored = await requireReadableDecision(context, input.decisionId);
-    if (!canDecideDecision(context, stored)) {
+    let mayDecide = canDecideDecision(context, stored);
+    const rightsPort = options.decisionRights?.();
+    if (rightsPort && context.actor.kind !== "system") {
+      const rawAmount = stored.fields?.amount;
+      const amount = typeof rawAmount === "number" && Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : undefined;
+      const currency = typeof stored.fields?.currency === "string" ? stored.fields.currency : undefined;
+      const resolved = await rightsPort.whoDecides(context, {
+        decisionTypeId: stored.typeId ?? "default",
+        departmentId: stored.departmentId,
+        ...(amount !== undefined ? { amount } : {}),
+        ...(currency ? { currency } : {}),
+        ...(stored.sensitivityLabelId ? { sensitivityLabelId: stored.sensitivityLabelId } : {}),
+        reversibility: stored.reversibility,
+        fields: stored.fields ?? undefined,
+        requesterUserId: context.actor.id,
+      });
+      if (resolved.matchedRuleIds.length > 0) {
+        mayDecide = resolved.deciders.some((p) => p.userId === context.actor.id);
+        if (!mayDecide) {
+          throw new WorkspaceError("forbidden", resolved.explanation);
+        }
+      }
+    }
+    if (!mayDecide) {
       throw new WorkspaceError("forbidden", "You are not named as a decider for this decision.");
     }
     if (!PRE_DECISION_STATES.has(stored.state)) {
@@ -2908,6 +3019,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     decisionsPort,
     sourcePort,
     passageSource,
+    hydrateDecision,
+    requireReadableDecision,
     registeredProviders: () => [...providers.values()],
   };
 }

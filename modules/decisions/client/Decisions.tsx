@@ -46,6 +46,7 @@ import {
   type RecommendationLabelView,
 } from "./api";
 import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
+import { WhoDecidesBadge } from "./WhoDecidesBadge";
 import {
   decisionAnchorHref,
   parseDecisionAnchorRoute,
@@ -1128,6 +1129,8 @@ function DecisionDetailView({
           </button>
         </div>
       )}
+
+      <WhoDecidesBadge decision={decision} onUpdated={setDecision} />
 
       <div className="dc-detail-grid">
         <div className="dc-stack">

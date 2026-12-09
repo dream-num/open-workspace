@@ -3,6 +3,7 @@ import { API } from "@open-workspace/core/api";
 import type { AnchorResolutionResult, PinnedAnchor } from "@open-workspace/core/anchors";
 import {
   DECISION_CAPABILITIES,
+  type AgentDecisionMode,
   type DecisionAction,
   type DecisionActionKind,
   type DecisionMaterial,
@@ -11,6 +12,7 @@ import {
   type DecisionRecommendation,
   type DecisionRecord,
   type DecisionReversibility,
+  type DecisionRightsSubject,
   type DecisionScope,
   type DecisionSource,
   type DecisionSourcePath,
@@ -157,6 +159,32 @@ export interface MyInferredEvidenceEntry {
   decisionState: DecisionState;
   item: EvidenceItem;
   redacted: boolean;
+}
+
+export interface ResolvedDecisionRightsPersonView {
+  userId: string;
+  name?: string;
+  sourceRuleId: string;
+  viaSubject?: DecisionRightsSubject;
+  delegatedFromUserId?: string;
+}
+
+export interface ResolvedDecisionRightsView {
+  decisionTypeId: string;
+  matchedRuleIds: string[];
+  deciders: ResolvedDecisionRightsPersonView[];
+  consulted: ResolvedDecisionRightsPersonView[];
+  informed: ResolvedDecisionRightsPersonView[];
+  drivers: ResolvedDecisionRightsPersonView[];
+  agentDecision: AgentDecisionMode;
+  agentWithoutReviewLimits?: {
+    maxAmount?: number;
+    currency?: string;
+    dailyCap?: number;
+    reopenWindowDays?: number;
+  };
+  callerMayDecide: boolean;
+  explanation: string;
 }
 
 export interface CreateDecisionInput {
@@ -421,4 +449,31 @@ export const decisionsApi = {
     if (!res.ok) return undefined;
     return (await res.json()) as AnchorResolutionResult;
   },
+
+  whoDecides: (input: {
+    decisionTypeId: string;
+    departmentId?: string | null;
+    amount?: number;
+    currency?: string;
+    sensitivityLabelId?: string;
+    reversibility?: DecisionReversibility;
+    fields?: Record<string, unknown>;
+    requesterUserId?: string;
+  }) => callCapability<ResolvedDecisionRightsView>(DECISION_CAPABILITIES.rightsWhoDecides, input),
+
+  reviewAgentDecision: (input: {
+    decisionId: string;
+    action: "confirm" | "decline";
+    rationale?: string;
+    note?: string;
+  }) => callCapability<DecisionRecord>(DECISION_CAPABILITIES.agentReview, input),
+
+  reopenAgentDecision: (input: { decisionId: string; reason?: string }) =>
+    callCapability<DecisionRecord>(DECISION_CAPABILITIES.agentReopen, input),
+
+  listUnreviewedAgentDecisions: (input: { includePendingReviews?: boolean; limit?: number } = {}) =>
+    callCapability<{ items: DecisionRecord[]; pendingReviews: DecisionRecord[] }>(
+      DECISION_CAPABILITIES.agentListUnreviewed,
+      input,
+    ),
 };

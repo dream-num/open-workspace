@@ -298,6 +298,33 @@ export function chatSettingsOf(reader: SettingsReader) {
         defaultUnreadSeconds,
       };
     },
+    async permissionPolicies(workspace: string) {
+      const place = { organization: workspace };
+      const [
+        externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps,
+        historyDefaultLockedSetting, historyEffective, historyToggleAllowedBy, ephemeralEnabled,
+      ] = await Promise.all([
+        value<ExternalPolicy>(workspace, "chat.externalMessaging"),
+        value<ExternalPolicy>(workspace, "chat.externalSpaces"),
+        value<FileSharingPolicy>(workspace, "chat.fileSharing"),
+        value<boolean>(workspace, "chat.externalFileSharing"),
+        value<ThirdPartyAppsPolicy>(workspace, "chat.thirdPartyApps"),
+        value<boolean>(workspace, "chat.historyDefaultLocked"),
+        reader.resolve ? reader.resolve("chat.historyDefault", place).catch(() => undefined) : Promise.resolve(undefined),
+        value<HistoryToggleRole>(workspace, "chat.historyToggleAllowedBy"),
+        value<boolean>(workspace, "chat.ephemeral.enabled"),
+      ]);
+      return {
+        externalMessaging,
+        externalSpaces,
+        fileSharing,
+        externalFileSharing,
+        thirdPartyApps,
+        historyDefaultLocked: Boolean(historyDefaultLockedSetting || historyEffective?.locked),
+        historyToggleAllowedBy,
+        ephemeralEnabled: Boolean(ephemeralEnabled),
+      };
+    },
     async policies(workspace: string, departmentId?: string): Promise<ChatPolicyView> {
       const place = departmentId ? { organization: workspace, department: departmentId } : { organization: workspace };
       const atValue = async <T extends ConfigValue>(key: string) =>

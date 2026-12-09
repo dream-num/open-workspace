@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import {
   CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX, MESSAGE,
   quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -313,8 +313,26 @@ export function createChat(deps: ChatDeps) {
     return undefined;
   }
 
+  async function checkPostPermission(context: ExecutionContext, conversation: StoredConversation): Promise<void> {
+    const { kind } = conversation;
+    if (kind === "space" || kind === "self") return;
+    if (kind === "ephemeral") {
+      if (conversation.ephemeralEndedAt !== undefined) {
+        throw new WorkspaceError("forbidden", "This ephemeral conversation has ended.");
+      }
+      const enabled = await settings.value<boolean>(context.workspace, "chat.ephemeral.enabled");
+      if (!enabled) {
+        throw new WorkspaceError("forbidden", "Your organization has turned off ephemeral conversations.");
+      }
+    }
+    const externalMessaging = await settings.value<string>(context.workspace, "chat.externalMessaging");
+    if (externalMessaging === "off" && await hasExternalMember(context.workspace, conversation.id)) {
+      throw new WorkspaceError("forbidden", "Your organization does not allow direct or group messages with external people.");
+    }
+  }
+
   async function permissions(context: ExecutionContext, conversation: StoredConversation, member: StoredMember, knownExternal?: boolean) {
-    const policies = await settings.policies(context.workspace);
+    const policies = await settings.permissionPolicies(context.workspace);
     const needsExternalCheck = knownExternal === undefined && (
       ((conversation.kind === "direct" || conversation.kind === "group" || conversation.kind === "ephemeral") && policies.externalMessaging === "off")
       || (!conversation.allowsGuests && (policies.fileSharing === "internal_only" || !policies.externalFileSharing))
@@ -338,7 +356,7 @@ export function createChat(deps: ChatDeps) {
       historyToggleAllowedBy: policies.historyToggleAllowedBy,
       isAdmin: administers(context.role) || context.scopes.includes("admin"),
       hasExternal,
-      ephemeralEnabled: Boolean(policies.ephemeral?.enabled),
+      ephemeralEnabled: policies.ephemeralEnabled,
     };
     return permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy);
   }
@@ -393,16 +411,26 @@ export function createChat(deps: ChatDeps) {
     if (!rows.length) return [];
     const { workspace } = context;
     const at = now();
-    const [unread, guests, history, voice, calls, policies, takeBack, messageWindows] = await Promise.all([
+    const [unread, guests, history, voice, calls, policies] = await Promise.all([
       repository.unread(workspace, context.actor.id, at),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
       callsFor(context),
       settings.policies(workspace),
-      settings.takeBack(workspace),
-      settings.messageWindows(workspace),
     ]);
+    const takeBack: TakeBackPolicy = {
+      mode: policies.messageTakeBack,
+      windowMinutes: policies.recallWindowMinutes,
+      reedit: policies.recallReedit,
+      reeditMinutes: policies.recallReeditMinutes,
+    };
+    const messageWindows: MessageEditDeletePolicy = {
+      editEnabled: policies.messageEditEnabled ?? true,
+      editWindowMinutes: policies.messageEditWindowMinutes ?? 0,
+      deleteEnabled: policies.messageDeleteEnabled ?? true,
+      deleteWindowMinutes: policies.messageDeleteWindowMinutes ?? 0,
+    };
     // A space shows its agent in its header and its list (AGH-203); other conversations have none.
     const spaces = rows.filter(({ conversation }) => conversation.kind === "space").map(({ conversation }) => conversation);
     const [agents, agentsAvailable] = spaces.length && deps.spaceAgents
@@ -2160,7 +2188,7 @@ export function createChat(deps: ChatDeps) {
           });
         }
       }
-      must((await permissions(context, conversation, member)).post);
+      await checkPostPermission(context, conversation);
       const id = input.id && /^[A-Za-z0-9_-]{8,64}$/.test(input.id) ? input.id : randomUUID();
       // Sent before, perhaps while offline (CAT-04): the same message, not a second one.
       if (id.startsWith("daily-report-")) throw new WorkspaceError("invalid_input", "That message id is reserved for a confirmed personal report.");
@@ -2341,7 +2369,7 @@ export function createChat(deps: ChatDeps) {
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
       if (stored.removedAt) throw new WorkspaceError("conflict", "That message was removed.");
       if (stored.voice) throw new WorkspaceError("invalid_input", "A voice message's text is its transcript and cannot be edited. Remove it and record again.");
-      must((await permissions(context, conversation, member)).post);
+      await checkPostPermission(context, conversation);
       // CHAT-156: enforce independent admin edit switch and age window on authors' own ordinary messages.
       const windows = await settings.messageWindows(context.workspace);
       if (!windows.editEnabled) {

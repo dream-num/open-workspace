@@ -1,29 +1,59 @@
-/* The full page follows Gemini in Drive; desktop Docs has its own measured sidebar below. */
-.cp-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.cp-header { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; height: 64px; padding: 0 8px 0 16px; box-sizing: border-box; }
+/* Option A Copilot side panel & full page: calm header, bottom-docked context strip, 2-tier composer, 680px flagship column. */
+.cp-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--ow-color-surface); }
+.cp-header { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; height: var(--ow-control-height-56); padding-block: 0; padding-inline: 16px 8px; box-sizing: border-box;
+  border-block-end: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 65%, transparent); }
+.cp-header-actions { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .cp-mark { color: var(--ow-color-primary); flex: 0 0 auto; }
-.cp-title { flex: 1; min-width: 0; margin: 0 0 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
-.cp-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
-  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
-.cp-icon:hover { background: var(--ow-color-state-hover-variant); }
-.cp-pane { flex: 1; min-height: 0; overflow: auto; padding: 0 16px 16px; }
+.cp-title { flex: 1; min-width: 0; margin-block: 0; margin-inline: 8px 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-15)/var(--ow-font-line-22) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 34px; height: 34px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-icon:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.cp-icon:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.cp-pane { flex: 1; min-height: 0; overflow: auto; padding-block: 12px 16px; padding-inline: 16px; }
+
+/* Popover menus (panel header Tools menu & composer + menu) */
+.cp-menu-wrap { position: relative; display: inline-flex; }
+.cp-popover-menu { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; min-width: 204px; padding: 6px;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface);
+  box-shadow: var(--ow-elevation-menu); display: flex; flex-direction: column; gap: 2px; }
+.cp-composer-menu { top: auto; bottom: calc(100% + 8px); inset-inline-start: 0; inset-inline-end: auto; min-width: 184px; }
+.cp-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding-block: 8px; padding-inline: 10px; border: 0;
+  border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface); cursor: pointer; text-align: start;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-menu-item:hover { background: var(--ow-color-state-hover-variant); }
+.cp-menu-item:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
+.cp-menu-item svg { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
+.cp-menu-divider { border: 0; border-block-start: 1px solid var(--ow-color-outline-variant); margin-block: 4px; margin-inline: 0; }
 
 .cp-conversation { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-.cp-context { align-self: flex-start; max-width: calc(100% - 32px); margin: 0 16px 8px; padding: 6px 12px; box-sizing: border-box; border: 1px solid var(--ow-color-outline-variant);
-  border-radius: 8px; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cp-source-list { flex-shrink: 0; }
+.cp-dock { flex: 0 0 auto; display: flex; flex-direction: column; padding-block-start: 4px; }
+.cp-context { display: flex; align-items: center; gap: 8px; margin-block: 0 6px; margin-inline: 16px; padding-block: 5px; padding-inline: 10px; box-sizing: border-box;
+  border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 70%, transparent); border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+p.cp-context::before { content: ""; flex: 0 0 auto; width: 6px; height: 6px; border-radius: var(--ow-radius-circle); background: var(--ow-color-outline); }
+p.cp-context[data-sight="content"]::before { background: var(--ow-color-primary); }
+p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-variant); }
+.cp-source-list { display: block; flex-shrink: 0; }
 .cp-source-list summary { cursor: pointer; }
-.cp-source-list ul { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; margin: 6px 0 0; padding-inline-start: 18px; }
+.cp-source-list ul { max-height: 10rem; overflow: auto; overflow-wrap: anywhere; margin-block: 6px 0; margin-inline: 0; padding-inline-start: 18px; }
 .cp-context-page, .cp-context-file, .cp-context-none { border-style: dashed; }
-.cp-scroll { flex: 1; min-height: 0; overflow: auto; padding: 8px 16px; }
-.cp-empty { padding: 24px 0 8px; }
-.cp-greeting { margin: 0; font: var(--ow-font-weight-medium) 24px/32px var(--ow-font-family-display); color: var(--ow-color-primary); }
-.cp-help { margin: 4px 0 24px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
-.cp-suggestions { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.cp-chip { padding: 8px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; background: var(--ow-color-surface); cursor: pointer; text-align: start;
-  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface-variant); }
-.cp-chip:hover { background: var(--ow-color-state-hover-variant); }
+.cp-scroll { flex: 1; min-height: 0; overflow: auto; padding-block: 12px; padding-inline: 16px; }
+.cp-empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding-block: 24px 12px; padding-inline: 0; }
+.cp-greeting { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-help { margin-block: 4px 20px; margin-inline: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-suggestions { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.cp-suggestions + .cp-suggestions { margin-block-start: 8px; }
+.cp-chip { width: 100%; box-sizing: border-box; padding-block: 10px; padding-inline: 14px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 85%, transparent);
+  border-radius: var(--ow-radius-12); background: var(--ow-color-surface); cursor: pointer; text-align: start;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-chip:hover:not(:disabled) { background: var(--ow-color-surface-container-low); border-color: var(--ow-color-outline); transform: translateY(-1px); }
+.cp-chip:disabled { opacity: 0.48; cursor: default; }
+.cp-turn .cp-chip { width: auto; align-self: flex-start; }
 
 .cp-agent-notice { margin-bottom: 16px; padding: 12px 16px; background: var(--ow-color-surface-container); border-radius: var(--ow-radius-16); }
 .cp-highlight-output { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
@@ -84,39 +114,48 @@
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); white-space: nowrap; }
 .cp-tidy-undo:hover { background: var(--ow-color-state-hover-variant); }
 
-.cp-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px; margin: 8px 16px 4px; padding-block: 8px; padding-inline: 20px 8px; border-radius: 28px; background: var(--ow-color-surface-tonal); }
-/* The field is as wide as its text asks (field-sizing): a short prompt shares the row with the microphone and Send, a
- * longer one takes the whole row and they move under it, at the end. */
-.cp-composer textarea { flex: 1 1 auto; order: -2; min-width: 0; max-width: 100%; box-sizing: border-box; min-height: 24px; max-height: 160px; padding: 8px 0; border: 0; background: transparent; resize: none; outline: none; box-shadow: none;
-  font: var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-body); color: var(--ow-color-on-surface); field-sizing: content; }
-.cp-round { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); cursor: pointer; background: transparent; color: var(--ow-color-on-surface-variant); }
-.cp-send:not(:disabled) { color: var(--ow-color-primary); }
-.cp-send:disabled { cursor: default; opacity: .38; }
-.cp-stop { color: var(--ow-color-primary); }
-.cp-round:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
+/* Mainstream 2-tier rounded composer card: auto-growing textarea above, compact action bar below. */
+.cp-composer { display: flex; flex-direction: column; gap: 8px; margin-block: 0 4px; margin-inline: 16px; padding-block: 12px 10px; padding-inline: 14px 10px; box-sizing: border-box;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-20); background: var(--ow-color-surface);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--ow-color-on-surface) 6%, transparent);
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-composer:focus-within { border-color: var(--ow-color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ow-color-primary) 14%, transparent), 0 2px 8px color-mix(in srgb, var(--ow-color-on-surface) 8%, transparent); }
+.cp-composer textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; min-height: 24px; max-height: 180px; padding: 0; border: 0; background: transparent; resize: none; outline: none; box-shadow: none;
+  font: var(--ow-font-size-14)/var(--ow-font-line-22) var(--ow-font-family-body); color: var(--ow-color-on-surface); field-sizing: content; }
+.cp-composer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-height: 32px; }
+.cp-composer-start { display: inline-flex; align-items: center; gap: 6px; margin-inline-end: auto; }
+.cp-plus-trigger { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-plus-trigger:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.cp-plus-trigger:disabled { opacity: 0.45; cursor: default; }
+.cp-plus-trigger:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.cp-round { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-send { background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.cp-send:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary) 88%, var(--ow-color-on-surface)); }
+.cp-send:disabled { background: var(--ow-color-surface-container-highest); color: var(--ow-color-on-surface-disabled); cursor: default; }
+.cp-stop { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.cp-stop:hover { background: color-mix(in srgb, var(--ow-color-secondary-container) 86%, var(--ow-color-on-surface)); }
+.cp-round:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 
-/* The shared voice input in the composer (V2, docs/ui/copilot.md "Voice"). Its parts are laid out as the composer's
- * own: the microphone and its settings stand before Send; while it listens the field keeps its row, the words come
- * under it, then the level, the time and Cancel, Stop and Send, whose Send takes the place of the composer's. */
-.cp-composer .ow-voice { display: contents; }
-.cp-composer .ow-voice-mic, .cp-composer textarea + .cp-round { margin-inline-start: auto; }
-.cp-composer .ow-voice-mic[aria-pressed="true"] { margin-inline-start: 0; }
-.cp-composer .ow-voice-settings { margin-bottom: 4px; }
-.cp-composer .ow-voice-settings > div { bottom: calc(100% + 8px); inset-inline-end: 0; width: max-content; max-width: 280px; box-shadow: var(--ow-elevation-menu);
-  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-/* The person's choice of having answers read aloud, in the voice input's menu: a checkbox before its words. */
-.cp-composer .ow-voice-settings .cp-read-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.cp-read-choice small { flex: 0 0 100%; color: var(--ow-color-on-surface-variant); }
-.cp-composer .ow-voice-status { order: 9; flex: 0 0 100%; padding: 0 12px 4px 0; box-sizing: border-box; }
+/* The shared voice input inside the 2-tier composer bar (V2). Settings live in PersonalSettingsModal › Voice & speech. */
+.cp-composer-bar .ow-voice { display: contents; }
+.cp-composer-bar .ow-voice button { width: 32px; height: 32px; }
+.cp-composer-bar .ow-voice-mic[aria-pressed="true"] { margin-inline-start: 0; }
+.cp-composer-bar:has(.ow-voice-mic[aria-pressed="true"]) .cp-composer-start,
+.cp-composer-bar:has(.ow-voice-mic[aria-pressed="true"]) .cp-round { display: none; }
+.cp-composer-bar .ow-voice-words { order: -1; flex: 0 0 100%; padding-block: 0 4px; padding-inline: 0; box-sizing: border-box; color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-composer-bar .ow-voice-words:empty { display: none; }
+.cp-composer-bar .ow-voice-status { order: 9; flex: 0 0 100%; padding-block: 2px 0; padding-inline: 0; box-sizing: border-box;
+  font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-composer-bar .ow-voice-status:empty { display: none; }
 /* A microphone that cannot listen says why in its tooltip, as every unavailable command does; the line stays for screen readers. */
-.cp-composer .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.cp-composer:has(.ow-voice-mic[aria-pressed="true"]) textarea { flex-basis: 100%; }
-.cp-composer:has(.ow-voice-mic[aria-pressed="true"]) .cp-round { display: none; }
-.cp-composer .ow-voice-words { order: -1; flex: 0 0 100%; padding: 0 12px 0 0; box-sizing: border-box; color: var(--ow-color-on-surface-variant);
-  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
-.cp-composer .ow-voice-words:empty { display: none; }
-.cp-composer .ow-voice-meter, .cp-composer .ow-voice-time { align-self: center; }
-.cp-composer .ow-voice-time { margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-composer-bar .ow-voice:has(.ow-voice-mic[aria-disabled="true"]) .ow-voice-status { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cp-composer-bar .ow-voice-meter, .cp-composer-bar .ow-voice-time { align-self: center; }
+.cp-composer-bar .ow-voice-time { margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
 
 .cp-source-trigger, .cp-selected-source { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; border: 1px solid var(--ow-color-outline-variant); border-radius: 16px; padding: 0 12px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); cursor: pointer; }
 .cp-source-trigger { align-self: center; }
@@ -256,20 +295,18 @@
 .cp-tabs button[aria-selected="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 .cp-sources-body { flex: 1; min-height: 0; overflow: auto; }
 .cp-main { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: auto; border-radius: var(--ow-radius-16); background: var(--ow-color-surface); border: 1px solid var(--ow-color-outline-variant); }
-.cp-page-title { margin: 0; padding: 16px 24px 8px; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
-.cp-wide .cp-scroll, .cp-wide .cp-composer, .cp-wide .cp-notice, .cp-wide .cp-context, .cp-wide .cp-tidy,
-.cp-wide .cp-selected-sources, .cp-wide .cp-source-status, .cp-wide .cp-mention, .cp-wide .cp-unavailable, .cp-wide .cp-error { width: min(646px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
-.cp-wide .cp-context { align-self: auto; }
+.cp-page-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-block: 12px 6px; padding-inline: 24px 16px; }
+.cp-page-title { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); }
+.cp-wide .cp-scroll, .cp-wide .cp-dock, .cp-wide .cp-tidy,
+.cp-wide .cp-selected-sources, .cp-wide .cp-source-status, .cp-wide .cp-mention, .cp-wide .cp-unavailable, .cp-wide .cp-error { width: min(680px, calc(100% - 32px)); margin-inline: auto; box-sizing: border-box; }
+.cp-wide .cp-dock .cp-context, .cp-wide .cp-dock .cp-composer, .cp-wide .cp-dock .cp-notice { width: 100%; margin-inline: 0; }
 .cp-wide .cp-scroll { padding-inline: 0; }
-.cp-wide .cp-agent-intro { align-items: center; text-align: center; } .cp-wide .cp-agent-intro .secondary { align-self: center; }
-.cp-wide .cp-greeting { text-align: center; } .cp-wide .cp-help { text-align: center; } .cp-wide .cp-suggestions { align-items: center; }
+.cp-wide .cp-empty { max-width: 100%; }
 @media (max-width: 899px) { .cp-sources { display: none; } }
 
-/* The desktop editors. Measured on Google Docs at 1868 × 1041 and found the same in Sheets and Slides at 1440 × 900 in the
- * Plus edition, and applied across every desktop editor shell. The phone and the other apps keep the shared panel layout. */
+/* The desktop editors. Applied when the side panel is docked beside Docs, Sheets or Slides (not expanded full-window). */
 @media (min-width: 1024px) {
-  body.panel-open:has(.editor-shell.editor-desktop):has(.side-panel[data-panel="copilot"]) {
-    --side-panel-width: 412px;
+  body.panel-open:not(.panel-expanded):has(.editor-shell.editor-desktop):has(.side-panel[data-panel="copilot"]) {
     --side-panel-offset: calc(var(--side-panel-width) + 8px);
 
     & .side-panel[data-panel="copilot"] {
@@ -283,40 +320,18 @@
     &:has(.editor-shell.menus-hidden) .side-panel[data-panel="copilot"] {
       top: 8px;
     }
-    & .cp-panel .cp-icon, & .cp-panel .cp-round { width: 32px; height: 32px; }
+    & .cp-panel .cp-icon { width: 32px; height: 32px; }
     & .cp-panel .cp-scroll:has(> .cp-empty) { display: flex; flex-direction: column; }
-    & .cp-panel .cp-empty { margin-top: auto; }
-    & .cp-panel .cp-suggestions { align-items: stretch; }
-    & .cp-panel .cp-chip { min-height: 40px; padding: 8px 12px; text-align: start; }
-    & .cp-panel .cp-composer {
-      align-items: center;
-      align-content: space-between;
-      gap: 0 4px;
-      box-sizing: border-box;
-      min-height: 94px;
-      padding: 8px 12px 12px;
-      border: 1px solid var(--ow-color-outline-variant);
-      border-radius: var(--ow-radius-16);
-      background: var(--ow-color-surface);
-    }
-    /* Gemini's card: the field, then a row with its tools at the start and Send at the end. The microphone and its
-     * settings stand where Gemini has "+" and its tools. */
-    & .cp-panel .cp-composer textarea { flex: 0 0 100%; padding: 0; }
-    & .cp-panel .cp-composer .cp-round { margin-inline-start: auto; }
-    & .cp-panel .cp-composer .ow-voice-mic { margin-inline-start: 0; }
-    & .cp-panel .cp-composer .ow-voice button { width: 32px; height: 32px; }
-    & .cp-panel .cp-composer .ow-voice-settings { margin-bottom: 0; }
-    & .cp-panel .cp-composer .ow-voice-settings > div { inset-inline: 0 auto; }
-    & .cp-panel .cp-prompt { padding: 12px 16px; border-radius: 16px 4px 16px 16px; line-height: 24px; }
+    & .cp-panel .cp-empty { margin-block-start: auto; }
+    & .cp-panel .cp-prompt { padding-block: 10px; padding-inline: 14px; border-radius: 16px 4px 16px 16px; line-height: var(--ow-font-line-22); }
   }
 }
 
 /* The person's agent (WA1): its face, its settings, its rules and its memory. Not measured against Google's pages: see docs/ui/copilot.md, "The agent". */
 /* The face (decision 0061): a box of its size, with Open Bot Avatar's still SVG or its living canvas filling it. */
 .cp-mark .cp-face { display: block; }
-.cp-agent-intro { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin-bottom: 16px; }
-.cp-agent-intro .secondary { align-self: flex-start; }
-.cp-agent-label { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-agent-intro { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-block-end: 10px; }
+.cp-agent-label { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
 .cp-agent { display: flex; flex-direction: column; gap: 24px; padding: 16px; }
 .cp-agent-identity { display: flex; flex-direction: column; gap: 16px; }
 .cp-agent-head { display: flex; gap: 16px; align-items: center; }
@@ -506,9 +521,6 @@
 .cp-bp-mode-tab { padding-block: 6px; padding-inline: 14px; border: 1px solid var(--ow-color-outline-variant); border-radius: 999px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .cp-bp-mode-tab[aria-selected="true"] { border-color: transparent; background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .cp-bp-mode-tab:hover { background: var(--ow-color-state-hover-variant); }
-.cp-bp-quickbar { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 0 8px; padding-inline: 16px; }
-.cp-bp-quick { padding-block: 4px; padding-inline: 10px; border: 1px solid var(--ow-color-outline-variant); border-radius: 999px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); cursor: pointer; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
-.cp-bp-quick:hover { background: var(--ow-color-state-hover-variant); }
 .cp-bp-panel { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; padding-inline: 16px; padding-block-end: 16px; }
 .cp-bp-panel .cp-plan-field, .cp-bp-panel input[type="file"] { min-width: 0; max-width: 100%; }
 .cp-bp-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
@@ -802,14 +814,88 @@
 .cp-dept-option { display: flex; align-items: center; gap: 8px; font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); cursor: pointer; }
 
 /* First-day @Skill starter chips on empty Conversation greeting */
-.cp-skill-starters { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-block-start: 16px; }
-.cp-wide .cp-skill-starters { align-items: center; }
+.cp-skill-starters { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; margin-block-start: 16px; }
 .cp-skill-starters-label { font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
-.cp-skill-starters-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.cp-chip-skill { display: inline-flex; align-items: center; gap: 5px; border-color: color-mix(in srgb, var(--ow-color-primary) 32%, transparent);
-  background: color-mix(in srgb, var(--ow-color-primary-container) 45%, var(--ow-color-surface)); color: var(--ow-color-primary); }
-.cp-chip-skill:hover { background: color-mix(in srgb, var(--ow-color-primary-container) 75%, var(--ow-color-surface)); }
+.cp-skill-starters-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.cp-chip-skill { width: auto; display: inline-flex; align-items: center; gap: 4px; padding-block: 5px; padding-inline: 11px; border-radius: var(--ow-radius-pill);
+  border-color: color-mix(in srgb, var(--ow-color-primary) 28%, transparent);
+  background: color-mix(in srgb, var(--ow-color-primary-container) 45%, var(--ow-color-surface)); color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-chip-skill:hover:not(:disabled) { background: color-mix(in srgb, var(--ow-color-primary-container) 75%, var(--ow-color-surface)); border-color: color-mix(in srgb, var(--ow-color-primary) 45%, transparent); }
+
+/* Unified Categorized Personal Settings Modal (860 × 600 desktop 2-column, responsive < 720px) */
+.app-dialog.cp-settings-modal {
+  box-sizing: border-box;
+  width: min(860px, calc(100vw - 32px));
+  height: min(600px, calc(100dvh - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border-radius: var(--ow-radius-20);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+.cp-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto;
+  padding-block: 14px; padding-inline: 24px 14px; border-block-end: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
+.cp-settings-header h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-18)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-settings-body { display: grid; grid-template-columns: 224px minmax(0, 1fr); flex: 1; min-height: 0; overflow: hidden; }
+.cp-settings-nav { display: flex; flex-direction: column; gap: 18px; padding-block: 16px; padding-inline: 12px; overflow-y: auto; overscroll-behavior: contain;
+  border-inline-end: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); }
+.cp-settings-nav-group { display: flex; flex-direction: column; gap: 2px; }
+.cp-settings-nav-heading { margin-block: 0 6px; margin-inline: 10px 0; font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-display);
+  letter-spacing: 0.05em; text-transform: uppercase; color: var(--ow-color-on-surface-variant); }
+.cp-settings-nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding-block: 8px; padding-inline: 10px; border: 0; border-radius: var(--ow-radius-8);
+  background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; text-align: start;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-settings-nav-item:hover:not([aria-selected="true"]) { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.cp-settings-nav-item[aria-selected="true"] { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.cp-settings-nav-item:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: -2px; }
+.cp-settings-nav-item svg { flex: 0 0 auto; }
+.cp-settings-content { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--ow-color-surface); }
+.cp-settings-content .cp-agent { padding-block: 20px 28px; padding-inline: 24px; }
+.cp-settings-pane { display: flex; flex-direction: column; gap: 24px; padding-block: 20px 28px; padding-inline: 24px; }
+.cp-settings-section { display: flex; flex-direction: column; gap: 14px; }
+.cp-settings-section + .cp-settings-section { padding-block-start: 20px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.cp-settings-section-head { display: flex; flex-direction: column; gap: 4px; }
+.cp-settings-section-head h3 { display: inline-flex; align-items: center; gap: 8px; margin: 0;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-settings-form { display: flex; flex-direction: column; gap: 16px; max-width: 440px; }
+.cp-settings-note { margin: 0; padding-block: 10px; padding-inline: 12px; border-radius: var(--ow-radius-8);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-settings-toggle-row { display: flex; align-items: flex-start; gap: 10px; padding-block: 12px; padding-inline: 14px; border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12); background: var(--ow-color-surface); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.cp-settings-toggle-row input { margin-block-start: 2px; flex: 0 0 auto; }
+.cp-settings-toggle-text { display: flex; flex-direction: column; gap: 2px; }
+.cp-settings-toggle-text small { font-weight: var(--ow-font-weight-regular); font-size: var(--ow-font-size-12); color: var(--ow-color-on-surface-variant); }
+.cp-settings-links { display: flex; flex-direction: column; gap: 10px; }
+.cp-settings-link-card { display: flex; align-items: center; gap: 14px; padding-block: 14px; padding-inline: 16px; border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: inherit; text-decoration: none;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-settings-link-card:hover { background: var(--ow-color-surface-container-low); border-color: var(--ow-color-outline); }
+.cp-settings-link-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.cp-settings-link-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 38px; height: 38px; border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container); color: var(--ow-color-primary); }
+.cp-settings-link-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.cp-settings-link-body strong { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-settings-link-body span { font: var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-settings-link-arrow { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
+
+@media (max-width: 719px) {
+  .app-dialog.cp-settings-modal { height: min(680px, calc(100dvh - 24px)); }
+  .cp-settings-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .cp-settings-nav { flex-direction: row; align-items: center; gap: 6px; padding-block: 10px; padding-inline: 12px; overflow-x: auto; overflow-y: hidden;
+    border-inline-end: 0; border-block-end: 1px solid var(--ow-color-outline-variant); }
+  .cp-settings-nav-group { flex-direction: row; align-items: center; gap: 4px; flex: 0 0 auto; }
+  .cp-settings-nav-heading { display: none; }
+  .cp-settings-nav-item { width: auto; white-space: nowrap; }
+  .cp-settings-content .cp-agent, .cp-settings-pane { padding-block: 16px 24px; padding-inline: 16px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
+  .cp-icon, .cp-menu-item, .cp-chip, .cp-composer, .cp-plus-trigger, .cp-round, .cp-settings-nav-item, .cp-settings-link-card,
   .cp-swatch, .cp-shuffle-btn, .cp-segmented button, .cp-switch, .cp-switch::after, .cp-picker-row { transition: none; }
+  .cp-chip:hover:not(:disabled) { transform: none; }
 }

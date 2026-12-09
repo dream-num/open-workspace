@@ -93,6 +93,7 @@ export function registerBriefRoutes(options: {
       projectId?: string;
       entityIds?: string;
       knownAt?: string;
+      inForceAsOf?: string;
       scope?: DecisionScope;
       excludeDecisionId?: string;
       limit?: string;
@@ -116,6 +117,7 @@ export function registerBriefRoutes(options: {
         ...(q.projectId ? { projectId: q.projectId } : {}),
         ...(entityIds?.length ? { entityIds } : {}),
         ...(q.knownAt ? { knownAt: q.knownAt } : {}),
+        ...(q.inForceAsOf ? { inForceAsOf: q.inForceAsOf } : {}),
         ...(q.scope ? { scope: q.scope } : {}),
         ...(q.excludeDecisionId ? { excludeDecisionId: q.excludeDecisionId } : {}),
         ...(limit !== undefined ? { limit } : {}),

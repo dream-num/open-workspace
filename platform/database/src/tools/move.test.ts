@@ -51,6 +51,7 @@ import { postgresDecisionEvidence, sqliteDecisionEvidence } from "../decisions-e
 import { postgresDecisionStances, sqliteDecisionStances } from "../decisions-stances.ts";
 import { postgresDecisionBriefs, sqliteDecisionBriefs } from "../decisions-briefs.ts";
 import { postgresDecisionsGovernance, sqliteDecisionsGovernance } from "../decisions-governance.ts";
+import { postgresDecisionTime, sqliteDecisionTime } from "../decisions-time.ts";
 import { postgresEvidenceExtraction, sqliteEvidenceExtraction } from "../evidence-extraction.ts";
 import { postgresFeatureSuites, sqliteFeatureSuites } from "../feature-suites.ts";
 import { postgresCrossSystemOutcomes, sqliteCrossSystemOutcomes } from "../cross-system-outcomes.ts";
@@ -1092,6 +1093,24 @@ async function seeded() {
     reason: "Litigation hold on project Alpha decisions", placedBy: "u-ada", placedAt: now + 10,
     releasedAt: null, releasedBy: null,
   });
+  // BP83-Lite decision time metadata (migration 815): deadline, option closing, validity window, supersession.
+  const decisionTime = sqliteDecisionTime(database);
+  await decisionTime.upsert({
+    workspaceId: "default",
+    decisionId: "dec-move-1",
+    deadlineAt: now + 5 * 86_400_000,
+    earliestOptionClosesAt: now + 2 * 86_400_000,
+    elevateToP0Hours: 12,
+    effectiveFrom: now,
+    effectiveUntil: now + 90 * 86_400_000,
+    renewalLeadDays: 14,
+    supersedesDecisionId: null,
+    supersededByDecisionId: null,
+    deadlineAlertSentAt: null,
+    renewalAlertSentAt: null,
+    updatedAt: now + 10,
+    updatedBy: "u-ada",
+  });
   // BP92 forward-only evidence extraction tables (migrations 750-751): places, runs, batched owner notifications.
   const evidenceExtraction = sqliteEvidenceExtraction(database);
   await evidenceExtraction.upsertPlace({
@@ -1694,6 +1713,7 @@ function expectedTables() {
     { table: "decision_types", rows: 1 },
     { table: "decision_reviews", rows: 1 },
     { table: "decision_retention_holds", rows: 1 },
+    { table: "decision_time_metadata", rows: 1 },
     { table: "evidence_extraction_places", rows: 1 },
     { table: "evidence_extraction_runs", rows: 1 },
     { table: "evidence_extraction_batches", rows: 1 },
@@ -1962,6 +1982,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await govMoved.listTypes("default"), await govBefore.listTypes("default"));
   assert.deepEqual(await govMoved.listReviews("default"), await govBefore.listReviews("default"));
   assert.deepEqual(await govMoved.listRetentionHolds("default"), await govBefore.listRetentionHolds("default"));
+  const [timeBefore, timeMoved] = [sqliteDecisionTime(source), postgresDecisionTime(target)];
+  assert.deepEqual(await timeMoved.get("default", "dec-move-1"), await timeBefore.get("default", "dec-move-1"));
   const [extractionBefore, extractionMoved] = [sqliteEvidenceExtraction(source), postgresEvidenceExtraction(target)];
   assert.deepEqual(await extractionMoved.listPlaces("default"), await extractionBefore.listPlaces("default"));
   assert.deepEqual(await extractionMoved.listRuns("default"), await extractionBefore.listRuns("default"));

@@ -374,3 +374,60 @@
   background: var(--ow-color-surface-tonal);
 }
 .dc-compact-list { margin: 0; padding-inline-start: 18px; display: grid; gap: 3px; }
+
+/* BP83-Lite: Lightweight inline DecisionTimeBar & compact Edit Time popover (GM3 tokens) */
+.dc-time-bar-wrap { position: relative; margin-top: 10px; display: grid; gap: 8px; }
+.dc-time-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dc-time-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium);
+  border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface);
+}
+.dc-time-chip-imminent {
+  background: var(--ow-color-error-container) !important;
+  color: var(--ow-color-on-error-container) !important;
+  border-color: var(--ow-color-error);
+}
+.dc-time-chip-warning {
+  background: var(--ow-color-warning-container) !important;
+  color: var(--ow-color-on-warning-container) !important;
+}
+.dc-time-chip-active {
+  background: var(--ow-color-primary-container) !important;
+  color: var(--ow-color-on-primary-container) !important;
+}
+.dc-time-chip-superseded {
+  background: var(--ow-color-surface-tonal);
+  color: var(--ow-color-on-surface-variant);
+}
+.dc-time-chip-link { text-decoration: none; cursor: pointer; }
+.dc-time-chip-link:hover { background: var(--ow-color-surface-hover); }
+.dc-time-chip-btn { cursor: pointer; }
+.dc-time-chip-btn:hover { background: var(--ow-color-surface-hover); }
+.dc-time-popover {
+  display: grid; gap: 10px; max-width: 520px; padding: 14px 16px;
+  border-radius: var(--ow-radius-12); border: 1px solid var(--ow-color-outline-variant);
+  background: var(--ow-color-surface); box-shadow: var(--ow-elevation-popup);
+}
+.dc-time-popover-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: var(--ow-font-size-14);
+}
+.dc-time-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.dc-time-popover-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.dc-time-task-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dc-time-task-item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  font-size: var(--ow-font-size-13); padding: 4px 0;
+}
+.dc-time-task-status {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant);
+}
+.dc-time-task-done {
+  background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container);
+}
+.dc-time-task-title { color: var(--ow-color-on-surface); text-decoration: none; font-weight: var(--ow-font-weight-medium); }
+.dc-time-task-title:hover { text-decoration: underline; }

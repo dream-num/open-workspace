@@ -128,7 +128,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const host = useRef<HTMLDivElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const initial = useRef(file);
-  const flushRef = useRef<() => Promise<void>>(async () => {});
+  const flushRef = useRef<(options?: { allowOffline?: boolean }) => Promise<void>>(async () => {});
   const [loaded, setLoaded] = useState<Loaded>();
   const [people, setPeople] = useState<{ id: string; name: string }[]>([]);
   useEffect(() => {
@@ -411,7 +411,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     }
     for (const type of inputs) window.addEventListener(type, touch, true);
     function persistWhenHidden() {
-      if (document.visibilityState === "hidden") void flushRef.current().catch(() => {});
+      if (document.visibilityState === "hidden") void flushRef.current({ allowOffline: true }).catch(() => {});
     }
     function warnUnsaved(event: BeforeUnloadEvent) {
       const collaboration = engine?.collaboration;
@@ -517,11 +517,11 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         following = () => { conflicts(); watching?.(); };
       }
       const collaboration = session.collaboration;
-      if (collaboration) flushRef.current = async () => {
+      if (collaboration) flushRef.current = async (options) => {
         session.prepareSave?.();
-        await collaboration.flush();
+        await collaboration.flush(options);
         // A successful Retry save clears a previous local cache write error, even without another edit.
-        if (alive && !collaboration.pending()) setSaveState("saved");
+        if (alive && !collaboration.pending()) setSaveState((current) => current === "error" ? "saved" : current);
       };
       unwatch = session.watch({
         edited: () => { if (touched && writable && !session.collaboration) markDirty(); },
@@ -571,7 +571,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
         window.clearTimeout(timer);
         cancelAnimationFrame(frame);
         // A collaborated document hands the server what it has not had yet before it goes.
-        const sent = active?.collaboration ? active.collaboration.flush().catch(() => undefined) : Promise.resolve();
+        const sent = active?.collaboration ? active.collaboration.flush({ allowOffline: true }).catch(() => undefined) : Promise.resolve();
         // A replacement editor must read the committed snapshot and cannot share the old SDK connection.
         closing.current = Promise.all([opening, savedSnapshot, sent]).then(() => {
           try { active?.dispose(); } finally { container.remove(); }
@@ -634,7 +634,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   }
   /** Saves pending edits, runs `next`, then navigates to the route it returns. */
   async function leave(next: () => Promise<string> | string) {
-    await flushRef.current();
+    if (editable && !lost) await flushRef.current({ allowOffline: true });
     window.location.hash = await next();
   }
 
@@ -743,8 +743,8 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const comments = context && view ? findEntry(view.searchable.flatMap((group) => group.entries), "view.comments") : undefined;
   const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
     : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
-  const home = `#/${kind}`;
   const owner = appOfKind(kind);
+  const home = owner ? `#/${owner.id}` : back;
   const messages = owner ? messagesOf(owner) : "workspace";
   const homeLabel = translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
   // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).

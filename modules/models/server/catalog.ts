@@ -15,8 +15,8 @@ const families: [RegExp, ModelCapability[]][] = [
   [/^(gpt-image|dall-e|chatgpt-image)|imagen|stable-diffusion|^sd(xl|3)|^flux/i, ["image"]],
   // OpenAI's models that hold realtime transcription sessions give words while audio arrives.
   [/^gpt-(realtime-whisper|live-transcribe|transcribe)/i, ["transcription", "streaming-transcription"]],
-  [/whisper|transcri|paraformer|sensevoice|asr/i, ["transcription"]],
-  [/(^|[-_])tts([-_]|$)|text-to-speech/i, ["speech"]],
+  [/whisper|transcri|paraformer|sensevoice|asr|nova-[23]/i, ["transcription"]],
+  [/(^|[-_])tts([-_]|$)|text-to-speech|cosyvoice|kokoro|mai-voice|eleven-v\d|eleven-flash|s3-pro|drama-3/i, ["speech"]],
   [/^(o[1-9]|gpt-5)/i, [...capable, "reasoning"]],
   [/^(gpt-4o|gpt-4\.1|gpt-4-turbo|chatgpt-4o)/i, capable],
   [/^claude-(3|sonnet|opus|haiku)|^claude-[4-9]/i, capable],

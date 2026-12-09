@@ -11,6 +11,7 @@ import type { SetupProbes } from "@open-workspace/server-core/setup";
 import type { Calls } from "./calls.ts";
 import { entryOf, serves } from "./catalog.ts";
 import { speechEngineFor as sdkSpeech, type SpeechEngine } from "./engines/index.ts";
+import { synthesisEngineFor as sdkSynthesis, type SynthesisEngine } from "./engines/speak.ts";
 import { presetOf, presets } from "./presets.ts";
 import { failureOf, providerFor as sdkProvider, type Endpoint, type FoundModel, type Provider } from "./providers/index.ts";
 import type { ModelConnection, ModelEntry, ModelRef, ModelsRepository } from "./repository.ts";
@@ -42,7 +43,10 @@ export const featuresStep: SetupStepDeclaration = {
 export const setupSteps = [connectionStep, speechStep, featuresStep];
 
 /** Presets that expose an OpenAI-compatible `/audio/transcriptions` speech-to-text endpoint. */
-export const SPEECH_COMPATIBLE_PRESETS = new Set(["openai", "openrouter", "qwen", "openai-compatible", "self-hosted"]);
+export const SPEECH_COMPATIBLE_PRESETS = new Set(presets.filter((preset) => preset.speechModels && preset.speechModels.length > 0).map((preset) => preset.id));
+
+/** Presets that expose a supported text-to-speech (reading aloud) synthesis endpoint. */
+export const TTS_COMPATIBLE_PRESETS = new Set(presets.filter((preset) => preset.ttsModels && preset.ttsModels.length > 0).map((preset) => preset.id));
 
 /** How the module's own data says its steps are done: a role binding or deployment default for each kind (decision 0054, Part R). */
 export function deriveSteps(probes: SetupProbes | undefined, repository: ModelsRepository) {
@@ -80,11 +84,13 @@ const greetingPrompt = (language: string) => [
 
 export function setupCapabilitiesOf(options: {
   repository: ModelsRepository; secrets: SecretStore; calls: Calls; events?: Events;
-  providerFor?(endpoint: Endpoint): Provider; speechFor?(endpoint: Endpoint): SpeechEngine; now?(): number;
+  providerFor?(endpoint: Endpoint): Provider; speechFor?(endpoint: Endpoint): SpeechEngine;
+  synthesisFor?(endpoint: Endpoint): SynthesisEngine; now?(): number;
 }): Capability[] {
   const { repository, secrets, events, calls } = options;
   const providerFor = options.providerFor ?? sdkProvider;
   const speechFor = options.speechFor ?? sdkSpeech;
+  const synthesisFor = options.synthesisFor ?? sdkSynthesis;
   const now = options.now ?? Date.now;
   const capability = <Input,>(definition: Capability["definition"], run: (input: Input, context: ExecutionContext) => unknown): Capability => ({ definition, run: run as Capability["run"] });
   const deploymentOnly = (context: ExecutionContext) => {
@@ -196,13 +202,20 @@ export function setupCapabilitiesOf(options: {
       return { connection: { id, name: connection.name, preset: preset.id, models: listed.length }, greeting, proposal: offered };
     });
 
-  const connectSpeech = capability<{ preset: string; name?: string; address?: string; key?: string; model?: string; language?: string }>(setupCapabilities.connectSpeech, async (input, context) => {
+  const connectSpeech = capability<{ preset: string; kind?: "transcription" | "speech"; name?: string; address?: string; key?: string; model?: string; language?: string }>(setupCapabilities.connectSpeech, async (input, context) => {
     deploymentOnly(context);
     holdToConfirmed(context, reachOf(input));
+    const kind: "transcription" | "speech" = input.kind === "speech" ? "speech" : "transcription";
+    const isTts = kind === "speech";
     const preset = presetOf(input.preset);
     if (!preset) throw new WorkspaceError("invalid_input", `There is no preset ${input.preset}. The presets are ${presets.map((entry) => entry.id).join(", ")}.`);
-    if (!SPEECH_COMPATIBLE_PRESETS.has(preset.id)) {
-      throw new WorkspaceError("invalid_input", `${preset.name} does not offer an OpenAI-compatible /audio/transcriptions speech-to-text endpoint. Choose OpenAI, OpenRouter, Alibaba Qwen (Bailian), OpenAI-compatible server, or Self-hosted model server instead.`);
+    if (isTts ? !TTS_COMPATIBLE_PRESETS.has(preset.id) : !SPEECH_COMPATIBLE_PRESETS.has(preset.id)) {
+      throw new WorkspaceError(
+        "invalid_input",
+        isTts
+          ? `${preset.name} does not offer a supported text-to-speech synthesis endpoint. Choose OpenAI, Google Gemini, OpenRouter, OpenAI-compatible server, or Self-hosted model server instead.`
+          : `${preset.name} does not offer an OpenAI-compatible /audio/transcriptions speech-to-text endpoint. Choose OpenAI, OpenRouter, Alibaba Qwen (Bailian), OpenAI-compatible server, or Self-hosted model server instead.`,
+      );
     }
     const address = input.address?.trim() || undefined;
     if (!address && !preset.address) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its address.`);
@@ -211,7 +224,7 @@ export function setupCapabilitiesOf(options: {
     if (preset.key === "required" && !key) throw new WorkspaceError("invalid_input", `A connection to ${preset.name} needs its key.`);
     const manualModel = input.model?.trim() || undefined;
     if (manualModel && (!MODEL_ID.test(manualModel) || manualModel.split("/").includes(".."))) {
-      throw new WorkspaceError("invalid_input", "The transcription model ID cannot contain whitespace, control characters, query/fragment delimiters, backslashes, or '..' segments.");
+      throw new WorkspaceError("invalid_input", `The ${isTts ? "text-to-speech" : "transcription"} model ID cannot contain whitespace, control characters, query/fragment delimiters, backslashes, or '..' segments.`);
     }
     const id = `c${randomBytes(6).toString("hex")}`;
     const endpoint: Endpoint = { preset: preset.id, family: preset.family, address: address ?? preset.address!, ...(key ? { key } : {}) };
@@ -226,52 +239,79 @@ export function setupCapabilitiesOf(options: {
       if (!manualModel || failure.status === 401 || failure.status === 403) {
         throw refused(error);
       }
-      // Dedicated speech servers (such as whisper.cpp) may omit /models; verify directly with /audio/transcriptions.
+      // Dedicated speech servers (such as whisper.cpp or local TTS) may omit /models; verify directly with the audio endpoint.
       listed = [];
     }
 
     const entries = listed.map((found) => entryOf(id, found));
-    const discovered = entries.find((entry) => entry.enabled && serves(entry, "transcription"));
+    const discovered = entries.find((entry) => entry.enabled && serves(entry, kind));
     const targetModelId = manualModel ?? discovered?.model;
     if (!targetModelId) {
-      throw new WorkspaceError("precondition_failed", `${preset.name} answered, and listed no speech-to-text transcription model. Enter a transcription model ID (such as whisper-1 or whisper-large-v3) to probe and connect it. Nothing was kept.`);
+      throw new WorkspaceError(
+        "precondition_failed",
+        isTts
+          ? `${preset.name} answered, and listed no text-to-speech model. Choose a built-in speech model or enter a model ID (such as gpt-4o-mini-tts or gemini-3.8-flash-tts) to probe and connect it. Nothing was kept.`
+          : `${preset.name} answered, and listed no speech-to-text transcription model. Choose a built-in transcription model or enter a model ID (such as whisper-1 or whisper-large-v3) to probe and connect it. Nothing was kept.`,
+      );
     }
 
-    // Live probe before persisting anything: send 0.5 s of silent 16 kHz mono 16-bit PCM to /audio/transcriptions.
-    const probePcm = new Uint8Array(SPEECH_PROBE_PCM_BYTES);
-    const language = input.language?.trim() || undefined;
+    // Live audio probe before persisting anything: TTS synthesizes a short greeting; STT transcribes 0.5 s of silent 16 kHz PCM.
     const probeStarted = now();
-    let probed: TranscriptResult;
-    try {
-      probed = await speechFor(endpoint).transcribe({
-        model: targetModelId,
-        pcm: probePcm,
-        ...(language ? { language } : {}),
-        signal: AbortSignal.timeout(FIRST_ANSWER_MS),
-      });
-    } catch (error) {
-      const failure = failureOf(error);
-      const hint = failure.status === 404
-        ? ` The provider does not expose an OpenAI-compatible /audio/transcriptions endpoint or does not recognize model "${targetModelId}".`
-        : failure.status === 400 || failure.status === 422
-          ? ` Check that model "${targetModelId}" is a valid speech-to-text model for ${preset.name}.`
-          : "";
-      throw new WorkspaceError("precondition_failed", `Live transcription probe failed for "${targetModelId}": ${failure.message}${hint} Nothing was kept: check the key, address, or model ID and try again.`);
+    let transcript = "";
+    if (isTts) {
+      try {
+        const spoken = await synthesisFor(endpoint).speak({
+          model: targetModelId,
+          text: "Hello.",
+          signal: AbortSignal.timeout(FIRST_ANSWER_MS),
+        });
+        if (!spoken.bytes.byteLength) {
+          throw new Error("The provider answered without audio.");
+        }
+      } catch (error) {
+        const failure = failureOf(error);
+        const hint = failure.status === 404
+          ? ` The provider does not expose a supported text-to-speech endpoint or does not recognize model "${targetModelId}".`
+          : failure.status === 400 || failure.status === 422
+            ? ` Check that model "${targetModelId}" is a valid text-to-speech model for ${preset.name}.`
+            : "";
+        throw new WorkspaceError("precondition_failed", `Live text-to-speech probe failed for "${targetModelId}": ${failure.message}${hint} Nothing was kept: check the key, address, or model ID and try again.`);
+      }
+    } else {
+      const probePcm = new Uint8Array(SPEECH_PROBE_PCM_BYTES);
+      const language = input.language?.trim() || undefined;
+      let probed: TranscriptResult;
+      try {
+        probed = await speechFor(endpoint).transcribe({
+          model: targetModelId,
+          pcm: probePcm,
+          ...(language ? { language } : {}),
+          signal: AbortSignal.timeout(FIRST_ANSWER_MS),
+        });
+      } catch (error) {
+        const failure = failureOf(error);
+        const hint = failure.status === 404
+          ? ` The provider does not expose an OpenAI-compatible /audio/transcriptions endpoint or does not recognize model "${targetModelId}".`
+          : failure.status === 400 || failure.status === 422
+            ? ` Check that model "${targetModelId}" is a valid speech-to-text model for ${preset.name}.`
+            : "";
+        throw new WorkspaceError("precondition_failed", `Live transcription probe failed for "${targetModelId}": ${failure.message}${hint} Nothing was kept: check the key, address, or model ID and try again.`);
+      }
+      transcript = probed.text.trim();
     }
     const latencyMs = Math.max(0, Math.round(now() - probeStarted));
-    const transcript = probed.text.trim();
 
     const existingTarget = entries.find((entry) => entry.model === targetModelId);
     if (existingTarget) {
-      if (!existingTarget.capabilities.includes("transcription")) {
-        existingTarget.capabilities = [...existingTarget.capabilities, "transcription"];
+      if (!existingTarget.capabilities.includes(kind)) {
+        existingTarget.capabilities = [...existingTarget.capabilities, kind];
         existingTarget.corrected = true;
       }
       existingTarget.enabled = true;
     } else {
       const built = entryOf(id, { id: targetModelId });
-      if (!built.capabilities.includes("transcription")) {
-        built.capabilities = [...built.capabilities, "transcription"];
+      if (!built.capabilities.includes(kind)) {
+        built.capabilities = [...built.capabilities, kind];
         built.corrected = true;
       }
       entries.push(built);
@@ -290,12 +330,12 @@ export function setupCapabilitiesOf(options: {
       await repository.atomically(async (store) => {
         await store.putConnection(connection);
         for (const entry of entries) await store.putModel(entry);
-        await store.putDefault({ kind: "transcription", model: modelRef, changedAt: at, changedBy: context.actor.id });
-        const existingRole = await store.role(context.workspace, "transcription");
+        await store.putDefault({ kind, model: modelRef, changedAt: at, changedBy: context.actor.id });
+        const existingRole = await store.role(context.workspace, kind);
         const fallback = existingRole?.fallback && !same(existingRole.fallback, modelRef) ? existingRole.fallback : undefined;
         await store.putRole({
           workspace: context.workspace,
-          role: "transcription",
+          role: kind,
           model: modelRef,
           ...(fallback ? { fallback } : {}),
           ...(existingRole?.reasoningEffort ? { reasoningEffort: existingRole.reasoningEffort } : {}),
@@ -305,7 +345,7 @@ export function setupCapabilitiesOf(options: {
         });
         await events?.publish(context, "models.connection.changed", { connection: id, change: "created", fields: [] }, { subject: id });
         await events?.publish(context, "models.connection.changed", { connection: id, change: "tested", fields: ["health", "models"] }, { subject: id });
-        await events?.publish(context, "models.use.changed", { kind: "transcription", role: "transcription", fields: ["default", "model"] }, { subject: "role:transcription" });
+        await events?.publish(context, "models.use.changed", { kind, role: kind, fields: ["default", "model"] }, { subject: `role:${kind}` });
       });
     } catch (error) {
       if (keyRef) await secrets.write("", keyRef).catch(() => undefined);
@@ -313,6 +353,7 @@ export function setupCapabilitiesOf(options: {
     }
     calls.queue(connection);
     return {
+      kind,
       connection: { id, name: connection.name, preset: preset.id, models: entries.length },
       model: modelRef,
       probe: {
@@ -337,9 +378,12 @@ export function setupCapabilitiesOf(options: {
       return input;
     }),
 
-    capability<{ model: ModelRef }>(setupCapabilities.speech, async (input, context) => {
+    capability<{ model?: ModelRef; speech?: ModelRef }>(setupCapabilities.speech, async (input, context) => {
       deploymentOnly(context);
-      await confirm(context, [["transcription", input.model, undefined]]);
+      if (!input.model && !input.speech) {
+        throw new WorkspaceError("invalid_input", "Choose at least one speech-to-text or text-to-speech model.");
+      }
+      await confirm(context, [["transcription", input.model, undefined], ["speech", input.speech, undefined]]);
       return input;
     }),
   ];

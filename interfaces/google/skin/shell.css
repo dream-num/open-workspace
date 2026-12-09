@@ -368,9 +368,10 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 /* The side panels apps offer in every header (panels.tsx): a round button like the launcher's, and a panel on the
    right of the page, as Gemini's and Workspace Studio's open in Google's apps. Not measured yet: their panels in the
    editors are recorded as not measured in docs/ui/copilot.md and docs/ui/flows.md. */
-.ow-panel-button { display: inline-flex; justify-content: center; align-items: center; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; cursor: pointer; }
-.ow-panel-button:hover { background: var(--ow-color-state-hover-variant); }
-.ow-panel-button.open { background: var(--ow-color-state-active); }
+.ow-panel-button { display: inline-grid; place-items: center; flex: 0 0 auto; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ow-panel-button.open { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.ow-panel-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
 .ow-panel { position: fixed; z-index: 30; top: 64px; inset-inline-end: 8px; bottom: 8px; display: flex; flex-direction: column; width: min(400px, calc(100vw - 16px)); border-radius: var(--ow-radius-lg); background: var(--ow-color-page); box-shadow: var(--ow-elevation-menu); color: var(--ow-color-on-surface); }
 :root[data-theme="dark"] .ow-panel { border: 1px solid var(--ow-color-divider-soft); }
 .ow-panel-head { display: flex; align-items: center; gap: 12px; padding-block: 12px 8px; padding-inline: 16px 8px; }
@@ -384,9 +385,15 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .phone-drawer-head { display: flex; align-items: center; justify-content: space-between; padding-block: 4px; padding-inline: 20px 8px; }
 .phone-drawer-head button { display: grid; place-items: center; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; }
 
+/* Material Design 3 plain tooltip for icon-only controls (TooltipHost.tsx). */
+.ow-tooltip { position: fixed; z-index: 1100; pointer-events: none; max-width: 280px; padding: 4px 8px; border-radius: var(--ow-radius-4);
+  background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-control);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing); }
+
 /* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself;
    the icons that point along the reading direction are turned by the client core's base.css. */
 @media (prefers-reduced-motion: reduce) {
-  .primary, .secondary, .icon-button, .text-button, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
+  .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .ow-tooltip, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
   .popover.apps .apps-card a:hover, .popover.apps .apps-links a:hover { transform: none; }
 }

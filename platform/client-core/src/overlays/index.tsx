@@ -31,9 +31,11 @@ export function PopoverMenu({ icon, label, children, className = "", title, alig
   return <Base.Root open={open} onOpenChange={setOpen}>
     <span ref={holder} className={`popover ${open ? "open" : ""} ${className}`}>
       <Base.Trigger className="popover-trigger" aria-label={label} title={title ?? label}>{icon}</Base.Trigger>
-      {/* The menu stays inside its holder, so the styles a page gives its own menus keep applying. */}
+      {/* The menu stays inside its holder, so the styles a page gives its own menus keep applying.
+       * Fixed positioning keeps the unpositioned popup at the viewport origin instead of extending
+       * document scrollWidth past the right edge of the page when the trigger sits at the end of a header. */}
       <Base.Portal container={holder}>
-        <Base.Positioner className="popover-positioner" side="bottom" align={align} sideOffset={offset} alignOffset={inset} collisionPadding={8}>
+        <Base.Positioner className="popover-positioner" positionMethod="fixed" side="bottom" align={align} sideOffset={offset} alignOffset={inset} collisionPadding={8}>
           <Base.Popup className="popover-items" aria-label={label} onClick={(event) => {
             // Choosing something closes the menu, whatever the entry does.
             if ((event.target as HTMLElement).closest("button, a")) setOpen(false);

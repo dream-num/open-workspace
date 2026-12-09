@@ -47,9 +47,9 @@ Read in the owner's Business Plus test organization ([references.md](references.
 | Steps shown | Each answer starts with "Model thoughts ▾" (the spark, 700 12px/16px `#444746`, a 24px chevron). Opened, it lists the steps: a heading 700 12px/16px `#1f1f1f` ("Analyzing document and planning steps") and a paragraph 12px/16px `#444746` each |
 | The answer | 14px/24px `#1f1f1f`, bullets with bold lead-ins, often a closing question; under it thumbs up, thumbs down and ⋮ (24px, `#444746`). A source is cited as a file chip in the text: `#e9eef6`, radius 8px, padding 0 8px, the file's icon and name in 14px/16.8px |
 
-Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The panel starts below Workspace’s 60px editor header. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
+Desktop Workspace Docs uses the measured 412px card, 16px corners, 1px border and 8px side and bottom inset. The header buttons and send/stop button are 32px. Suggestions sit above the 378×94px composer, and the person's message uses 12px by 16px padding and a 4px top-right corner. The 60px editor header spans the full viewport above the panel (matching Google Docs, Sheets and Slides), while the toolbar and document canvas narrow beside it; when the header is collapsed (`menus-hidden`), the card rises to 8px from the top. Workspace keeps the active-document context, history, agent profile and its visible capability calls.
 
-This layout applies to the Docs, Sheets and Slides desktop editors at widths of at least 1024px. Smaller windows, other apps and standalone Copilot use their existing layouts.
+This layout applies to all desktop editors (Docs, Smart Docs, Sheets, Slides, Smart Tables, Whiteboard, and PDF) at widths of at least 1024px. Smaller windows, other apps and standalone Copilot use their existing layouts.
 
 ## Gemini in Sheets and Slides, its conversations and its settings, measured on 2026-11-24
 

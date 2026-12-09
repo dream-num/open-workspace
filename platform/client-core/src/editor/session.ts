@@ -133,8 +133,9 @@ export interface CollaborationState {
   people?(listener: (people: { id: string; name: string }[]) => void): () => void;
   /** Called whenever the state changes: `saved` once the server has every change and the local recovery state is current. */
   watch(listener: (state: "saved" | "saving" | "offline" | "conflict" | "error") => void): () => void;
-  /** Waits until the server has every change made here and the browser has recorded the acknowledgement. */
-  flush(): Promise<void>;
+  /** Waits until the server has every change made here and the browser has recorded the acknowledgement.
+   * With `allowOffline`, drains the local offline cache and returns when collaboration is offline so navigation never hangs. */
+  flush(options?: { allowOffline?: boolean }): Promise<void>;
   /** Whether a change made here has not reached the server yet. */
   pending(): boolean;
   /** Whether the local recovery state for this document still has to be written before unloading. */

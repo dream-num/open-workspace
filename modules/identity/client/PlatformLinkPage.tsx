@@ -4,9 +4,9 @@ import type { PlatformSpeaker } from "@open-workspace/core/chat-platform";
 import type { GrantDuration } from "@open-workspace/core/grant";
 import type { ConsentRequestView } from "@open-workspace/core/service-account";
 import { Avatar } from "@open-workspace/client-core/AccountMenu";
-import { homeApp, type AppPageProps } from "@open-workspace/client-core/apps";
+import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ConsentItems, ConsentPrimaryAction } from "@open-workspace/client-core/ConsentItems";
-import { ProductIcon } from "@open-workspace/client-core/shell";
+import { WorkspaceMark } from "@open-workspace/client-core/shell";
 import { UserText, embedded } from "@open-workspace/client-core/text";
 import { Info } from "@open-workspace/client-core/ui/icons";
 import { translateParts, useT } from "@open-workspace/client-core/i18n";
@@ -62,7 +62,7 @@ function Confirmation({ route }: { route: string }) {
   // The one item a link offers is to reply where the speaker mentions the bot: named so, in the shared consent rows.
   const items = preview?.items.map(item => ({ ...item, resourceName: t("identity.platformLink.replyIn", { app: preview.app.name }) }));
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+    <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>
     <div><h1>{t("identity.platformLink.title")}</h1>
       {ready && <>
         <p className="sign-in-person" aria-label={t("workspace.consentAccount", { account: preview.account.email ?? preview.account.name })}><Avatar user={preview.account} size={24}/><UserText>{preview.account.name}</UserText></p>

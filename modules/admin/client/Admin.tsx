@@ -489,7 +489,7 @@ function ConsoleShell({ app, search, navigation, children }: {
   }}>{navigation}</nav>;
   return <div className="ph ad-shell">
     <ProductBar app={app} search={search} drawer={phone && nav && <button ref={button} type="button" className="ph-icon-button"
-      aria-label={t("workspace.mainMenu")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Menu size={24}/></button>}/>
+      aria-label={t("workspace.mainMenu")} title={t("workspace.mainMenu")} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}><Menu size={24}/></button>}/>
     <div className="ad-body">
       {phone ? nav && <div className="ad-drawer"><PhoneDrawer open={open} onClose={close}>{nav}</PhoneDrawer></div> : nav}
       <main className="ad-main">{children}</main>

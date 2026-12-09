@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
-import { appById, homeApp, turnedOff, type AppManifest, type AppPageProps } from "@open-workspace/client-core/apps";
+import { appById, turnedOff, type AppManifest, type AppPageProps } from "@open-workspace/client-core/apps";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { translateParts, useT } from "@open-workspace/client-core/i18n";
-import { ProductIcon } from "@open-workspace/client-core/shell";
+import { WorkspaceMark } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { platformTaskCapabilities as ops, type PlatformTaskView } from "@open-workspace/core/chat-platform-runs";
 
@@ -69,7 +69,7 @@ function Task({ id, agent }: { id?: string; agent?: AppManifest }) {
   const Identity = agent?.Identity, Mark = agent?.Mark;
   const title = t("identity.platformTask.title");
   return <main className="sign-in"><div className="sign-in-card consent consent-grants">
-    <header><ProductIcon kind={homeApp().id} size={20}/>{t("workspace.signIn")}</header>
+    <header><WorkspaceMark size={20}/>{t("workspace.signIn")}</header>
     <div><h1>{task && Identity ? <Identity>{who => who ? <>
       {Mark && <span aria-hidden="true"><Mark size={36} state={faces[task.state]}/> </span>}
       {translateParts("identity.platformTask.namedTitle", { name: <UserText key="name">{who.name}</UserText> })}

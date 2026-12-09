@@ -283,28 +283,42 @@ export const setupCapabilities = {
   speech: {
     ...administration, module: "models", id: "models.setup.speech", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "set_policy", resource: "models.use" }],
-    description: "Confirms the model for speech of the set-up: the deployment's default for transcription, which voice input proposes when its feature is turned on. It turns nothing on. For the deployment's administrators.",
-    input: { type: "object", required: ["model"], additionalProperties: false, properties: { model: modelRef } },
-    output: { type: "object", required: ["model"], properties: { model: modelRef } },
+    description: "Confirms the voice models of the set-up: the deployment's default for transcription (`model`), and optionally for text-to-speech reading aloud (`speech`). It turns nothing on. For the deployment's administrators.",
+    input: {
+      type: "object", additionalProperties: false,
+      properties: {
+        model: modelRef,
+        speech: modelRef,
+      },
+    },
+    output: {
+      type: "object",
+      properties: {
+        model: modelRef,
+        speech: modelRef,
+      },
+    },
   },
   connectSpeech: {
     ...administration, module: "models", id: "models.setup.connectspeech", kind: "command", effect: "external", openWorld: true, idempotent: false, requires: { scopes: ["write"] },
     acts: [{ act: "create", resource: "models.connection", reaches: ["outside"], undo: "models.connection.remove" }],
-    description: "Connects a speech-to-text provider in place during setup using a preset and its key or address, runs a live transcription probe before persisting anything, and keeps the connection only once a transcription model answered through it. Returns the new connection, proposed speech model, and probe timing. A provider that refuses or fails the live probe keeps nothing, not the key either. For the deployment's administrators.",
+    description: "Connects a speech-to-text (`transcription`, default) or text-to-speech reading-aloud (`speech`) provider in place during setup using a preset and its key or address, runs a live audio probe before persisting anything, and keeps the connection only once a matching voice model answered through it. Returns the new connection, configured model, kind, and probe timing. A provider that refuses or fails the live probe keeps nothing, not the key either. For the deployment's administrators.",
     input: {
       type: "object", required: ["preset"], additionalProperties: false,
       properties: {
         preset: { type: "string", description: "A preset's id, from models.preset.list." },
-        name: { type: "string", minLength: 1, maxLength: 80, description: "Optional display name for the new speech provider connection." },
+        kind: { enum: ["transcription", "speech"], description: "Voice model role to probe and configure: transcription (speech-to-text, default) or speech (text-to-speech reading aloud)." },
+        name: { type: "string", minLength: 1, maxLength: 80, description: "Optional display name for the new voice provider connection." },
         address: { type: "string", description: "The address of its API, where the preset has none." },
-        key: { type: "string", description: "The provider's key: kept sealed once the live transcription probe succeeded, never shown again." },
-        model: { type: "string", minLength: 1, maxLength: 160, description: "Optional specific transcription model id to probe and propose." },
+        key: { type: "string", description: "The provider's key: kept sealed once the live voice probe succeeded, never shown again." },
+        model: { type: "string", minLength: 1, maxLength: 160, description: "Optional specific transcription or text-to-speech model id to probe and configure." },
         language: { type: "string", maxLength: 35, description: "Optional BCP 47 language tag used during the transcription probe." },
       },
     },
     output: {
       type: "object", required: ["connection", "model", "probe"], additionalProperties: false,
       properties: {
+        kind: { enum: ["transcription", "speech"], description: "Which voice model role was configured." },
         connection: {
           type: "object", required: ["id", "name", "preset", "models"], additionalProperties: false,
           properties: { id: { type: "string" }, name: { type: "string" }, preset: { type: "string" }, models: { type: "integer" } },
@@ -313,9 +327,9 @@ export const setupCapabilities = {
         probe: {
           type: "object", required: ["ok", "latencyMs"], additionalProperties: false,
           properties: {
-            ok: { type: "boolean", description: "Whether the live transcription probe succeeded." },
-            latencyMs: { type: "integer", minimum: 0, description: "Round-trip duration of the transcription probe in milliseconds." },
-            transcript: { type: "string", description: "Transcript text returned by the probe, when non-empty." },
+            ok: { type: "boolean", description: "Whether the live voice probe succeeded." },
+            latencyMs: { type: "integer", minimum: 0, description: "Round-trip duration of the voice probe in milliseconds." },
+            transcript: { type: "string", description: "Transcript text returned by a transcription probe, when non-empty." },
           },
         },
       },

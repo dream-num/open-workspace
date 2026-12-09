@@ -124,6 +124,22 @@ async function startOnboardingMockProvider(models: readonly string[]) {
         });
       }
 
+      if (request.method === "POST" && url.pathname === "/v1/audio/speech") {
+        if (!authorized) return sendJson(response, 401, { error: { message: "Incorrect API key provided." } });
+        const raw = await readBody(request);
+        const body = raw.length ? JSON.parse(raw.toString("utf8")) as { model?: string; input?: string } : {};
+        if (speechMode === "fail-500") {
+          return sendJson(response, 500, { error: { message: "TTS backend temporarily unavailable." } });
+        }
+        if (!body.model || !body.input) {
+          return sendJson(response, 400, { error: { message: "Model and input are required." } });
+        }
+        const fakeMp3 = Buffer.from([0xff, 0xfb, 0x90, 0x64, 0x00, 0x00, 0x00, 0x00]);
+        response.writeHead(200, { "Content-Type": "audio/mpeg", "Content-Length": String(fakeMp3.byteLength) });
+        response.end(fakeMp3);
+        return;
+      }
+
       return sendJson(response, 404, { error: { message: "Not found." } });
     } catch (error) {
       return sendJson(response, 500, { error: { message: error instanceof Error ? error.message : String(error) } });
@@ -200,7 +216,7 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
       await anonCtx.close();
     }
 
-    // 3. Step O2 (models.connection): DeepSeek models show High/Medium/Low tier labels (no unsupported reasoning effort).
+    // 3. Step O2 (models.connection): Plan A exposes direct Primary + Fast model selectors (no static 3-tier list or unsupported reasoning effort on DeepSeek).
     await page.getByLabel("Provider").selectOption({ label: "OpenAI-compatible server" });
     await page.getByLabel("Address of its API").fill(deepseekMock.url);
     await page.getByLabel("API key, if it needs one").fill(MOCK_KEY);
@@ -208,20 +224,25 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
     await expect(page.locator(".setup-typed")).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
     await expect(page.locator(".setup-typed")).toContainText("DeepSeek");
     await expect(page.getByRole("heading", { name: "The main model" })).toBeVisible();
-    await expect(page.getByLabel("Medium (Primary) model")).toBeVisible();
+    await expect(page.getByLabel("Primary model")).toBeVisible();
+    await expect(page.getByLabel("Fast model (optional)")).toBeVisible();
     await expect(page.getByLabel("Reasoning effort")).toHaveCount(0);
-
-    await page.getByText("High (Deep Reasoning) & Low (Fast) tiers", { exact: true }).click();
-    await expect(page.locator(".md-tier-list")).toContainText("High (Deep Reasoning)");
-    await expect(page.locator(".md-tier-list")).toContainText("Medium (Primary)");
-    await expect(page.locator(".md-tier-list")).toContainText("Low (Fast)");
-    await expect(page.getByLabel("Low (Fast) tier model")).toBeVisible();
+    await expect(page.locator(".md-tier-list")).toHaveCount(0);
     await page.getByRole("button", { name: "Confirm the main model" }).click();
 
-    // 4. Step O3 (models.speech): DeepSeek has no transcription model -> in-place speech connect UI probes before persisting.
+    // 4. Step O3 (models.speech): DeepSeek has no transcription or TTS model -> curated built-in dropdowns + custom ID + in-place live probes.
     await expect(page.getByRole("heading", { name: "Speech-to-text model" })).toBeVisible();
     await expect(page.getByText(/DeepSeek and Anthropic do not provide \/audio\/transcriptions/)).toBeVisible();
+
+    // Verify OpenAI pre-selects its curated recommended STT model, and Custom model ID reveals a free-text input.
+    const sttModelSelect = page.getByLabel("Transcription model");
+    await expect(sttModelSelect).toHaveValue("gpt-4o-mini-transcribe");
+    await sttModelSelect.selectOption("__custom__");
+    await expect(page.getByLabel("Custom transcription model ID")).toBeVisible();
+
     await page.getByLabel("Speech-to-text provider").selectOption({ label: "OpenAI-compatible server" });
+    await expect(sttModelSelect).toHaveValue("");
+    await expect(sttModelSelect.locator("option")).toContainText(["Auto-detect from provider", "whisper-large-v3-turbo", "whisper-1", "Custom model ID…"]);
     await page.getByLabel("Address of its API").fill(speechMock.url);
     await page.getByLabel("API key, if it needs one").fill(MOCK_KEY);
 
@@ -235,6 +256,37 @@ test("Track A setup visual stage, dual-theme & reduced motion, DeepSeek tiers, i
     await expect(page.locator(".md-speech-verified")).toContainText("Speech-to-text model verified");
     await expect(page.locator(".md-speech-verified")).toContainText("whisper-1");
     expect((await call<{ id: string }[]>("models.connection.list")).length).toBe(2);
+
+    // Verify Reading aloud (text-to-speech) section is clearly prompted with None (skip for now) default + curated presets & live probe.
+    const ttsRegion = page.getByRole("region", { name: "Reading aloud (text-to-speech)" });
+    await expect(ttsRegion).toBeVisible();
+    const ttsSelect = ttsRegion.getByLabel("Reading-aloud model");
+    await expect(ttsSelect).toHaveValue("");
+    await ttsSelect.selectOption("__connect__");
+    const ttsForm = ttsRegion.locator("form.md-tts-form");
+    const ttsProvider = ttsForm.getByLabel("Text-to-speech provider");
+    const ttsModelSelect = ttsForm.getByLabel("Text-to-speech model");
+    await expect(ttsModelSelect).toHaveValue("gpt-4o-mini-tts");
+    await ttsProvider.selectOption({ label: "Google Gemini" });
+    await expect(ttsModelSelect).toHaveValue("gemini-3.8-flash-tts");
+    await ttsProvider.selectOption({ label: "OpenRouter" });
+    await expect(ttsModelSelect).toHaveValue("google/gemini-3.8-flash-tts");
+
+    await ttsProvider.selectOption({ label: "OpenAI-compatible server" });
+    await ttsForm.getByLabel("Text-to-speech API address").fill(speechMock.url);
+    await ttsForm.getByLabel("Text-to-speech API key, if needed").fill(MOCK_KEY);
+    await ttsModelSelect.selectOption("gpt-4o-mini-tts");
+    speechMock.setSpeechMode("fail-500");
+    await ttsForm.getByRole("button", { name: "Verify and connect voice" }).click();
+    await expect(ttsRegion.getByRole("alert")).toContainText("Nothing was kept");
+    expect((await call<{ id: string }[]>("models.connection.list")).length).toBe(2);
+
+    speechMock.setSpeechMode("ok");
+    await ttsForm.getByRole("button", { name: "Verify and connect voice" }).click();
+    await expect(ttsRegion.locator(".md-speech-verified")).toContainText("Reading-aloud model verified");
+    await expect(ttsRegion.locator(".md-speech-verified")).toContainText("gpt-4o-mini-tts");
+    expect((await call<{ id: string }[]>("models.connection.list")).length).toBe(3);
+
     await page.getByRole("button", { name: "Continue", exact: true }).click();
 
     // 5. Step O4 (models.features): On-demand vs Background grouping, Select All / Clear, & merged Org AI Safety Boundaries.

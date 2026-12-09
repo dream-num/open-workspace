@@ -7,7 +7,7 @@ import { UniverThreadCommentDataSourcePlugin } from "@univerjs-pro/thread-commen
 import { catchError, distinctUntilChanged, EMPTY, from, map, of, startWith, switchMap } from "rxjs";
 import "@univerjs-pro/collaboration-client-ui/lib/index.css";
 import "./collaboration.css";
-import { flushCollaborationCache } from "./collaboration-cache";
+import { flushCollaborationCache, waitForCollaborationFlush } from "./collaboration-cache";
 import type { CollaborationState } from "@open-workspace/client-core/editor/session";
 import type { Locale } from "@open-workspace/client-core/i18n";
 import { routes } from "@open-workspace/core/api";
@@ -378,20 +378,8 @@ export function collaborationState(univer: Univer, api: FUniver, unitId: string,
     },
     // The status follows an edit a moment after it is made, so what waits to be sent is asked as well. Someone who
     // only reads takes part without sending anything, and has nothing to wait for.
-    async flush() {
-      const deadline = Date.now() + 30_000;
-      for (;;) {
-        const now = status();
-        if (now === CollaborationStatus.NOT_COLLAB) return;
-        if (now === CollaborationStatus.SYNCED && !pending()) {
-          await flushCollaborationCache(cache, cacheKey, deadline);
-          // An edit can arrive while the cache is writing. A navigation or export must include it too.
-          if (status() === CollaborationStatus.SYNCED && !pending()) return;
-        }
-        if (now === CollaborationStatus.CONFLICT) throw new Error("This document's changes conflict with the server's. Reload it.");
-        if (Date.now() > deadline) throw new Error("The edits could not be handed to the workspace server in time.");
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+    async flush(options) {
+      await waitForCollaborationFlush({ status, pending, cache, cacheKey }, options);
     },
     pending,
     pendingCache,

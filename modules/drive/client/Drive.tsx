@@ -42,6 +42,7 @@ import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
 import { OrgTemplatesModal } from "./OrgTemplatesModal";
+import { SharedDriveCover, SharedDrivePicture } from "./drive-cover";
 import { drivePages } from "./pages";
 import { uploadInParts } from "./resumable.ts";
 import "./drive.css";
@@ -780,9 +781,10 @@ export function Drive({ route, files }: AppPageProps) {
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
     <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
-    <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""}`}>
+    <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
         : isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
+        : file.kind === "project" ? <SharedDriveCover file={file}/>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/></span>}
     </div>
@@ -792,7 +794,7 @@ export function Drive({ route, files }: AppPageProps) {
     : page === "storage" && !searching ? ["drive.column.name", "drive.column.storageUsed"]
       : trash ? ["drive.column.name", "drive.column.owner", "drive.column.trashed", "drive.column.size"] : ["drive.column.name", "drive.column.owner", page === "recent" ? "drive.column.opened" : "drive.column.modified", "drive.column.size"];
   const row = (file: WorkspaceFile) => <tr key={file.id} role="row" className="dr-item dr-row" {...itemProps(file)}>
-    <td><span className="dr-row-name">{driveList ? <span className="dr-drive-picture"><FolderKanban size={16}/></span> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <td><span className="dr-row-name">{driveList ? <SharedDrivePicture file={file}/> : <FileMark file={file}/>}<strong><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}</span></td>
     {driveList ? <td>{memberLabel(file) ?? "—"}</td> : home ? <><td>{reason(file)}</td><td>{owner(file)}</td><td>{location(file)}</td></>
       : page === "storage" && !searching ? <td>{formatSize(file.size ?? 0)}</td>
@@ -927,7 +929,7 @@ export function Drive({ route, files }: AppPageProps) {
 
   return <div ref={root} className={`dr ${navOpen ? "nav-open" : ""}`}>
     <header className="dr-bar">
-      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
+      <button ref={navButton} type="button" className="dr-icon dr-nav-toggle" aria-label={t("drive.mainMenu")} title={t("drive.mainMenu")} aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}><MenuIcon size={24}/></button>
       <a className="dr-logo" href="#/" title={t("drive.drive")}><ProductIcon kind="drive" size={40}/><span>{brand ? extensionText(brand, locales) : t("drive.drive")}</span></a>
       <form className="dr-search" role="search" onSubmit={event => { event.preventDefault(); if (scope) setContentQuery(query); }}>
         <button type="submit" aria-label={t("drive.search")} title={t("drive.search")}><Search size={24}/></button>
@@ -957,7 +959,7 @@ export function Drive({ route, files }: AppPageProps) {
       onClick={(event) => { if (!(event.target as HTMLElement).closest(".dr-item, button, a, input, .dr-menu-layer")) setSelection([]); }}>
       <div className={driveRoot ? "dr-head dr-drive-head" : "dr-head"}>
         {driveRoot ? <>
-          <span className="dr-drive-picture"><FolderKanban size={16}/></span>
+          <SharedDrivePicture file={driveRoot}/>
           <div className="dr-drive-title">
             <h1><button type="button" aria-haspopup="menu" onClick={event => below(event, driveTitleMenu(driveRoot), driveRoot.name)}>
               <span><UserText>{driveRoot.name}</UserText></span><ChevronDown size={18}/></button></h1>

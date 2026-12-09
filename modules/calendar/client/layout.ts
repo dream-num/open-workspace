@@ -1,4 +1,4 @@
-import type { Instant, LocalDateTime, PlainDate, WeekDay } from "@open-workspace/core/localization";
+import type { Instant, LocalDateTime, PlainDate, TimeZoneId, WeekDay } from "@open-workspace/core/localization";
 import { formatRecurrence, parseRecurrence, type EventTime } from "@open-workspace/intl/recurrence";
 import { addDays, dateOf, daysInMonth, epochMilliseconds, isPlainDate, localMilliseconds, parsePlainDate, plainDate, weekDayOf } from "@open-workspace/intl/time";
 
@@ -8,10 +8,19 @@ import { addDays, dateOf, daysInMonth, epochMilliseconds, isPlainDate, localMill
  * all-day one, which is placed by its own dates and never moved through midnight (GLB-029).
  */
 
-export type View = "day" | "week" | "month";
+export type View = "day" | "week" | "month" | "year" | "schedule" | "fourDays";
 export interface Place { view: View; date: PlainDate }
 
-const views: View[] = ["day", "week", "month"];
+export interface AnchorRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+const views: View[] = ["day", "week", "month", "year", "schedule", "fourDays"];
 /** `#/calendar/<view>/<date>`; anything else is the week of today. */
 export function placeOf(route: string, today: PlainDate): Place {
   const [, , view, date] = route.split("?")[0].split("/");
@@ -34,17 +43,42 @@ export function monthDays(date: PlainDate, firstDay: WeekDay): PlainDate[] {
   return days;
 }
 
-/** The days a view shows. */
-export function daysOf(place: Place, firstDay: WeekDay): PlainDate[] {
+const isWeekend = (date: PlainDate) => {
+  const wd = weekDayOf(date);
+  return wd === 6 || wd === 7;
+};
+
+/** The days a view shows (respecting `showWeekends` for week and month views). */
+export function daysOf(place: Place, firstDay: WeekDay, showWeekends = true): PlainDate[] {
   if (place.view === "day") return [place.date];
-  if (place.view === "week") { const start = weekStart(place.date, firstDay); return Array.from({ length: 7 }, (_, index) => addDays(start, index)); }
-  return monthDays(place.date, firstDay);
+  if (place.view === "fourDays") return Array.from({ length: 4 }, (_, index) => addDays(place.date, index));
+  if (place.view === "week") {
+    const start = weekStart(place.date, firstDay);
+    const all = Array.from({ length: 7 }, (_, index) => addDays(start, index));
+    return showWeekends ? all : all.filter((day) => !isWeekend(day));
+  }
+  if (place.view === "year") {
+    const { year } = parsePlainDate(place.date);
+    return [plainDate({ year, month: 1, day: 1 }), plainDate({ year, month: 12, day: 31 })];
+  }
+  if (place.view === "schedule") {
+    return Array.from({ length: 90 }, (_, index) => addDays(place.date, index));
+  }
+  const all = monthDays(place.date, firstDay);
+  return showWeekends ? all : all.filter((day) => !isWeekend(day));
 }
 
 /** The date the previous or next page of a view starts from. */
 export function step(place: Place, direction: 1 | -1): PlainDate {
   if (place.view === "day") return addDays(place.date, direction);
+  if (place.view === "fourDays") return addDays(place.date, 4 * direction);
   if (place.view === "week") return addDays(place.date, 7 * direction);
+  if (place.view === "year") {
+    const { year, month, day } = parsePlainDate(place.date);
+    const targetYear = year + direction;
+    return plainDate({ year: targetYear, month, day: Math.min(day, daysInMonth(targetYear, month)) });
+  }
+  if (place.view === "schedule") return addDays(place.date, 30 * direction);
   const { year, month } = parsePlainDate(place.date);
   const index = year * 12 + month - 1 + direction;
   return plainDate({ year: Math.floor(index / 12), month: index % 12 + 1, day: 1 });
@@ -59,6 +93,86 @@ export interface Bar<O extends Placed> { occurrence: O; first: number; span: num
 const DAY_MINUTES = 24 * 60;
 /** The shortest block drawn, so that a short event can still be read and pressed. */
 export const SHORTEST = 15;
+
+/** Snaps a vertical pixel offset inside a 24-hour time column to 15-minute (or stepMinutes) increments. */
+export function snapMinutes(offsetY: number, hourHeight: number, stepMinutes = 15): number {
+  const raw = (offsetY / hourHeight) * 60;
+  const snapped = Math.round(raw / stepMinutes) * stepMinutes;
+  return Math.max(0, Math.min(DAY_MINUTES, snapped));
+}
+
+/** Normalizes a dragged minute selection (supporting upward or downward drag) with a minimum duration. */
+export function normalizedMinuteRange(anchorMinute: number, currentMinute: number, minDuration = 15): { start: number; end: number } {
+  const low = Math.max(0, Math.min(anchorMinute, currentMinute));
+  const high = Math.min(DAY_MINUTES, Math.max(anchorMinute, currentMinute));
+  if (high - low >= minDuration) return { start: low, end: high };
+  const end = Math.min(DAY_MINUTES, low + minDuration);
+  const start = Math.max(0, end - minDuration);
+  return { start, end };
+}
+
+/** Normalizes a dragged date range so `start <= end`. */
+export function normalizedDateRange(a: PlainDate, b: PlainDate): { start: PlainDate; end: PlainDate } {
+  return a <= b ? { start: a, end: b } : { start: b, end: a };
+}
+
+/** Computes a moved/resized timed event's new start and end wall-clock timestamps. */
+export function movedTimedRange(
+  startLocal: LocalDateTime,
+  endLocal: LocalDateTime,
+  deltaDays: number,
+  deltaMinutes: number,
+  resizeDeltaMinutes: number,
+  zone: TimeZoneId,
+): { start: string; end: string; timeZone: TimeZoneId } {
+  const pad = (v: number) => String(v).padStart(2, "0");
+  const startDay = dateOf(startLocal);
+  const startMidnight = localMilliseconds(`${startDay}T00:00:00`);
+  const origStartMin = Math.round((localMilliseconds(startLocal) - startMidnight) / 60_000);
+  const origDuration = Math.max(15, Math.round((localMilliseconds(endLocal) - localMilliseconds(startLocal)) / 60_000));
+  const totalStart = origStartMin + deltaMinutes;
+  const dayShift = deltaDays + Math.floor(totalStart / DAY_MINUTES);
+  const nextStartMin = ((totalStart % DAY_MINUTES) + DAY_MINUTES) % DAY_MINUTES;
+  const nextDuration = Math.max(15, origDuration + resizeDeltaMinutes);
+  const nextEndTotal = nextStartMin + nextDuration;
+  const endDayShift = dayShift + Math.floor(nextEndTotal / DAY_MINUTES);
+  const nextEndMin = nextEndTotal % DAY_MINUTES;
+  const nextStartDate = addDays(startDay, dayShift);
+  const nextEndDate = addDays(startDay, endDayShift);
+  return {
+    start: `${nextStartDate}T${pad(Math.floor(nextStartMin / 60))}:${pad(nextStartMin % 60)}:00`,
+    end: `${nextEndDate}T${pad(Math.floor(nextEndMin / 60))}:${pad(nextEndMin % 60)}:00`,
+    timeZone: zone,
+  };
+}
+
+/**
+ * Places a floating Google Calendar popover next to an anchor rect (preferring left or right with a 12px gap,
+ * flipping when space is tight and clamping cleanly inside the viewport).
+ */
+export function anchoredPopoverPosition(
+  anchor: AnchorRect,
+  popoverWidth: number,
+  popoverHeight: number,
+  viewport: { width: number; height: number },
+  gap = 12,
+  margin = 16,
+): { left: number; top: number } {
+  const spaceRight = viewport.width - anchor.right - gap - margin;
+  const spaceLeft = anchor.left - gap - margin;
+  let left: number;
+  if (spaceRight >= popoverWidth) {
+    left = anchor.right + gap;
+  } else if (spaceLeft >= popoverWidth) {
+    left = anchor.left - gap - popoverWidth;
+  } else if (spaceRight >= spaceLeft) {
+    left = Math.max(margin, viewport.width - margin - popoverWidth);
+  } else {
+    left = margin;
+  }
+  const top = Math.max(margin, Math.min(anchor.top, viewport.height - margin - popoverHeight));
+  return { left: Math.round(left), top: Math.round(top) };
+}
 
 /** Whether an occurrence goes in the all-day row: an all-day event, or one that lasts a day or more. */
 export const inAllDayRow = (occurrence: Placed) => occurrence.time.kind === "allDay" || epochMilliseconds(occurrence.end) - epochMilliseconds(occurrence.start) >= 86_400_000;

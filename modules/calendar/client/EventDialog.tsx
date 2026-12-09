@@ -18,7 +18,7 @@ import type { SchedulingAnswer } from "@open-workspace/calendar-contracts/schedu
 import { AiScheduleAssistant } from "./AiScheduleAssistant";
 import { SchedulingSuggestion } from "./SchedulingSuggestion";
 import { formatRecurrence } from "@open-workspace/intl/recurrence";
-import { editableRepeat, repeatChoices } from "./layout";
+import { editableRepeat, repeatChoices, type AnchorRect } from "./layout";
 
 /*
  * Making and changing an event, after Google Calendar's event dialog (docs/ui/calendar.md: 448px wide, radius 28px,
@@ -28,7 +28,21 @@ import { editableRepeat, repeatChoices } from "./layout";
  * with the choices it gives, and the event is saved only once the person has chosen (GLB-030).
  */
 
-export interface Draft { date: PlainDate; minutes?: number; allDay?: boolean; attendees?: { id: string; name?: string }[] }
+export interface Draft {
+  date: PlainDate;
+  endDate?: PlainDate;
+  minutes?: number;
+  endMinutes?: number;
+  allDay?: boolean;
+  title?: string;
+  location?: string;
+  description?: string;
+  eventKind?: EventKind;
+  calendar?: string;
+  recurrence?: string | null;
+  attendees?: { id: string; name?: string }[];
+  anchor?: AnchorRect;
+}
 
 /** Which occurrences a change or a deletion of a repeating event applies to, as Google Calendar asks. */
 export function ScopeDialog({ title, onChoose, onClose, choices = ["this", "following", "all"] }: { title: string; onChoose: (scope: Scope) => void; onClose: () => void; choices?: Scope[] }) {
@@ -99,18 +113,19 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   // An occurrence of a series is shown at its own time; what the series is changed to is worked out when it is saved.
   const time = occurrence?.time ?? event?.time;
   const startMinutes = draft?.minutes ?? 9 * 60;
-  const [title, setTitle] = useState(event?.title ?? "");
+  const endMinutes = draft?.endMinutes ?? Math.min(startMinutes + 60, 24 * 60 - 1);
+  const [title, setTitle] = useState(event?.title ?? draft?.title ?? "");
   const [allDay, setAllDay] = useState(time ? time.kind === "allDay" : Boolean(draft?.allDay));
   const [startDate, setStartDate] = useState<string>(time ? (time.kind === "allDay" ? time.start : dateOf(time.start.replace(/Z$/, "").replace(/\.\d+$/, ""))) : draft!.date);
-  const [endDate, setEndDate] = useState<string>(time ? (time.kind === "allDay" ? addDays(time.end, -1) : dateOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, ""))) : draft!.date);
+  const [endDate, setEndDate] = useState<string>(time ? (time.kind === "allDay" ? addDays(time.end, -1) : dateOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, ""))) : (draft!.endDate ?? draft!.date));
   const [startTime, setStartTime] = useState(time && time.kind !== "allDay" ? timeOf(time.start.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(startMinutes));
-  const [endTime, setEndTime] = useState(time && time.kind !== "allDay" ? timeOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(Math.min(startMinutes + 60, 24 * 60 - 1)));
+  const [endTime, setEndTime] = useState(time && time.kind !== "allDay" ? timeOf(time.end.replace(/Z$/, "").replace(/\.\d+$/, "")).slice(0, 5) : clock(Math.min(endMinutes, 24 * 60 - 1)));
   const [timeZone, setTimeZone] = useState<TimeZoneId>(time?.kind === "zoned" ? time.timeZone : zone);
-  const [rule, setRule] = useState<string | null>(event?.recurrence ?? null);
-  const [interval, setIntervalText] = useState(() => String(editableRepeat(event?.recurrence ?? null)?.parsed.interval ?? 1));
+  const [rule, setRule] = useState<string | null>(event?.recurrence ?? draft?.recurrence ?? null);
+  const [interval, setIntervalText] = useState(() => String(editableRepeat(event?.recurrence ?? draft?.recurrence ?? null)?.parsed.interval ?? 1));
   const [reminder, setReminder] = useState<number | null>(event?.reminderMinutes ?? null);
-  const [location, setLocation] = useState(event?.location ?? "");
-  const [description, setDescription] = useState(event?.description ?? "");
+  const [location, setLocation] = useState(event?.location ?? draft?.location ?? "");
+  const [description, setDescription] = useState(event?.description ?? draft?.description ?? "");
   // An occurrence's guests are the event's and those invited to that occurrence alone (G7).
   const alone = event?.occurrences?.find((entry) => entry.recurrenceId === occurrence?.recurrenceId)?.attendees ?? [];
   const [guests, setGuests] = useState<{ id: string; name?: string }[]>([...event?.attendees ?? [], ...alone, ...(event ? [] : draft?.attendees ?? [])]);
@@ -118,10 +133,10 @@ export function EventDialog({ me, draft, event, occurrence, calendars, zone, onC
   const [guestOpen, setGuestOpen] = useState(false);
   const [guestActive, setGuestActive] = useState(0);
   const [guestResults, setGuestResults] = useState<PickerEntry[]>([]);
-  const [calendar, setCalendar] = useState(event?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
+  const [calendar, setCalendar] = useState(event?.calendar ?? draft?.calendar ?? writable.find((entry) => entry.primary)?.id ?? writable[0]?.id ?? "");
   const [busy, setBusy] = useState<boolean | undefined>(event?.busy);
   const [visibility, setVisibility] = useState<Visibility>(event?.visibility ?? "default");
-  const [eventKind, setEventKind] = useState<EventKind>(event?.eventKind ?? "default");
+  const [eventKind, setEventKind] = useState<EventKind>(event?.eventKind ?? draft?.eventKind ?? "default");
   const [autoDecline, setAutoDecline] = useState<boolean>(event?.autoDecline ?? true);
   const [selectedResources, setSelectedResources] = useState<string[]>(() => (event?.resources ?? []).map((r) => r.id));
   const [availableResources, setAvailableResources] = useState<ResourceView[]>([]);

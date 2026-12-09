@@ -1,6 +1,7 @@
 // Notifications's messages in English, their source (ICU MessageFormat).
 export default {
   "notifications.title": "Notifications",
+  "notifications.decisions": "Decisions",
   "notifications.settings": "Notification settings",
   "notifications.bellUnread": "{count, plural, one {Notifications: # unread} other {Notifications: # unread}}",
   "notifications.loading": "Loading notifications…",

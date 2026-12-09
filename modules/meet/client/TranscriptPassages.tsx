@@ -7,15 +7,24 @@ import { RecordingTime } from "./RecordingMinutes";
 import { TranscriptPassage } from "./TranscriptPassage";
 import { currentPassages, passageTarget, type ReplayClocks } from "./recording-timeline";
 
-export function TranscriptPassages({ transcript, clocks, media, play, refresh }: {
-  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void;
+export function TranscriptPassages({ transcript, clocks, media, play, refresh, highlightedSegmentId }: {
+  transcript: Transcript; clocks: ReplayClocks; media: HTMLMediaElement | null; play(object: string, seconds: number): void; refresh(): void; highlightedSegmentId?: string;
 }) {
   const t = useT();
   const [query, setQuery] = useState(""), [page, setPage] = useState<(TranscriptMatches & { query: string })>();
   const [pending, setPending] = useState(false), [problem, setProblem] = useState<string>();
   const list = useRef<HTMLOListElement>(null);
-  const [follow, setFollow] = useState(true), [current, setCurrent] = useState<string[]>();
+  const [follow, setFollow] = useState(!highlightedSegmentId), [current, setCurrent] = useState<string[]>();
   const selected = media?.dataset.object;
+  useEffect(() => {
+    if (!highlightedSegmentId) return;
+    const panel = list.current;
+    const row = panel?.querySelector<HTMLElement>("[data-anchor-highlight='true']");
+    if (!panel || !row) return;
+    const box = panel.getBoundingClientRect(), item = row.getBoundingClientRect();
+    if (item.top < box.top || item.bottom > box.bottom) panel.scrollTop += item.top - box.top - 4;
+    if (typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+  }, [highlightedSegmentId, transcript.id, transcript.revision]);
   useEffect(() => {
     setCurrent(undefined);
     if (!media || !selected) return;
@@ -74,7 +83,8 @@ export function TranscriptPassages({ transcript, clocks, media, play, refresh }:
         onFocusCapture={event => { if (event.target.matches("input,textarea,summary")) setFollow(false); }}>
         {rows.map(({ segment, target, original }) => {
           const active = current?.includes(segment.segmentId);
-          return <li key={segment.segmentId} data-current={active || undefined} aria-current={active && current?.length === 1 ? "time" : undefined}>
+          const highlighted = highlightedSegmentId === segment.segmentId;
+          return <li key={segment.segmentId} data-segment-id={segment.segmentId} data-current={active || undefined} data-anchor-highlight={highlighted ? "true" : undefined} aria-current={active && current?.length === 1 ? "time" : undefined}>
             <div className="mr-passage-head"><RecordingTime segment={segment} target={target} play={play}/>
               <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
               {active && <strong>{t("meet.transcript.current")}</strong>}</div>

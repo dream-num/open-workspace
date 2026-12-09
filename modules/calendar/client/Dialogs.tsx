@@ -69,8 +69,8 @@ function PersonalBrief({ occurrence }: { occurrence: Occurrence }) {
     <a href={`#/file/${encodeURIComponent(file)}`}>{t("calendar.privateMeetingBrief")}</a></div> : null;
 }
 
-export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onDeleted }: {
-  occurrence: Occurrence; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
+export function EventDetails({ occurrence, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
+  occurrence: Occurrence; highlighted?: boolean; calendars: CalendarView[]; zone: TimeZoneId; onClose: () => void; onEdit: (event: EventView) => void; onDeleted: (message: string) => void;
 }) {
   const t = useT();
   const locale = useLocale();
@@ -147,7 +147,8 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
   const responseOf = (personId: string) =>
     event?.responses?.find((entry) => entry.person === personId && entry.recurrenceId === occurrence.recurrenceId)
     ?? event?.responses?.find((entry) => entry.person === personId && !entry.recurrenceId);
-  return <Modal className="cal-details" labelledBy={heading} onClose={onClose}>
+  return <Modal className={highlighted ? "cal-details cal-anchor-detail" : "cal-details"} labelledBy={heading} onClose={onClose}>
+    <div data-anchor-highlight={highlighted ? "true" : undefined} data-event-id={occurrence.event} data-calendar-id={occurrence.calendar} data-occurrence-start={occurrence.start}>
     <div className="cal-details-actions">
       {occurrence.canEdit && event && <button type="button" className="cal-round" aria-label={t("calendar.editEvent")} title={t("calendar.editEvent")} onClick={() => onEdit(event)}><Pencil size={20}/></button>}
       {occurrence.canEdit && <button type="button" className="cal-round" aria-label={t("calendar.deleteEvent")} title={t("calendar.deleteEvent")}
@@ -249,6 +250,7 @@ export function EventDetails({ occurrence, calendars, zone, onClose, onEdit, onD
     {answering && <ScopeDialog title={t("calendar.respondRecurring")} choices={["this", "all"]} onClose={() => setAnswering(undefined)}
       onChoose={(scope) => { const choice = answering; setAnswering(undefined); void respond(choice, scope, choice === "agent" ? updateText : undefined); }}/>}
     {asking && <ScopeDialog title={t("calendar.deleteRecurring")} onClose={() => setAsking(false)} onChoose={(scope) => { setAsking(false); void remove(scope); }}/>}
+    </div>
   </Modal>;
 }
 

@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { passageAnchorHref } from "@open-workspace/core/anchors";
 import { CALL_RESOURCE } from "@open-workspace/core/call";
 import type { CallSourceCitation, CallSourceKind } from "@open-workspace/core/call-agent";
 import type { JsonSchema } from "@open-workspace/core/capability";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import { FILE_RESOURCE_TYPE, fileRef } from "@open-workspace/core/files";
 import type { KnowledgePassage } from "@open-workspace/core/knowledge";
-import { conversationRoute, documentRoute, isInternalRoute } from "@open-workspace/core/navigation";
+import { documentRoute } from "@open-workspace/core/navigation";
 import type { ResourceRef } from "@open-workspace/core/resource";
 import { readableNow, type Audiences } from "@open-workspace/server-core/audiences";
 import type { CallAgentAnswers, CallAnswerRequest, CallAnswerResult, PresentationNarrationDraftRequest } from "@open-workspace/server-core/call-agents";
@@ -70,15 +71,7 @@ const groundedAnswerSchema: JsonSchema = {
 };
 
 export function passageHrefOf(passage: KnowledgePassage): string | undefined {
-  const { anchor, resource } = passage;
-  if (anchor.kind === "minutes" || anchor.kind === "source") {
-    return anchor.href.startsWith("#") && isInternalRoute(anchor.href.slice(1)) ? anchor.href : undefined;
-  }
-  if (anchor.kind === "message") return "#" + conversationRoute(anchor.conversation, anchor.thread, resource.id);
-  if (resource.type === FILE_RESOURCE_TYPE) {
-    return "#" + documentRoute(resource.id) + "?" + new URLSearchParams({ passage: passage.id, revision: passage.revision });
-  }
-  return undefined;
+  return passageAnchorHref(passage.resource, passage.anchor, { passageId: passage.id, revision: passage.revision });
 }
 
 export function passageKindOf(passage: KnowledgePassage): CallSourceKind {

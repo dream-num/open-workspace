@@ -1,0 +1,251 @@
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useT } from "@open-workspace/client-core/i18n";
+import { Modal } from "@open-workspace/client-core/shell";
+import { Globe, Plus, RefreshCw, ShieldCheck, Trash2, X } from "@open-workspace/client-core/ui/icons";
+import {
+  calendarApi,
+  type CalendarExternalAccountView,
+  type CalendarProviderConnectionView,
+} from "./api";
+
+/*
+ * Personal external calendar connections dialog (BP81; Part CL — CL.1; COX-BP-002, COX-BP-003, AC 17).
+ * Lets a workspace member link their own Google Calendar, Microsoft 365, or CalDAV account, control
+ * personal write-back opt-in (`userWriteEnabled`), refresh minimal busy spans, or disconnect.
+ */
+
+export function ExternalCalendarsDialog({ onClose, onChanged }: {
+  onClose: () => void;
+  onChanged: (message: string) => void;
+}) {
+  const t = useT();
+  const heading = useId();
+  const [connections, setConnections] = useState<CalendarProviderConnectionView[]>([]);
+  const [accounts, setAccounts] = useState<CalendarExternalAccountView[]>([]);
+  const [connectionId, setConnectionId] = useState("");
+  const [accountLabel, setAccountLabel] = useState("");
+  const [accessToken, setAccessToken] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [userWriteEnabled, setUserWriteEnabled] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [syncingId, setSyncingId] = useState<string>();
+  const [problem, setProblem] = useState<string>();
+  const [notice, setNotice] = useState<string>();
+
+  const load = useCallback(async () => {
+    try {
+      const [provRes, acctRes] = await Promise.all([
+        calendarApi.providers(),
+        calendarApi.externalAccounts(),
+      ]);
+      const enabledConns = provRes.connections.filter((c) => c.enabled);
+      setConnections(enabledConns);
+      setConnectionId((prev) => (prev && enabledConns.some((c) => c.id === prev) ? prev : enabledConns[0]?.id ?? ""));
+      setAccounts(acctRes);
+      setProblem(undefined);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, []);
+
+  useEffect(() => { void load(); }, [load]);
+
+  const selectedConn = connections.find((c) => c.id === connectionId);
+
+  const connect = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!connectionId || !accountLabel.trim()) return;
+    setBusy(true);
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      await calendarApi.connectExternalAccount({
+        connectionId,
+        externalAccountLabel: accountLabel.trim(),
+        ...(selectedConn?.kind === "caldav"
+          ? { ...(username.trim() ? { username: username.trim() } : {}), ...(password ? { password } : {}) }
+          : { ...(accessToken.trim() ? { accessToken: accessToken.trim() } : {}) }),
+        userWriteEnabled,
+        syncNow: true,
+      });
+      setAccountLabel("");
+      setAccessToken("");
+      setUsername("");
+      setPassword("");
+      setUserWriteEnabled(false);
+      const msg = t("calendar.coex.connectedToast");
+      setNotice(msg);
+      await load();
+      onChanged(msg);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleWrite = async (account: CalendarExternalAccountView) => {
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      await calendarApi.updateExternalAccount({ id: account.id, userWriteEnabled: !account.userWriteEnabled });
+      const msg = t("calendar.coex.writeUpdated");
+      setNotice(msg);
+      await load();
+      onChanged(msg);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  const syncAccount = async (account: CalendarExternalAccountView) => {
+    setSyncingId(account.id);
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      const res = await calendarApi.syncExternalAccount({ accountId: account.id });
+      const count = res.synced[0]?.spanCount ?? 0;
+      const msg = t("calendar.coex.syncedToast", { count });
+      setNotice(msg);
+      await load();
+      onChanged(msg);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    } finally {
+      setSyncingId(undefined);
+    }
+  };
+
+  const disconnect = async (account: CalendarExternalAccountView) => {
+    setProblem(undefined);
+    setNotice(undefined);
+    try {
+      await calendarApi.disconnectExternalAccount(account.id);
+      const msg = t("calendar.coex.disconnectedToast");
+      setNotice(msg);
+      await load();
+      onChanged(msg);
+    } catch (failure) {
+      setProblem(failure instanceof Error ? failure.message : String(failure));
+    }
+  };
+
+  return <Modal className="cal-bp34-modal" labelledBy={heading} onClose={onClose}>
+    <header className="cal-bp34-head">
+      <h2 id={heading}><Globe size={20} aria-hidden/> {t("calendar.coex.title")}</h2>
+      <button type="button" className="cal-round" aria-label={t("calendar.close")} onClick={onClose}><X size={20}/></button>
+    </header>
+    <div className="cal-bp34-body">
+      <div className="cal-coex-banner" role="note">
+        <ShieldCheck size={16} aria-hidden/>
+        <span>{t("calendar.coex.privacyNote")}</span>
+      </div>
+
+      {problem && <p className="cal-problem" role="alert">{problem}</p>}
+      {notice && <p className="cal-admin-notice" role="status">{notice}</p>}
+
+      <section className="cal-coex-section" aria-label={t("calendar.coex.connectedAccounts")}>
+        <h3>{t("calendar.coex.connectedAccounts")}</h3>
+        {accounts.length === 0 ? (
+          <p className="cal-muted">{t("calendar.coex.noAccounts")}</p>
+        ) : (
+          <ul className="cal-discover-list" aria-label={t("calendar.coex.connectedAccounts")}>
+            {accounts.map((account) => (
+              <li key={account.id} className="cal-discover-item cal-coex-acct-item">
+                <div className="cal-discover-info">
+                  <div className="cal-discover-title">
+                    <strong>{account.externalAccountLabel}</strong>
+                    <span className="cal-coex-chip">{account.connectionName}</span>
+                    <span className={`cal-coex-chip ${account.status === "connected" ? "" : "muted"}`}>
+                      {t(`calendar.coex.status.${account.status}`)}
+                    </span>
+                  </div>
+                  <span className="cal-muted">
+                    {t("calendar.coex.busySpanSummary", { count: account.cachedBusyCount ?? 0 })}
+                  </span>
+                  <label className="cal-coex-check">
+                    <input type="checkbox" role="switch" checked={account.userWriteEnabled}
+                      aria-label={t("calendar.coex.toggleUserWriteFor", { label: account.externalAccountLabel })}
+                      onChange={() => void toggleWrite(account)}/>
+                    <span>{t("calendar.coex.userWriteToggle")}</span>
+                  </label>
+                  {!account.orgWriteAllowed && (
+                    <span className="cal-muted">{t("calendar.coex.orgWriteOffHint")}</span>
+                  )}
+                </div>
+                <div className="cal-coex-acct-actions">
+                  <button type="button" className="cal-round small" disabled={syncingId === account.id}
+                    aria-label={t("calendar.coex.syncNamed", { label: account.externalAccountLabel })}
+                    title={t("calendar.coex.syncNow")}
+                    onClick={() => void syncAccount(account)}>
+                    <RefreshCw size={16}/>
+                  </button>
+                  <button type="button" className="cal-round small"
+                    aria-label={t("calendar.coex.disconnectNamed", { label: account.externalAccountLabel })}
+                    title={t("calendar.coex.disconnect")}
+                    onClick={() => void disconnect(account)}>
+                    <Trash2 size={16}/>
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="cal-coex-section" aria-label={t("calendar.coex.connectNew")}>
+        <h3>{t("calendar.coex.connectNew")}</h3>
+        {connections.length === 0 ? (
+          <p className="cal-muted">{t("calendar.coex.noOrgProviders")}</p>
+        ) : (
+          <form className="cal-admin-form" onSubmit={(e) => void connect(e)}>
+            <label>
+              <span>{t("calendar.coex.providerSelect")}</span>
+              <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)}>
+                {connections.map((conn) => (
+                  <option key={conn.id} value={conn.id}>
+                    {conn.displayName} ({t(`calendar.coex.provider.${conn.kind}`)})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              <span>{t("calendar.coex.accountLabel")}</span>
+              <input value={accountLabel} required onChange={(e) => setAccountLabel(e.target.value)}
+                placeholder={t("calendar.coex.accountLabelPlaceholder")}/>
+            </label>
+            {selectedConn?.kind === "caldav" ? (
+              <div className="cal-admin-row">
+                <label>
+                  <span>{t("calendar.coex.username")}</span>
+                  <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username"/>
+                </label>
+                <label>
+                  <span>{t("calendar.coex.password")}</span>
+                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password"/>
+                </label>
+              </div>
+            ) : (
+              <label>
+                <span>{t("calendar.coex.accessToken")}</span>
+                <input type="password" value={accessToken} onChange={(e) => setAccessToken(e.target.value)} autoComplete="new-password"
+                  placeholder={t("calendar.coex.accessTokenPlaceholder")}/>
+              </label>
+            )}
+            <label className="cal-coex-check">
+              <input type="checkbox" checked={userWriteEnabled} onChange={(e) => setUserWriteEnabled(e.target.checked)}/>
+              <span>{t("calendar.coex.userWriteToggle")}</span>
+            </label>
+            <button type="submit" className="cal-filled" disabled={busy || !connectionId || !accountLabel.trim()}>
+              <Plus size={16} aria-hidden/> {t("calendar.coex.connectButton")}
+            </button>
+          </form>
+        )}
+      </section>
+    </div>
+    <div className="cal-dialog-actions">
+      <button type="button" className="cal-text-button" onClick={onClose}>{t("calendar.done")}</button>
+    </div>
+  </Modal>;
+}

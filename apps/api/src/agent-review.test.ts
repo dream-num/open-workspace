@@ -175,7 +175,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const revision = await main.submit(caller, file, [{ id: "sheet.mutation.set-range-values", params: { unitId: file, subUnitId: sheet, cellValue: { [row]: { [column]: { v: 99321, t: 2 } } } } }], opened.revision);
     const read = context.mock.method(db, "getSheetBlock");
     const delta = await provider.changes!(resource, before, String(revision));
-    assert.deepEqual(delta?.passages.map(p => [p.text, p.anchor]), [["99321", { kind: "cell", sheetId: sheet, row, column }]]);
+    assert.deepEqual(delta?.passages.map(p => [p.text, p.anchor]), [["99321", { kind: "cell", sheetId: sheet, row, column, quote: { exact: "99321" } }]]);
     assert.equal(delta?.keys.length, 2);
     const loaded = read.mock.calls.map(c => c.arguments[2]);
     assert.equal(loaded.length, 1, "Only one native block should be read for this cell");
@@ -209,7 +209,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     const current = async () => (await provider.revisions("default", [file])).get(file)!;
     const before = await current();
     const initial = (await provider.read(resource, before)).filter(p => p.field === "comment");
-    assert.deepEqual(initial.map(p => [p.text, p.anchor]), [["Original forecast", { kind: "comment", subUnitId: sheet, threadId, commentId: replyId }]]);
+    assert.deepEqual(initial.map(p => [p.text, p.anchor]), [["Original forecast", { kind: "comment", subUnitId: sheet, threadId, commentId: replyId, quote: { exact: "Original forecast" } }]]);
     await native("edit", { threadId, replyId, content: content("NovemberTarget") });
     const after = await current();
     assert.notEqual(after, before);
@@ -356,7 +356,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.equal(delta?.keys.length, 4);
     assert.equal(await canonical.changes!(resource, String(sparse), String(sparse + 2)), undefined);
     const [one] = await indexed("25");
-    assert.deepEqual(one.anchor, { kind: "cell", sheetId: sheet, row: 3, column: 2 });
+    assert.deepEqual(one.anchor, { kind: "cell", sheetId: sheet, row: 3, column: 2, quote: { exact: "25" } });
 
     await ok("admin.setting.change", { key: OFFERED, value: true, expectedVersion: 0 }, ada);
     await ok("office.review.update", { id: file, expectedVersion: 0, enabled: true }, ada);
@@ -386,7 +386,7 @@ for (const kind of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await delivered(changed, merged)).data.ranges, [rect(7, 2)]);
     assert.deepEqual((await delivered(edited, merged)).data.ranges, [rect(7, 2)]);
     await delivered("office.document.committed", merged);
-    assert.deepEqual((await indexed("Draft value")).map(p => p.anchor), [{ kind: "cell", sheetId: sheet, row: 7, column: 2 }]);
+    assert.deepEqual((await indexed("Draft value")).map(p => p.anchor), [{ kind: "cell", sheetId: sheet, row: 7, column: 2, quote: { exact: "Draft value" } }]);
     assert.equal(await canonical.changes!(resource, String(sparse), String(merged)), undefined);
     assert.notEqual((await server.capability("knowledge.passage.get", { id: one.id }, await server.person("other", "member"))).status, 200);
 

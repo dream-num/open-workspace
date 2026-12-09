@@ -8,6 +8,7 @@ export * from "./deliverability.ts";
 export * from "./policies.ts";
 export * from "./import-jobs.ts";
 export * from "./ai.ts";
+export * from "./anchors.ts";
 
 /*
  * Mail's contract (E1; MAIL-001, MAIL-003, MAIL-004; decision 0027). One contract and several providers: Stalwart over

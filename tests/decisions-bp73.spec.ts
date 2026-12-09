@@ -1,0 +1,227 @@
+import { expect, test, type Page } from "@playwright/test";
+import { api, call, closeAccounts, PAGE, prepareAccounts, visit, workIn } from "./support/accounts";
+
+/*
+ * BP73 — The Decision Object, Its Sources & Three Accumulation Paths (Part Z.1, Z.2, Z.13, Z.14;
+ * DEC-BP-AT-01, DEC-BP-AT-09, DEC-BP-AT-09a).
+ *
+ * Exercises the Decisions UI in Chrome in model-free mode:
+ * - Decisions page loads cleanly with the Z.14 no-model notice linking to AI models and MCP setup,
+ *   and zero empty or disabled AI controls.
+ * - Notifications inbox links to Decisions.
+ * - Quick "New decision" draft requires only a question -> add option -> update option to v2
+ *   (immutable version history) -> decide with rationale -> reopen (reopenCount = 1).
+ * - Chat "Make this a decision" on a real message opens the quick draft with the chat thread
+ *   pinned as material and thread participants populated, creating a decision with pinned material.
+ * - Structured approval source registers a decision visible with the Structured source badge.
+ * - Outside agent over OAuth creates a decision and AI-labelled brief/recommendation; human confirms.
+ */
+
+const form = (values: Record<string, string>) => ({
+  headers: { "Content-Type": "application/x-www-form-urlencoded" },
+  data: new URLSearchParams(values).toString(),
+});
+const DEVICE = "urn:ietf:params:oauth:grant-type:device_code";
+
+let accounts: Page[];
+test.beforeAll(async ({ browser }) => {
+  accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+});
+test.afterAll(async () => {
+  await closeAccounts(accounts ?? []);
+});
+
+async function connectOutsideAgent(page: Page, name: string, workspace: string): Promise<string> {
+  const { client_id: client } = (await (
+    await page.request.post(api("oauth/register"), {
+      data: { client_name: name, grant_types: [DEVICE, "refresh_token"] },
+    })
+  ).json()) as { client_id: string };
+  const device = (await (
+    await page.request.post(api("oauth/device"), form({ client_id: client, scope: "read write" }))
+  ).json()) as { device_code: string; user_code: string };
+  const own = { headers: { origin: PAGE } };
+  const asked = (await (
+    await page.request.post(api("oauth/request"), { ...own, data: { userCode: device.user_code, workspace } })
+  ).json()) as { person: { id: string }; workspace: { id: string } };
+  expect(asked.workspace.id).toBe(workspace);
+  const approved = await page.request.post(api("oauth/consent"), {
+    ...own,
+    data: { userCode: device.user_code, approve: true, account: asked.person.id, workspace },
+  });
+  expect(approved.ok(), await approved.text()).toBe(true);
+  const tokens = (await (
+    await page.request.post(api("oauth/token"), form({ grant_type: DEVICE, client_id: client, device_code: device.device_code }))
+  ).json()) as { access_token: string };
+  return tokens.access_token;
+}
+
+test("BP73: Decisions inbox, no-model notice without empty AI controls, quick draft, option versions, Chat Make this a decision, structured approval, and outside-agent MCP path", async ({ browser }) => {
+  const [hedy, ada, grace] = accounts;
+  const stamp = Date.now();
+  await hedy.setViewportSize({ width: 1440, height: 900 });
+  await ada.setViewportSize({ width: 1440, height: 900 });
+  await workIn(hedy, "default");
+  await workIn(ada, "default");
+  await workIn(grace, "default");
+
+  const adaSession = (await (await ada.request.get(api("session"))).json()) as {
+    modelsConfigured?: boolean;
+    principal: { user: { id: string } };
+  };
+  const graceSession = (await (await grace.request.get(api("session"))).json()) as {
+    principal: { user: { id: string } };
+  };
+  const adaId = adaSession.principal.user.id;
+  const graceId = graceSession.principal.user.id;
+  expect(adaSession.modelsConfigured).toBe(false);
+
+  // 1. Notifications inbox exposes the Decisions navigation tab
+  await visit(ada, "#/notifications");
+  const inboxDecisionsLink = ada.getByRole("navigation", { name: "Notifications" }).getByRole("link", { name: "Decisions", exact: true });
+  await expect(inboxDecisionsLink).toBeVisible();
+  await inboxDecisionsLink.click();
+
+  // 2. Decisions page in model-free mode displays Z.14 notice and ZERO empty AI controls
+  const notice = ada.getByTestId("decisions-no-model-notice");
+  await expect(notice).toBeVisible();
+  await expect(notice).toContainText("Suggestions and briefs need a model, or your own agent connected over MCP");
+  await expect(notice.getByRole("link", { name: "Configure AI models" })).toHaveAttribute("href", "#/admin/p/models.ai");
+  await expect(notice.getByRole("link", { name: "Connect an agent over MCP" })).toHaveAttribute("href", "#/connect");
+  await expect(ada.getByRole("button", { name: /Generate brief|Ask AI|Ask the secretary/i })).toHaveCount(0);
+
+  // 3. Quick "New decision" draft (question-only) -> add option -> update option to v2 -> decide -> reopen
+  const manualQuestion = `Select Q2 observability vendor ${stamp}`;
+  await ada.getByTestId("decisions-new-btn").click();
+  const dialog = ada.getByTestId("decisions-new-dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("decisions-new-question").fill(manualQuestion);
+  await dialog.getByTestId("decisions-new-submit").click();
+
+  await expect(ada.getByTestId("decision-detail")).toBeVisible();
+  await expect(ada.getByRole("heading", { name: manualQuestion, level: 1 })).toBeVisible();
+  await expect(ada.getByTestId("decision-state-badge")).toHaveText("Open");
+  await expect(ada.getByTestId("decision-source-badge")).toHaveText("Manual");
+
+  // Add option (v1)
+  await ada.getByTestId("decision-add-option-toggle").click();
+  await ada.getByTestId("decision-option-title").fill("MetricFlow");
+  await ada.getByTestId("decision-option-summary").fill("Managed telemetry at $14k/yr");
+  await ada.getByTestId("decision-option-save").click();
+  const optionCard = ada.locator('[data-testid^="decision-option-"]').filter({ hasText: "MetricFlow" }).first();
+  await expect(optionCard).toBeVisible();
+  await expect(optionCard).toContainText("v1");
+
+  // Update option -> increments to v2 and preserves v1 in version history
+  await optionCard.locator('[data-testid^="option-edit-"]').click();
+  await optionCard.getByTestId("decision-option-edit-summary").fill("Managed telemetry with 90-day retention at $16k/yr");
+  await optionCard.getByTestId("decision-option-edit-save").click();
+  await expect(optionCard).toContainText("v2");
+  await optionCard.getByRole("button", { name: /Version history \(2\)/ }).click();
+  await expect(optionCard).toContainText("v1 · Managed telemetry at $14k/yr");
+  await expect(optionCard).toContainText("v2 · Managed telemetry with 90-day retention at $16k/yr");
+
+  // Record decision -> Decided state & outcome box with rationale and v2
+  await ada.getByTestId("decision-decide-rationale").fill("Best retention-to-cost ratio after v2 revision.");
+  await ada.getByTestId("decision-decide-submit").click();
+  await expect(ada.getByTestId("decision-state-badge")).toHaveText("Decided");
+  await expect(ada.getByTestId("decision-outcome-box")).toContainText("MetricFlow (v2)");
+  await expect(ada.getByTestId("decision-outcome-box")).toContainText("Best retention-to-cost ratio after v2 revision.");
+
+  // Reopen -> returns to Open and shows Reopened 1×
+  await ada.getByTestId("decision-reopen-btn").click();
+  await expect(ada.getByTestId("decision-state-badge")).toHaveText("Open");
+  await expect(ada.getByTestId("decision-detail")).toContainText("Reopened 1×");
+
+  // 4. Chat "Make this a decision" pins the chat thread and populates participants
+  const room = await call<{ id: string }>(ada, "chat.conversation.create", {
+    kind: "space",
+    name: `Release Council ${stamp}`,
+    people: [graceId],
+  });
+  const chatMsgText = `Should we freeze schema changes every Friday afternoon? (${stamp})`;
+  const sentMsg = await call<{ id: string }>(ada, "chat.message.send", {
+    conversation: room.id,
+    text: chatMsgText,
+  });
+  await visit(ada, `#/chat/c/${room.id}`);
+  const msgArticle = ada.getByRole("log", { name: "Messages" }).locator(`[id="message-${sentMsg.id}"]`);
+  await expect(msgArticle).toBeVisible();
+  await msgArticle.hover();
+  await msgArticle.getByRole("button", { name: "More options" }).click();
+  await msgArticle.getByTestId("chat-make-decision").click();
+
+  const chatDialog = ada.getByTestId("decisions-new-dialog");
+  await expect(chatDialog).toBeVisible();
+  await expect(chatDialog.getByTestId("decisions-chat-prefill")).toContainText("Pinned from Chat:");
+  await expect(chatDialog.getByTestId("decisions-chat-prefill")).toContainText("2 participants from thread");
+  await chatDialog.getByTestId("decisions-new-submit").click();
+
+  await expect(ada.getByTestId("decision-detail")).toBeVisible();
+  await expect(ada.getByTestId("decision-detail")).toContainText(chatMsgText);
+  await expect(ada.locator('[data-testid^="decision-material-"]').first()).toContainText("Chat message");
+
+  // 5. Structured approval registers a decision visible with Structured source badge
+  const tmpl = await call<{ id: string }>(hedy, "approvals.template.create", {
+    slug: `expense-bp73-${stamp}`,
+    name: `Expense BP73 ${stamp}`,
+    description: "Structured decision test approval.",
+    formSchema: { fields: [{ id: "amount", label: "Amount", type: "number", required: true }] },
+    chainSpec: {
+      nodes: [{ id: "s1", kind: "step", label: "Owner", mode: "any_one", target: { kind: "users", userIds: [adaId] } }],
+    },
+  });
+  await call(hedy, "approvals.template.publish", { id: tmpl.id });
+  const approvalTitle = `Hardware exception ${stamp}`;
+  await call(grace, "approvals.request.create", {
+    templateId: tmpl.id,
+    title: approvalTitle,
+    formValues: { amount: 1500 },
+  });
+
+  // 6. Outside agent over OAuth creates a decision & AI-labelled brief; human Ada confirms it in UI
+  const agentToken = await connectOutsideAgent(hedy, `DecisionHelper ${stamp}`, "default");
+  const agentReq = (await browser.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${agentToken}` } })).request;
+  const agentQuestion = `Switch CDN tier to CloudEdge ${stamp}`;
+  const agentCreatedResp = await agentReq.post(api("capabilities/decisions.decision.create"), {
+    data: {
+      question: agentQuestion,
+      deciderIds: [adaId],
+      options: [
+        { title: "Keep current CDN", summary: "No change, $42k/yr" },
+        { title: "Switch to CloudEdge", summary: "Saves $6k/yr" },
+      ],
+    },
+  });
+  expect(agentCreatedResp.ok(), await agentCreatedResp.text()).toBe(true);
+  const agentDec = (await agentCreatedResp.json()) as { id: string; options: Array<{ id: string }> };
+
+  const agentRecResp = await agentReq.post(api("capabilities/decisions.recommend"), {
+    data: {
+      decisionId: agentDec.id,
+      optionId: agentDec.options[1].id,
+      confidence: 0.82,
+      briefSummary: "CloudEdge cuts annual egress spend by $6k with zero SLA regression.",
+      proposedRationale: "Adopt CloudEdge during January maintenance window.",
+    },
+  });
+  expect(agentRecResp.ok(), await agentRecResp.text()).toBe(true);
+
+  // Verify Decisions list shows both the Structured approval decision and the Outside agent decision
+  await visit(ada, "#/decisions");
+  const approvalCard = ada.locator('[data-testid^="decision-card-"]').filter({ hasText: approvalTitle }).first();
+  await expect(approvalCard).toBeVisible();
+  await expect(approvalCard).toContainText("Structured");
+
+  const outsideCard = ada.locator('[data-testid^="decision-card-"]').filter({ hasText: agentQuestion }).first();
+  await expect(outsideCard).toBeVisible();
+  await expect(outsideCard).toContainText("Outside agent");
+  await outsideCard.getByRole("link", { name: agentQuestion }).click();
+
+  await expect(ada.getByTestId("decision-source-badge")).toHaveText("Outside agent");
+  await expect(ada.getByTestId("decision-detail")).toContainText("CloudEdge cuts annual egress spend by $6k");
+  await expect(ada.getByTestId("decision-detail")).toContainText("AI");
+  await ada.getByTestId("decision-decide-rationale").fill("Confirmed outside agent recommendation.");
+  await ada.getByTestId("decision-decide-submit").click();
+  await expect(ada.getByTestId("decision-state-badge")).toHaveText("Decided");
+});

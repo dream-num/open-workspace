@@ -1,0 +1,1053 @@
+import { pinnedAnchorSchema, type PinnedAnchor } from "@open-workspace/core/anchors";
+import type { Availability, CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import {
+  DECISION_ACTION_KINDS,
+  DECISION_CAPABILITIES,
+  DECISION_EVENTS,
+  DECISION_MATERIAL_KINDS,
+  DECISION_REVERSIBILITIES,
+  DECISION_SCOPES,
+  DECISION_SOURCE_PATHS,
+  DECISION_STATES,
+  decisionActionSchema,
+  decisionMaterialSchema,
+  decisionOptionSchema,
+  decisionRecommendationSchema,
+  decisionRecordSchema,
+  decisionSourceSchema,
+  decisionTimeFieldsSchema,
+  GRADED_OUTCOME_STATES,
+  WORK_DRIVERS,
+  WORK_FAILURE_CLASSES,
+  type DecisionActionKind,
+  type DecisionMaterialKind,
+  type DecisionReversibility,
+  type DecisionScope,
+  type DecisionSource,
+  type DecisionSourcePath,
+  type DecisionState,
+  type DecisionTimeFields,
+  type GradedOutcomeState,
+  type WorkDriver,
+  type WorkFailureClass,
+} from "@open-workspace/core/decisions";
+import type { EventDefinition } from "@open-workspace/core/event";
+import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, type ResourceRef } from "@open-workspace/core/resource";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
+import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
+import { DECISIONS_PORT, DECISION_SOURCE_PORT, type DecisionProposalOptionInput, type DecisionSourceKind } from "@open-workspace/server-core/decisions";
+import { EVENTS } from "@open-workspace/server-core/events";
+import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
+import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
+import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
+import { NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { DECISIONS_REPOSITORY, type DecisionProposalStatus } from "./repository.ts";
+import { createDecisionsService, DECISION_RESOURCE, PROPOSAL_RESOURCE } from "./service.ts";
+
+/*
+ * Decisions server module (BP73; Part Z.1, Z.2, Z.12–Z.14, Z.17 E.2):
+ * System of record for working decisions, versioned options, pinned materials,
+ * recommendations, linked actions, unified source links, and human-confirmed proposals.
+ */
+
+const notificationTexts = {
+  "en-US": {
+    "decisions.notify.waiting": "Decision waiting for you: {question}",
+    "decisions.notify.waitingBody": "Current state: {state}. Review options, materials, and record your decision.",
+  },
+  "zh-CN": {
+    "decisions.notify.waiting": "待您决策：{question}",
+    "decisions.notify.waitingBody": "当前状态：{state}。请查看选项与依据材料并记录您的决定。",
+  },
+};
+
+const base = { version: 1, module: "decisions", execution: "inline", openWorld: false } as const;
+const allChannels = ["http", "mcp", "cli", "automation"] as const;
+const idProp: JsonSchema = { type: "string", minLength: 1, maxLength: 200 };
+const stringList: JsonSchema = { type: "array", items: { type: "string", minLength: 1 } };
+const isoProp: JsonSchema = { type: "string", minLength: 4, maxLength: 64 };
+const anyObject: JsonSchema = { type: "object", additionalProperties: true };
+
+const proposalOptionInputSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "summary"],
+  properties: {
+    title: { type: "string", minLength: 1, maxLength: 200 },
+    summary: { type: "string", minLength: 1, maxLength: 4000 },
+    risks: stringList,
+    cost: { type: "string", maxLength: 500 },
+    needs: stringList,
+    closesAt: isoProp,
+  },
+};
+
+const materialInputSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["kind", "title"],
+  properties: {
+    kind: { type: "string", enum: [...DECISION_MATERIAL_KINDS] },
+    title: { type: "string", minLength: 1, maxLength: 300 },
+    pinned: pinnedAnchorSchema,
+    knownAt: isoProp,
+    sourceResourceType: { type: "string", minLength: 1, maxLength: 120 },
+    sourceResourceId: { type: "string", minLength: 1, maxLength: 200 },
+    externalRecord: externalRecordSchema,
+    sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+    stale: { type: "boolean" },
+    driftSummary: { type: "string", maxLength: 1000 },
+  },
+};
+
+const sourceKinds = [
+  "approval",
+  "pending_change",
+  "minutes",
+  "chat_thread",
+  "office_comment",
+  "flow_step",
+  "aiops_plan",
+  "ai_release",
+  "form_submission",
+] as const;
+
+const proposalViewSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: [
+    "id",
+    "workspaceId",
+    "status",
+    "sourceKind",
+    "sourceModule",
+    "sourcePath",
+    "sourceRef",
+    "question",
+    "ownerId",
+    "deciderIds",
+    "consultedIds",
+    "informedIds",
+    "participantIds",
+    "options",
+    "materials",
+    "confirmAsDecided",
+    "createdBy",
+    "createdAt",
+    "updatedAt",
+  ],
+  properties: {
+    id: idProp,
+    workspaceId: idProp,
+    status: { type: "string", enum: ["pending", "confirmed", "declined"] },
+    sourceKind: { type: "string", enum: [...sourceKinds] },
+    sourceModule: { type: "string" },
+    sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+    sourceRef: resourceRefSchema,
+    question: { type: "string" },
+    typeId: { type: "string" },
+    ownerId: { type: "string" },
+    deciderIds: stringList,
+    consultedIds: stringList,
+    informedIds: stringList,
+    participantIds: stringList,
+    options: { type: "array", items: proposalOptionInputSchema },
+    materials: { type: "array", items: anyObject },
+    anchor: pinnedAnchorSchema,
+    rationale: { type: "string" },
+    agentId: { type: "string" },
+    onBehalfOf: { type: "string" },
+    confirmAsDecided: { type: "boolean" },
+    decisionId: idProp,
+    decidedBy: { type: "string" },
+    decidedAt: isoProp,
+    createdBy: { type: "string" },
+    createdAt: isoProp,
+    updatedAt: isoProp,
+  },
+};
+
+const eventObj = (properties: Record<string, JsonSchema>, required: string[]): JsonSchema & { type: "object" } => ({
+  type: "object",
+  additionalProperties: false,
+  required,
+  properties,
+});
+
+const decisionEvents: EventDefinition[] = [
+  {
+    type: DECISION_EVENTS.decisionOpened,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A working decision was opened manually, from a structured source, by an outside agent, or after confirming a proposal.",
+    data: eventObj({
+      id: { type: "string", description: "Decision id." },
+      question: { type: "string", description: "One-sentence decision question." },
+      state: { type: "string", enum: [...DECISION_STATES] },
+      sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+      typeId: { type: "string", description: "Optional decision type id." },
+      ownerId: { type: "string", description: "Owner driving the decision." },
+      deciderIds: { type: "array", items: { type: "string" } },
+    }, ["id", "question", "state", "sourcePath", "ownerId", "deciderIds"]),
+  },
+  {
+    type: DECISION_EVENTS.decisionChanged,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A working decision, its versioned options, pinned materials, or recommendations were updated.",
+    data: eventObj({
+      id: { type: "string", description: "Decision id." },
+      state: { type: "string", enum: [...DECISION_STATES] },
+      version: { type: "integer", minimum: 1 },
+      fields: { type: "array", items: { type: "string" } },
+    }, ["id", "state", "version", "fields"]),
+  },
+  {
+    type: DECISION_EVENTS.decisionReady,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A decision moved to ready state and is waiting for its named deciders to make a choice.",
+    data: eventObj({
+      id: { type: "string", description: "Decision id." },
+      question: { type: "string" },
+      deciderIds: { type: "array", items: { type: "string" } },
+      deadlineAt: { type: "string" },
+    }, ["id", "question", "deciderIds"]),
+  },
+  {
+    type: DECISION_EVENTS.decisionDecided,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A decision reached decided state with a chosen option version, decider, timestamp, rationale, and bitemporal valid time for the knowledge graph.",
+    data: eventObj({
+      id: { type: "string", description: "Decision id." },
+      optionId: { type: "string", description: "Chosen option id or none." },
+      optionVersion: { type: "integer", minimum: 1 },
+      decidedBy: { type: "string", description: "User id who finalized the decision." },
+      decidedAt: { type: "string", description: "ISO-8601 timestamp when decided." },
+      validFrom: { type: "string", description: "Bitemporal validFrom timestamp." },
+      validTo: { type: "string", description: "Optional bitemporal validTo timestamp." },
+      sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+      meetingId: { type: "string", description: "Originating meeting id when decided in a meeting." },
+      conversationId: { type: "string", description: "Originating Chat conversation id." },
+      messageId: { type: "string", description: "Originating Chat message id." },
+      documentId: { type: "string", description: "Originating Drive file id." },
+      projectId: { type: "string", description: "Optional Project id the decision belongs to." },
+    }, ["id", "optionId", "decidedBy", "decidedAt", "validFrom", "sourcePath"]),
+  },
+  {
+    type: DECISION_EVENTS.decisionReopened,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A previously decided or withdrawn decision was reopened for reconsideration, incrementing its reopen counter.",
+    data: eventObj({
+      id: { type: "string" },
+      reopenCount: { type: "integer", minimum: 1 },
+      state: { type: "string", enum: [...DECISION_STATES] },
+      reason: { type: "string" },
+    }, ["id", "reopenCount", "state"]),
+  },
+  {
+    type: DECISION_EVENTS.decisionWithdrawn,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A decision was withdrawn without taking effect.",
+    data: eventObj({
+      id: { type: "string" },
+      reason: { type: "string" },
+    }, ["id"]),
+  },
+  {
+    type: DECISION_EVENTS.actionLinked,
+    version: 1,
+    resource: DECISION_RESOURCE,
+    description: "A carrying-out task, flow run, approval, pending change, execution plan, or outside write was linked to a decision.",
+    data: eventObj({
+      decisionId: { type: "string" },
+      actionId: { type: "string" },
+      kind: { type: "string", enum: [...DECISION_ACTION_KINDS] },
+      driver: { type: "string", enum: [...WORK_DRIVERS] },
+      status: { type: "string" },
+      gradedOutcome: { type: "string", enum: [...GRADED_OUTCOME_STATES] },
+    }, ["decisionId", "actionId", "kind", "driver", "status", "gradedOutcome"]),
+  },
+];
+
+const memberAvailability = (context: ExecutionContext): Availability => {
+  if (context.role === "guest") {
+    return { state: "unsupported", reason: "Guests cannot access workspace decision workflows." };
+  }
+  if (context.actor.kind === "service") {
+    return { state: "unsupported", reason: "Service accounts cannot access member decision workflows." };
+  }
+  return { state: "ready" };
+};
+
+export const decisions: ServerModule = {
+  manifest: {
+    id: "decisions",
+    version: "0.1.0",
+    platform: PLATFORM_API,
+    requires: [DECISIONS_REPOSITORY, EVENTS],
+    provides: [DECISIONS_PORT, DECISION_SOURCE_PORT],
+    optional: [AUTHORIZATION, NOTIFICATIONS, MEMBERSHIPS, PASSAGE_SOURCES, CAPABILITIES],
+    events: decisionEvents,
+    knowledge: {
+      facts: [
+        {
+          event: DECISION_EVENTS.decisionDecided,
+          source: { resource: DECISION_RESOURCE, id: "id" },
+          relations: [
+            { type: "authorOf", from: { actor: true }, to: { type: "Decision", resource: DECISION_RESOURCE, id: "id" } },
+            { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Meeting", resource: "meet.meeting", id: "meetingId" } },
+            { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Conversation", resource: "chat.conversation", id: "conversationId" } },
+            { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Message", resource: "chat.message", id: "messageId" } },
+            { type: "decidedIn", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Document", resource: "drive.file", id: "documentId" } },
+            { type: "partOf", from: { type: "Decision", resource: DECISION_RESOURCE, id: "id" }, to: { type: "Project", resource: "drive.file", id: "projectId" } },
+          ],
+        },
+      ],
+    },
+    resourceRoles: [
+      {
+        resourceKind: DECISION_RESOURCE,
+        label: "Decision",
+        roles: [
+          { role: "informed", coreRole: "viewer", description: "Informed observer who may read the decision and its permitted materials." },
+          { role: "consulted", coreRole: "commenter", description: "Consulted contributor who may add materials, options, and recommendations." },
+          { role: "owner", coreRole: "editor", description: "Decision owner who drives preparation, options, materials, and linked actions." },
+          { role: "decider", coreRole: "manager", description: "Named decider who finalizes, reopens, or withdraws the decision." },
+        ],
+      },
+      {
+        resourceKind: PROPOSAL_RESOURCE,
+        label: "Proposed decision",
+        roles: [
+          { role: "participant", coreRole: "viewer", description: "View proposed decisions suggested from meetings, chat, comments, or the assistant." },
+          { role: "confirmer", coreRole: "editor", description: "Confirm or decline a proposed decision so nothing is recorded without human confirmation." },
+          { role: "owner", coreRole: "manager", description: "Manage proposed decisions for owned meetings, spaces, or drafts." },
+        ],
+      },
+    ],
+    attentionKinds: [
+      {
+        id: "decisions.waiting",
+        defaultLevel: "P1",
+        decision: true,
+        defaultActions: ["decisions.decide"],
+        p0Criteria: "Decision deadline or an option's closing time is within 24 hours.",
+        description: "A working decision waiting for a named decider to review options and record a choice.",
+      },
+    ],
+  },
+
+  start(server, services) {
+    const notifications = services.find(NOTIFICATIONS);
+    notifications?.catalog("decisions", notificationTexts);
+
+    const service = createDecisionsService({
+      repository: services.get(DECISIONS_REPOSITORY),
+      events: services.get(EVENTS),
+      authorization: services.find(AUTHORIZATION),
+      notifications,
+      memberships: services.find(MEMBERSHIPS),
+      capabilities: () => services.find(CAPABILITIES),
+      isOn: (workspace) => server.isOn(workspace, { fresh: true }),
+      now: server.now,
+    });
+
+    services.provide(DECISIONS_PORT, service.decisionsPort);
+    services.provide(DECISION_SOURCE_PORT, service.sourcePort);
+    services.find(PASSAGE_SOURCES)?.register(DECISION_RESOURCE, service.passageSource);
+
+    const define = <Input,>(
+      definition: CapabilityDefinition,
+      run: (input: Input, context: ExecutionContext) => Promise<unknown>,
+    ): Capability => ({
+      definition,
+      availability: memberAvailability,
+      run: run as Capability["run"],
+    });
+
+    const capabilities: Capability[] = [
+      define<{
+        question: string;
+        typeId?: string;
+        state?: "open" | "preparing" | "ready";
+        ownerId?: string;
+        deciderIds?: string[];
+        consultedIds?: string[];
+        informedIds?: string[];
+        deadlineAt?: string;
+        scope?: DecisionScope;
+        reversibility?: DecisionReversibility;
+        departmentId?: string;
+        projectId?: string;
+        sensitivityLabelId?: string;
+        expectedOutcome?: string;
+        time?: DecisionTimeFields;
+        source?: Partial<DecisionSource>;
+        options?: DecisionProposalOptionInput[];
+        materials?: Array<{
+          kind: DecisionMaterialKind;
+          title: string;
+          pinned?: PinnedAnchor;
+          knownAt?: string;
+          sourceResourceType?: string;
+          sourceResourceId?: string;
+          externalRecord?: ExternalRecordReference;
+          sourcePath?: DecisionSourcePath;
+          stale?: boolean;
+          driftSummary?: string;
+        }>;
+        dependsOnIds?: string[];
+        fields?: Record<string, unknown>;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionCreate,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "create", resource: DECISION_RESOURCE }],
+        description: "Creates a new working decision in the caller's workspace. Only a one-sentence question is required to start; type, versioned options, pinned materials, people, and deadline may be added immediately or later. Works without a model; calls from outside agents over MCP or CLI record source.path outside_agent with attribution.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["question"],
+          properties: {
+            question: { type: "string", minLength: 1, maxLength: 1000, description: "One-sentence question to decide." },
+            typeId: { type: "string", maxLength: 200 },
+            state: { type: "string", enum: ["open", "preparing", "ready"] },
+            ownerId: idProp,
+            deciderIds: stringList,
+            consultedIds: stringList,
+            informedIds: stringList,
+            deadlineAt: isoProp,
+            scope: { type: "string", enum: [...DECISION_SCOPES] },
+            reversibility: { type: "string", enum: [...DECISION_REVERSIBILITIES] },
+            departmentId: idProp,
+            projectId: idProp,
+            sensitivityLabelId: idProp,
+            expectedOutcome: { type: "string", maxLength: 2000 },
+            time: decisionTimeFieldsSchema,
+            source: decisionSourceSchema,
+            options: { type: "array", items: proposalOptionInputSchema },
+            materials: { type: "array", items: materialInputSchema },
+            dependsOnIds: stringList,
+            fields: anyObject,
+          },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.createDecision(context, input)),
+
+      define<{ id: string }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionGet,
+        kind: "query",
+        effect: "none",
+        idempotent: true,
+        channels: [...allChannels],
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: DECISION_RESOURCE, target: "id" }],
+        description: "Reads one working decision by id with its versioned options, recommendations, linked actions, and pinned materials under live caller permissions, masking any attached workspace resource the caller cannot read.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: { id: idProp },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.getDecision(context, input.id)),
+
+      define<{
+        state?: DecisionState;
+        states?: DecisionState[];
+        typeId?: string;
+        projectId?: string;
+        departmentId?: string;
+        sourcePath?: DecisionSourcePath;
+        deadlineBefore?: string;
+        role?: "all" | "decider" | "owner" | "consulted" | "informed";
+        search?: string;
+        limit?: number;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionList,
+        kind: "query",
+        effect: "none",
+        idempotent: true,
+        channels: [...allChannels],
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: DECISION_RESOURCE }],
+        description: "Lists working decisions visible to the caller in the current workspace, filterable by lifecycle state, decision type, deadline, project, source path (structured, manual, outside_agent, model), participant role, and keyword search.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            state: { type: "string", enum: [...DECISION_STATES] },
+            states: { type: "array", items: { type: "string", enum: [...DECISION_STATES] } },
+            typeId: { type: "string", maxLength: 200 },
+            projectId: idProp,
+            departmentId: idProp,
+            sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+            deadlineBefore: isoProp,
+            role: { type: "string", enum: ["all", "decider", "owner", "consulted", "informed"] },
+            search: { type: "string", maxLength: 200 },
+            limit: { type: "integer", minimum: 1, maximum: 200 },
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisions"],
+          properties: {
+            decisions: { type: "array", items: decisionRecordSchema },
+            nextCursor: { type: "string" },
+          },
+        },
+      }, (input, context) =>
+        service.listDecisions(context, {
+          state: input.states?.length ? input.states : input.state,
+          typeId: input.typeId,
+          projectId: input.projectId,
+          departmentId: input.departmentId,
+          sourcePath: input.sourcePath,
+          deadlineBefore: input.deadlineBefore,
+          role: input.role,
+          search: input.search,
+          limit: input.limit,
+        })),
+
+      define<{
+        id: string;
+        question?: string;
+        typeId?: string | null;
+        state?: "open" | "preparing" | "ready" | "carrying_out" | "done" | "reviewed";
+        ownerId?: string;
+        deciderIds?: string[];
+        consultedIds?: string[];
+        informedIds?: string[];
+        deadlineAt?: string | null;
+        scope?: DecisionScope;
+        reversibility?: DecisionReversibility;
+        departmentId?: string | null;
+        projectId?: string | null;
+        sensitivityLabelId?: string | null;
+        expectedOutcome?: string | null;
+        time?: DecisionTimeFields;
+        dependsOnIds?: string[];
+        fields?: Record<string, unknown>;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionUpdate,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "id" }],
+        description: "Updates editable metadata on an active working decision including its question, type, people, deadline, scope, reversibility, project link, expected outcome, or non-final lifecycle state (such as moving a draft to ready).",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: idProp,
+            question: { type: "string", minLength: 1, maxLength: 1000 },
+            typeId: { type: ["string", "null"], maxLength: 200 },
+            state: { type: "string", enum: ["open", "preparing", "ready", "carrying_out", "done", "reviewed"] },
+            ownerId: idProp,
+            deciderIds: stringList,
+            consultedIds: stringList,
+            informedIds: stringList,
+            deadlineAt: { type: ["string", "null"], maxLength: 64 },
+            scope: { type: "string", enum: [...DECISION_SCOPES] },
+            reversibility: { type: "string", enum: [...DECISION_REVERSIBILITIES] },
+            departmentId: { type: ["string", "null"], maxLength: 200 },
+            projectId: { type: ["string", "null"], maxLength: 200 },
+            sensitivityLabelId: { type: ["string", "null"], maxLength: 200 },
+            expectedOutcome: { type: ["string", "null"], maxLength: 2000 },
+            time: decisionTimeFieldsSchema,
+            dependsOnIds: stringList,
+            fields: anyObject,
+          },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.updateDecision(context, input)),
+
+      define<{ id: string; reason?: string }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionWithdraw,
+        kind: "command",
+        effect: "write",
+        idempotent: true,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "id" }],
+        description: "Withdraws a working decision without finalizing a choice, preserving its history and publishing decisions.decision.withdrawn.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: idProp,
+            reason: { type: "string", maxLength: 2000 },
+          },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.withdrawDecision(context, input)),
+
+      define<{ id: string; reason?: string; state?: "open" | "preparing" | "ready" }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decisionReopen,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "id" }],
+        description: "Reopens a decided, completed, reviewed, or withdrawn decision for reconsideration, preserving its previous choice history, incrementing reopenCount, and emitting decisions.decision.reopened.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: idProp,
+            reason: { type: "string", maxLength: 2000 },
+            state: { type: "string", enum: ["open", "preparing", "ready"] },
+          },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.reopenDecision(context, input)),
+
+      define<{
+        decisionId: string;
+        title: string;
+        summary: string;
+        risks?: string[];
+        cost?: string;
+        needs?: string[];
+        closesAt?: string;
+        proposedByEvidenceId?: string;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.optionAdd,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Adds a new option to a working decision, creating immutable OptionVersion 1 with summary, optional risks, cost, needs, and closing time so recommendations and choices bind to exact wording.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "title", "summary"],
+          properties: {
+            decisionId: idProp,
+            title: { type: "string", minLength: 1, maxLength: 200 },
+            summary: { type: "string", minLength: 1, maxLength: 4000 },
+            risks: stringList,
+            cost: { type: "string", maxLength: 500 },
+            needs: stringList,
+            closesAt: isoProp,
+            proposedByEvidenceId: idProp,
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decision", "option"],
+          properties: {
+            decision: decisionRecordSchema,
+            option: decisionOptionSchema,
+          },
+        },
+      }, (input, context) => service.addOption(context, input)),
+
+      define<{
+        decisionId: string;
+        optionId: string;
+        title?: string;
+        summary?: string;
+        risks?: string[];
+        cost?: string;
+        needs?: string[];
+        closesAt?: string;
+        proposedByEvidenceId?: string;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.optionUpdate,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Updates a decision option; changing summary, risks, cost, needs, or closing time increments currentVersion and appends a new immutable OptionVersion row without overwriting prior versions.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "optionId"],
+          properties: {
+            decisionId: idProp,
+            optionId: idProp,
+            title: { type: "string", minLength: 1, maxLength: 200 },
+            summary: { type: "string", minLength: 1, maxLength: 4000 },
+            risks: stringList,
+            cost: { type: "string", maxLength: 500 },
+            needs: stringList,
+            closesAt: isoProp,
+            proposedByEvidenceId: idProp,
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decision", "option"],
+          properties: {
+            decision: decisionRecordSchema,
+            option: decisionOptionSchema,
+          },
+        },
+      }, (input, context) => service.updateOption(context, input)),
+
+      define<{ decisionId: string; optionId: string }>({
+        ...base,
+        id: DECISION_CAPABILITIES.optionRemove,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Removes an option and its version history from an undecided working decision. Refuses removing the chosen option of a decided decision.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "optionId"],
+          properties: {
+            decisionId: idProp,
+            optionId: idProp,
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["removed", "decision"],
+          properties: {
+            removed: { type: "boolean" },
+            decision: decisionRecordSchema,
+          },
+        },
+      }, (input, context) => service.removeOption(context, input)),
+
+      define<{
+        decisionId: string;
+        kind: DecisionMaterialKind;
+        title: string;
+        pinned?: PinnedAnchor;
+        knownAt?: string;
+        sourceResourceType?: string;
+        sourceResourceId?: string;
+        externalRecord?: ExternalRecordReference;
+        sourcePath?: DecisionSourcePath;
+        stale?: boolean;
+        driftSummary?: string;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.materialAttach,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Pins supporting material (document, sheet, smart table, message, mail, minutes, knowledge fact, or external record) with its PassageAnchor and knownAt timestamp onto a decision after verifying the caller can read any referenced workspace resource.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "kind", "title"],
+          properties: {
+            decisionId: idProp,
+            kind: { type: "string", enum: [...DECISION_MATERIAL_KINDS] },
+            title: { type: "string", minLength: 1, maxLength: 300 },
+            pinned: pinnedAnchorSchema,
+            knownAt: isoProp,
+            sourceResourceType: { type: "string", minLength: 1, maxLength: 120 },
+            sourceResourceId: { type: "string", minLength: 1, maxLength: 200 },
+            externalRecord: externalRecordSchema,
+            sourcePath: { type: "string", enum: [...DECISION_SOURCE_PATHS] },
+            stale: { type: "boolean" },
+            driftSummary: { type: "string", maxLength: 1000 },
+          },
+        },
+        output: decisionMaterialSchema,
+      }, ({ decisionId, ...rest }, context) => service.attachMaterial(context, decisionId, rest)),
+
+      define<{ decisionId: string; materialId: string }>({
+        ...base,
+        id: DECISION_CAPABILITIES.materialDetach,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Detaches a pinned material entry from a working decision and recalculates context completeness.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "materialId"],
+          properties: {
+            decisionId: idProp,
+            materialId: idProp,
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["detached", "decision"],
+          properties: {
+            detached: { type: "boolean" },
+            decision: decisionRecordSchema,
+          },
+        },
+      }, (input, context) => service.detachMaterial(context, input)),
+
+      define<{
+        decisionId: string;
+        optionId: string;
+        optionVersion?: number;
+        confidence?: number;
+        whatWouldChangeIt?: string;
+        strongestCounterArgument?: string;
+        briefSummary?: string;
+        proposedRationale?: string;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.recommend,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Records a recommendation pinned to a specific option and optionVersion, with optional confidence, whatWouldChangeIt, counter-argument, AI-labelled brief summary, and proposed rationale. Agent and MCP calls record agent attribution and onBehalfOf.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "optionId"],
+          properties: {
+            decisionId: idProp,
+            optionId: idProp,
+            optionVersion: { type: "integer", minimum: 1 },
+            confidence: { type: "number", minimum: 0, maximum: 1 },
+            whatWouldChangeIt: { type: "string", maxLength: 2000 },
+            strongestCounterArgument: { type: "string", maxLength: 2000 },
+            briefSummary: { type: "string", maxLength: 4000 },
+            proposedRationale: { type: "string", maxLength: 2000 },
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decision", "recommendation"],
+          properties: {
+            decision: decisionRecordSchema,
+            recommendation: decisionRecommendationSchema,
+          },
+        },
+      }, (input, context) => service.recommend(context, input)),
+
+      define<{
+        decisionId: string;
+        optionId: string;
+        optionVersion?: number;
+        rationale?: string;
+        rationaleDraftedByAi?: boolean;
+        conditions?: string[];
+        scope?: DecisionScope;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.decide,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        audited: true,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "approve", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Finalizes a working decision as decided by a signed-in human decider, pinning chosen optionId and optionVersion, rationale, conditions, and scope, classifying recommendation adoption labels, and publishing decisions.decision.decided into the knowledge graph. Refused for outside agents without human confirmation.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "optionId"],
+          properties: {
+            decisionId: idProp,
+            optionId: { type: "string", minLength: 1, maxLength: 200, description: "Chosen option id, or 'none'." },
+            optionVersion: { type: "integer", minimum: 1 },
+            rationale: { type: "string", maxLength: 4000 },
+            rationaleDraftedByAi: { type: "boolean" },
+            conditions: stringList,
+            scope: { type: "string", enum: [...DECISION_SCOPES] },
+          },
+        },
+        output: decisionRecordSchema,
+      }, (input, context) => service.decide(context, input)),
+
+      define<{
+        decisionId: string;
+        kind: DecisionActionKind;
+        title: string;
+        resource?: ResourceRef;
+        externalRecord?: ExternalRecordReference;
+        driver?: WorkDriver;
+        driverName?: string;
+        status?: "pending" | "running" | "waiting" | "done" | "failed" | "cancelled" | "unknown";
+        gradedOutcome?: GradedOutcomeState;
+        failureClass?: WorkFailureClass;
+        correlationId?: string;
+        completedAt?: string;
+      }>({
+        ...base,
+        id: DECISION_CAPABILITIES.actionLink,
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: DECISION_RESOURCE, target: "decisionId" }],
+        description: "Links a carrying-out action (task, flow_run, approval, pending_change, execution_plan, or outside_write) with its current status and graded Y.3 outcome to a working decision and publishes decisions.action.linked.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["decisionId", "kind", "title"],
+          properties: {
+            decisionId: idProp,
+            kind: { type: "string", enum: [...DECISION_ACTION_KINDS] },
+            title: { type: "string", minLength: 1, maxLength: 300 },
+            resource: resourceRefSchema,
+            externalRecord: externalRecordSchema,
+            driver: { type: "string", enum: [...WORK_DRIVERS] },
+            driverName: { type: "string", maxLength: 120 },
+            status: { type: "string", enum: ["pending", "running", "waiting", "done", "failed", "cancelled", "unknown"] },
+            gradedOutcome: { type: "string", enum: [...GRADED_OUTCOME_STATES] },
+            failureClass: { type: "string", enum: [...WORK_FAILURE_CLASSES] },
+            correlationId: idProp,
+            completedAt: isoProp,
+          },
+        },
+        output: decisionActionSchema,
+      }, ({ decisionId, driver, status, gradedOutcome, ...rest }, context) =>
+        service.linkAction(context, decisionId, {
+          ...rest,
+          driver: driver ?? "workspace",
+          status: status ?? "pending",
+          gradedOutcome: gradedOutcome ?? "unknown",
+        })),
+
+      define<{
+        status?: DecisionProposalStatus;
+        sourceKind?: DecisionSourceKind;
+        limit?: number;
+      }>({
+        ...base,
+        id: "decisions.proposal.list",
+        kind: "query",
+        effect: "none",
+        idempotent: true,
+        channels: [...allChannels],
+        requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: PROPOSAL_RESOURCE }],
+        description: "Lists proposed decisions from meeting minutes, chat threads, document comments, or assistant suggestions awaiting human confirmation. Unconfirmed proposals are never recorded as decisions until confirmed.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            status: { type: "string", enum: ["pending", "confirmed", "declined"] },
+            sourceKind: { type: "string", enum: [...sourceKinds] },
+            limit: { type: "integer", minimum: 1, maximum: 200 },
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["proposals"],
+          properties: {
+            proposals: { type: "array", items: proposalViewSchema },
+          },
+        },
+      }, async (input, context) => ({ proposals: await service.listProposals(context, input) })),
+
+      define<{
+        id: string;
+        question?: string;
+        rationale?: string;
+        markDecided?: boolean;
+        chosenOptionIndex?: number;
+        scope?: DecisionScope;
+      }>({
+        ...base,
+        id: "decisions.proposal.confirm",
+        kind: "command",
+        effect: "write",
+        idempotent: false,
+        audited: true,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "approve", resource: PROPOSAL_RESOURCE, target: "id" }],
+        description: "Confirms a pending proposed decision as a signed-in human participant or host, creating the decision record with its originating source.path and pinned source materials, and finalizing it as decided when applicable.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: idProp,
+            question: { type: "string", minLength: 1, maxLength: 1000 },
+            rationale: { type: "string", maxLength: 4000 },
+            markDecided: { type: "boolean" },
+            chosenOptionIndex: { type: "integer", minimum: 0 },
+            scope: { type: "string", enum: [...DECISION_SCOPES] },
+          },
+        },
+        output: {
+          type: "object",
+          additionalProperties: false,
+          required: ["proposal", "decision"],
+          properties: {
+            proposal: proposalViewSchema,
+            decision: decisionRecordSchema,
+          },
+        },
+      }, (input, context) => service.confirmProposal(context, input)),
+
+      define<{ id: string; reason?: string }>({
+        ...base,
+        id: "decisions.proposal.decline",
+        kind: "command",
+        effect: "write",
+        idempotent: true,
+        channels: [...allChannels],
+        requires: { scopes: ["write"] },
+        acts: [{ act: "decline", resource: PROPOSAL_RESOURCE, target: "id" }],
+        description: "Declines a pending proposed decision as a signed-in human participant or host. Declining marks the proposal declined and leaves zero decision recorded in the workspace.",
+        input: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id"],
+          properties: {
+            id: idProp,
+            reason: { type: "string", maxLength: 2000 },
+          },
+        },
+        output: proposalViewSchema,
+      }, (input, context) => service.declineProposal(context, input)),
+    ];
+
+    return { capabilities };
+  },
+};

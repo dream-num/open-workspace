@@ -827,6 +827,8 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   const copilotAgentsPage = adminPages().find((page) => page.id === copilotAgentsPageId);
   const notificationsSettingsPageId = "/admin/p/notifications.settings".slice("/admin/p/".length);
   const notificationsSettingsPage = adminPages().find((page) => page.id === notificationsSettingsPageId);
+  const calendarSettingsPageId = "/admin/p/calendar.settings".slice("/admin/p/".length);
+  const calendarSettingsPage = adminPages().find((page) => page.id === calendarSettingsPageId);
   const normalized = route.split("?")[0].replace(/\/$/, "");
   const routeQuery = route.includes("?") ? route.slice(route.indexOf("?")) : "";
   const isKnowledgeConflictsRoute = normalized === "/admin/knowledge" && Boolean(identity && workspace);
@@ -872,6 +874,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
   ) && Boolean(copilotAgentsPage);
   const canOpenCopilotAgents = hasCopilotAgentsPrivilege && (!copilotAgentsPage?.requiresModel || modelsConfigured);
   const canOpenNotificationsSettings = orgWidePrivileges.has(adminPrivilegeIds.notificationsAttentionAdmin) && Boolean(notificationsSettingsPage);
+  const canOpenCalendarSettings = orgWidePrivileges.has(adminPrivilegeIds.calendarProvidersManage) && Boolean(calendarSettingsPage);
   const canEditPolicies = privileges.has("settings.department") || privileges.has(adminPrivilegeIds.chatPolicyManage) || privileges.has(adminPrivilegeIds.adminSettingsManage);
   const hasAnyGrant = scopes.length > 0 || roleAssignments.length > 0;
 
@@ -883,6 +886,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : canOpenModelsProcesses ? modelsProcessesPageId
     : canOpenCopilotAgents ? copilotAgentsPageId
     : canOpenNotificationsSettings ? notificationsSettingsPageId
+    : canOpenCalendarSettings ? calendarSettingsPageId
     : canOpenAudit ? auditPageId
     : canOpenAccessReview ? accessReviewPageId
     : canOpenRoles ? rolesPageId
@@ -898,7 +902,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     ...(selectedDeptId ? { selectedDepartmentId: selectedDeptId } : {}),
   }, `#${route}`, "section"), [activePageId, selectedDeptId, route]);
 
-  const hasAppsNav = canOpenDataSync || canOpenModelsAi || canOpenModelsDisclosure || canOpenCopilotAgents || canOpenNotificationsSettings;
+  const hasAppsNav = canOpenDataSync || canOpenModelsAi || canOpenModelsDisclosure || canOpenCopilotAgents || canOpenNotificationsSettings || canOpenCalendarSettings;
   const hasReportingNav = canOpenAudit || canOpenModelsProcesses;
 
   const navigation = hasAnyGrant && <>
@@ -915,6 +919,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
       {canOpenModelsDisclosure && modelsDisclosurePage && <a href={`#/admin/p/${modelsDisclosurePageId}`} aria-current={activePageId === modelsDisclosurePageId ? "page" : undefined}>{entryName({ id: modelsDisclosurePage.id, name: modelsDisclosurePage.name, messages: modelsDisclosurePage.messages })}</a>}
       {canOpenCopilotAgents && copilotAgentsPage && <a href={`#/admin/p/${copilotAgentsPageId}`} aria-current={activePageId === copilotAgentsPageId ? "page" : undefined}>{entryName({ id: copilotAgentsPage.id, name: copilotAgentsPage.name, messages: copilotAgentsPage.messages })}</a>}
       {canOpenNotificationsSettings && notificationsSettingsPage && <a href={`#/admin/p/${notificationsSettingsPageId}`} aria-current={activePageId === notificationsSettingsPageId ? "page" : undefined}>{entryName({ id: notificationsSettingsPage.id, name: notificationsSettingsPage.name, messages: notificationsSettingsPage.messages })}</a>}
+      {canOpenCalendarSettings && calendarSettingsPage && <a href={`#/admin/p/${calendarSettingsPageId}`} aria-current={activePageId === calendarSettingsPageId ? "page" : undefined}>{entryName({ id: calendarSettingsPage.id, name: calendarSettingsPage.name, messages: calendarSettingsPage.messages })}</a>}
     </div>}
     {canOpenRoles && <div className="ad-nav-section">
       <h2>{sectionName("account")}</h2>
@@ -943,6 +948,7 @@ function DelegatedConsole({ app, route, identity, workspace }: AppPageProps & { 
     : activePageId === modelsProcessesPageId && canOpenModelsProcesses ? modelsProcessesPage
     : activePageId === copilotAgentsPageId && canOpenCopilotAgents ? copilotAgentsPage
     : activePageId === notificationsSettingsPageId && canOpenNotificationsSettings ? notificationsSettingsPage
+    : activePageId === calendarSettingsPageId && canOpenCalendarSettings ? calendarSettingsPage
     : activePageId === rolesPageId && canOpenRoles ? rolesPage
     : activePageId === auditPageId && canOpenAudit ? auditPage
     : undefined;

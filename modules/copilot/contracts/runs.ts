@@ -120,6 +120,17 @@ export interface RunAsk {
   input?: unknown;
 }
 
+/** A Drive file attached to a Copilot turn: uploaded into Copilot temporary files or picked from Drive. */
+export interface RunAttachment {
+  id: string;
+  name: string;
+  kind: string;
+  mediaType?: string;
+  size?: number;
+  /** Runtime availability state when reading historical turns; omitted or `ok` while readable. */
+  state?: "ok" | "trashed" | "deleted" | "restricted";
+}
+
 export interface RunView {
   id: string;
   session: string;
@@ -129,6 +140,8 @@ export interface RunView {
   input?: "voice";
   /** The person sent a recording they can replay in this conversation. */
   voiceMessage?: true;
+  /** Drive files attached to this turn for on-demand reading or vision input. */
+  attachments?: RunAttachment[];
   /** A private Flow draft saved in this turn, opened in its permission-checked editor. */
   flowDraft?: string;
   /** The answer as far as it is written. */
@@ -163,7 +176,7 @@ export interface SessionView extends SessionSummary { turns: RunView[] }
 type RunEventOf<Type extends string, Data> = { type: Type; seq: number; run: string; at: number } & Data;
 /** What a run says while it works, in order, each with its number in the run. */
 export type RunEvent =
-  | RunEventOf<"run.started", { session: string; prompt: string; input?: "voice"; target?: RunTarget; skills?: UsedSkill[] }>
+  | RunEventOf<"run.started", { session: string; prompt: string; input?: "voice"; target?: RunTarget; skills?: UsedSkill[]; attachments?: RunAttachment[] }>
   | RunEventOf<"text.delta", { message: string; delta: string }>
   | RunEventOf<"text.done", { message: string; text: string }>
   | RunEventOf<"tool.started", { call: string; capability: string; title: string; effect: RunStep["effect"]; input: unknown; target: boolean }>
@@ -409,6 +422,8 @@ export interface StartRun {
   context?: ContextEnvelope;
   /** Skills of the caller's to apply, by id, as the composer's @ chose them (WA6); `@name` in the prompt names them too. */
   skills?: string[];
+  /** Drive file ids attached to this turn (max 10): read on demand by tools, and raster images sent to vision models. */
+  attachments?: string[];
   /**
    * What the task names about time and language for itself (G8, GLB-052): the zone and week rule its expressions are
    * read in, the business calendar working days are counted by, and the language it answers in. Each holds for this

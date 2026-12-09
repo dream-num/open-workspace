@@ -8,7 +8,7 @@ import type {
   ResearchReportView,
 } from "@open-workspace/core/outside-connections";
 import type {
-  ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
+  ActivityView, AgentCallInvitation, AgentCallingSettings, AgentFace, AgentPersona, FailureView, RunAttachment, RunState, RunStep, RunTarget, RunTime, RunView, WorkSource,
 } from "@open-workspace/copilot-contracts";
 import type { AgentSkillRole, SkillScope, SkillState, SkillText, UsedSkill } from "@open-workspace/core/skills";
 import { token } from "@open-workspace/server-core/module";
@@ -35,8 +35,8 @@ export interface StoredRun {
   voiceBlob?: string;
   answer: string;
   target?: RunTarget;
-  /** Task-only source receipts share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
-  context?: RunView["context"] | { mentionRead: ResourceRef[] } | SelectedRunSources;
+  /** Task-only source receipts and turn attachments share the stored context JSON with ordinary runs' editor context. Absence means unknown. */
+  context?: (NonNullable<RunView["context"]> & { attachments?: RunAttachment[] }) | { attachments: RunAttachment[] } | { mentionRead: ResourceRef[] } | SelectedRunSources;
   profileVersion: string;
   provider: string;
   use: string;
@@ -146,6 +146,8 @@ export interface StoredWork {
   conversationClearedAt?: number;
   /** A bounded claim before forwarding a recorded message to a paid speech model. */
   voiceClaim?: { token: string; expires: number };
+  /** Drive folder id of the person's "Copilot temporary files" upload folder (30-day automatic trash sweep). */
+  tempUploadFolder?: string;
   workspace: string;
   person: string;
   /** When its person stopped it; a stop holds until they resume it (WSA-032). */
@@ -265,6 +267,8 @@ export interface CopilotRepository {
   work(workspace: string, person: string): Promise<StoredWork | undefined>;
   /** Keeps it, as its version `expectedVersion` was read: 0 makes it. Answers false when it changed in between. */
   putWork(work: StoredWork, expectedVersion: number): Promise<boolean>;
+  /** All recorded Copilot temporary upload folders across workspaces, for the 30-day cleanup sweep. */
+  tempUploadFolders(): Promise<{ workspace: string; person: string; folder: string }[]>;
   /**
    * The agents, in every organization, that have no wake planned at or after `before`: never planned, or a planned
    * wake that nobody ran. Each by its organization and person, the first made first.

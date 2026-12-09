@@ -18,7 +18,7 @@
 .cp-popover-menu { position: absolute; top: calc(100% + 6px); inset-inline-end: 0; z-index: 30; min-width: 204px; padding: 6px;
   border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface);
   box-shadow: var(--ow-elevation-menu); display: flex; flex-direction: column; gap: 2px; }
-.cp-composer-menu { top: auto; bottom: calc(100% + 8px); inset-inline-start: 0; inset-inline-end: auto; min-width: 184px; }
+.cp-composer-menu { top: auto; bottom: calc(100% + 8px); inset-inline-start: 0; inset-inline-end: auto; min-width: 216px; }
 .cp-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; padding-block: 8px; padding-inline: 10px; border: 0;
   border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface); cursor: pointer; text-align: start;
   font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body);
@@ -28,7 +28,7 @@
 .cp-menu-item svg { flex: 0 0 auto; color: var(--ow-color-on-surface-variant); }
 .cp-menu-divider { border: 0; border-block-start: 1px solid var(--ow-color-outline-variant); margin-block: 4px; margin-inline: 0; }
 
-.cp-conversation { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.cp-conversation { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .cp-dock { flex: 0 0 auto; display: flex; flex-direction: column; padding-block-start: 4px; }
 .cp-context { display: flex; align-items: center; gap: 8px; margin-block: 0 6px; margin-inline: 16px; padding-block: 5px; padding-inline: 10px; box-sizing: border-box;
   border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 70%, transparent); border-radius: var(--ow-radius-8);
@@ -894,8 +894,123 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
   .cp-settings-content .cp-agent, .cp-settings-pane { padding-block: 16px 24px; padding-inline: 16px; }
 }
 
+/* GWS-aligned file & image attachments: pending tray inside composer, sent cards above prompt bubble, drop overlay, Drive picker modal. */
+.cp-attachments-tray { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; padding-block: 0 2px; }
+.cp-att-thumb { position: relative; flex: 0 0 auto; width: 56px; height: 56px; border-radius: 10px; overflow: hidden;
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); }
+.cp-att-thumb[data-state="error"] { border-color: var(--ow-color-error); }
+.cp-att-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cp-att-thumb[data-state="uploading"] img { opacity: 0.55; }
+.cp-att-thumb-overlay { position: absolute; inset: 0; display: grid; place-items: center;
+  background: color-mix(in srgb, var(--ow-color-surface) 58%, transparent); color: var(--ow-color-on-surface); }
+.cp-att-thumb-error { background: color-mix(in srgb, var(--ow-color-error-container) 82%, transparent); color: var(--ow-color-on-error-container); }
+.cp-att-thumb .cp-att-remove { position: absolute; top: 3px; inset-inline-end: 3px; width: 20px; height: 20px;
+  background: color-mix(in srgb, var(--ow-color-on-surface) 72%, transparent); color: var(--ow-color-surface);
+  opacity: 0; transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing), background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-att-thumb:hover .cp-att-remove, .cp-att-thumb:focus-within .cp-att-remove, .cp-att-thumb[data-state="error"] .cp-att-remove { opacity: 1; }
+.cp-att-thumb .cp-att-remove:hover:not(:disabled) { background: var(--ow-color-on-surface); }
+
+.cp-att-card { position: relative; display: inline-flex; align-items: center; gap: 8px; max-width: 224px; min-width: 0;
+  padding-block: 6px; padding-inline: 10px 6px; box-sizing: border-box; border: 1px solid var(--ow-color-outline-variant);
+  border-radius: var(--ow-radius-12); background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface); }
+.cp-att-card[data-state="error"] { border-color: var(--ow-color-error); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); }
+.cp-att-card-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; }
+.cp-att-card-body { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cp-att-card-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-body); color: inherit; }
+.cp-att-card-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-att-card[data-state="error"] .cp-att-card-meta { color: var(--ow-color-on-error-container); }
+.cp-att-icon-error { color: var(--ow-color-error); }
+.cp-att-icon-busy { color: var(--ow-color-primary); }
+.cp-att-icon.cp-att-tone-doc { color: var(--ow-color-file-icon-document); }
+.cp-att-icon.cp-att-tone-sheet { color: var(--ow-color-file-icon-sheet); }
+.cp-att-icon.cp-att-tone-slide { color: var(--ow-color-file-icon-slide); }
+.cp-att-icon:is(.cp-att-tone-pdf, .cp-att-tone-media) { color: var(--ow-color-file-icon-media); }
+.cp-att-icon.cp-att-tone-plain { color: var(--ow-color-on-surface-variant); }
+
+.cp-att-remove { display: inline-grid; place-items: center; flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0;
+  border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-att-card-remove:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.cp-att-remove:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 1px; }
+.cp-att-remove:disabled { opacity: 0.45; cursor: default; }
+
+/* Sent turn attachments displayed right above `.cp-prompt`, aligned to the user's side. */
+.cp-turn-attachments { align-self: flex-end; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 85%; }
+.cp-turn-att-image { display: block; max-width: 220px; max-height: 156px; border-radius: var(--ow-radius-12); overflow: hidden;
+  border: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface-container-low); line-height: 0;
+  transition: border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-turn-att-image:hover { border-color: var(--ow-color-outline); transform: translateY(-1px); }
+.cp-turn-att-image:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.cp-turn-att-image img { display: block; min-width: 72px; min-height: 54px; max-width: 220px; max-height: 156px; width: auto; height: auto; object-fit: cover; }
+
+.cp-turn-att-card { display: inline-flex; align-items: center; gap: 10px; max-width: 260px; min-width: 0;
+  padding-block: 8px; padding-inline: 10px 14px; box-sizing: border-box;
+  border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface); text-decoration: none;
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+a.cp-turn-att-card:hover { background: var(--ow-color-surface-container); border-color: var(--ow-color-outline); }
+a.cp-turn-att-card:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.cp-turn-att-unavailable { border-style: dashed; background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); opacity: 0.82; }
+.cp-turn-att-unavailable .cp-att-card-icon { color: var(--ow-color-on-surface-variant); }
+
+/* Translucent drag-and-drop overlay covering `.cp-conversation`. */
+.cp-drop-overlay { position: absolute; inset: 8px; z-index: 40; pointer-events: none; display: grid; place-items: center;
+  border: 2px dashed var(--ow-color-primary); border-radius: var(--ow-radius-16);
+  background: color-mix(in srgb, var(--ow-color-surface) 84%, var(--ow-color-primary-container)); backdrop-filter: blur(2px); }
+.cp-drop-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding-block: 16px; padding-inline: 24px;
+  text-align: center; color: var(--ow-color-primary); }
+.cp-drop-card strong { font: var(--ow-font-weight-medium) var(--ow-font-size-15)/var(--ow-font-line-22) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-drop-card span { font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+
+/* Drive attachment picker modal ("Add from Drive"). */
+.app-dialog.cp-drive-picker { box-sizing: border-box; width: min(500px, calc(100vw - 32px)); max-height: min(600px, calc(100dvh - 32px));
+  padding: 0; border-radius: var(--ow-radius-20); overflow: hidden; display: flex; flex-direction: column; }
+.cp-drive-picker-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto;
+  padding-block: 14px; padding-inline: 20px 12px; border-block-end: 1px solid var(--ow-color-outline-variant); }
+.cp-drive-picker-head h2 { margin: 0; font: var(--ow-font-weight-medium) var(--ow-font-size-16)/var(--ow-font-line-24) var(--ow-font-family-display); color: var(--ow-color-on-surface); }
+.cp-drive-picker-search { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-block: 12px 8px; margin-inline: 20px;
+  padding-block: 7px; padding-inline: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container-low); color: var(--ow-color-on-surface-variant); }
+.cp-drive-picker-search:focus-within { border-color: var(--ow-color-primary); background: var(--ow-color-surface);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 16%, transparent); }
+.app-dialog.cp-drive-picker .cp-drive-picker-search input[type="search"] { flex: 1; min-width: 0; width: auto; height: 22px; padding: 0;
+  border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface);
+  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-drive-picker-list { flex: 1; min-height: 160px; overflow-y: auto; overscroll-behavior: contain; padding-block: 4px 8px; padding-inline: 12px;
+  display: flex; flex-direction: column; gap: 2px; }
+.cp-drive-picker-status { margin: 24px 12px; text-align: center; color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-size-13)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-drive-picker-row { display: flex; align-items: center; gap: 10px; padding-block: 8px; padding-inline: 10px;
+  border-radius: var(--ow-radius-12); cursor: pointer; color: var(--ow-color-on-surface);
+  transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.cp-drive-picker-row:hover:not(.is-disabled) { background: var(--ow-color-state-hover-variant); }
+.cp-drive-picker-row.is-selected:not(.is-disabled) { background: color-mix(in srgb, var(--ow-color-primary-container) 55%, transparent); }
+.cp-drive-picker-row.is-disabled { opacity: 0.62; cursor: default; }
+.cp-drive-picker-row input[type="checkbox"] { flex: 0 0 auto; margin: 0; accent-color: var(--ow-color-primary); }
+.cp-drive-picker-icon { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; }
+.cp-drive-picker-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.cp-drive-picker-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); color: var(--ow-color-on-surface); }
+.cp-drive-picker-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-drive-picker-protected { display: inline-flex; align-items: center; gap: 4px; color: var(--ow-color-on-surface-variant); }
+.cp-drive-picker-badge { flex: 0 0 auto; padding-block: 2px; padding-inline: 8px; border-radius: var(--ow-radius-pill);
+  background: var(--ow-color-surface-container); color: var(--ow-color-on-surface-variant);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-11)/var(--ow-font-line-16) var(--ow-font-family-body); }
+.cp-drive-picker-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex: 0 0 auto;
+  padding-block: 12px; padding-inline: 20px; border-block-start: 1px solid var(--ow-color-outline-variant); }
+.cp-drive-picker-count { min-width: 0; font: var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: var(--ow-color-on-surface-variant); }
+.cp-drive-picker-actions { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.cp-drive-picker-actions .primary { min-height: 36px; padding-block: 0; padding-inline: 18px; border: 1px solid var(--ow-color-primary);
+  border-radius: var(--ow-radius-pill); background: var(--ow-color-primary); color: var(--ow-color-on-primary); cursor: pointer;
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.cp-drive-picker-actions .primary:disabled { opacity: 0.45; cursor: default; }
+
 @media (prefers-reduced-motion: reduce) {
   .cp-icon, .cp-menu-item, .cp-chip, .cp-composer, .cp-plus-trigger, .cp-round, .cp-settings-nav-item, .cp-settings-link-card,
-  .cp-swatch, .cp-shuffle-btn, .cp-segmented button, .cp-switch, .cp-switch::after, .cp-picker-row { transition: none; }
-  .cp-chip:hover:not(:disabled) { transform: none; }
+  .cp-swatch, .cp-shuffle-btn, .cp-segmented button, .cp-switch, .cp-switch::after, .cp-picker-row,
+  .cp-att-thumb .cp-att-remove, .cp-att-remove, .cp-turn-att-image, .cp-turn-att-card, .cp-drive-picker-row { transition: none; }
+  .cp-chip:hover:not(:disabled), .cp-turn-att-image:hover { transform: none; }
 }

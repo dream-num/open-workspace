@@ -5,7 +5,8 @@ import { describeSurface, surfaceDraftTarget, surfaceGeneration } from "@open-wo
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { requestOperations } from "@open-workspace/core/request";
 import { CONTEXT_PROTOCOL, type ContextEnvelope } from "@open-workspace/core/surface";
-import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunSourceSelection, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { IDENTITY_CONTEXT, SETUP_CONTEXT, setupContext, runEventsRoute, documentPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type DocumentPassage, type PromptInput, type RunAsk, type RunAttachment, type RunSourceSelection, type RunEvent, type RunStep, type RunView, type SessionView } from "@open-workspace/copilot-contracts";
+import { capability } from "./availability";
 import { answered, recheckSpokenSource, stopReading } from "./speech";
 import { visibleAnswers } from "./visible-answers";
 
@@ -23,6 +24,12 @@ export interface Conversation { session?: string; turns: Turn[]; error?: string 
 
 const ended = (run: RunView) => run.state === "done" || run.state === "failed" || run.state === "cancelled";
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Ensures the caller's "Copilot temporary files" Drive folder exists and returns its id. */
+export async function prepareUploadFolder(): Promise<string> {
+  const { folder } = await callCapability<{ folder: string }>(capability("copilot.upload.prepare"), {});
+  return folder;
+}
 
 /** What the person has open now, as the envelope the server checks. */
 export async function captureContext(entry?: typeof SETUP_CONTEXT | typeof IDENTITY_CONTEXT): Promise<ContextEnvelope> {
@@ -44,6 +51,9 @@ function apply(turn: Turn, event: RunEvent): Turn {
   if (event.seq <= turn.seq) return turn;
   const next: Turn = { ...turn, seq: event.seq, run: { ...turn.run }, parts: [...turn.parts] };
   switch (event.type) {
+    case "run.started":
+      if (event.attachments?.length) next.run.attachments = event.attachments;
+      break;
     case "text.delta": {
       const at = next.parts.findIndex((part) => part.kind === "text" && part.message === event.message);
       if (at < 0) next.parts.push({ kind: "text", message: event.message, text: event.delta });
@@ -159,7 +169,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
         if (!ended(run)) return void setTimeout(() => follow(runId), 1000);
         update(runId, (current) => {
           const { ask: _ask, ...rest } = current;
-          return { ...rest, run: { ...current.run, state: run.state, ...(run.context ? { context: run.context } : {}), ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
+          return { ...rest, run: { ...current.run, state: run.state, ...(run.context ? { context: run.context } : {}), ...(run.attachments ? { attachments: run.attachments } : {}), ...(run.error ? { error: run.error } : {}), answer: run.answer || current.run.answer }, parts: current.parts.length ? current.parts : keptTurn(run).parts };
         });
       }, () => undefined);
     };
@@ -170,7 +180,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
    * its next step. A prompt that was said goes the same way as a typed one, with the same context (VOI-020, VOI-021);
    * `input` only tells the conversation to show it as spoken.
    */
-  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[] }) {
+  async function say(prompt: string, input: PromptInput = "text", action?: SurfaceAction, checkedGeneration?: number, options?: { documents?: string[]; sourceSelection?: RunSourceSelection[]; attachments?: RunAttachment[] }) {
     const text = prompt.trim();
     if (!text || (mode === "private" && (!state.session || action)) || (action && surfaceGeneration() !== checkedGeneration)) return;
     // A new prompt ends whatever answer is being read aloud, at once.
@@ -179,7 +189,7 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
     const how = input === "voice" ? { input } : {};
     try {
       if (current) {
-        if (action || options?.sourceSelection?.length) return;
+        if (action || options?.sourceSelection?.length || options?.attachments?.length) return;
         await callCapability("copilot.run.steer", { id: current.run.id, text, ...how });
         return;
       }
@@ -204,9 +214,19 @@ export function createConversationStore(mode: "regular" | "setup" | "identity" |
       const title = action === "suggestSlideTitle" ? slideTitle(context) : undefined;
       const shortcut = purpose ? { [purpose.field]: purpose.action } : {};
       const selection = mode === "private" && options?.sourceSelection?.length ? { sourceSelection: options.sourceSelection } : {};
-      const run = await callCapability<RunView>("copilot.run.start", { prompt: text, ...how, ...shortcut, ...selection, ...(state.session ? { session: state.session } : {}), ...(context ? { context } : {}) });
-      if (!state.turns.some(turn => turn.run.id === run.id)) set({ session: run.session, turns: [...state.turns, { run, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
-      follow(run.id);
+      const attachments = options?.attachments?.length ? options.attachments : undefined;
+      const run = await callCapability<RunView>("copilot.run.start", {
+        prompt: text,
+        ...how,
+        ...shortcut,
+        ...selection,
+        ...(attachments ? { attachments: attachments.map((item) => item.id) } : {}),
+        ...(state.session ? { session: state.session } : {}),
+        ...(context ? { context } : {}),
+      });
+      const startedRun: RunView = !run.attachments?.length && attachments ? { ...run, attachments } : run;
+      if (!state.turns.some(turn => turn.run.id === startedRun.id)) set({ session: startedRun.session, turns: [...state.turns, { run: startedRun, parts: [], seq: 0, ...(draftTarget && { draftTarget }), ...(passage && { passage }), ...(box && action === "bulletSlideText" && { bullets: true }), ...(action === "proofreadPassage" && { proofreading: "review" as const }), ...(title && { title }), ...(box && { box }), ...(summary && { summary }) }] });
+      follow(startedRun.id);
       return true;
     } catch (error) {
       set({ ...state, error: messageOf(error) });

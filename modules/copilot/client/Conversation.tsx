@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
@@ -8,13 +8,19 @@ import { knowledgeCapabilities } from "@open-workspace/core/knowledge";
 import { UserText } from "@open-workspace/client-core/text";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { errorText } from "@open-workspace/client-core/shell";
+import { createFile } from "@open-workspace/client-core/storage";
 import { ADMIN_CONTEXT_PROVIDER, clearSecretaryFocus, consumeSecretaryPrompt, describeSurface, insertSurfaceDraft, providerId, surfaceDraftTarget, surfaceGeneration, watchSecretaryRequests, watchSurface } from "@open-workspace/client-core/surface";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
-import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, Copy, Layers, Mic, Plus, ProgressActivity, Stop, StopCircle, TriangleAlert, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { ArrowUp, AtSign, Build, CircleAlert, CircleCheck, Clock3, CloudUpload, Copy, HardDrive, Layers, Mic, Plus, ProgressActivity, Stop, StopCircle, TriangleAlert, Upload, Volume2, X } from "@open-workspace/client-core/ui/icons";
+import { viewerFor } from "@open-workspace/client-core/uploads";
 import type { VoiceHeard } from "@open-workspace/client-core/voice";
+import { MAX_COPILOT_ATTACHMENTS, PendingAttachmentTray, TurnAttachments, type PendingAttachment } from "./AttachmentCards";
 import { capability, useAvailability, useOffered } from "./availability";
+import { DriveAttachmentPicker } from "./DriveAttachmentPicker";
 import { DocCondense } from "./DocCondense";
 import { DocDraft, type OpenDoc } from "./DocDraft";
 import { DocProofread } from "./DocProofread";
@@ -28,12 +34,12 @@ import { SlideDraft } from "./SlideDraft";
 import { SlideNarration } from "./SlideNarration";
 import { SpokenDoc } from "./SpokenDoc";
 import { VOICE_LIMITS, VOICE_TIDY, type VoiceEnding, type VoiceTidied } from "@open-workspace/core/voice";
-import { type AgentNotice, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentBlocked, documentPassage, driveDocument, openDocument, openPresentation, openSheet, presentationBlocked, sheetBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
+import { type AgentNotice, type RunAttachment, type RunSourceSelection, COPILOT_VOICE_USE, SETUP_CONTEXT, documentBlocked, documentPassage, driveDocument, openDocument, openPresentation, openSheet, presentationBlocked, sheetBlocked, hasDriveDocuments, matchesPassage, inlineDocument, slideTextBox, slideTitle, surfaceAction, type SurfaceAction, type PromptInput, type ResolvedContext, type RunStep, type RunView } from "@open-workspace/copilot-contracts";
 import { attend, read, stopReading, useReading } from "./speech";
 import { AgentVoicePlayer } from "./AgentVoicePlayer";
 import { AgentIntro } from "./AgentIntro";
 import { useAgent } from "./agent-store";
-import { captureContext, conversationStore, running, type Turn } from "./store";
+import { captureContext, conversationStore, prepareUploadFolder, running, type Turn } from "./store";
 import { proposalFor, type TidyProposal } from "./tidy";
 import { MailboxQuestion, routedMailbox } from "./MailboxQuestion";
 import { Followup } from "./Followup";
@@ -248,6 +254,7 @@ function TurnView({ turn, target, store, sourceLabels, showFeedbackRequest }: { 
   }
   const working = run.state === "running" || run.state === "waiting";
   return <article ref={article} className="cp-turn" data-run={run.id} data-state={run.state}>
+    <TurnAttachments attachments={run.attachments}/>
     <p className="cp-prompt" data-input={run.input ?? "text"}>
       {run.input === "voice" && <span className="cp-spoken" role="img" aria-label={t("copilot.spoken")} title={t("copilot.spoken")}><Mic size={16} aria-hidden="true"/></span>}
       {run.prompt}
@@ -543,17 +550,236 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
   const open = new Set(active.resolved?.resources.map((entry) => entry.ref.id) ?? []);
   const driveSelection = active.provider === providerId("drive", "documents");
   const blocked = typeof available === "string" || (!going && driveSelection && !hasDriveDocuments(active.resolved));
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  const attachmentsRef = useRef<PendingAttachment[]>(attachments);
+  attachmentsRef.current = attachments;
+  const [attachmentNotice, setAttachmentNotice] = useState<string>();
+  const [drivePickerOpen, setDrivePickerOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepth = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const previewUrlsRef = useRef(new Set<string>());
+
+  const revokePreview = (url?: string) => {
+    if (!url || !previewUrlsRef.current.has(url)) return;
+    URL.revokeObjectURL(url);
+    previewUrlsRef.current.delete(url);
+  };
+  const clearAttachments = () => {
+    for (const url of previewUrlsRef.current) URL.revokeObjectURL(url);
+    previewUrlsRef.current.clear();
+    attachmentsRef.current = [];
+    setAttachments([]);
+    setAttachmentNotice(undefined);
+  };
+  const removeAttachment = (key: string) => {
+    const existing = attachmentsRef.current.find((item) => item.key === key);
+    if (existing?.localPreviewUrl) revokePreview(existing.localPreviewUrl);
+    setAttachments((current) => current.filter((item) => item.key !== key));
+    setAttachmentNotice(undefined);
+  };
+  useEffect(() => () => {
+    for (const url of previewUrlsRef.current) URL.revokeObjectURL(url);
+    previewUrlsRef.current.clear();
+  }, []);
+
+  const sessionKey = `${privateThread?.session ?? conversation.session ?? ""}:${privateThread?.generation ?? 0}`;
+  const prevSessionKey = useRef(sessionKey);
+  useEffect(() => {
+    if (prevSessionKey.current !== sessionKey) {
+      prevSessionKey.current = sessionKey;
+      clearAttachments();
+      setDrivePickerOpen(false);
+    }
+  }, [sessionKey]);
+
+  const attachmentsAllowed = !setupStore && !(privateThread && turnSources.selected.length > 0);
+  const canAttach = attachmentsAllowed && !blocked && !submitting && !going;
+  useEffect(() => {
+    if (!attachmentsAllowed && attachmentsRef.current.length > 0) clearAttachments();
+  }, [attachmentsAllowed]);
+
+  const existingAttachmentIds = useMemo(
+    () => new Set(attachments.map((item) => item.id).filter((id): id is string => Boolean(id))),
+    [attachments],
+  );
+  const hasUploadingAttachments = attachments.some((item) => item.uploading);
+  const readyAttachments: RunAttachment[] = useMemo(
+    () => attachments
+      .filter((item): item is PendingAttachment & { id: string } => !item.uploading && !item.error && Boolean(item.id))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        ...(item.mediaType ? { mediaType: item.mediaType } : {}),
+        ...(typeof item.size === "number" ? { size: item.size } : {}),
+      })),
+    [attachments],
+  );
+
+  async function uploadLocalFiles(files: FileList | File[]) {
+    const list = Array.from(files);
+    if (!list.length || !canAttach) return;
+    setAttachmentNotice(undefined);
+    const remaining = MAX_COPILOT_ATTACHMENTS - attachmentsRef.current.length;
+    if (remaining <= 0) {
+      setAttachmentNotice(t("copilot.attachments.maxReached", { max: MAX_COPILOT_ATTACHMENTS }));
+      return;
+    }
+    const accepted = list.slice(0, remaining);
+    if (list.length > remaining) {
+      setAttachmentNotice(t("copilot.attachments.maxTrimmed", { max: MAX_COPILOT_ATTACHMENTS }));
+    }
+    const batch = accepted.map((file) => {
+      const name = file.name || `${t("copilot.attachments.pastedImage")} ${new Date().toISOString().slice(0, 19).replace("T", " ")}.png`;
+      const isImage = viewerFor({ name, mediaType: file.type }) === "image";
+      const localPreviewUrl = isImage ? URL.createObjectURL(file) : undefined;
+      if (localPreviewUrl) previewUrlsRef.current.add(localPreviewUrl);
+      const entry: PendingAttachment = {
+        key: `att-${crypto.randomUUID()}`,
+        name,
+        kind: "upload",
+        ...(file.type ? { mediaType: file.type } : {}),
+        size: file.size,
+        ...(localPreviewUrl ? { localPreviewUrl } : {}),
+        uploading: true,
+      };
+      return { file, name, isImage, entry };
+    });
+    const nextPlaceholders = batch.map((item) => item.entry);
+    attachmentsRef.current = [...attachmentsRef.current, ...nextPlaceholders];
+    setAttachments((current) => [...current, ...nextPlaceholders]);
+
+    let folder: string;
+    try {
+      folder = await prepareUploadFolder();
+    } catch (failure) {
+      const reason = errorText(failure);
+      const failedKeys = new Set(batch.map((item) => item.entry.key));
+      setAttachments((current) => current.map((item) => failedKeys.has(item.key) ? { ...item, uploading: false, error: reason } : item));
+      return;
+    }
+
+    const thumbs = batch.some((item) => item.isImage)
+      ? await import("@open-workspace/client-core/thumbnails")
+      : undefined;
+
+    for (const item of batch) {
+      // Skip if the user removed this attachment while earlier files were uploading.
+      if (!attachmentsRef.current.some((entry) => entry.key === item.entry.key)) continue;
+      try {
+        const preview = item.isImage && thumbs ? await thumbs.imageThumbnail(item.file) : undefined;
+        const made = await createFile("upload", folder, { name: item.name, blob: item.file, preview });
+        setAttachments((current) => current.map((entry) => entry.key === item.entry.key
+          ? {
+            ...entry,
+            id: made.id,
+            name: made.name,
+            kind: made.kind,
+            mediaType: made.mediaType ?? entry.mediaType,
+            size: made.size ?? item.file.size,
+            uploading: false,
+            error: undefined,
+          }
+          : entry));
+      } catch (failure) {
+        const reason = errorText(failure);
+        setAttachments((current) => current.map((entry) => entry.key === item.entry.key
+          ? { ...entry, uploading: false, error: reason }
+          : entry));
+      }
+    }
+  }
+
+  const addDriveFiles = (picked: WorkspaceFile[]) => {
+    if (!picked.length || !canAttach) return;
+    setAttachmentNotice(undefined);
+    const seen = new Set(attachmentsRef.current.map((item) => item.id).filter(Boolean));
+    const unique = picked.filter((file) => !seen.has(file.id));
+    if (!unique.length) return;
+    const remaining = MAX_COPILOT_ATTACHMENTS - attachmentsRef.current.length;
+    if (remaining <= 0) {
+      setAttachmentNotice(t("copilot.attachments.maxReached", { max: MAX_COPILOT_ATTACHMENTS }));
+      return;
+    }
+    const accepted = unique.slice(0, remaining);
+    if (unique.length > remaining) {
+      setAttachmentNotice(t("copilot.attachments.maxTrimmed", { max: MAX_COPILOT_ATTACHMENTS }));
+    }
+    const added: PendingAttachment[] = accepted.map((file) => ({
+      key: `drive-${file.id}`,
+      id: file.id,
+      name: file.name,
+      kind: file.kind,
+      ...(file.mediaType ? { mediaType: file.mediaType } : {}),
+      ...(typeof file.size === "number" ? { size: file.size } : {}),
+      uploading: false,
+    }));
+    attachmentsRef.current = [...attachmentsRef.current, ...added];
+    setAttachments((current) => [...current, ...added]);
+  };
+
+  const hasDraggedFiles = (dt: DataTransfer | null) => Boolean(dt && Array.from(dt.types).includes("Files"));
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!canAttach || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current += 1;
+    setDragActive(true);
+  };
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!canAttach || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+  };
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!canAttach || dragDepth.current === 0) return;
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!canAttach || !hasDraggedFiles(event.dataTransfer)) return;
+    event.preventDefault();
+    dragDepth.current = 0;
+    setDragActive(false);
+    if (event.dataTransfer.files?.length) void uploadLocalFiles(event.dataTransfer.files);
+  };
+  const handlePaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!canAttach) return;
+    const dt = event.clipboardData;
+    if (!dt) return;
+    const files: File[] = [];
+    if (dt.files?.length) {
+      for (const file of Array.from(dt.files)) files.push(file);
+    } else if (dt.items?.length) {
+      for (const item of Array.from(dt.items)) {
+        if (item.kind === "file") {
+          const file = item.getAsFile();
+          if (file) files.push(file);
+        }
+      }
+    }
+    if (!files.length) return;
+    if (!dt.getData("text/plain")) event.preventDefault();
+    void uploadLocalFiles(files);
+  };
+
   // How often the composer itself sent: the voice input is made anew then, see below.
   const [sends, setSends] = useState(0);
+  const canSendAttachments = !going && readyAttachments.length > 0;
+  const canSubmit = !blocked && !submitting && !hasUploadingAttachments && (Boolean(draft.trim()) || canSendAttachments) && (going || turnSources.ready);
   const deliver = (text: string, input: PromptInput, action?: SurfaceAction) => {
-    if (!text.trim() || blocked || submitting) return false;
+    if (blocked || submitting || hasUploadingAttachments) return false;
+    const outgoingAttachments = !going && !action && readyAttachments.length ? readyAttachments : undefined;
+    const effectiveText = text.trim() ? text : (outgoingAttachments ? t("copilot.attachments.defaultPrompt") : "");
+    if (!effectiveText.trim()) return false;
     atEnd.current = true;
     if (privateThread && !going && turnSources.selected.length) {
       if (!turnSources.ready || action) return false;
       setSubmitting(true);
-      void say(text, input, undefined, undefined, { sourceSelection: turnSources.selected }).then(accepted => {
+      void say(effectiveText, input, undefined, undefined, { sourceSelection: turnSources.selected }).then(accepted => {
         if (accepted) {
-          setSelected([]); setDraft(""); setDictated(false); setPicking(false);
+          setSelected([]); setDraft(""); setDictated(false); setPicking(false); clearAttachments();
         }
       }).finally(() => { setSubmitting(false); requestAnimationFrame(() => field.current?.focus()); });
       return true;
@@ -564,13 +790,14 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     setTidying(false);
     setDraft("");
     setDictated(false);
+    clearAttachments();
     if (!action && !going && driveSelection) {
-      void say(text, input, "referenceDocuments", active.generation);
+      void say(effectiveText, input, "referenceDocuments", active.generation, outgoingAttachments ? { attachments: outgoingAttachments } : undefined);
     } else if (!action && !going && currentDoc && documents.length) {
-      void say(text, input, "referenceDocuments", active.generation, { documents });
+      void say(effectiveText, input, "referenceDocuments", active.generation, { documents, ...(outgoingAttachments ? { attachments: outgoingAttachments } : {}) });
       setSources(undefined);
     } else {
-      void say(text, input, action, action ? active.generation : undefined);
+      void say(effectiveText, input, action, action ? active.generation : undefined, outgoingAttachments ? { attachments: outgoingAttachments } : undefined);
     }
     field.current?.focus();
     return true;
@@ -770,7 +997,20 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
             : planning.form === "narrate"
               ? <SlideNarration deck={planning.deck} onClose={() => setPlanning(undefined)}/>
               : <SlideDraft deck={planning.deck} onClose={() => setPlanning(undefined)}/>}</div>;
-  return <div className={`cp-conversation ${wide ? "cp-wide" : ""}`}>
+  return <div
+    className={`cp-conversation ${wide ? "cp-wide" : ""}`}
+    onDragEnter={handleDragEnter}
+    onDragOver={handleDragOver}
+    onDragLeave={handleDragLeave}
+    onDrop={handleDrop}
+  >
+    {dragActive && canAttach && <div className="cp-drop-overlay" aria-hidden="true">
+      <div className="cp-drop-card">
+        <CloudUpload size={28} aria-hidden/>
+        <strong>{t("copilot.attachments.dropTitle")}</strong>
+        <span>{t("copilot.attachments.dropHint")}</span>
+      </div>
+    </div>}
     <div className="cp-scroll" onScroll={event => { const view = event.currentTarget; atEnd.current = view.scrollHeight - view.scrollTop - view.clientHeight < 40; }}>
       {!entries.length && <div className="cp-empty">
         {!setupStore && !privateThread && <AgentIntro/>}
@@ -898,6 +1138,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     {typeof available === "string" && <p className="cp-unavailable" role="alert"><strong>{t("copilot.unavailable")}</strong> {available}</p>}
     {conversation.error && <p className="cp-error" role="alert">{conversation.error}
       <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={dismissError}><X size={18}/></button></p>}
+    {attachmentNotice && <p className="cp-error" role="status">{attachmentNotice}
+      <button type="button" aria-label={t("copilot.dismiss")} title={t("copilot.dismiss")} onClick={() => setAttachmentNotice(undefined)}><X size={18}/></button></p>}
     {tidying && <p className="cp-tidy" role="status">{t("copilot.tidy.working")}</p>}
     {proposal && <div className="cp-tidy" role="group" aria-label={t("copilot.tidy.title")}>
       <p className="cp-tidy-said" role="status">{t("copilot.tidy.proposal")} <q>{proposal.said}</q></p>
@@ -910,14 +1152,32 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     {!picking && <SkillMenu mention={mention} onPick={write}/>}
     {privateThread && !going && <SelectedSources sources={turnSources} disabled={submitting}/>}
     {privateThread && !going && turnSources.catalog && !turnSources.ready && <p role="status" className="cp-source-status">{t("copilot.source.reselect")}</p>}
+    {drivePickerOpen && <DriveAttachmentPicker
+      existingIds={existingAttachmentIds}
+      onAdd={addDriveFiles}
+      onClose={() => { setDrivePickerOpen(false); requestAnimationFrame(() => field.current?.focus()); }}
+    />}
     {/* Typing or speaking into the composer ends an answer that is being read aloud. */}
     <div className="cp-dock">
       {!privateThread && <ContextChip {...active}/>}
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="cp-sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
+        onChange={(event) => {
+          if (event.target.files?.length) void uploadLocalFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
       <form className="cp-composer" onKeyDownCapture={stopReading} onPointerDownCapture={stopReading} onSubmit={(event) => { event.preventDefault(); send(); }}>
+        <PendingAttachmentTray items={attachments} onRemove={removeAttachment} disabled={submitting}/>
         <textarea ref={field} rows={1} value={draft} disabled={blocked || submitting} aria-label={promptLabel}
           aria-autocomplete="list" aria-controls={mention.options.length ? mention.id : undefined}
           aria-activedescendant={mention.options.length ? `${mention.id}-${mention.active}` : undefined}
-          placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onSelect={mention.follow}/>
+          placeholder={promptLabel} onChange={(event) => write(event.target.value)} onKeyDown={keys} onPaste={handlePaste} onSelect={mention.follow}/>
         <div className="cp-composer-bar">
           <div className="cp-composer-start">
             <div className="cp-menu-wrap" ref={plusRef}>
@@ -934,6 +1194,17 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
                 <Plus size={18} aria-hidden/>
               </button>
               {plusOpen && <div className="cp-popover-menu cp-composer-menu" role="menu" aria-label={t("copilot.composer.add")}>
+                {canAttach && <>
+                  <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setPlusOpen(false); fileInputRef.current?.click(); }}>
+                    <Upload size={16} aria-hidden/>
+                    <span>{t("copilot.composer.uploadFromComputer")}</span>
+                  </button>
+                  <button type="button" role="menuitem" className="cp-menu-item" onClick={() => { setPlusOpen(false); setDrivePickerOpen(true); }}>
+                    <HardDrive size={16} aria-hidden/>
+                    <span>{t("copilot.composer.addFromDrive")}</span>
+                  </button>
+                  <hr className="cp-menu-divider"/>
+                </>}
                 <button type="button" role="menuitem" className="cp-menu-item" onClick={insertSkillMention}>
                   <AtSign size={16} aria-hidden/>
                   <span>{t("copilot.composer.skills")}</span>
@@ -951,7 +1222,7 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
           </Suspense>)}
           {going && !draft.trim()
             ? <button type="button" className="cp-round cp-stop" aria-label={t("copilot.stop")} title={t("copilot.stop")} onClick={() => void stop()}><StopCircle size={20} aria-hidden/></button>
-            : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!draft.trim() || blocked || submitting || (!going && !turnSources.ready)}><ArrowUp size={18} aria-hidden/></button>}
+            : <button type="submit" className="cp-round cp-send" aria-label={t("copilot.send")} title={t("copilot.send")} disabled={!canSubmit}><ArrowUp size={18} aria-hidden/></button>}
         </div>
       </form>
       <p className="cp-notice">{t("copilot.notice")}</p>

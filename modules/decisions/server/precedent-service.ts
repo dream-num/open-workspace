@@ -21,6 +21,11 @@ import {
 } from "./brief-repository.ts";
 import type { DecisionEvidenceService } from "./evidence-service.ts";
 import type { DecisionsRepository, StoredDecision, StoredDecisionMaterial } from "./repository.ts";
+import {
+  DEFAULT_RENEWAL_LEAD_DAYS,
+  evaluateValidityAt,
+  type DecisionTimeRepository,
+} from "./time-service.ts";
 
 /*
  * BP75 — Rights-Filtered Precedent Search (Z.6, DEC-BP-032) & Z.17 E.5 Explicit Conditions /
@@ -158,6 +163,7 @@ export interface PrecedentSearchInput {
   projectId?: string;
   entityIds?: string[];
   knownAt?: string;
+  inForceAsOf?: string;
   scope?: DecisionScope;
   excludeDecisionId?: string;
   limit?: number;
@@ -211,6 +217,7 @@ export interface ExceptionCountResult {
 export interface PrecedentServiceOptions {
   decisionsRepository: DecisionsRepository;
   briefsRepository: DecisionBriefsRepository;
+  timeRepository?: DecisionTimeRepository;
   evidenceService?: Pick<DecisionEvidenceService, "listEvidenceDetailed">;
   events: Events;
   models?: () => ModelService | undefined;
@@ -255,6 +262,7 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
   const {
     decisionsRepository,
     briefsRepository,
+    timeRepository,
     evidenceService,
     events,
     canReadDecision,
@@ -584,8 +592,17 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
   async function searchPrecedents(context: ExecutionContext, input: PrecedentSearchInput): Promise<PrecedentSearchResult> {
     assertMemberAccess(context);
     const knownAtMs = parseTimestampMs(input.knownAt, "knownAt");
+    const inForceAsOfMs = parseTimestampMs(input.inForceAsOf, "inForceAsOf");
     const requestedEntities = new Set((input.entityIds ?? []).map((e) => e.trim().toLowerCase()).filter(Boolean));
     const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
+    const queryValidityMs = inForceAsOfMs ?? knownAtMs ?? now();
+
+    const timeMetaByDecision = new Map<string, Awaited<ReturnType<DecisionTimeRepository["listAll"]>>[number]>();
+    if (timeRepository) {
+      for (const row of await timeRepository.listAll(context.workspace)) {
+        timeMetaByDecision.set(row.decisionId, row);
+      }
+    }
 
     const modelSvc = options.models?.();
     const hasConfiguredModel = await isModelConfigured(modelSvc, context.workspace);
@@ -629,9 +646,17 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
       outsideReferencesCount: number;
       entityHits: number;
       inForceAtKnownAt?: boolean;
+      inForceAtQueryTime: boolean;
+      effectiveFrom?: string;
+      effectiveUntil?: string;
+      supersedesDecisionId?: string;
+      supersededByDecisionId?: string;
       decidedAtAtKnownAt?: string;
       stateAtKnownAt: DecisionState;
     }
+
+    const decisionById = new Map<string, StoredDecision>();
+    for (const c of allCandidates) decisionById.set(c.id, c);
 
     const readableCandidates: PreparedCandidate[] = [];
     for (const d of allCandidates) {
@@ -720,6 +745,47 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
         }
       }
 
+      // BP83-Lite: Resolve validity window & supersession chain at `queryValidityMs` (`inForceAsOf ?? knownAt ?? now()`).
+      const timeMeta = timeMetaByDecision.get(d.id);
+      const effFromMsResolved =
+        timeMeta?.effectiveFrom ??
+        (d.time.effectiveFrom && Number.isFinite(Date.parse(d.time.effectiveFrom)) ? Date.parse(d.time.effectiveFrom) : null);
+      const effUntilMsResolved =
+        timeMeta?.effectiveUntil ??
+        (d.time.effectiveUntil && Number.isFinite(Date.parse(d.time.effectiveUntil)) ? Date.parse(d.time.effectiveUntil) : null);
+      const supersedesDecisionId = timeMeta?.supersedesDecisionId ?? d.time.supersedesDecisionId ?? undefined;
+      const supersededByDecisionId = timeMeta?.supersededByDecisionId ?? d.time.supersededByDecisionId ?? undefined;
+
+      let supersededEffectiveFromMs: number | null = null;
+      if (supersededByDecisionId) {
+        const nextMeta = timeMetaByDecision.get(supersededByDecisionId);
+        const nextDec = decisionById.get(supersededByDecisionId);
+        const nextEffFrom =
+          nextMeta?.effectiveFrom ??
+          (nextDec?.time.effectiveFrom && Number.isFinite(Date.parse(nextDec.time.effectiveFrom))
+            ? Date.parse(nextDec.time.effectiveFrom)
+            : null) ??
+          (nextDec?.decidedAt && Number.isFinite(Date.parse(nextDec.decidedAt)) ? Date.parse(nextDec.decidedAt) : null);
+        supersededEffectiveFromMs = nextEffFrom;
+      }
+
+      const validityEval = evaluateValidityAt({
+        state: stateAtKnownAt,
+        decidedAt: decidedAtAtKnownAt,
+        effectiveFromMs: effFromMsResolved,
+        effectiveUntilMs: effUntilMsResolved,
+        supersededByDecisionId: supersededByDecisionId ?? null,
+        supersededEffectiveFromMs,
+        renewalLeadDays: timeMeta?.renewalLeadDays ?? d.time.reDecisionLeadDays ?? DEFAULT_RENEWAL_LEAD_DAYS,
+        atMs: queryValidityMs,
+      });
+      const inForceAtQueryTime = validityEval.inForce;
+      if (knownAtMs !== undefined && inForceAsOfMs === undefined) {
+        inForceAtKnownAt = inForceAtQueryTime;
+      }
+      const effectiveFromIso = effFromMsResolved !== null ? new Date(effFromMsResolved).toISOString() : undefined;
+      const effectiveUntilIso = effUntilMsResolved !== null ? new Date(effUntilMsResolved).toISOString() : undefined;
+
       const chosenOpt = d.chosenOptionId && stateAtKnownAt !== "ready"
         ? opts.find((o) => o.id === d.chosenOptionId)
         : undefined;
@@ -758,6 +824,11 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
         outsideReferencesCount,
         entityHits,
         ...(inForceAtKnownAt !== undefined ? { inForceAtKnownAt } : {}),
+        inForceAtQueryTime,
+        ...(effectiveFromIso ? { effectiveFrom: effectiveFromIso } : {}),
+        ...(effectiveUntilIso ? { effectiveUntil: effectiveUntilIso } : {}),
+        ...(supersedesDecisionId ? { supersedesDecisionId } : {}),
+        ...(supersededByDecisionId ? { supersededByDecisionId } : {}),
         ...(decidedAtAtKnownAt ? { decidedAtAtKnownAt } : {}),
         stateAtKnownAt,
       });
@@ -847,12 +918,15 @@ export function createPrecedentService(options: PrecedentServiceOptions): Preced
         ...(cand.chosenOptionTitle ? { chosenOptionTitle: cand.chosenOptionTitle } : {}),
         ...(cand.rationale ? { rationale: cand.rationale } : {}),
         ...(cand.decidedAtAtKnownAt ? { decidedAt: cand.decidedAtAtKnownAt } : {}),
-        ...(d.time.effectiveFrom ? { effectiveFrom: d.time.effectiveFrom } : {}),
-        ...(d.time.effectiveUntil ? { effectiveUntil: d.time.effectiveUntil } : {}),
+        ...(cand.effectiveFrom ? { effectiveFrom: cand.effectiveFrom } : {}),
+        ...(cand.effectiveUntil ? { effectiveUntil: cand.effectiveUntil } : {}),
+        ...(cand.supersedesDecisionId ? { supersedesDecisionId: cand.supersedesDecisionId } : {}),
+        ...(cand.supersededByDecisionId ? { supersededByDecisionId: cand.supersededByDecisionId } : {}),
         ...(gradedOutcome ? { gradedOutcome } : {}),
         similarityScore,
         ...(input.knownAt ? { knownAt: input.knownAt } : {}),
         ...(cand.inForceAtKnownAt !== undefined ? { inForceAtKnownAt: cand.inForceAtKnownAt } : {}),
+        inForceAtQueryTime: cand.inForceAtQueryTime,
         conditions: cand.conditions,
         ...(cand.policyIds.length ? { policyIds: cand.policyIds } : {}),
         rankingMode,

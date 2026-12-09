@@ -53,6 +53,9 @@ export interface DecisionPrecedentMatch extends DecisionPrecedent {
   rankingMode: "semantic" | "deterministic";
   redactedMaterialCount?: number;
   inForceAtKnownAt?: boolean;
+  supersedesDecisionId?: string;
+  supersededByDecisionId?: string;
+  inForceAtQueryTime?: boolean;
 }
 
 export interface DecisionBriefOptionTradeoff {

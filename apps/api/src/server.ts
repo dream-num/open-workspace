@@ -36,6 +36,7 @@ import { DECISION_EVIDENCE_REPOSITORY } from "@open-workspace/decisions-server/e
 import { DECISION_STANCES_REPOSITORY } from "@open-workspace/decisions-server/stance-repository";
 import { DECISION_BRIEFS_REPOSITORY } from "@open-workspace/decisions-server/brief-repository";
 import { DECISIONS_GOVERNANCE_REPOSITORY } from "@open-workspace/decisions-server/governance-repository";
+import { DECISION_TIME_REPOSITORY } from "@open-workspace/decisions-server/time-service";
 import { EVIDENCE_EXTRACTION_REPOSITORY } from "@open-workspace/server-core/evidence-extraction";
 import { CROSS_SYSTEM_OUTCOMES_REPOSITORY } from "@open-workspace/server-core/outcomes-stages";
 import { CROSS_SYSTEM_TRACES_REPOSITORY } from "@open-workspace/server-core/trace-propagation";
@@ -577,6 +578,7 @@ export async function compose(config: Config, available: ServerModule[] = instal
     .bind(DECISION_STANCES_REPOSITORY, database.decisionStances)
     .bind(DECISION_BRIEFS_REPOSITORY, database.decisionBriefs)
     .bind(DECISIONS_GOVERNANCE_REPOSITORY, database.decisionsGovernance)
+    .bind(DECISION_TIME_REPOSITORY, database.decisionTime)
     .bind(EVIDENCE_EXTRACTION_REPOSITORY, database.evidenceExtraction)
     .bind(CROSS_SYSTEM_OUTCOMES_REPOSITORY, database.crossSystemOutcomes)
     .bind(CROSS_SYSTEM_TRACES_REPOSITORY, database.crossSystemTraces)

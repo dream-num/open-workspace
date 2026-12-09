@@ -53,6 +53,7 @@ import { DecisionEvidencePanel } from "./DecisionEvidencePanel";
 import { ExtractionProposalsBanner } from "./ExtractionProposalsBanner";
 import { OutcomeLadderPanel } from "./OutcomeLadderPanel";
 import { PrecedentSearchPanel } from "./PrecedentSearchPanel";
+import { DecisionTimeBar } from "./DecisionTimeBar";
 import { ContextCompletenessCard } from "./ContextCompletenessCard";
 import { DecisionReviewPanel } from "./DecisionReviewPanel";
 import { WhoDecidesBadge } from "./WhoDecidesBadge";
@@ -1153,6 +1154,12 @@ function DecisionDetailView({
             <span className="dc-pill">{t("decisions.list.reopenedCount", { count: decision.reopenCount })}</span>
           )}
         </div>
+        <DecisionTimeBar
+          decision={decision}
+          locale={locale}
+          canEdit={canEditDecision}
+          onUpdated={reload}
+        />
       </header>
 
       {notice && <p className="dc-status" role="status">{notice}</p>}

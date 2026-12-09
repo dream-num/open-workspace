@@ -46,11 +46,14 @@ export interface DecisionPrecedentMatch {
   decidedAt?: string;
   effectiveFrom?: string;
   effectiveUntil?: string;
+  supersedesDecisionId?: string;
+  supersededByDecisionId?: string;
   reviewOutcome?: DecisionReviewOutcome;
   gradedOutcome?: GradedOutcomeState;
   similarityScore: number;
   knownAt?: string;
   inForceAtKnownAt?: boolean;
+  inForceAtQueryTime?: boolean;
   conditions: DecisionConditionView[];
   policyIds?: string[];
   rankingMode: "semantic" | "deterministic";
@@ -233,6 +236,7 @@ export const decisionBriefApi = {
     projectId?: string;
     entityIds?: string[];
     knownAt?: string;
+    inForceAsOf?: string;
     scope?: DecisionScope;
     excludeDecisionId?: string;
     limit?: number;

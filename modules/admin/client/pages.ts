@@ -10,6 +10,8 @@ export const reportPages: AdminPage[] = [
   { id: "console.tasks", section: "reporting", name: "Tasks", messages: "admin", order: 15, Page: lazy(() => import("./reports").then((module) => ({ default: module.Tasks }))) },
   // Organization trend summary, app adoption & member/admin activity reports (BP16).
   { id: "console.reports", section: "reporting", name: "Reports", messages: "admin", order: 20, Page: lazy(() => import("./org-reports")) },
+  // Aggregate S.1-protected decision value measures by type & department (BP76; Z.9, Z.11).
+  { id: "decisions.reporting", section: "reporting", name: "Decisions", messages: "admin", order: 25, Page: lazy(() => import("./AdminDecisionsReporting")) },
   // Security posture recommendations & score dashboard (BP31).
   { id: "console.posture", section: "security", name: "Security posture", messages: "admin", order: 12, Page: lazy(() => import("./posture")) },
   // Security alerts & triage console (BP16, Alert Center).
@@ -33,6 +35,8 @@ export const reportPages: AdminPage[] = [
   // The notifications package's pages (K3), kept here beside its other administration: how the organization's own mail
   // leaves, above the outbound module's settings, and the notices administrators send.
   { id: "outbound.settings", section: "apps", name: "Workspace mail", messages: "admin", order: 36, Page: lazy(() => import("./mail-sending")) },
+  // Decision types, 11 starter templates & BP21 legal holds (BP76; Z.9, Z.10).
+  { id: "decisions.apps", section: "apps", name: "Decisions", messages: "admin", order: 37, Page: lazy(() => import("./AdminDecisions")) },
   { id: "notifications.notices", section: "directory", name: "Notices", messages: "admin", order: 45, Page: lazy(() => import("./notices")) },
   // Unified authorization decision rights matrix & "Who decides this?" tester (BP74; Z.3, Z.3a, ADR 0086).
   { id: "authorization.decisionRights", section: "directory", name: "Decision rights", messages: "admin", order: 33, Page: lazy(() => import("./AdminDecisionRights")) },

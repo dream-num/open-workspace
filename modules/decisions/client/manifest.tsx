@@ -1,5 +1,6 @@
 import { Suspense, lazy } from "react";
 import type { AppManifest } from "@open-workspace/client-core/apps";
+import { registerDecisionEvidencePicker } from "@open-workspace/client-core/decision-evidence-menu";
 import {
   registerDecisionStanceRenderer,
   type DecisionStanceProposalTarget,
@@ -23,6 +24,12 @@ function LazyDecisionStanceSlotRenderer({ target }: { target: DecisionStanceProp
 }
 
 registerDecisionStanceRenderer(LazyDecisionStanceSlotRenderer);
+
+// Lazy-load the GM3 "Use as evidence" picker only when invoked so the entry script stays well under budget (BP91).
+registerDecisionEvidencePicker(async (target) => {
+  const { openUseAsEvidenceDialog } = await import("./UseAsEvidenceDialog");
+  openUseAsEvidenceDialog(target);
+});
 
 /**
  * Decisions (BP73; Part Z.1, Z.2, Z.13, Z.14): system of record for working decisions,

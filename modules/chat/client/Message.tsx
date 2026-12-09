@@ -12,7 +12,7 @@ import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Check, CircleCheck, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
+import { Bookmark, Check, CircleCheck, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
 import { viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
@@ -382,6 +382,7 @@ export interface MessageActions {
   toTask?(message: ChatMessage): void;
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
+  useAsEvidence?(message: ChatMessage): void;
   copyLink(message: ChatMessage): void;
 }
 
@@ -604,6 +605,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   }
   if (actions.proposeForDecision && !message.unavailable) {
     group2.push({ key: "proposeForDecision", label: t("chat.proposeForDecision"), icon: <ListChecks size={18}/>, testId: "chat-propose-for-decision", onSelect: () => actions.proposeForDecision!(message) });
+  }
+  if (actions.useAsEvidence && !message.unavailable) {
+    group2.push({ key: "useAsEvidence", label: t("chat.useAsEvidence"), icon: <Bookmark size={18}/>, testId: "chat-use-as-evidence", onSelect: () => actions.useAsEvidence!(message) });
   }
 
   const group3: MoreItem[] = [];

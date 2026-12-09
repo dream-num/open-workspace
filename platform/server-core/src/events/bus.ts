@@ -4,6 +4,7 @@ import { Ajv, type ValidateFunction } from "ajv";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import { busChannels, type Bus } from "../bus/bus.ts";
+import { formatCloudEventsTraceExtensions } from "@open-workspace/core/trace-propagation";
 import { token } from "../module.ts";
 import type { Tasks } from "../tasks/queue.ts";
 import type { OutboxRepository } from "./repository.ts";
@@ -172,14 +173,21 @@ export function createEvents(options: {
       if (!found) throw new Error(`${type} is not a declared event: a module declares what it publishes in its manifest.`);
       if (!found.valid(data)) throw new Error(`${type}: its data does not fit its declaration: ${ajv.errorsText(found.valid.errors)}`);
       const at = now();
+      const correlationid = context.correlationId ?? context.requestId;
+      const eventId = publishOptions.id ?? randomUUID();
+      const { traceparent } = formatCloudEventsTraceExtensions({
+        ...(context.traceparent ? { traceparent: context.traceparent } : {}),
+        correlationId: correlationid,
+        spanSeed: `event:${eventId}`,
+      });
       const event: EventEnvelope<typeof data> = {
-        specversion: "1.0", id: publishOptions.id ?? randomUUID(), source: `/workspaces/${context.workspace}/modules/${found.module}`, type,
+        specversion: "1.0", id: eventId, source: `/workspaces/${context.workspace}/modules/${found.module}`, type,
         ...(publishOptions.subject ? { subject: publishOptions.subject } : {}), time: new Date(at).toISOString(),
         datacontenttype: "application/json", data: JSON.parse(JSON.stringify(data)), typeversion: found.definition.version,
         workspace: context.workspace, module: found.module, ...(found.definition.resource ? { resourcetype: found.definition.resource } : {}),
         ...(found.definition.audience && { audience: found.definition.audience }),
         actorid: context.actor.id, actorkind: context.actor.kind, requestid: context.requestId,
-        correlationid: context.correlationId ?? context.requestId, causationid: context.causationId ?? context.requestId,
+        correlationid, causationid: context.causationId ?? context.requestId, traceparent,
       };
       if (publishOptions.id) {
         const previous = await outbox.atomically(async (store) => {
@@ -233,6 +241,7 @@ export function createEvents(options: {
           const context: ExecutionContext = {
             workspace: event.workspace, actor: SYSTEM_ACTOR, scopes: [], channel: "automation", requestId: randomUUID(),
             correlationId: event.correlationid, causationId: event.id,
+            ...(event.traceparent ? { traceparent: event.traceparent } : {}),
           };
           await tasks.enqueue(DELIVERY, { event: event.id, subscriber }, context, { idempotencyKey: `${event.id}:${subscriber}` });
         }

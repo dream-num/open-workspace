@@ -34,15 +34,14 @@ export const BASELINE_LEGACY_CITATION_SHAPE_NAMES = new Set([
 ]);
 
 /**
- * Only the remaining Wave 2 rollout kind named in Z.17 P.3 may carry `"declared, producer pending"`
- * while its owning package (`BP78`) is being built.
- * Wave 1's `mailPart` (BP87) and `transcriptSegment`, `calendarEvent`, `task` (BP88) plus
- * Wave 2's `decision` (BP89) are all verified.
- * Any other kind — including any new kind added to `PASSAGE_ANCHOR_KINDS` — MUST ship all 3 pieces.
+ * All 19 canonical `PassageAnchor` kinds across Waves 1, 2, and 3 are now fully verified
+ * (producer + client navigation + click-landing test + W3C Web Annotation mapping):
+ *   - Wave 1: `mailPart` (BP87) and `transcriptSegment`, `calendarEvent`, `task` (BP88)
+ *   - Wave 2: `decision` (BP89)
+ *   - Wave 3: `outsideRecord` (BP78)
+ * No kind may remain `"declared, producer pending"` — every kind in `PASSAGE_ANCHOR_KINDS` MUST ship all 3 pieces.
  */
-export const ALLOWED_PENDING_ROLLOUT_KINDS = new Set([
-  "outsideRecord",
-]);
+export const ALLOWED_PENDING_ROLLOUT_KINDS = new Set([]);
 
 const SAMPLE_QUOTE = {
   exact: "85% is fine, this order only, with a full year paid in advance",
@@ -177,10 +176,11 @@ export const ANCHOR_REGISTRY = {
     navigationTest: { file: "tests/anchors-bp88.spec.ts", symbols: ["taskAnchorHref", "clickCitationLink"] },
     sampleAnchor: { kind: "task", listId: "list-1", taskId: "task-1" },
   },
-  // Wave 2 rollout kind explicitly marked "declared, producer pending" (Z.17 P.3).
+  // Wave 3 final kind verified by BP78 (`outsideRecord`).
   outsideRecord: {
-    status: "declared, producer pending",
-    workPackage: "BP78",
+    producer: { file: "modules/automation/server/knowledge-outside-record-anchor.ts", symbols: ["createOutsideRecordPassageSource", 'kind: "outsideRecord"'] },
+    navigation: { file: "modules/automation/client/knowledge-navigation.ts", symbols: ["outsideRecordAnchorHref", "parseOutsideRecordAnchorRoute"] },
+    navigationTest: { file: "tests/trace-refs-drivers-bp78.spec.ts", symbols: ["outsideRecordAnchorHref", "data-anchor-focused"] },
     sampleAnchor: { kind: "outsideRecord", connectionId: "conn-crm", recordId: "opp-1", field: "discount_pct" },
   },
   // Wave 2 kind verified by BP89 (`decision`).

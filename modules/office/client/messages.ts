@@ -216,4 +216,5 @@ export default {
   "office.comment.proposeCancel": "Cancel",
   "office.comment.proposeLoading": "Loading decisions…",
   "office.comment.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
+  "office.comment.useAsEvidence": "Use as evidence…",
 } satisfies Record<string, string>;

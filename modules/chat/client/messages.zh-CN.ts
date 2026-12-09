@@ -918,6 +918,7 @@ export default {
   "chat.proposeForDecision.option": "选项",
   "chat.proposeForDecision.optionVersionLabel": "{title}（v{version}）",
   "chat.proposeForDecision.submit": "提议作为决策方案",
+  "chat.useAsEvidence": "用作决策证据…",
   "chat.removeLinkPreview": "移除链接预览",
   "chat.preview.card": "[{kind}] {title}",
   "chat.preview.sharedFile": "分享了一个文件",

@@ -1,4 +1,12 @@
+import { session as readAccountSession } from "@open-workspace/client-core/account";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
+import { contentRevision } from "@open-workspace/core/files";
 import { translateEntry } from "./translation-entry";
+import { buildSheetCellEvidenceTarget } from "./evidence-anchor";
 import {
   AlignCenter, AlignLeft, AlignRight, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalJustifyStart,
   Baseline, Bold, ChartColumn, DecimalsArrowLeft, DecimalsArrowRight, DollarSign, Grid2X2, Italic, Link, ListFilter,
@@ -370,6 +378,37 @@ export function menus(session: SheetSession): MenuGroup<Context>[] {
     unavailable("tools.spelling", "Spelling", "unsupported"),
     unavailable("tools.notifications", "Notification settings", "server"),
     translateEntry("sheet", "Translate spreadsheet"),
+    ...(hasDecisionEvidencePicker() ? [{
+      id: "tools.use-as-evidence.cell",
+      label: "Use cell as evidence…",
+      phone: true,
+      blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
+      run: async ({ session: currentSession, file }: Context) => {
+        const activeSheet = currentSession.workbook.getActiveSheet();
+        const activeRange = currentSession.workbook.getActiveRange() ?? activeSheet?.getRange(0, 0);
+        if (!activeSheet || !activeRange) return false;
+        const rawDisplay = activeRange.getDisplayValue();
+        const rawValue = rawDisplay || activeRange.getValue();
+        const cellText = rawValue !== null && rawValue !== undefined ? String(rawValue) : "";
+        const account = await readAccountSession().catch(() => undefined);
+        const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+        const singleCell = activeRange.getWidth() === 1 && activeRange.getHeight() === 1;
+        return openDecisionEvidencePicker(
+          buildSheetCellEvidenceTarget({
+            workspace,
+            fileId: file.id,
+            fileName: file.name,
+            sheetId: activeSheet.getSheetId(),
+            sheetName: activeSheet.getSheetName(),
+            row: activeRange.getRow(),
+            column: activeRange.getColumn(),
+            ...(singleCell ? { a1: activeRange.getA1Notation() } : {}),
+            cellText,
+            revision: String(contentRevision(file)),
+          }),
+        );
+      },
+    }] : []),
     unavailable("tools.accessibility", "Accessibility", "unsupported"),
   ] };
 

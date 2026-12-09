@@ -1,8 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AiFeedbackControls } from "@open-workspace/client-core/AiFeedbackControls";
 import { AiFeedbackRequestBar } from "@open-workspace/client-core/AiFeedbackRequestBar";
+import { useSession } from "@open-workspace/client-core/account";
 import { recordImplicitFeedbackSignal } from "@open-workspace/client-core/ai-feedback";
 import { callCapability } from "@open-workspace/client-core/capabilities";
+import {
+  hasDecisionEvidencePicker,
+  openDecisionEvidencePicker,
+  subscribeDecisionEvidencePicker,
+} from "@open-workspace/client-core/decision-evidence-menu";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
@@ -12,7 +18,9 @@ import { download, errorText } from "@open-workspace/client-core/shell";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { API } from "@open-workspace/core/api";
 import { minutesDocumentCommand, proposeMinutesTodos, type MeetingSummary, type RecordingView, type Transcript, type TranscriptSegment } from "@open-workspace/core/call-artifacts";
+import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
+import { buildMinutesItemEvidenceTarget, buildTranscriptSegmentEvidenceTarget } from "./evidence-anchor";
 import { useRecordingResult } from "./recording-result";
 import { passageTarget, recordingTimeLabel, type ReplayClocks, type ReplayTarget } from "./recording-timeline";
 
@@ -64,6 +72,11 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
   transcript: Transcript; recording: RecordingView; clocks: ReplayClocks; play(object: string, seconds: number): void; target?: { summary: string; item: number; revision?: number; segment?: string };
 }) {
   const t = useT(), mounted = useRef(false);
+  const who = useSession();
+  const evidencePickerReady = useSyncExternalStore(
+    subscribeDecisionEvidencePicker,
+    hasDecisionEvidencePicker,
+  );
   const [available, setAvailable] = useState(!!target), [id, setId] = useState(target?.summary);
   const linkedItem = useRef<HTMLLIElement>(null), linkedSegment = useRef<HTMLSpanElement>(null);
   const [proposed, setProposed] = useState<number>();
@@ -307,6 +320,24 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
             <span key={segment.segmentId} ref={target?.item === index && target.segment === segment.segmentId ? linkedSegment : undefined}
               tabIndex={target?.item === index && target.segment === segment.segmentId ? -1 : undefined}><RecordingTime segment={segment} target={passageTarget(clocks, segment)} play={play}/>
               {target?.item === index && <q lang={segment.language}>{segment.text}</q>}</span>)}
+          {evidencePickerReady && (
+            <button
+              type="button"
+              className="mr-evidence-action"
+              data-testid={`minutes-item-use-as-evidence-${index}`}
+              onClick={() => openDecisionEvidencePicker(
+                buildMinutesItemEvidenceTarget({
+                  workspace: minutes.transcriptRef.workspace || who?.principal?.workspace?.id || DEFAULT_WORKSPACE,
+                  summary: minutes,
+                  index,
+                  item,
+                  title: `${t("meet.minutes.title")} · ${t(`meet.minutes.kind.${item.kind}`)}`,
+                }),
+              )}
+            >
+              {t("meet.evidence.useAsEvidence")}
+            </button>
+          )}
           {(() => {
             const sourceId = `${minutes.id}:${index}`;
             const stanceTarget = stanceTargets.get(sourceId);
@@ -386,6 +417,24 @@ export function RecordingMinutes({ transcript, recording, clocks, play, target }
           <span>{t("meet.transcript.endpoint", { endpoint: segment.speaker.endpointId ?? segment.sourceTrack })}</span>
           <p lang={segment.language}>{segment.text}</p>
           {segment.speaker.confirmedUserId && <p>{t("meet.transcript.confirmedSpeaker")} <PersonName id={segment.speaker.confirmedUserId}/></p>}
+          {evidencePickerReady && recording.callId && (
+            <button
+              type="button"
+              className="mr-evidence-action"
+              data-testid={`minutes-uncited-use-as-evidence-${segment.segmentId}`}
+              onClick={() => openDecisionEvidencePicker(
+                buildTranscriptSegmentEvidenceTarget({
+                  workspace: minutes.transcriptRef.workspace || who?.principal?.workspace?.id || DEFAULT_WORKSPACE,
+                  transcript,
+                  callId: recording.callId,
+                  segment,
+                  title: t("meet.transcript.title"),
+                }),
+              )}
+            >
+              {t("meet.evidence.useAsEvidence")}
+            </button>
+          )}
         </li>)}</ol>}
       </details>}
       {nativeEditor && minutes.documentRef && <a href={`#/file/${encodeURIComponent(minutes.documentRef.id)}`}>{t("meet.minutes.openDoc")}</a>}

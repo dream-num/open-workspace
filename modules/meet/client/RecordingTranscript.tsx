@@ -125,7 +125,7 @@ export function RecordingTranscript({ recording, clocks, media, play, compact }:
         {result.revision > result.originalRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision - 1)}>{t("meet.transcript.previous")}</button>}
         {result.revision < result.latestRevision && <button type="button" disabled={pending} onClick={() => setRevision(result.revision + 1 === result.latestRevision ? undefined : result.revision + 1)}>{t("meet.transcript.next")}</button>}
       </>}
-      {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} clocks={clocks} media={media} play={play} refresh={refresh}/>}
+      {result.segments.length > 0 && <TranscriptPassages key={result.id + ":" + result.revision} transcript={result} clocks={clocks} media={media} play={play} refresh={refresh} callId={recording.callId}/>}
       {result.state === "ready" && (result.driveFile || driveLink) && (
         <p className="mr-transcript-drive">
           <a data-testid="transcript-drive-link" href={`#/file/${(driveLink ?? result.driveFile)!.file}`} target="_blank" rel="noopener noreferrer">

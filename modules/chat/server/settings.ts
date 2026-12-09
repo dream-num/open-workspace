@@ -147,16 +147,28 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Whether an author may restore recalled text into the composer for a brief window after recalling a text message (CHAT-112, CHAT-114)." }),
   setting({ key: "chat.recallReeditMinutes", scopes: [...organization], type: "integer", default: 5, minimum: 1, maximum: 60, label: "Re-edit window after recall (minutes)",
     description: "How many minutes after recalling a message the author's client offers to re-edit its text (1 to 60, default 5; CHAT-112)." }),
-  // CHAT-130, CHAT-132: workspace link cards in Chat.
-  setting({ key: "chat.linkCards.workspace", scopes: [...organization], type: "boolean", default: true, label: "Workspace link cards",
-    description: "Whether pasted or typed links to workspace files and resources expand into per-reader cards in Chat (CHAT-130, CHAT-132)." }),
+  // LK3 & LK4: workspace link cards and outside https link preview settings (CHAT-130 to CHAT-133).
+  setting({ key: "chat.linkCards.workspace", scopes: [...policyScopes], type: "boolean", default: true, label: "Workspace link cards",
+    description: "Whether recognized links to workspace files and resources render as permission-checked cards in Chat (CHAT-130, CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.outside", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Outside link previews",
+    description: "Whether outside https links fetch a server-side preview card for the sender, with images stored in workspace blob storage so readers never contact outside sites (CHAT-131, CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.withGuests", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Outside link previews in conversations with guests",
+    description: "When off, outside link previews are disabled in Chat conversations that include guests or external members (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.blockedDomains", scopes: [...policyScopes], type: "list", default: [], label: "Blocked domains for link previews",
+    description: "Domains (and their subdomains) that Chat will never fetch for outside link previews (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.allowedDomains", scopes: [...policyScopes], type: "list", default: [], label: "Allowed domains for link previews",
+    description: "Optional allowlist of domains permitted for outside link previews; leave empty to allow any non-blocked public https domain (CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.cacheMinutes", scopes: [...policyScopes], type: "integer", default: 60, minimum: 0, maximum: 10080, label: "Link preview cache lifetime (minutes)",
+    description: "How many minutes each organization caches fetched outside link previews; 0 disables caching (default 60; CHAT-132)." }),
+  setting({ key: "chat.linkPreviews.personal", scopes: ["user"], type: "boolean", default: true, label: "Preview outside links I send",
+    description: "Personal preference: when off, outside https links you send stay plain links without preview cards (CHAT-132)." }),
 ];
 
-/** How a module reads a setting for an organization or department. */
+/** How a module reads a setting for an organization, department or user. */
 export interface SettingsReader {
-  value<T extends ConfigValue>(key: string, at: { organization: string; department?: string }): Promise<T | undefined>;
+  value<T extends ConfigValue>(key: string, at: { organization: string; department?: string; user?: string }): Promise<T | undefined>;
   secret(key: string, at: { organization: string }): Promise<string | undefined>;
-  resolve?(key: string, at?: { organization: string; department?: string }): Promise<{ locked?: unknown } | undefined>;
+  resolve?(key: string, at?: { organization: string; department?: string; user?: string }): Promise<{ locked?: unknown } | undefined>;
 }
 
 const defaults = new Map(chatSettings.map((definition) => [definition.key, definition.default]));
@@ -249,6 +261,7 @@ export function chatSettingsOf(reader: SettingsReader) {
         historyDefault, historyDefaultLockedSetting, historyEffective, messageExpiryDays, autoAcceptInvitations,
         externalMessaging, externalSpaces, fileSharing, externalFileSharing, thirdPartyApps, thirdPartyAppsAllowlist,
         trustedDomainsOnly, identityAppAccess, messageTakeBack, recallWindowMinutes, recallReedit, recallReeditMinutes,
+        linkCardsWorkspace, outsideLinkPreviews, outsideLinkPreviewsWithGuests, linkPreviewBlockedDomains, linkPreviewAllowedDomains, linkPreviewCacheMinutes,
       ] = await Promise.all([
         atValue<HistoryDefault>("chat.historyDefault"),
         atValue<boolean>("chat.historyDefaultLocked"),
@@ -267,7 +280,16 @@ export function chatSettingsOf(reader: SettingsReader) {
         value<number>(workspace, "chat.recallWindowMinutes"),
         value<boolean>(workspace, "chat.recallReedit"),
         value<number>(workspace, "chat.recallReeditMinutes"),
+        atValue<boolean>("chat.linkCards.workspace"),
+        atValue<boolean>("chat.linkPreviews.outside"),
+        atValue<boolean>("chat.linkPreviews.withGuests"),
+        atValue<string[]>("chat.linkPreviews.blockedDomains"),
+        atValue<string[]>("chat.linkPreviews.allowedDomains"),
+        atValue<number>("chat.linkPreviews.cacheMinutes"),
       ]);
+      const cleanDomains = (entries: unknown): string[] => (Array.isArray(entries) ? entries : typeof entries === "string" ? entries.split(/[,\n\s]+/) : [])
+        .map((entry) => String(entry).trim().toLowerCase())
+        .filter(Boolean);
       return {
         historyDefault,
         historyDefaultLocked: Boolean(historyDefaultLockedSetting || historyEffective?.locked),
@@ -285,6 +307,35 @@ export function chatSettingsOf(reader: SettingsReader) {
         recallWindowMinutes,
         recallReedit,
         recallReeditMinutes,
+        linkCardsWorkspace: linkCardsWorkspace !== false,
+        outsideLinkPreviews: outsideLinkPreviews !== false,
+        outsideLinkPreviewsWithGuests: outsideLinkPreviewsWithGuests !== false,
+        linkPreviewBlockedDomains: cleanDomains(linkPreviewBlockedDomains),
+        linkPreviewAllowedDomains: cleanDomains(linkPreviewAllowedDomains),
+        linkPreviewCacheMinutes: typeof linkPreviewCacheMinutes === "number" && Number.isFinite(linkPreviewCacheMinutes) ? Math.max(0, Math.floor(linkPreviewCacheMinutes)) : 60,
+      };
+    },
+    async linkPreviews(workspace: string, user?: string) {
+      const cleanDomains = (entries: unknown): string[] => (Array.isArray(entries) ? entries : typeof entries === "string" ? entries.split(/[,\n\s]+/) : [])
+        .map((entry) => String(entry).trim().toLowerCase())
+        .filter(Boolean);
+      const [workspaceCards, outside, withGuests, blockedDomains, allowedDomains, cacheMinutes, personal] = await Promise.all([
+        value<boolean>(workspace, "chat.linkCards.workspace"),
+        value<boolean>(workspace, "chat.linkPreviews.outside"),
+        value<boolean>(workspace, "chat.linkPreviews.withGuests"),
+        value<string[]>(workspace, "chat.linkPreviews.blockedDomains"),
+        value<string[]>(workspace, "chat.linkPreviews.allowedDomains"),
+        value<number>(workspace, "chat.linkPreviews.cacheMinutes"),
+        user ? reader.value<boolean>("chat.linkPreviews.personal", { organization: workspace, user }).catch(() => undefined) : Promise.resolve(undefined),
+      ]);
+      return {
+        workspaceCards: workspaceCards !== false,
+        outside: outside !== false,
+        withGuests: withGuests !== false,
+        blockedDomains: cleanDomains(blockedDomains),
+        allowedDomains: cleanDomains(allowedDomains),
+        cacheMinutes: typeof cacheMinutes === "number" && Number.isFinite(cacheMinutes) ? Math.max(0, Math.floor(cacheMinutes)) : 60,
+        personal: personal !== false,
       };
     },
     perMinute: (workspace: string) => value<number>(workspace, "chat.messages.perMinute"),

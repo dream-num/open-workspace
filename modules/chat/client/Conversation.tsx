@@ -736,7 +736,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     }
   }
   async function edit(entry: ChatMessage, draft: Draft) {
-    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone), draft.links);
+    const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone), draft.links, draft.linkPreview);
     applyMessage(fresh);
     if (!entry.thread) setEditing(undefined);
     else if (entry.thread === activeThread.current) setThreadEditing(undefined);

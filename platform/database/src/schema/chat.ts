@@ -1,4 +1,4 @@
-import type { HistoryGrant, MeetingCard, Notice, SpaceSettings } from "@open-workspace/chat-contracts";
+import type { HistoryGrant, MeetingCard, Notice, OutsideLinkPreview, SpaceSettings } from "@open-workspace/chat-contracts";
 import type {
   ChatRepository, StoredForwardRule, Follow, ReadPosition, StoredConversation, StoredMember, StoredMessage, StoredNotification, StoredReaction, StoredSpaceAgent, StoredVoice,
   UnpromptedMessage, ThreadResolution, StoredFaq, AnswerFeedback, DigestSubscriber, StoredDecision, StoredDigest,
@@ -6,7 +6,7 @@ import type {
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
-  ProviderEventType, StoredProviderEvent, StoredProviderMedia,
+  ProviderEventType, StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -622,6 +622,23 @@ const chatBuiltinProvider = (big: string) => `
 const chatMessageLinks = `
   ALTER TABLE chat_messages ADD COLUMN links TEXT;
 `;
+// Outside https link preview cache and per-message stored preview metadata (LK4; CHAT-131 to CHAT-133).
+const chatOutsideLinkPreviews = (big: string) => `
+  CREATE TABLE chat_link_previews (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    url_hash TEXT NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT,
+    site_name TEXT,
+    favicon_url TEXT,
+    image_key TEXT,
+    fetched_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, url_hash)
+  );
+  CREATE INDEX chat_link_previews_image ON chat_link_previews (workspace_id, image_key) WHERE image_key IS NOT NULL;
+  ALTER TABLE chat_messages ADD COLUMN preview_json TEXT;
+`;
 
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -647,6 +664,7 @@ export const chatMigrations: Migration[] = [
   { id: 703, name: "chat: record message recall kind and mode on removed messages (CHAT-112 to CHAT-116)", sqlite: chatMessageRecall, postgres: chatMessageRecall },
   { id: 704, name: "chat: built-in stateless provider events and voice media metadata", sqlite: chatBuiltinProvider("INTEGER"), postgres: chatBuiltinProvider("BIGINT") },
   { id: 775, name: "chat: store workspace resource links on messages (CHAT-130)", sqlite: chatMessageLinks, postgres: chatMessageLinks },
+  { id: 776, name: "chat: outside link preview cache and message preview storage (LK4; CHAT-131 to CHAT-133)", sqlite: chatOutsideLinkPreviews("INTEGER"), postgres: chatOutsideLinkPreviews("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -654,7 +672,7 @@ export const chatTables = ["chat_forward_rules", "chat_forward_operations", "cha
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
   "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
-  "chat_provider_counters", "chat_provider_events", "chat_provider_media"] as const;
+  "chat_provider_counters", "chat_provider_events", "chat_provider_media", "chat_link_previews"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -696,6 +714,7 @@ const messageRow = (row: Row): StoredMessage => ({
   ...(row.shared != null ? { shared: JSON.parse(String(row.shared)) as StoredMessage["shared"] } : {}),
   ...(row.meeting !== null ? { meeting: JSON.parse(String(row.meeting)) as MeetingCard } : {}), ...(row.notice !== null ? { notice: JSON.parse(String(row.notice)) as Notice } : {}),
   ...(row.voice !== null && row.voice !== undefined ? { voice: JSON.parse(String(row.voice)) as StoredVoice } : {}),
+  ...(row.preview_json !== null && row.preview_json !== undefined ? { linkPreview: JSON.parse(String(row.preview_json)) as OutsideLinkPreview } : {}),
 });
 const reactionRow = (row: Row): StoredReaction => ({
   workspace: String(row.workspace_id), conversation: String(row.conversation_id), message: String(row.message_id), user: String(row.user_id),
@@ -794,6 +813,18 @@ const providerMediaRow = (row: Row): StoredProviderMedia => ({
   mediaType: String(row.media_type),
   size: Number(row.size),
   createdAt: Number(row.created_at),
+});
+
+const linkPreviewCacheRow = (row: Row): StoredLinkPreviewCache => ({
+  workspace: String(row.workspace_id),
+  urlHash: String(row.url_hash),
+  url: String(row.url),
+  title: String(row.title),
+  ...(row.description !== null && row.description !== undefined ? { description: String(row.description) } : {}),
+  ...(row.site_name !== null && row.site_name !== undefined ? { siteName: String(row.site_name) } : {}),
+  ...(row.favicon_url !== null && row.favicon_url !== undefined ? { faviconUrl: String(row.favicon_url) } : {}),
+  ...(row.image_key !== null && row.image_key !== undefined ? { imageKey: String(row.image_key) } : {}),
+  fetchedAt: Number(row.fetched_at),
 });
 
 // -----------------------------------------------------------------------------------------------------------------
@@ -1487,14 +1518,14 @@ export const chatStatements: ChatStatements = {
   },
   *putMessage(entry) {
     yield q(`INSERT INTO chat_messages (workspace_id, id, conversation_id, event_id, position, thread_id, sender, sent_at, edited_at, edit_event, removed_at, removed_by,
-        removed_kind, removed_mode, mentions, everyone, files, links, shared, meeting, notice, voice, app, state_sequence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        removed_kind, removed_mode, mentions, everyone, files, links, shared, meeting, notice, voice, app, state_sequence, preview_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET conversation_id = excluded.conversation_id, event_id = excluded.event_id, position = excluded.position,
         thread_id = excluded.thread_id, sender = excluded.sender, sent_at = excluded.sent_at, edited_at = excluded.edited_at, edit_event = excluded.edit_event,
         removed_at = excluded.removed_at, removed_by = excluded.removed_by, removed_kind = excluded.removed_kind, removed_mode = excluded.removed_mode,
         mentions = excluded.mentions, everyone = excluded.everyone, files = excluded.files, links = excluded.links, shared = excluded.shared,
-        meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence`,
+        meeting = excluded.meeting, notice = excluded.notice, voice = excluded.voice, app = excluded.app, state_sequence = excluded.state_sequence, preview_json = excluded.preview_json`,
     entry.workspace, entry.id, entry.conversation, entry.eventId, entry.position, entry.thread, entry.sender, entry.sentAt, entry.editedAt, entry.editEvent,
-    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence);
+    entry.removedAt, entry.removedBy, entry.removedKind, entry.removedMode, JSON.stringify(entry.mentions), entry.everyone, JSON.stringify(entry.files), json(entry.links), json(entry.shared), json(entry.meeting), json(entry.notice), json(entry.voice), json(entry.app), entry.stateSequence, json(entry.linkPreview));
     yield q("DELETE FROM chat_mentions WHERE workspace_id = ? AND message_id = ?", entry.workspace, entry.id);
     for (const user of new Set(entry.mentions)) {
       yield q("INSERT INTO chat_mentions (workspace_id, message_id, user_id, conversation_id, position) VALUES (?, ?, ?, ?, ?)", entry.workspace, entry.id, user, entry.conversation, entry.position);
@@ -1823,5 +1854,38 @@ export const chatStatements: ChatStatements = {
   *providerMedia(workspace, id) {
     const [row] = yield q("SELECT * FROM chat_provider_media WHERE workspace_id = ? AND id = ?", workspace, id);
     return row && providerMediaRow(row);
+  },
+  *linkPreviewCache(workspace, urlHash) {
+    const [row] = yield q("SELECT * FROM chat_link_previews WHERE workspace_id = ? AND url_hash = ?", workspace, urlHash);
+    return row && linkPreviewCacheRow(row);
+  },
+  *putLinkPreviewCache(entry) {
+    yield q(`INSERT INTO chat_link_previews (workspace_id, url_hash, url, title, description, site_name, favicon_url, image_key, fetched_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT (workspace_id, url_hash) DO UPDATE SET url = excluded.url, title = excluded.title, description = excluded.description,
+        site_name = excluded.site_name, favicon_url = excluded.favicon_url, image_key = excluded.image_key, fetched_at = excluded.fetched_at`,
+    entry.workspace, entry.urlHash, entry.url, entry.title, entry.description ?? null, entry.siteName ?? null, entry.faviconUrl ?? null, entry.imageKey ?? null, entry.fetchedAt);
+  },
+  *deleteLinkPreviewCacheByImage(workspace, imageKey) {
+    const escaped = imageKey.replace(/[\\%_]/g, "\\$&");
+    yield q("DELETE FROM chat_link_previews WHERE workspace_id = ? AND (image_key = ? OR favicon_url LIKE ? ESCAPE '\\')",
+      workspace, imageKey, `%/${escaped}`);
+  },
+  *linkPreviewImageReferences(workspace, imageKey) {
+    const escaped = imageKey.replace(/[\\%_]/g, "\\$&");
+    const rows = yield q(`SELECT preview_json FROM chat_messages
+      WHERE workspace_id = ? AND removed_at IS NULL AND preview_json IS NOT NULL AND preview_json LIKE ? ESCAPE '\\'`,
+    workspace, `%${escaped}%`);
+    const suffix = `/${imageKey}`;
+    let count = 0;
+    for (const row of rows) {
+      try {
+        const parsed = JSON.parse(String(row.preview_json)) as OutsideLinkPreview;
+        if (parsed.imageKey === imageKey || parsed.faviconUrl?.endsWith(suffix)) count++;
+      } catch {
+        // Ignore malformed JSON rows.
+      }
+    }
+    return count;
   },
 };

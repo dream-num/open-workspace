@@ -6,7 +6,7 @@ import type {
   StoredPin, PendingWelcome, StoredFlag, StoredInactiveProposal, MemberActivity,
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
-  StoredProviderEvent, StoredProviderMedia,
+  StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache,
 } from "./repository.ts";
 
 /*
@@ -60,6 +60,7 @@ interface Tables {
   providerCounters: Map<string, number>;
   providerEvents: Map<string, StoredProviderEvent>;
   providerMedia: Map<string, StoredProviderMedia>;
+  linkPreviews: Map<string, StoredLinkPreviewCache>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -86,7 +87,7 @@ export function memoryChat(): ChatRepository {
     surveys: new Map(), surveyReceipts: new Set(), surveyResponses: new Map(),
     standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
     invitations: new Map(),
-    providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(),
+    providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(), linkPreviews: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -743,6 +744,25 @@ export function memoryChat(): ChatRepository {
       },
       async putProviderMedia(entry) { t().providerMedia.set(key(entry.workspace, entry.id), copy(entry)); },
       providerMedia: async (workspace, id) => copy(t().providerMedia.get(key(workspace, id))),
+      linkPreviewCache: async (workspace, urlHash) => copy(t().linkPreviews.get(key(workspace, urlHash))),
+      async putLinkPreviewCache(entry) { t().linkPreviews.set(key(entry.workspace, entry.urlHash), copy(entry)); },
+      async deleteLinkPreviewCacheByImage(workspace, imageKey) {
+        const suffix = `/${imageKey}`;
+        for (const [k, entry] of t().linkPreviews.entries()) {
+          if (entry.workspace === workspace && (entry.imageKey === imageKey || entry.faviconUrl?.endsWith(suffix))) {
+            t().linkPreviews.delete(k);
+          }
+        }
+      },
+      linkPreviewImageReferences: async (workspace, imageKey) => {
+        const suffix = `/${imageKey}`;
+        let count = 0;
+        for (const entry of t().messages.values()) {
+          if (entry.workspace !== workspace || entry.removedAt !== undefined || !entry.linkPreview) continue;
+          if (entry.linkPreview.imageKey === imageKey || entry.linkPreview.faviconUrl?.endsWith(suffix)) count++;
+        }
+        return count;
+      },
     };
     return repository;
   }

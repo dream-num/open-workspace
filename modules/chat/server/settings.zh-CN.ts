@@ -76,6 +76,30 @@ export default {
   },
   "chat.linkCards.workspace": {
     label: "工作区链接卡片",
-    description: "开启后，聊天消息中粘贴或输入的工作区文件与资源链接会按读者权限展开为卡片。",
+    description: "是否在聊天中将识别到的工作区文件和资源链接展示为按权限解析的富卡片。",
+  },
+  "chat.linkPreviews.outside": {
+    label: "外部链接预览",
+    description: "是否为外部 https 链接由服务端为发送者抓取预览卡片，并将图片转存至工作区对象存储，使阅读者绝不直接访问外部站点。",
+  },
+  "chat.linkPreviews.withGuests": {
+    label: "含访客会话中的外部链接预览",
+    description: "关闭后，在包含外部访客或允许外部成员的聊天会话中不生成外部链接预览。",
+  },
+  "chat.linkPreviews.blockedDomains": {
+    label: "禁止预览的外部域名",
+    description: "禁止聊天服务端抓取外部链接预览的域名列表（包含其子域名）。",
+  },
+  "chat.linkPreviews.allowedDomains": {
+    label: "允许预览的外部域名",
+    description: "可选的外部链接预览域名白名单；留空则允许除禁用列表以外的所有公开 https 域名。",
+  },
+  "chat.linkPreviews.cacheMinutes": {
+    label: "外部链接预览缓存时长（分钟）",
+    description: "每个组织缓存已抓取外部链接预览的分钟数；设为 0 表示禁用缓存（默认 60 分钟）。",
+  },
+  "chat.linkPreviews.personal": {
+    label: "预览我发送的外部链接",
+    description: "个人偏好设置：关闭后，你发送的外部 https 链接保持为普通链接，不附带预览卡片。",
   },
 } satisfies Record<string, SettingTranslation>;

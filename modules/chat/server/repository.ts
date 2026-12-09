@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { PrivateChannelAddress } from "@open-workspace/server-core/chat-targets";
-import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
+import type { DigestDelivery, DigestFrequency, DigestItem, SharedRole, ForwardRuleView, AnswerKept, ChatTaskState, ConversationKind, ConversationRole, HistoryGrant, MeetingCard, Notice, NotificationReason, NotifyLevel, OutsideLinkPreview, SpaceSettings, VoiceClip } from "@open-workspace/chat-contracts";
 import type { DelegatedAgent, DelegationEnd } from "@open-workspace/core/agent-delegation";
 import type { SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentRoute, SpaceAgentSource, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { StoredResourceLink } from "@open-workspace/core/resource-links";
@@ -128,6 +128,8 @@ export interface StoredMessage {
   notice?: Notice;
   /** A voice message's recording. */
   voice?: StoredVoice;
+  /** Accepted outside https link preview stored on this message (CHAT-131). */
+  linkPreview?: OutsideLinkPreview;
 }
 
 export interface StoredReaction { workspace: string; conversation: string; message: string; user: string; emoji: string; eventId: string; at: number }
@@ -503,6 +505,19 @@ export interface StoredProviderMedia {
   createdAt: number;
 }
 
+/** Per-organization cached outside link preview entry (migration 776; CHAT-131, CHAT-132). */
+export interface StoredLinkPreviewCache {
+  workspace: string;
+  urlHash: string;
+  url: string;
+  title: string;
+  description?: string;
+  siteName?: string;
+  faviconUrl?: string;
+  imageKey?: string;
+  fetchedAt: number;
+}
+
 export interface ChatRepository {
   /** Pinned messages of a conversation, newest pin first (CHAT-014, AGH-224). */
   pins(workspace: string, conversation: string): Promise<StoredPin[]>;
@@ -803,6 +818,12 @@ export interface ChatRepository {
   searchProviderEvents(workspace: string, rooms: string[], tokens: string[], beforeSeq: number | undefined, limit: number): Promise<{ room: string; eventId: string; seq: number }[]>;
   putProviderMedia(entry: StoredProviderMedia): Promise<void>;
   providerMedia(workspace: string, id: string): Promise<StoredProviderMedia | undefined>;
+
+  /** Per-organization outside link preview cache and blob reference counting (migration 776; CHAT-131 to CHAT-133). */
+  linkPreviewCache(workspace: string, urlHash: string): Promise<StoredLinkPreviewCache | undefined>;
+  putLinkPreviewCache(entry: StoredLinkPreviewCache): Promise<void>;
+  deleteLinkPreviewCacheByImage(workspace: string, imageKey: string): Promise<void>;
+  linkPreviewImageReferences(workspace: string, imageKey: string): Promise<number>;
 }
 
 /** The database layer answers it, and the server entry binds it. */

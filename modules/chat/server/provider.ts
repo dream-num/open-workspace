@@ -1,6 +1,6 @@
 import type { AgentFace } from "@open-workspace/core/agent-face";
 import type { StoredResourceLink } from "@open-workspace/core/resource-links";
-import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, SharedRole } from "@open-workspace/chat-contracts";
+import type { AnswerKept, ChatTaskState, ConversationKind, ConversationRole, MeetingCard, Mention, OutsideLinkPreview, SharedRole } from "@open-workspace/chat-contracts";
 
 /*
  * The message provider behind Chat (DESIGN, Layers; COM-08). It carries the workspace's conversations over as rooms,
@@ -42,6 +42,8 @@ export interface ProviderMessage {
   quote?: string;
   /** A voice message: its recording in the provider's media store, and what a player draws of it (VOI-033). */
   voice?: ProviderVoice;
+  /** An accepted outside https link preview stored alongside the message (CHAT-131). */
+  linkPreview?: OutsideLinkPreview;
 }
 
 /** Person ids for membership, notifications and Matrix's user mentions. Other kinds have their own identity space. */

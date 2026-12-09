@@ -4,8 +4,8 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
-  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, removalKinds, thirdPartyAppsPolicies, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type SharedRole,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, thirdPartyAppsPolicies, threadTaskSchema,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -27,6 +27,7 @@ import type { ConfigurationService } from "@open-workspace/server-core/config/se
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { ChatCalls } from "./calls.ts";
+import { requirePreviewUrl, type LinkPreviewService } from "./link-preview.ts";
 import { spaceMeetingViewSchema } from "./meetings.ts";
 import { chatPollViewSchema, chatSurveyViewSchema } from "@open-workspace/core/space-async";
 import type { ChatProvider } from "./provider.ts";
@@ -115,7 +116,7 @@ const conversation: JsonSchema = {
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"],
+  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "linkCardsWorkspace", "outsideLinkPreviews", "outsideLinkPreviewsWithGuests", "linkPreviewBlockedDomains", "linkPreviewAllowedDomains", "linkPreviewCacheMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
@@ -133,6 +134,12 @@ const chatPolicySchema: JsonSchema = {
     recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080 },
     recallReedit: { type: "boolean" },
     recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
+    linkCardsWorkspace: { type: "boolean" },
+    outsideLinkPreviews: { type: "boolean" },
+    outsideLinkPreviewsWithGuests: { type: "boolean" },
+    linkPreviewBlockedDomains: { type: "array", items: { type: "string" } },
+    linkPreviewAllowedDomains: { type: "array", items: { type: "string" } },
+    linkPreviewCacheMinutes: { type: "integer", minimum: 0, maximum: 10080 },
   },
 };
 const chatInvitationSchema: JsonSchema = {
@@ -182,7 +189,7 @@ const message = {
     position: { type: "integer" }, sender: chatAuthorSchema, sentAt: { type: "integer" }, text: { type: "string", description: "With Google Chat's marks: *bold*, _italic_, ~strike~, `code`. For a voice message, its transcript." },
     mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" }, files: { type: "array", items: fileCard },
     links: { type: "array", items: resolvedCardSchema, description: "Workspace resource links recognized in this message, resolved per reader." },
-    meeting, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
+    meeting, linkPreview: outsideLinkPreviewSchema, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
@@ -243,9 +250,9 @@ export function chatAvailability(settings: ChatSettings) {
 }
 
 export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionContext, input: SearchInput): Promise<unknown>;
-  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post">; configuration?: ConfigurationService; events?: Events; memberships?: Memberships }): Capability[] {
+  rules: ReturnType<typeof chatForwardRules>; forward: ReturnType<typeof chatForwarding>; recipients(context: ExecutionContext, input: RecipientSearchInput): Promise<RecipientSearchResult>; settings: ChatSettings; provider: ChatProvider; repository: ChatRepository; calls?: ChatCalls; agents?: Pick<SpaceAgents, "posting" | "post">; configuration?: ConfigurationService; events?: Events; memberships?: Memberships; linkPreviews?: LinkPreviewService }): Capability[] {
   const availability = chatAvailability(deps.settings);
-  const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires"> & { version?: number }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const query = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "effect" | "idempotent" | "requires" | "openWorld"> & { version?: number; openWorld?: boolean }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, ...definition }, availability, run,
   });
   /**
@@ -510,13 +517,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
-      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; or a pause of every Chat notification until a time (null ends it).",
+      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); or whether outside https links they send generate preview cards.",
       input: object({
-        conversation: conversationId, starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+        conversation: conversationId, starred: { type: "boolean", description: "Star or unstar the conversation." }, muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." }, notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
+        outsideLinkPreviews: { type: "boolean", description: "Personal toggle for generating outside https link previews on messages you send." },
       }),
-      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null })),
+      output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" } } },
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -555,6 +563,35 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       }, ["query"]),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
+    query({
+      id: "chat.link.preview",
+      openWorld: true,
+      acts: [
+        { act: "read", resource: "chat.conversation", target: "conversation", when: "conversation" },
+        { act: "read", resource: "chat.conversation", unless: "conversation" },
+      ],
+      description: "Fetches a safe server-side preview card for a public outside https URL through the guarded HTTPS client (SSRF-safe, max 3 redirects, 5s timeout, 512 KB HTML cap, sanitized raster image cached in workspace storage). Respects organization link preview policies, domain rules, guest conversation rules, region policy and personal preferences. Returns { preview: null } on refusal, timeout, blocked domain, or login-required page.",
+      input: object({
+        url: { type: "string", minLength: 1, maxLength: 2048, description: "The outside https URL to preview." },
+        conversation: { ...conversationId, description: "Optional target conversation id, used to enforce guest conversation and encryption policies." },
+      }, ["url"]),
+      output: {
+        type: "object",
+        required: ["preview"],
+        additionalProperties: false,
+        properties: {
+          preview: {
+            oneOf: [outsideLinkPreviewSchema, { type: "null" }],
+            description: "The fetched preview card metadata (with workspace-hosted imageKey), or null if refused or unavailable.",
+          },
+        },
+      },
+    }, async (input, context) => {
+      const url = requirePreviewUrl(input.url);
+      if (!deps.linkPreviews) return { preview: null };
+      const conversation = typeof input.conversation === "string" && input.conversation.trim() ? input.conversation.trim() : undefined;
+      return deps.linkPreviews.preview(context, { url, ...(conversation ? { conversation } : {}) });
+    }),
     posting(command({
       id: "chat.message.send", version: 2, idempotent: true,
       acts: [
@@ -572,6 +609,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         files: { type: "array", items: { type: "string" }, maxItems: 20, description: "Drive file ids the caller can open, from drive.file.list." },
         links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to attach as cards (re-parsed and capped at 5 by the server; omitted to auto-extract from text)." },
         meeting,
+        linkPreview: { oneOf: [outsideLinkPreviewSchema, { type: "null" }], description: "Optional outside https link preview from chat.link.preview to attach to this message, or null when the sender removed it before sending." },
         share: { type: "string", enum: ["viewer", "editor"], description: "Shares the files with the conversation as it posts them: its members can view or edit them for as long as they are in it." },
         id: string("An id of the caller's choosing, 8 to 64 letters, digits, dashes or underscores, so that sending again posts once."),
         expectedWorkspace: string("Refuse if the active organization changed since the message was composed."),
@@ -587,7 +625,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       const appointment = await deps.agents?.posting(context, String(input.conversation));
       const sent = appointment
         ? await deps.agents!.post(context, input, appointment)
-        : await chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; id?: string; share?: SharedRole });
+        : await chat.send(context, input as { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole });
       if (sent?.id) noteAudit(context, { resource: { workspace: context.workspace, type: MESSAGE, id: sent.id } });
       return sent;
     })),
@@ -629,9 +667,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         conversation: conversationId, message: messageId, text: { type: "string", maxLength: 4096 },
         mentions: { type: "array", items: mentionSchema }, everyone: { type: "boolean" },
         links: { type: "array", items: storedResourceLinkSchema, maxItems: 20, description: "Optional workspace resource links to keep on the edited message (re-parsed and capped at 5; omitted to auto-extract from text)." },
+        linkPreview: { oneOf: [outsideLinkPreviewSchema, { type: "null" }], description: "Optional updated outside link preview, or null to remove the stored preview; omit to keep when the link is unchanged or refetch when changed." },
       }, ["conversation", "message", "text"]),
       output: message,
-    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[] }))),
+    }, (input, context) => chat.edit(context, input as { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[]; linkPreview?: OutsideLinkPreview | null }))),
     command({
       id: "chat.message.remove", idempotent: true, effect: "destructive",
       acts: [{ act: "delete", resource: "chat.message", target: "message", reaches: ["people"] }],
@@ -865,6 +904,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080, description: "Minutes after sending within which an author may recall a message (2 to 10080, default 1440). Organization-wide only." },
         recallReedit: { type: "boolean", description: "Whether authors may re-edit recalled text messages in the client composer. Organization-wide only." },
         recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60, description: "Minutes after recalling during which re-edit is offered (1 to 60, default 5). Organization-wide only." },
+        linkCardsWorkspace: { type: "boolean", description: "Whether recognized workspace resource links render as permission-checked cards in Chat." },
+        outsideLinkPreviews: { type: "boolean", description: "Whether outside https links fetch server-side preview cards in Chat." },
+        outsideLinkPreviewsWithGuests: { type: "boolean", description: "Whether outside link previews are permitted in conversations with guests or external members." },
+        linkPreviewBlockedDomains: { type: "array", items: { type: "string" }, description: "Domains blocked from outside link preview fetching." },
+        linkPreviewAllowedDomains: { type: "array", items: { type: "string" }, description: "Optional allowlist of domains permitted for outside link previews (empty allows any non-blocked public domain)." },
+        linkPreviewCacheMinutes: { type: "integer", minimum: 0, maximum: 10080, description: "Per-organization outside link preview cache lifetime in minutes (0 disables caching, default 60)." },
       }),
       output: chatPolicySchema,
     }, async (input, context) => {
@@ -891,6 +936,12 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["recallWindowMinutes", "chat.recallWindowMinutes"],
         ["recallReedit", "chat.recallReedit"],
         ["recallReeditMinutes", "chat.recallReeditMinutes"],
+        ["linkCardsWorkspace", "chat.linkCards.workspace"],
+        ["outsideLinkPreviews", "chat.linkPreviews.outside"],
+        ["outsideLinkPreviewsWithGuests", "chat.linkPreviews.withGuests"],
+        ["linkPreviewBlockedDomains", "chat.linkPreviews.blockedDomains"],
+        ["linkPreviewAllowedDomains", "chat.linkPreviews.allowedDomains"],
+        ["linkPreviewCacheMinutes", "chat.linkPreviews.cacheMinutes"],
       ];
       const scope = departmentId ? "department" as const : "organization" as const;
       const place = departmentId ? { organization: context.workspace, department: departmentId } : { organization: context.workspace };

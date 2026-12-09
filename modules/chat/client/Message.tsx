@@ -24,6 +24,7 @@ import { ThreadTaskStatus } from "./Task";
 import { formatMeetingRange, MeetingProposalCard } from "./SpaceMeeting";
 import { PollCard } from "./SpacePolls";
 import { SurveyCard } from "./SpaceSurveys";
+import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 
 /*
  * One message as Google Chat draws it: the picture and name of who wrote it, the time, the text, the files as cards,
@@ -555,6 +556,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         {message.poll && <PollCard poll={message.poll} conversation={conversation} me={me} people={people}/>}
         {message.survey && <SurveyCard survey={message.survey} conversation={conversation} me={me}/>}
         {(message.sender.kind !== "app" || message.sender.personalAgent || message.sender.organizationAgent) && message.meeting && <MeetingCardView meeting={message.meeting} ready={meetReady}/>}
+        {message.linkPreview && <OutsideLinkPreviewCard preview={message.linkPreview}/>}
         {message.reactions.length > 0 && <div className="ch-reactions">
           {message.reactions.map((reaction) => <button key={reaction.emoji} type="button" className={reaction.mine ? "mine" : ""} aria-pressed={reaction.mine}
             title={names(reaction.people)} aria-label={t("chat.reaction", { emoji: reaction.emoji, count: reaction.count })}

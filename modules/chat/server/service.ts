@@ -1,8 +1,8 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, INBOX, MESSAGE,
+  CHAT_VOICE_MESSAGE_USE, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
   quoteOf, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
-  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
+  type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
 import type { Role } from "@open-workspace/core/access";
@@ -31,6 +31,8 @@ import type { ModelService } from "@open-workspace/server-core/models";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/server-core/resource-links";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
+import type { ConfigurationService } from "@open-workspace/server-core/config/service";
+import type { LinkPreviewService } from "./link-preview.ts";
 import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
@@ -99,6 +101,12 @@ export interface ChatDeps {
   approvalCards?(context: ExecutionContext, conversationId: string, messages: readonly string[]): Promise<Map<string, ChatApprovalCard>>;
   /** Attempts immediate outbound recall on active paired bridge rules and returns any platform refusal warnings (CHAT-115). */
   onRecallBridged?(workspace: string, conversation: string, message: string): Promise<BridgeRecallWarning[]>;
+  /** Outside https link preview service (LK4; CHAT-131 to CHAT-133). */
+  linkPreviews?: () => LinkPreviewService | undefined;
+  /** Configuration service for reading/updating personal Chat preferences such as `chat.linkPreviews.personal`. */
+  configuration?: ConfigurationService;
+  /** Deployment public URL, used to distinguish workspace links from outside URLs on edit. */
+  publicUrl?: string;
   now?: () => number;
 }
 
@@ -667,6 +675,7 @@ export function createChat(deps: ChatDeps) {
         }),
         ...(!removed && (resolvedLinkCards.get(message.id)?.length ?? 0) > 0 ? { links: resolvedLinkCards.get(message.id)! } : {}),
         ...(!removed && (record?.meeting ?? message.meeting) ? { meeting: record?.meeting ?? message.meeting } : {}),
+        ...(!removed && message.linkPreview ? { linkPreview: message.linkPreview } : {}),
         ...(message.editedAt && !removed ? { edited: message.editedAt } : {}), ...(removed ? { removed } : {}),
         reactions: removed ? [] : [...grouped].map(([emoji, users]) => ({ emoji, count: users.length, mine: users.includes(context.actor.id), people: users })),
         // Where the provider keeps the recording is the server's; a reader is given the bytes by chat.voice.get.
@@ -1571,14 +1580,43 @@ export function createChat(deps: ChatDeps) {
       } else if (conversation.kind !== "space") throw new WorkspaceError("invalid_input", "Administrators delete spaces; direct and group conversations stay with their people.");
       const members = (await repository.members(context.workspace, id)).filter((member) => member.state === "active");
       if (conversation.room) await provider.setMembers(context.workspace, conversation.room, []).catch(() => undefined);
+      const deletedPreviews: OutsideLinkPreview[] = [];
+      for (let position = 0;;) {
+        const batch = await repository.messagesAfter(context.workspace, position, 200, id);
+        if (!batch.length) break;
+        position = batch[batch.length - 1].position;
+        for (const msg of batch) {
+          if (msg.linkPreview) deletedPreviews.push(msg.linkPreview);
+        }
+        if (batch.length < 200) break;
+      }
       await repository.atomically(context.workspace, async (store) => {
         await store.putConversation({ ...conversation, deletedAt: now(), changedAt: now(), version: conversation.version + 1 });
         for (const member of members) {
           await store.putMember({ ...member, state: "removed", changedAt: now() });
           await publish(context, "chat.membership.changed", { conversation: id, member: false }, member.user);
         }
+        if (deletedPreviews.length) {
+          for (let position = 0;;) {
+            const batch = await store.messagesAfter(context.workspace, position, 200, id);
+            if (!batch.length) break;
+            position = batch[batch.length - 1].position;
+            for (const msg of batch) {
+              if (!msg.linkPreview) continue;
+              const { linkPreview: _lp, ...rest } = msg;
+              await store.putMessage(rest);
+            }
+            if (batch.length < 200) break;
+          }
+        }
         await publish(context, "chat.conversation.deleted", { conversation: id }, id);
       });
+      const previewSvc = deps.linkPreviews?.();
+      if (previewSvc) {
+        for (const preview of deletedPreviews) {
+          await previewSvc.cleanupUnreferenced(context.workspace, preview).catch(() => undefined);
+        }
+      }
       return { conversation: id, deleted: true };
     },
 
@@ -1732,13 +1770,23 @@ export function createChat(deps: ChatDeps) {
       return { conversation: conversation.id, user: input.user, role: input.role };
     },
 
-    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null }) {
+    async preference(context: ExecutionContext, input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean }) {
       await callerRole(context);
       if (input.pausedUntil !== undefined) {
         await repository.atomically(context.workspace, async (store) => {
           await store.putPause(context.workspace, context.actor.id, input.pausedUntil && input.pausedUntil > now() ? input.pausedUntil : undefined);
           await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
         });
+      }
+      if (input.outsideLinkPreviews !== undefined && deps.configuration) {
+        const place = { organization: context.workspace, user: context.actor.id };
+        const current = await deps.configuration.stored("chat.linkPreviews.personal", "user", place);
+        await deps.configuration.change("chat.linkPreviews.personal", "user", place, {
+          value: input.outsideLinkPreviews,
+          expectedVersion: current.version,
+          actor: context.actor.id,
+        }, context);
+        await publish(context, "chat.preference.changed", { conversation: null, thread: null }, context.actor.id);
       }
       if (input.conversation) {
         const { member } = await within(context, input.conversation);
@@ -1752,7 +1800,8 @@ export function createChat(deps: ChatDeps) {
         });
       }
       const pausedUntil = await repository.pausedUntil(context.workspace, context.actor.id);
-      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null };
+      const linkPref = (await settings.linkPreviews(context.workspace, context.actor.id)).personal;
+      return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref };
     },
 
     async messages(context: ExecutionContext, input: { conversation: string; forAssistant?: boolean; unreadOnly?: boolean; thread?: string; before?: number; after?: number; around?: string; limit?: number }) {
@@ -1877,7 +1926,15 @@ export function createChat(deps: ChatDeps) {
       return { conversation: "ok" as const, thread, message, ...(reason ? { reason } : {}) };
     },
 
-    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
+    async conversationGuestCheck(context: ExecutionContext, conversationId: string): Promise<{ conversation: StoredConversation; hasGuests: boolean }> {
+      const { conversation } = await within(context, conversationId);
+      const activeIds = await repository.activeMemberIds(context.workspace, conversation.id);
+      const roles = await rolesOf(context.workspace, activeIds);
+      const hasGuests = [...roles.values()].some((role) => role === "guest");
+      return { conversation, hasGuests };
+    },
+
+    async send(context: ExecutionContext, input: { conversation: string; text?: string; thread?: string; quote?: string; mentions?: Mention[]; everyone?: boolean; files?: string[]; links?: StoredResourceLink[]; meeting?: MeetingCard; linkPreview?: OutsideLinkPreview | null; id?: string; share?: SharedRole }, forwardedAudience?: string[], authorize?: () => Promise<void>) {
       // Every active member admitted by within() may post unless organization policy blocks external messaging.
       const { conversation, member } = await within(context, input.conversation);
       must((await permissions(context, conversation, member)).post);
@@ -1897,6 +1954,16 @@ export function createChat(deps: ChatDeps) {
       const draft = await checkDraft(context, conversation, member, id, { text: input.text ?? "", mentions: input.mentions, everyone: input.everyone, files: input.files, meeting: input.meeting });
       const linksEnabled = await settings.linkCardsWorkspace(context.workspace);
       const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, linksEnabled);
+      let linkPreview: OutsideLinkPreview | undefined;
+      if (input.linkPreview && deps.linkPreviews) {
+        const previewSvc = deps.linkPreviews();
+        if (previewSvc) {
+          const activeIds = await repository.activeMemberIds(context.workspace, conversation.id);
+          const memberRoles = await rolesOf(context.workspace, activeIds);
+          const hasGuests = [...memberRoles.values()].some((role) => role === "guest");
+          linkPreview = await previewSvc.validateForMessage(context, conversation, hasGuests, input.linkPreview);
+        }
+      }
       let root: StoredMessage | undefined;
       if (input.thread) {
         root = await oneMessage(context, conversation, member, input.thread);
@@ -1904,7 +1971,7 @@ export function createChat(deps: ChatDeps) {
       }
       const quote = input.quote && await quotedEvent(context, conversation, member, input.quote, input.thread);
       const plannedShared = input.share && draft.files.length ? Object.fromEntries(draft.files.map((file) => [file, input.share])) as Record<string, SharedRole> : undefined;
-      const message: ProviderMessage = { id, ...draft, ...(links.length ? { links } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
+      const message: ProviderMessage = { id, ...draft, ...(links.length ? { links } : {}), ...(linkPreview ? { linkPreview } : {}), ...(plannedShared ? { shared: plannedShared } : {}), ...(quote && { quote }), ...(draft.mentions.length && personWriting(context) ? { picked: true } : {}), ...(root ? { root: root.eventId } : {}), ...confirmedAudience(context), ...(forwardedAudience && { audience: forwardedAudience }) };
       if (input.share) await checkShare(context, draft.files, input.share);
       const { sent, shared } = await sendWithShare(context, conversation, draft.files, input.share, authorize, async (check) => {
         const written = await provider.send(context.workspace, room(conversation), context.actor.id, message, id, check);
@@ -2049,7 +2116,7 @@ export function createChat(deps: ChatDeps) {
       while (transcribing.size) await Promise.allSettled([...transcribing]);
     },
 
-    async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[] }) {
+    async edit(context: ExecutionContext, input: { conversation: string; message: string; text: string; mentions?: Mention[]; everyone?: boolean; links?: StoredResourceLink[]; linkPreview?: OutsideLinkPreview | null }) {
       const { conversation, member } = await within(context, input.conversation);
       const stored = await oneMessage(context, conversation, member, input.message);
       if (stored.app || stored.sender !== context.actor.id || stored.notice) throw new WorkspaceError("forbidden", "Only its author edits a message.");
@@ -2058,7 +2125,30 @@ export function createChat(deps: ChatDeps) {
       must((await permissions(context, conversation, member)).post);
       const draft = await checkDraft(context, conversation, member, stored.id, { text: input.text, mentions: input.mentions, everyone: input.everyone, files: stored.files, ...(stored.meeting ? { meeting: stored.meeting } : {}) }, { checkFiles: false });
       const links = normalizeMessageLinks(deps.resourceLinks, context.workspace, draft.text, input.links, await settings.linkCardsWorkspace(context.workspace));
-      const message: ProviderMessage = { id: stored.id, ...draft, ...(links.length ? { links } : {}) };
+      const previousPreview = stored.linkPreview;
+      let nextPreview: OutsideLinkPreview | undefined;
+      const previewSvc = deps.linkPreviews?.();
+      if (input.linkPreview === null) {
+        nextPreview = undefined;
+      } else if (input.linkPreview !== undefined) {
+        if (previewSvc) {
+          const activeIds = await repository.activeMemberIds(context.workspace, conversation.id);
+          const memberRoles = await rolesOf(context.workspace, activeIds);
+          const hasGuests = [...memberRoles.values()].some((role) => role === "guest");
+          nextPreview = await previewSvc.validateForMessage(context, conversation, hasGuests, input.linkPreview);
+        }
+      } else if (previousPreview) {
+        const nextUrl = extractFirstOutsideUrl(draft.text, deps.publicUrl);
+        if (!nextUrl) {
+          nextPreview = undefined;
+        } else if (nextUrl === previousPreview.url) {
+          // Link unchanged: keep existing stored preview without refetching.
+          nextPreview = previousPreview;
+        } else if (previewSvc) {
+          nextPreview = (await previewSvc.preview(context, { url: nextUrl, conversation: conversation.id }).catch(() => ({ preview: null }))).preview ?? undefined;
+        }
+      }
+      const message: ProviderMessage = { id: stored.id, ...draft, ...(links.length ? { links } : {}), ...(nextPreview ? { linkPreview: nextPreview } : {}) };
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
@@ -2074,6 +2164,9 @@ export function createChat(deps: ChatDeps) {
           sender: context.actor.id, type: "edit", target: stored.eventId, message }, context);
         await store.putEditState(context.workspace, stored.id, { ...state, pending: state.pending.filter((id) => id !== transaction) });
       });
+      if (previewSvc && previousPreview && (previousPreview.imageKey !== nextPreview?.imageKey || previousPreview.faviconUrl !== nextPreview?.faviconUrl)) {
+        await previewSvc.cleanupUnreferenced(context.workspace, previousPreview).catch(() => undefined);
+      }
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 
@@ -2191,6 +2284,9 @@ export function createChat(deps: ChatDeps) {
         await provider.redact(context.workspace, room(conversation), stored.editEvent, stored.voice ? "The voice message was removed." : by === "author" ? undefined : `Removed by ${by}.`);
       }
       await projectSent(context, conversation, { room: room(conversation), eventId: `redaction:${stored.eventId}`, at: now(), sender: context.actor.id, type: "redaction", target: stored.eventId }, by, kind, mode);
+      if (stored.linkPreview) {
+        await deps.linkPreviews?.()?.cleanupUnreferenced(context.workspace, stored.linkPreview).catch(() => undefined);
+      }
       if (stored.voice && stored.voice.size > 0) {
         await deps.storageQuota?.addUsageDelta(context.workspace, "chat", "user", stored.sender, -stored.voice.size, -1).catch(() => undefined);
       }
@@ -2675,14 +2771,21 @@ export function createChat(deps: ChatDeps) {
               }
             }
             // A failed provider request leaves the index for the next pass. Overlapping workers report only the rows they removed.
-            const deletedCount = await repository.atomically(workspace, async (store) => {
+            const deletedEntries = await repository.atomically(workspace, async (store) => {
               const deleted = await store.deleteMessages(workspace, [message.id]);
               for (const entry of deleted) if (!entry.notice && !entry.removedAt) {
                 await events?.publish(ctx, "chat.message.removed", { conversation: entry.conversation, message: entry.id, thread: entry.thread || null, by: "retention", kind: "remove" }, { subject: entry.conversation });
               }
-              return deleted.length;
+              return deleted;
             });
+            const deletedCount = deletedEntries.length;
             if (deletedCount > 0) {
+              const previewSvc = deps.linkPreviews?.();
+              if (previewSvc) {
+                for (const entry of deletedEntries) {
+                  if (entry.linkPreview) await previewSvc.cleanupUnreferenced(workspace, entry.linkPreview).catch(() => undefined);
+                }
+              }
               removed += deletedCount;
               if (!message.notice && deps.retention) {
                 await deps.retention.recordPolicyDeletion(ctx, {

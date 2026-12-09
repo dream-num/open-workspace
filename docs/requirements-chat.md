@@ -292,6 +292,29 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 | CHAT-127 | The audit log records membership and role changes, settings, guests added and removed, apps installed and enabled, deliveries and tasks, never message text unless retention or discovery requires it (CHAT-071) |
 | CHAT-128 | The figures of this section are proven by load tests kept in the repository (`tests/perf`), which simulate the organization's people sending, reading and being notified, and run before each release and on demand; a release that misses one says so |
 
+### 4.1 Workspace link cards, outside link previews, and the message toolbar (LK0–LK5)
+
+| Id | Priority | Requirement |
+| --- | --- | --- |
+| CHAT-129 | P0 | Modules declare their resource link patterns and per-reader card resolvers in their manifests (`RESOURCE_LINKS`, `registerResourceLinks`); a reader without access learns nothing (`state: "restricted"`), and links of another deployment or organization stay plain links |
+| CHAT-130 | P0 | Pasted, typed, or linked workspace URLs are recognized in the composer (removable before sending), stay in the message bubble as text with up to 5 cards hanging underneath, apply CHAT-041 sharing checks, and never send resolved titles to bridged platforms or search |
+| CHAT-131 | P1 | Outside `https` links get a preview card fetched once by the server for the sender through the guarded public HTTPS client (SSRF-safe, max 3 redirects, 5s timeout, 512 KB, worker HTML head parser, re-encoded image stored in `chat-link-previews`, readers never contact the outside site) |
+| CHAT-132 | P1 | Outside previews and workspace link cards are governed by organization and personal settings (`chat.linkCards.workspace`, `chat.linkPreviews.{outside,withGuests,blockedDomains,allowedDomains,cacheMinutes}`), audited via `chat.policy.changed`, with `chat.link.preview` served over HTTP, MCP, CLI, and Flows |
+| CHAT-133 | P1 | Recall, deletion, and retention remove stored outside previews and images; search indexes outside preview titles |
+| CHAT-134 | P0 | File cards follow Google Chat (header with icon, title and Copy link; reading-scale cover well; owner row with role and optional manager access chip; activity row; conditional "Summarize this file" Copilot trigger; restricted/trashed/deleted/loading/error states) |
+| CHAT-135 | P0 | Card covers come from Drive's cover service cached by `savedAt` (never by sending file content through the browser), falling back to `Miniature` without `WORKSPACE_COVERS_URL`, and withheld for unauthorized, protected, or preview-forbidden files |
+| CHAT-136 | P0 | Access management on cards (extension): senders with share rights can grant conversation/member access on send; owners/managers see an inline access chip to change or remove conversation access; every grant is an audited Drive grant |
+| CHAT-137 | P0 | Card "Copy link" copies the file link (with range/slide) with "Link copied"; More's "Copy message link" copies the message link; "Forward message" checks access per recipient conversation and offers granting access |
+| CHAT-138 | P1 | Conversation list and notifications show `"[Docs] <title>"` (localized app kind label) to authorized readers and `"shared a file"` to others |
+| CHAT-139 | P0 | Every message (plain or with a card) displays Google Chat's hover/focus toolbar: 3 per-person recent quick reactions (synced via settings, measured defaults until used), plus add reaction, edit (own) / reply (other), thread-reply shortcut, and More |
+| CHAT-140 | P0 | More menu follows Google Chat's three-group order (Quote in reply, Forward message; Mark as unread, Star, Pin to board, Forward to inbox, Add to Tasks, Copy message link, plus extensions Translate and Mark as a decision; Delete or Recall) |
+| CHAT-141 | P0 | Mark as unread from a message (`chat.unread.mark`) moves the caller's read position just before that message across devices |
+| CHAT-142 | P1 | Private message starring (`chat.message.star`, `chat.message.unstar`, `chat.starred.list`), visible only to the caller in Starred and disappearing if access is lost |
+| CHAT-143 | P1 | Existing message pin is labelled "Pin to board" |
+| CHAT-144 | P1 | Forward to inbox (`chat.message.toInbox`) delivers the message with cards as links and a link back into the caller's own workspace mailbox via `INBOX_FORWARD` (hidden without Mail or a mailbox; never targets another recipient) |
+| CHAT-145 | P1 | Add to Tasks (`chat.message.toTask`) creates a task in the caller's default Tasks list via `SPACE_TODOS.createFromSource` with up to 120-char title, full text + link back in notes, and the message as source |
+| CHAT-146 | P0 | On phones, long-pressing a message opens a sheet with the quick reactions on top followed by all actions and More items in the same order |
+
 ## 5. Order of delivery and acceptance
 
 | Stage | Done when |

@@ -129,6 +129,7 @@
     "./outside-connections": "./src/outside-connections.ts",
     "./outcomes-stages": "./src/outcomes-stages.ts",
     "./anchors": "./src/anchors.ts",
-    "./decisions": "./src/decisions.ts"
+    "./decisions": "./src/decisions.ts",
+    "./resource-links": "./src/resource-links.ts"
   }
 }

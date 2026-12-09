@@ -383,6 +383,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
   const configFile = env.WORKSPACE_CONFIG_FILE?.trim() ? resolve(env.WORKSPACE_CONFIG_FILE.trim()) : undefined;
   const deploymentFile = readDeploymentFile(configFile);
   const metrics = metricsOf(env.WORKSPACE_METRICS, env.WORKSPACE_METRICS_TOKEN);
+  const server = serverLicense(env);
   return {
     host: env.HOST ?? "127.0.0.1",
     port: Number(env.PORT ?? 3010),
@@ -390,7 +391,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
     coversUrl: env.WORKSPACE_COVERS_URL?.trim() || (typeof deploymentFile?.["workspace.coversUrl"] === "string" ? deploymentFile["workspace.coversUrl"].trim() : undefined),
     webRoot: env.WORKSPACE_WEB_ROOT?.trim() ? resolve(env.WORKSPACE_WEB_ROOT.trim()) : undefined,
-    browserLicense: env.VITE_UNIVER_LICENSE?.trim() || BROWSER_LICENSE,
+    browserLicense: env.VITE_UNIVER_LICENSE?.trim() || (!server.development ? server.license : BROWSER_LICENSE),
     auth: env.WORKSPACE_AUTH?.trim() || "local",
     url: env.WORKSPACE_URL?.trim() || undefined,
     oidc: {
@@ -424,7 +425,7 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
       : {}),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),
-    serverLicense: serverLicense(env),
+    serverLicense: server,
     ...(node ? { node } : {}),
   };
 }

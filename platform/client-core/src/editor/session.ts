@@ -196,6 +196,11 @@ export interface MountOptions {
    * `liveshare.operation` delivery while disabling offline local caching, and holds followers strictly view-only.
    */
   presentation?: { role: "presenter" | "follower" };
+  /**
+   * Set when mounting an editor purely as a locked read-only viewer (such as Drive's preview of an original
+   * uploaded Office file): hides editing chrome (formula bar, slide editor controls) and locks content edits.
+   */
+  readOnly?: boolean;
 }
 
 export type MountEditor<S = EditorSession> =

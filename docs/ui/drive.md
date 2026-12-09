@@ -2,7 +2,7 @@
 
 Drive is the file manager (`#/`, `#/files`, `#/projects` and so on) and follows Google Drive. The files of every product are here, together with uploaded pictures, videos, Markdown and other attachments.
 
-The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive.css](../../modules/drive/client/drive.css) (styles), [uploads.ts](../../platform/client-core/src/uploads.ts) (telling file types apart) and [Preview.tsx](../../modules/drive/client/Preview.tsx) (the viewer).
+The code is [Drive.tsx](../../modules/drive/client/Drive.tsx) (the page), [drive.css](../../modules/drive/client/drive.css) (styles), [uploads.ts](../../platform/client-core/src/uploads.ts) (telling file types apart), [Preview.tsx](../../modules/drive/client/Preview.tsx) (the viewer) and [OfficePreview.tsx](../../modules/drive/client/OfficePreview.tsx) (the inline read-only Office previewer).
 
 ## Layout
 
@@ -62,29 +62,31 @@ The enrolled guide and checklist carry the translated “Sample” label beside 
 
 ## How uploads are shown
 
-An upload is kept as it arrived. The viewer is chosen by extension first and by the media type second, because many files (Markdown, for one) arrive with an empty media type.
+An upload is kept as it arrived. Original Office, delimited and PDF uploads (`DOCX`, `DOC`, `XLSX`, `XLS`, `PPTX`, `PPT`, `CSV`, `TSV`, `PDF`) carry a compact uppercase format badge beside their name in Drive's list and grid views so people immediately tell original uploads apart from native collaborative Univer documents. The viewer is chosen by extension first and by the media type second, because many files (Markdown, for one) arrive with an empty media type.
 
 | Type | Recognized by | Shown as |
 | --- | --- | --- |
+| Office | docx, doc, xlsx, xls, pptx, ppt | Inline read-only Univer preview ([OfficePreview.tsx](../../modules/drive/client/OfficePreview.tsx)) without creating a duplicate file or showing editor menus; falls back to Try again and Download if the workspace server is unavailable |
 | Picture | png, jpg, gif, webp, avif, bmp, ico, svg, or `image/*` | `<img>`. An SVG is shown as a picture and its scripts do not run. A thumbnail 416px wide is made at upload and shown in the grid |
 | Video | mp4, webm, mov, m4v, ogv, or `video/*` | The browser's player; whether it plays depends on the codecs the browser has. One frame is taken at upload as the thumbnail; a video the browser cannot decode shows its type icon |
 | Audio | mp3, wav, ogg, m4a, aac, flac, opus, or `audio/*` | The browser's player |
-| PDF | pdf | The browser's PDF viewer, with "Open with PDF" leading to the editor |
+| PDF | pdf | The browser's PDF viewer, with the top-right **Edit** button creating a collaborative PDF copy |
 | Markdown | md, markdown, mdx | `react-markdown` with `remark-gfm` (tables, task lists, strikethrough). Raw HTML in the file is not rendered; links open in a new tab |
-| Text | txt, log, csv, json, yaml, common source extensions, or `text/*` | The first 2 MB in a monospaced font; beyond that, an offer to download |
-| Other | none of the above | "No preview", the size and a download button. An Office file shows "Open with" here |
+| Text | txt, log, csv, json, yaml, common source extensions, or `text/*` | The first 2 MB in a monospaced font; beyond that, an offer to download. CSV and TSV also offer **Edit** to create a collaborative spreadsheet copy |
+| Other | none of the above | "No preview", the size and a download button |
 
-The viewer has a dark background and a top bar with back, the file's name, Open with, Download and more actions (rename, star, move to Trash).
+The viewer has a dark background and a top bar with back, the file's icon and name, an `{format} · Original · Read-only` badge (with a tooltip explaining that editing creates a separate copy) for Office/PDF/CSV uploads, a top-right **Edit** primary button (with a split chevron menu when more than one app can edit the format), Download and more actions (rename, star, move to Trash).
 
 ## Office files: kept as they are, or converted
 
-Both ways exist, as in Google Drive, and keeping is the default.
+Both ways exist, as in Google Drive, and keeping the original is the default ([drive-office-preview.spec.ts](../../tests/drive-office-preview.spec.ts)).
 
 | Way | Entry | Result |
 | --- | --- | --- |
-| Keep | Upload | The `.xlsx` or other file is stored as an upload and downloads unchanged |
-| Open with | The file's menu, or "Open with …" in the viewer | An editor's file with the same name minus the extension appears next to the upload, which stays. This is what Google does when Sheets opens an xlsx |
-| Convert on upload | "Convert uploads" in Settings | Word, Excel and PowerPoint files become editor's files at upload and the original is not kept. PDF and CSV are still kept as they are |
+| Keep & preview | Upload (default), then double-click | The `.xlsx`, `.docx` or `.pptx` file is stored unchanged with a format badge (`XLSX`, `DOCX`, `PPTX`), and uploading a single convertible file shows a non-blocking toast (`Uploaded "<name>" (original kept)`) with **Preview** and **Edit copy** quick actions. Double-clicking opens the read-only Office preview without creating any copy |
+| Create editable copy | Top-right **Edit** (or split menu) in the viewer, **Edit copy** in the upload toast, or **Open with ▸ Edit in … (create copy)** in Drive's file menu | Opens the **Create editable copy?** confirmation dialog prefilled with the filename minus its extension (and an app selector when multiple editors apply). Cancelling leaves Drive untouched; confirming creates a collaborative copy in the same folder and opens it in the full editor while the original stays unchanged |
+| Convert on upload | "Convert uploads" in Settings | Word, Excel and PowerPoint files become native collaborative editor files at upload and the original is not kept. PDF and CSV are still kept as they are |
+| Native Univer file | Double-click a native Docs, Sheets, Slides or other editor file | Opens directly in the full collaborative editor with no confirmation dialog |
 
 | Extension | Opens with |
 | --- | --- |
@@ -93,8 +95,8 @@ Both ways exist, as in Google Drive, and keeping is the default.
 | pptx, ppt | Slides |
 | pdf | PDF |
 
-- **Conversion runs on the workspace server**, in its exchange module. Without the server, "Open with" asks for it to be started and "Convert uploads" falls back to keeping.
-- **Conversion happens on first open.** The new file is stored holding the upload's bytes and its original name (`importName`). When its editor opens, a temporary instance turns the bytes into a snapshot, saves it and clears `importName`. Uploading is therefore fast, and a conversion that failed can be tried again by opening the file once the server is back.
+- **Conversion runs on the workspace server**, in its exchange module. Without the server, the Office preview shows an unavailable card with Try again and Download, creating an editable copy asks for the server to be started, and "Convert uploads" falls back to keeping.
+- **Snapshot handoff avoids double conversion.** When a person previews an original Office file and confirms **Create copy & edit** with the default app, the already-converted snapshot is stashed in memory (`stashPreviewSnapshot` in [storage.ts](../../platform/client-core/src/storage.ts)) so the full editor opens directly from it instead of converting the binary a second time. For copies created from Drive without previewing first (or converted on upload), conversion still runs on first open using the stored upload bytes and `importName`.
 
 ## Shared drives
 

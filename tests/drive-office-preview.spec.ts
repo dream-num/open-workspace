@@ -1,0 +1,119 @@
+import { expect, test, type Request } from "@playwright/test";
+import { cell, downloadSnapshot, firstSheet, saved, SERVER, startEmpty } from "./support/workspace";
+
+/*
+ * Google Drive standard Office original preview + Edit-copy confirmation flow:
+ *  1. Uploading an Office file (prices.xlsx) keeps the original with an XLSX format badge
+ *     and shows a non-blocking quick-action toast (Preview / Edit copy).
+ *  2. Double-clicking the original Office file opens an inline read-only Univer preview
+ *     without creating a duplicate file or allowing accidental edits.
+ *  3. Clicking Edit opens the "Create editable copy?" confirmation modal; cancelling leaves
+ *     Drive untouched, while confirming creates a collaborative copy with the chosen name
+ *     alongside the untouched original.
+ *  4. Double-clicking the native Univer copy opens directly in the full editor with no modal.
+ */
+
+test.beforeEach(startEmpty);
+
+test("uploads Office original, previews read-only without duplicating, confirms copy creation, and opens native copy directly", async ({ page, request }) => {
+  test.setTimeout(120_000);
+
+  // 1. Upload prices.xlsx with default settings (Convert uploads off): original kept + format badge + toast.
+  await page.goto("/#/files");
+  await page.getByLabel("File upload").setInputFiles("tests/fixtures/prices.xlsx");
+
+  const originalCard = cell(page, "prices.xlsx");
+  await expect(originalCard).toBeVisible();
+  await expect(originalCard.getByTestId("drive-format-badge")).toHaveText("XLSX");
+
+  const toast = page.locator(".dr-toast");
+  await expect(toast).toBeVisible();
+  await expect(toast).toContainText('Uploaded "prices.xlsx" (original kept)');
+  await expect(toast.getByRole("button", { name: "Preview", exact: true })).toBeVisible();
+  await expect(toast.getByRole("button", { name: "Edit copy", exact: true })).toBeVisible();
+
+  const initialFiles = await (await request.get(`${SERVER}/workspace-api/files`)).json() as { id: string; name: string; kind: string }[];
+  const upload = initialFiles.find((file) => file.name === "prices.xlsx");
+  expect(upload).toBeDefined();
+  expect(initialFiles.filter((file) => file.name.toLowerCase().includes("prices")).map((file) => file.name)).toEqual(["prices.xlsx"]);
+  const originalBytes = await (await request.get(`${SERVER}/workspace-api/files/${upload!.id}/content`)).body();
+
+  // 2. Double-clicking prices.xlsx opens inline read-only Office preview without creating any duplicate.
+  await originalCard.dblclick();
+  await expect(page.getByTestId("drive-preview-original-badge")).toHaveText("XLSX · Original · Read-only");
+
+  const previewHost = page.getByTestId("drive-office-preview-host");
+  await expect(previewHost).toBeVisible({ timeout: 30_000 });
+  await expect(previewHost).toHaveAttribute("data-readonly", "true");
+  await expect(previewHost).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  const previewCanvas = previewHost.locator('canvas[id^="univer-sheet-main-canvas_"]');
+  await expect(previewCanvas).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("menubar")).toHaveCount(0);
+
+  const afterPreview = await (await request.get(`${SERVER}/workspace-api/files`)).json() as { id: string; name: string }[];
+  expect(afterPreview.filter((file) => file.name.toLowerCase().includes("prices")).map((file) => file.name)).toEqual(["prices.xlsx"]);
+
+  // Clicking & typing on the read-only canvas triggers no save and leaves the original bytes untouched.
+  const writeRequests: string[] = [];
+  const trackWrites = (req: Request) => {
+    if (["POST", "PUT", "PATCH"].includes(req.method()) && req.url().includes("/workspace-api/files")) {
+      writeRequests.push(`${req.method()} ${req.url()}`);
+    }
+  };
+  page.on("request", trackWrites);
+  const box = await previewCanvas.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.click(box!.x + Math.min(120, box!.width / 2), box!.y + Math.min(60, box!.height / 2));
+  await page.keyboard.type("ShouldNotSave");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(500);
+  page.off("request", trackWrites);
+
+  expect(writeRequests).toEqual([]);
+  await expect(page.locator(".save-status")).toHaveCount(0);
+  const bytesAfterType = await (await request.get(`${SERVER}/workspace-api/files/${upload!.id}/content`)).body();
+  expect(bytesAfterType.equals(originalBytes)).toBe(true);
+
+  // 3. Clicking Edit opens the "Create editable copy?" confirmation dialog; Cancel creates nothing.
+  await page.getByTestId("drive-preview-edit-btn").click();
+  const dialog = page.getByTestId("drive-edit-copy-dialog");
+  await expect(dialog).toBeVisible();
+  await expect(page.getByRole("dialog")).toContainText("Create editable copy?");
+  await expect(dialog.getByLabel("Copy name")).toHaveValue("prices");
+
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  const afterCancel = await (await request.get(`${SERVER}/workspace-api/files`)).json() as { name: string }[];
+  expect(afterCancel.filter((file) => file.name.toLowerCase().includes("prices")).map((file) => file.name)).toEqual(["prices.xlsx"]);
+
+  // Clicking Edit again, renaming the copy to "Q4 Prices Copy", and confirming opens the collaborative Sheets editor.
+  await page.getByTestId("drive-preview-edit-btn").click();
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Copy name").fill("Q4 Prices Copy");
+  await dialog.getByRole("button", { name: "Create copy & edit" }).click();
+
+  await expect(page.getByLabel("File name")).toHaveValue("Q4 Prices Copy", { timeout: 30_000 });
+  await expect(page.getByRole("menubar")).toBeVisible({ timeout: 30_000 });
+  await saved(page, 30_000);
+  const snapshot = await downloadSnapshot(page);
+  expect(snapshot.kind).toBe("sheet");
+  expect(firstSheet(snapshot)[1][0].v).toBe("Pens");
+
+  // Returning to Drive confirms BOTH the untouched original prices.xlsx and the new Q4 Prices Copy exist.
+  await page.goto("/#/files");
+  await expect(cell(page, "prices.xlsx")).toBeVisible();
+  await expect(cell(page, "prices.xlsx").getByTestId("drive-format-badge")).toHaveText("XLSX");
+  await expect(cell(page, "Q4 Prices Copy")).toBeVisible();
+  await expect(cell(page, "Q4 Prices Copy").getByTestId("drive-format-badge")).toHaveCount(0);
+
+  const bytesAfterCopy = await (await request.get(`${SERVER}/workspace-api/files/${upload!.id}/content`)).body();
+  expect(bytesAfterCopy.equals(originalBytes)).toBe(true);
+
+  // 4. Double-clicking the native Univer file opens directly into the full editor with zero confirmation dialog.
+  await cell(page, "Q4 Prices Copy").dblclick();
+  await expect(page.getByLabel("File name")).toHaveValue("Q4 Prices Copy", { timeout: 30_000 });
+  await expect(page.getByRole("menubar")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("drive-edit-copy-dialog")).toHaveCount(0);
+  await expect(page.getByTestId("drive-preview-original-badge")).toHaveCount(0);
+  await saved(page, 30_000);
+});

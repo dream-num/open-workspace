@@ -86,11 +86,12 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
       if (import.meta.env.DEV) Object.assign(window, { univerAPI: session.api, univerCommands: session.commands });
       const grown = new Set<() => void>();
       const presenting = Boolean(options.presentation);
+      const viewer = Boolean((options as OfficeMountOptions).view || options.readOnly);
       // A browser agent's page works as its app, which the editor learnt while it opened.
-      const app = (options as OfficeMountOptions).view || presenting ? undefined : agentApp(file.id);
+      const app = viewer || presenting ? undefined : agentApp(file.id);
       if (app !== undefined) session.agent = { app };
-      // An editor that only shows a document, as a merge preview or call presentation, skips review lookup.
-      else if (options.collaboration && !(options as OfficeMountOptions).view && !presenting) void readReview(session, file.id, grown);
+      // An editor that only shows a document, as a merge preview, call presentation or read-only preview, skips review lookup.
+      else if (options.collaboration && !viewer && !presenting) void readReview(session, file.id, grown);
       if (presenting && isPresentableKind(file.kind)) {
         const { takePresentationTarget } = await import("./collaboration");
         const target = takePresentationTarget(container);
@@ -103,7 +104,7 @@ export async function load(kind: OfficeKind): Promise<EditorModule> {
         watch(events: EditorEvents) {
           const stop = watch(session, file.id, events, grown);
           // Temporary import/template editors are mounted too; only the shell's live session is watched.
-          const isInteractive = app === undefined && !(options as OfficeMountOptions).view && !presenting;
+          const isInteractive = app === undefined && !viewer && !presenting;
           const stopPassage = !file.protected && isInteractive
             ? watchPassage(container, session, file.id, file.kind, options.locale) : undefined;
           const stopCommentStances = !file.protected && isInteractive

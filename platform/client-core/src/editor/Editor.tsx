@@ -23,7 +23,7 @@ import { CHANGED_ELSEWHERE, contentRevision, type DraftReason, type FileDraft } 
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import {
   createFile, discardDraft, draftAsCopy, draftOf, duplicateFile, fileAsNow, filesChanged, filesPlace, keepDraft, listFiles, openForCollaboration, readContent, readDraft,
-  saveContent, sharingHere, updateFile,
+  saveContent, sharingHere, takePreviewSnapshot, updateFile,
 } from "../storage";
 import { entryLabel, isAvailable, menuTexts, reasonText, type MenuAction, type MenuEntry, type MenuGroup } from "../ui/menu";
 import { arrangeEditor } from "./arrangement";
@@ -438,17 +438,22 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       let snapshot = stored;
       const converted = stored instanceof Blob;
       if (stored instanceof Blob) {
-        // An uploaded Office or PDF file opened with this editor. The exchange client belongs to an editor
-        // instance, so a short-lived one converts the bytes; the result then replaces them as the content.
-        const converter = await product.mount(container, entry, undefined, { locale: getLocale(), formFactor: form });
-        try {
-          snapshot = await converter.exchange?.importFile?.(new File([stored], entry.importName ?? entry.name));
-        } finally {
-          converter.dispose();
-          container.replaceChildren();
+        const stashed = takePreviewSnapshot(entry.id);
+        if (stashed !== undefined) {
+          snapshot = stashed;
+        } else {
+          // An uploaded Office or PDF file opened with this editor. The exchange client belongs to an editor
+          // instance, so a short-lived one converts the bytes; the result then replaces them as the content.
+          const converter = await product.mount(container, entry, undefined, { locale: getLocale(), formFactor: form });
+          try {
+            snapshot = await converter.exchange?.importFile?.(new File([stored], entry.importName ?? entry.name));
+          } finally {
+            converter.dispose();
+            container.replaceChildren();
+          }
+          if (!alive) return;
+          if (!snapshot) throw new Error(translate("workspace.theFileCouldNotBeImported", getLocale()));
         }
-        if (!alive) return;
-        if (!snapshot) throw new Error(translate("workspace.theFileCouldNotBeImported", getLocale()));
         // Someone who may not change the file reads the conversion and leaves the file as it came.
         if (writable && !person) {
           await saveContent(entry.id, snapshot, "");

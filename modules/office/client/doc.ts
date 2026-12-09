@@ -1,7 +1,8 @@
 import {
-  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
+  BooleanNumber, DocumentFlavor, getDocsEmptySnapshot, IPermissionService, IUniverInstanceService, mergeLocales, NamedStyleType, type DocumentDataModel, type IDocumentData,
 } from "@univerjs/core";
-import { DocSelectionManagerService, DocStateChangeManagerService } from "@univerjs/docs";
+import { DocSelectionManagerService, DocStateChangeManagerService, setDocumentPermissionValue } from "@univerjs/docs";
+import { UnitAction } from "@univerjs/protocol";
 import { getStyleInTextRange, SetDocZoomRatioCommand } from "@univerjs/docs-ui";
 import { ExchangeDocType } from "@univerjs-pro/exchange-client";
 import { createUniver } from "@univerjs/presets";
@@ -85,9 +86,13 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
     }
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
-    const selections = univer.__getInjector().get(DocSelectionManagerService);
+    const injector = univer.__getInjector();
+    const selections = injector.get(DocSelectionManagerService);
+    const permissionService = injector.get(IPermissionService);
+    if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
     return {
       api: univerAPI, document, commands: commandBridge(univer),
+      readOnly: (locked) => setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, !locked),
       ...(together ? { collaboration: together.collaborationState(univer, univerAPI, file.id, joined!.openHistory) } : {}),
       // A standalone snapshot's catalog timestamp can move while the editor still holds the old text.
       focusPassage({ anchor, text }) {

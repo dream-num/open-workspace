@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 827,
-  "migrationCount": 327,
+  "lastMigrationId": 828,
+  "migrationCount": 328,
   "migrations": {
     "1": {
       "name": "files",
@@ -1308,11 +1308,15 @@
       "sha256": "5924593f969eb61a06d59c78bae195ecd454242caa2d9f1bf99ed9446ae7ec1a"
     },
     "827": {
-      "name": "the parts a file's content uses",
-      "sha256": "4cc8bc3d6c20bf6b1a0b4ac41da0b09e920809986c1d075b9090dfb0b2e2dbfc"
+      "name": "hold outgoing mail during the undo window",
+      "sha256": "de3f359a8df8c0a6b1cda17c4faec13547433a474fd3253cb7e3e14511805d38"
+    },
+    "828": {
+      "name": "chat: personal custom sidebar sections and conversation assignments",
+      "sha256": "6cd203db08dc7ae9655137f1a61769fd3e24ee77bc6965267c8cd230ce01d292"
     }
   },
-  "migrationsHash": "e3b59a9d87a3e8068aff6c4816a887af6536ee4a2f1034976de875ba67578602",
+  "migrationsHash": "5f8448803b2d6a9c87cb8f3df35d0ae96ea1302fd9fdc8a988c6b438afe89d95",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -13788,6 +13792,167 @@
       ],
       "uniqueConstraints": []
     },
+    "chat_section_items": {
+      "columns": {
+        "assigned_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "conversation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "section_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "section_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "chat_sections",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_section_items_section": {
+          "definition": "CREATE INDEX chat_section_items_section ON public.chat_section_items USING btree (workspace_id, section_id)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "user_id",
+        "conversation_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_sections": {
+      "columns": {
+        "changed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "collapsed": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "position": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "chat_sections_user": {
+          "definition": "CREATE INDEX chat_sections_user ON public.chat_sections USING btree (workspace_id, user_id, \"position\", created_at)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": []
+    },
     "chat_space_agents": {
       "columns": {
         "agent_id": {
@@ -22919,156 +23084,6 @@
       ],
       "uniqueConstraints": []
     },
-    "file_part_declarations": {
-      "columns": {
-        "declared_at": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "bigint"
-        },
-        "declared_by": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "text"
-        },
-        "file_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 2,
-          "type": "text"
-        },
-        "keeps_versions": {
-          "default": "0",
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "integer"
-        },
-        "kept_from": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "bigint"
-        },
-        "revision": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "bigint"
-        },
-        "workspace_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 1,
-          "type": "text"
-        }
-      },
-      "foreignKeys": [
-        {
-          "from": [
-            "workspace_id",
-            "file_id"
-          ],
-          "onDelete": "CASCADE",
-          "onUpdate": "NO ACTION",
-          "table": "files",
-          "to": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        {
-          "from": [
-            "workspace_id"
-          ],
-          "onDelete": "CASCADE",
-          "onUpdate": "NO ACTION",
-          "table": "workspaces",
-          "to": [
-            "id"
-          ]
-        }
-      ],
-      "indexes": {},
-      "primaryKey": [
-        "workspace_id",
-        "file_id"
-      ],
-      "uniqueConstraints": []
-    },
-    "file_part_uses": {
-      "columns": {
-        "file_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 2,
-          "type": "text"
-        },
-        "name": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 3,
-          "type": "text"
-        },
-        "revision": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 0,
-          "type": "bigint"
-        },
-        "workspace_id": {
-          "default": null,
-          "generated": false,
-          "notNull": true,
-          "primaryKey": 1,
-          "type": "text"
-        }
-      },
-      "foreignKeys": [
-        {
-          "from": [
-            "workspace_id",
-            "file_id"
-          ],
-          "onDelete": "CASCADE",
-          "onUpdate": "NO ACTION",
-          "table": "files",
-          "to": [
-            "workspace_id",
-            "id"
-          ]
-        },
-        {
-          "from": [
-            "workspace_id"
-          ],
-          "onDelete": "CASCADE",
-          "onUpdate": "NO ACTION",
-          "table": "workspaces",
-          "to": [
-            "id"
-          ]
-        }
-      ],
-      "indexes": {},
-      "primaryKey": [
-        "workspace_id",
-        "file_id",
-        "name"
-      ],
-      "uniqueConstraints": []
-    },
     "file_parts": {
       "columns": {
         "blob_key": {
@@ -23134,13 +23149,6 @@
           "primaryKey": 0,
           "type": "bigint"
         },
-        "unused_since": {
-          "default": null,
-          "generated": false,
-          "notNull": false,
-          "primaryKey": 0,
-          "type": "bigint"
-        },
         "workspace_id": {
           "default": null,
           "generated": false,
@@ -23178,10 +23186,6 @@
       "indexes": {
         "file_parts_blob": {
           "definition": "CREATE INDEX file_parts_blob ON public.file_parts USING btree (blob_key)",
-          "unique": false
-        },
-        "file_parts_unused": {
-          "definition": "CREATE INDEX file_parts_unused ON public.file_parts USING btree (workspace_id, unused_since) WHERE (unused_since IS NOT NULL)",
           "unique": false
         }
       },
@@ -28084,6 +28088,94 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "mail_send_holds": {
+      "columns": {
+        "draft": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "mailbox": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "record": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "task": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "undo_until": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_send_holds_active_draft": {
+          "definition": "CREATE UNIQUE INDEX mail_send_holds_active_draft ON public.mail_send_holds USING btree (workspace_id, mailbox, draft) WHERE ((draft IS NOT NULL) AND (state = ANY (ARRAY['waiting'::text, 'sending'::text])))",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "task"
+        ]
+      ]
     },
     "mail_sends": {
       "columns": {

@@ -100,7 +100,6 @@
 .ph-template-preview { display: block; flex: 0 0 auto; height: var(--ph-preview); margin-bottom: 10px; border: 1px solid var(--ow-color-divider); border-radius: var(--ow-radius-4); background: var(--ow-color-paper); overflow: hidden; }
 .ph-template:hover .ph-template-preview, .ph-template:focus-visible .ph-template-preview { border-color: color-mix(in srgb, var(--ow-color-surface) 8%, var(--ow-color-thumbnail-hover)); }
 .ph-template-blank { display: grid; place-items: center; }
-.ph-template-blank svg { width: 72px; height: 72px; }
 .ph-template-caption { display: block; margin: 0 4px; font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-19); }
 .ph-template-caption strong, .ph-template-caption small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ph-template-caption strong { font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface); }

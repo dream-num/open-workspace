@@ -5,7 +5,7 @@ import { formatBytes, isDocument } from "@open-workspace/client-core/model";
 import { ProductIcon } from "@open-workspace/client-core/shell";
 import { UserText } from "@open-workspace/client-core/text";
 import { CircleAlert, Lock, ProgressActivity, X } from "@open-workspace/client-core/ui/icons";
-import { extension, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { extension, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { routes } from "@open-workspace/core/api";
 import { documentRoute } from "@open-workspace/core/navigation";
 import type { RunAttachment } from "@open-workspace/copilot-contracts";
@@ -34,7 +34,7 @@ export function attachmentMeta(
   fallbackLabel: string,
 ): string {
   if (isDocument(file.kind)) return describe(file.kind).label;
-  const suffix = extension(file.name).toUpperCase();
+  const suffix = uploadFormatLabel(file) ?? extension(file.name).toUpperCase();
   const label = suffix || fallbackLabel;
   return typeof file.size === "number" && file.size >= 0 ? `${label} · ${formatBytes(file.size)}` : label;
 }

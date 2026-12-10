@@ -1,5 +1,5 @@
 import type {
-  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
+  CatchUp, ChatInvitationView, ChatPolicyView, ChatSectionView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
   ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
   RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
@@ -114,6 +114,14 @@ export const chatApi = {
   invitations: () => callCapability<ChatInvitationView[]>("chat.invitation.list", {}),
   respondInvitation: (invitation: string, accept: boolean) =>
     callCapability<{ invitation: string; conversation: string; accepted: boolean }>("chat.invitation.respond", { invitation, accept }),
+  sections: () => callCapability<ChatSectionView[]>("chat.section.list", {}),
+  createSection: (name: string) => callCapability<ChatSectionView>("chat.section.create", { name }),
+  updateSection: (section: string, change: { name?: string; collapsed?: boolean }) =>
+    callCapability<ChatSectionView>("chat.section.update", { section, ...change }),
+  deleteSection: (section: string) => callCapability<{ section: string; deleted: boolean }>("chat.section.delete", { section }),
+  reorderSections: (sections: string[]) => callCapability<ChatSectionView[]>("chat.section.reorder", { sections }),
+  assignSection: (conversation: string, section: string | null) =>
+    callCapability<{ conversation: string; section: string | null }>("chat.section.assign", { conversation, section }),
   policy: () => callCapability<ChatPolicyView>("chat.policy.get", {}),
   updatePolicy: (input: Partial<{
     historyDefault: HistoryDefault;

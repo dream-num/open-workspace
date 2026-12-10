@@ -385,6 +385,9 @@ export interface RecipientOutcome {
   status?: DeliveryStatus;
 }
 
+export const MAIL_UNDO_MS = 15_000;
+export interface HeldSend { send: string; task: string; undoUntil: number; remainingMs: number }
+
 export interface SendOutcome {
   send: string;
   messageId: string;
@@ -580,7 +583,7 @@ export interface MailProvider {
    * Sends as the mailbox. With `retry`, a send that timed out before is looked for by its Message-ID first: one
    * submitted already is answered as found and not submitted again; one left unsubmitted is discarded (MAIL-021).
    */
-  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean; authorize?: () => Promise<void> }): Promise<SendOutcome>;
+  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean; authorize?: () => Promise<void>; beforeSmtpData?: () => Promise<void> }): Promise<SendOutcome>;
   /** Conditions the provider cannot answer on its server, each with why (MAIL-027). The rest it answers. */
   readonly unsupportedConditions?: Partial<Record<MailCondition, string>>;
   /** Finds mail in a folder or the whole mailbox, on the provider's server (MAIL-027), newest first. */
@@ -891,6 +894,12 @@ export const mailEvents: EventDefinition[] = [{
       reason: string("The mail server's answer for a failure, where it gave one."),
     },
   },
+}, {
+  type: "mail.outbox.changed", version: 1, resource: "mail.mailbox",
+  description: "A message entered its undo window or its author cancelled it before submission.",
+  data: { type: "object", required: ["mailbox", "send", "state"], properties: {
+    mailbox: string("The sending mailbox."), send: string("The send ID."), state: { enum: ["waiting", "cancelled"] },
+  } },
 }, {
   type: "mail.draft.changed", version: 1, resource: "mail.mailbox",
   description: "A draft in a mailbox's Drafts was saved (a new one, or written again in place of the one named by replaces), sent, or discarded. Carries the draft's id, never its subject or text; read it with mail.draft.get.",

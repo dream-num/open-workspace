@@ -254,7 +254,27 @@ export interface MailExternalSyncRecord {
   updatedAt: number;
 }
 
+export interface MailHold {
+  workspace: string;
+  send: string;
+  owner: string;
+  mailbox: string;
+  draft?: string;
+  task: string;
+  undoUntil: number;
+  fingerprint: string;
+  state: "waiting" | "sending" | "cancelled" | "finished";
+  /** Sealed private input, erased when cancelled or finished. */
+  sealed?: string;
+  /** Set immediately before SMTP DATA leaves the process; a lost final reply cannot be retried safely. */
+  smtpStarted?: boolean;
+}
+
 export interface MailRepository {
+  hold(workspace: string, send: string): Promise<MailHold | undefined>;
+  holdByTask(workspace: string, task: string): Promise<MailHold | undefined>;
+  heldDraft(workspace: string, mailbox: string, draft: string): Promise<boolean>;
+  putHold(record: MailHold, expected: MailHold["state"] | null): Promise<boolean>;
   starOperation(workspace: string, key: string): Promise<MailStarOperation | undefined>;
   /** Insert, replace or remove only the expected revision. */
   putStarOperation(workspace: string, key: string, expected: string | null, next?: MailStarOperation): Promise<boolean>;

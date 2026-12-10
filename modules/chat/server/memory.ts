@@ -8,6 +8,7 @@ import type {
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
   StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache, StoredStarredMessage,
+  StoredChatSection, StoredChatSectionItem,
 } from "./repository.ts";
 
 /*
@@ -63,6 +64,8 @@ interface Tables {
   providerMedia: Map<string, StoredProviderMedia>;
   linkPreviews: Map<string, StoredLinkPreviewCache>;
   starredMessages: Map<string, StoredStarredMessage>;
+  sections: Map<string, StoredChatSection>;
+  sectionItems: Map<string, StoredChatSectionItem>;
 }
 
 const key = (...parts: string[]) => parts.join("\u0000");
@@ -90,6 +93,7 @@ export function memoryChat(): ChatRepository {
     standupConfigs: new Map(), standupRounds: new Map(), standupPrompts: new Map(),
     invitations: new Map(),
     providerCounters: new Map(), providerEvents: new Map(), providerMedia: new Map(), linkPreviews: new Map(), starredMessages: new Map(),
+    sections: new Map(), sectionItems: new Map(),
   };
   let busy: Promise<unknown> = Promise.resolve();
 
@@ -922,6 +926,57 @@ export function memoryChat(): ChatRepository {
           if (entry.linkPreview.imageKey === imageKey || entry.linkPreview.faviconUrl?.endsWith(suffix)) count++;
         }
         return count;
+      },
+      sections: async (workspace, user) => copy([...t().sections.values()]
+        .filter((entry) => entry.workspace === workspace && entry.user === user)
+        .sort((left, right) => left.position - right.position || left.createdAt - right.createdAt || (left.id < right.id ? -1 : 1))),
+      section: async (workspace, user, id) => {
+        const stored = t().sections.get(key(workspace, id));
+        return stored && stored.user === user ? copy(stored) : undefined;
+      },
+      async putSection(entry) {
+        const k = key(entry.workspace, entry.id);
+        const existing = t().sections.get(k);
+        if (existing) {
+          t().sections.set(k, {
+            ...existing,
+            name: entry.name,
+            position: entry.position,
+            collapsed: entry.collapsed,
+            changedAt: entry.changedAt,
+          });
+          return;
+        }
+        t().sections.set(k, copy(entry));
+      },
+      async deleteSection(workspace, user, id) {
+        const stored = t().sections.get(key(workspace, id));
+        if (!stored || stored.user !== user) return false;
+        t().sections.delete(key(workspace, id));
+        for (const [k, item] of t().sectionItems.entries()) {
+          if (item.workspace === workspace && item.user === user && item.section === id) t().sectionItems.delete(k);
+        }
+        return true;
+      },
+      async reorderSections(workspace, user, orderedIds, changedAt) {
+        for (let i = 0; i < orderedIds.length; i++) {
+          const stored = t().sections.get(key(workspace, orderedIds[i]!));
+          if (stored && stored.user === user) {
+            stored.position = i;
+            stored.changedAt = changedAt;
+          }
+        }
+      },
+      sectionItems: async (workspace, user) => copy([...t().sectionItems.values()]
+        .filter((entry) => entry.workspace === workspace && entry.user === user)
+        .sort((left, right) => left.assignedAt - right.assignedAt || (left.conversation < right.conversation ? -1 : 1))),
+      async setSectionItem(workspace, user, conversation, section, assignedAt) {
+        const k = key(workspace, user, conversation);
+        if (section === null) {
+          t().sectionItems.delete(k);
+          return;
+        }
+        t().sectionItems.set(k, { workspace, user, conversation, section, assignedAt });
       },
     };
     return repository;

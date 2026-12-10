@@ -1,6 +1,9 @@
 {
   "$description": "Dark colors for the same interface roles and control metrics. The page, the surface, the text on it, the outline and the surface of menus are Google Drive's dark theme as measured on 2026-11-24 (docs/ui/drive.md).",
   "color": {
+    "agent-rim-blue": {"$value": {"colorSpace": "srgb", "components": [0.5019608, 0.7215686, 0.9803922], "hex": "#80b8fa"}},
+    "agent-rim-aqua": {"$value": {"colorSpace": "srgb", "components": [0.4470588, 0.7764706, 0.9019608], "hex": "#72c6e6"}},
+    "agent-rim-lilac": {"$value": {"colorSpace": "srgb", "components": [0.6156863, 0.6823529, 0.9176471], "hex": "#9daeea"}},
     "$type": "color",
     "page": {"$value": {"colorSpace": "srgb", "components": [0.1058824, 0.1058824, 0.1058824], "hex": "#1b1b1b"}},
     "surface": {"$value": {"colorSpace": "srgb", "components": [0.0745098, 0.0745098, 0.0784314], "hex": "#131314"}},

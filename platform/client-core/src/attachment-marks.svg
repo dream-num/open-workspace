@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="file-sheet" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="sheet-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#1AAB73"/>
+        <stop offset="1" stop-color="#148B5B"/>
+      </linearGradient>
+    </defs>
+    <rect x="10.5" y="5.5" width="30" height="26" rx="3.5" fill="#9CE9BF"/>
+    <rect x="5.0" y="11.0" width="30" height="26" rx="3.5" fill="url(#sheet-ink)" stroke="white" stroke-width="1.55"/>
+    <rect x="9.4" y="15.1" width="21.3" height="2.7" rx="1.2" fill="#CFFFE6"/>
+    <rect x="9.4" y="20.4" width="6" height="3.9" rx="0.5" fill="white"/>
+    <rect x="17.05" y="20.4" width="6" height="3.9" rx="0.5" fill="white"/>
+    <rect x="24.7" y="20.4" width="6" height="3.9" rx="0.5" fill="white"/>
+    <rect x="9.4" y="26.2" width="6" height="3.9" rx="0.5" fill="white"/>
+    <rect x="17.05" y="26.2" width="6" height="3.9" rx="0.5" fill="white"/>
+    <rect x="24.7" y="26.2" width="6" height="3.9" rx="0.5" fill="white"/>
+  </symbol>
+  <symbol id="file-doc" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="doc-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#4F89FA"/>
+        <stop offset="1" stop-color="#3267DA"/>
+      </linearGradient>
+    </defs>
+    <rect x="13.5" y="3.0" width="24" height="31" rx="3.5" fill="#A8CCFF"/>
+    <rect x="8.0" y="8.5" width="24" height="31" rx="3.5" fill="url(#doc-ink)" stroke="white" stroke-width="1.55"/>
+    <path d="M12.9 16.3h7.1" fill="none" stroke="white" stroke-width="2.9" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.9 22.7h14.5" fill="none" stroke="white" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.9 27.7h14.5" fill="none" stroke="white" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M12.9 32.7h7.8" fill="none" stroke="white" stroke-width="2.05" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-slide" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="slide-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#EB9D23"/>
+        <stop offset="1" stop-color="#BC7510"/>
+      </linearGradient>
+    </defs>
+    <rect x="9.5" y="7.0" width="32" height="23" rx="3.5" fill="#FFDA87"/>
+    <rect x="4.0" y="12.5" width="32" height="23" rx="3.5" fill="url(#slide-ink)" stroke="white" stroke-width="1.55"/>
+    <rect x="8.3" y="17.0" width="4.3" height="3.7" rx="0.65" fill="white"/>
+    <rect x="8.3" y="22.0" width="4.3" height="3.7" rx="0.65" fill="white"/>
+    <rect x="8.3" y="27.0" width="4.3" height="3.7" rx="0.65" fill="white"/>
+    <rect x="14.8" y="17.0" width="17.4" height="13.7" rx="1.3" fill="white"/>
+    <rect x="16.5" y="19.9" width="7.8" height="1.6" rx="0.6" fill="#BC7510"/>
+  </symbol>
+  <symbol id="file-md" viewBox="0 0 44 44">
+    <rect x="2" y="9" width="40" height="26" rx="6" fill="#E8EEF7"/>
+    <path d="M6 28V15h3.1l4.2 6.3 4.2-6.3h3v13h-3.2v-7.6l-4 5.6-4.1-5.6V28zM27.4 15h3.9v6.6h4.3l-6.3 6.7-6.2-6.7h4.3z" fill="#465979"/>
+  </symbol>
+  <symbol id="file-pdf" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="pdf-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#EC6974"/>
+        <stop offset="1" stop-color="#C74956"/>
+      </linearGradient>
+    </defs>
+    <rect x="9" y="5" width="26" height="33" rx="3.4" fill="#FFE4E7"/>
+    <rect x="13" y="10" width="14" height="2.6" rx="1.1" fill="#C74956"/>
+    <rect x="13" y="15" width="18" height="2.1" rx="0.9" fill="#FFC0C8"/>
+    <rect x="4" y="21" width="35" height="14" rx="3.1" fill="url(#pdf-ink)"/>
+    <text x="21.5" y="31.5" text-anchor="middle" style="font:700 10px Segoe UI,Arial" fill="white">PDF</text>
+  </symbol>
+  <symbol id="file-txt" viewBox="0 0 44 44">
+    <rect x="8" y="5" width="28" height="34" rx="4" fill="#E8EEF7"/>
+    <path d="M13 13h17m-17 6h17m-17 6h12m-12 6h9" fill="none" stroke="#465979" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-image" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="image-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#22A2B2"/>
+        <stop offset="1" stop-color="#097F96"/>
+      </linearGradient>
+    </defs>
+    <rect x="4" y="8" width="36" height="28" rx="5" fill="url(#image-ink)"/>
+    <circle cx="14" cy="16" r="3.1" fill="#E4FFED"/>
+    <path d="M7 31l8-9 5 4 7-10 10 15Z" fill="#C4F4F0"/>
+  </symbol>
+  <symbol id="file-svg" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="5" fill="#E0F5F5"/>
+    <path d="M8 29Q12 12 25 17t10-4" fill="none" stroke="#097F96" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="5.9" y="26.9" width="4.2" height="4.2" rx="0.55" fill="white" stroke="#097F96" stroke-width="1.65"/>
+    <rect x="22.9" y="14.9" width="4.2" height="4.2" rx="0.55" fill="white" stroke="#097F96" stroke-width="1.65"/>
+    <rect x="32.9" y="10.9" width="4.2" height="4.2" rx="0.55" fill="white" stroke="#097F96" stroke-width="1.65"/>
+  </symbol>
+  <symbol id="file-video" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="video-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#22A2B2"/>
+        <stop offset="1" stop-color="#097F96"/>
+      </linearGradient>
+    </defs>
+    <rect x="3" y="9" width="38" height="26" rx="6" fill="url(#video-ink)"/>
+    <path d="M18 15.5v13l11-6.5z" fill="white"/>
+  </symbol>
+  <symbol id="file-audio" viewBox="0 0 44 44">
+    <rect x="2" y="8" width="40" height="28" rx="7" fill="#E0F5F5"/>
+    <path d="M8 20v4m5-9v14m6-18v22m6-16v10m6-13v16m5-10v4" fill="none" stroke="#097F96" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-code" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="6" fill="#E8EEF7"/>
+    <path d="m15 16-6 6 6 6m14-12 6 6-6 6m-4-14-5 16" fill="none" stroke="#465979" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-data" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="6" fill="#E8EEF7"/>
+    <path d="M17 14q-4 0-4 4v1q0 2-3 3 3 1 3 3v1q0 4 4 4m10-16q4 0 4 4v1q0 2 3 3-3 1-3 3v1q0 4-4 4" fill="none" stroke="#465979" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-archive" viewBox="0 0 44 44">
+    <defs>
+      <linearGradient id="archive-ink" x1="0" y1="0" x2=".82" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#BE8B4F"/>
+        <stop offset="1" stop-color="#98602D"/>
+      </linearGradient>
+    </defs>
+    <rect x="7" y="7" width="30" height="30" rx="5" fill="url(#archive-ink)"/>
+    <rect x="6" y="7" width="32" height="6" rx="2.3" fill="#F2D0A0"/>
+    <rect x="19" y="23" width="6" height="8" rx="2.0" fill="#FBEDDA"/>
+    <rect x="18.5" y="11" width="3" height="3" rx="0.25" fill="#FBEDDA"/>
+    <rect x="21.5" y="14" width="3" height="3" rx="0.25" fill="#FBEDDA"/>
+    <rect x="18.5" y="17" width="3" height="3" rx="0.25" fill="#FBEDDA"/>
+    <rect x="21.5" y="20" width="3" height="3" rx="0.25" fill="#FBEDDA"/>
+  </symbol>
+  <symbol id="file-email" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="5" fill="#ECF0F6"/>
+    <path d="M7 13h30v18H7zm.5.7L22 24l14.5-10.3" fill="none" stroke="#606B7D" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-calendar" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="5" fill="#ECF0F6"/>
+    <rect x="7" y="13" width="30" height="5" rx="1.6" fill="#606B7D"/>
+    <path d="M13 10v6m15-6v6" fill="none" stroke="#606B7D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="12" y="21" width="7" height="7" rx="1" fill="#606B7D"/>
+    <rect x="23" y="21" width="7" height="7" rx="1" fill="#CCD5E1"/>
+  </symbol>
+  <symbol id="file-contact" viewBox="0 0 44 44">
+    <rect x="3" y="8" width="38" height="28" rx="5" fill="#ECF0F6"/>
+    <circle cx="15" cy="19" r="4" fill="#606B7D"/>
+    <path d="M8.1 29c0-7.6 14-7.6 14 0z" fill="#606B7D"/>
+    <path d="M26 17h7m-7 5h7m-7 5h5" fill="none" stroke="#606B7D" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+  <symbol id="file-unknown" viewBox="0 0 44 44">
+    <rect x="9" y="5" width="26" height="34" rx="4" fill="#ECF0F6" stroke="#CCD5E1" stroke-width="2"/>
+    <path d="M15 30h9" fill="none" stroke="#606B7D" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>

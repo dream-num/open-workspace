@@ -200,6 +200,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "chat_notification_get", "chat_notification_list", "chat_pin_list",
     "chat_poll_close", "chat_poll_create", "chat_poll_get", "chat_poll_list", "chat_poll_remind", "chat_poll_vote",
     "chat_preference_update", "chat_reaction_add", "chat_reaction_remove", "chat_read_mark", "chat_recipient_search",
+    "chat_section_assign", "chat_section_create", "chat_section_delete", "chat_section_list", "chat_section_reorder", "chat_section_update",
     "chat_standup_compile", "chat_standup_get", "chat_standup_run", "chat_standup_set", "chat_standup_submit",
     "chat_starred_list", "chat_status_get", "chat_survey_answer", "chat_survey_close", "chat_survey_create", "chat_survey_get",
     "chat_survey_list", "chat_thread_follow", "chat_thread_list", "chat_thread_resolve", "chat_todos_board",
@@ -208,6 +209,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
+    "mail_outbox_get", "mail_outbox_undo", "mail_outbox_retry",
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
     // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
     // fixture points Google's and Microsoft's addresses at the tests' stand-in.

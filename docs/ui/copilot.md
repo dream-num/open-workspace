@@ -108,7 +108,7 @@ At 1440×900, light theme. Where a value is Gemini's, it is the measure above; w
 
 | Part | Copilot | From |
 | --- | --- | --- |
-| Header button | The employee's 24 px face in a 40×40 round button before the apps launcher, in every app's header and the editor's. `#444746` on hover `rgb(68 71 70 / 8%)`, pressed `#c2e7ff` with `#004a77`. | Google's header buttons and decision 0061 |
+| Header button | A static 20 px four-point OWS star in a 44×44 target before the launcher. A 40 px blue/aqua halo expands around the stationary star over 220 ms on hover or keyboard focus and fades over 120 ms on exit. Reduced motion shows the final state immediately. The accessible name follows the employee's agent. | Google's header buttons and decision 0061 |
 | Panel | 360 px wide, the full height on the right, `#ffffff`, a 1 px `#e0e3e7` border on its left; the page narrows by its width | Chosen for the shared layout before the desktop Docs comparison. Google publishes 300 px for add-on sidebars, and Gemini's is visibly wider |
 | Panel header | 64 px high, the title 16px/24px/500 Google Sans, icon buttons 40 px | Gemini's page's heading row (16px/24px/500) |
 | What Copilot sees | A chip 12px/16px, 1 px border, radius 8 px, dashed where the app gives no context | Chosen |
@@ -144,7 +144,7 @@ What differs on purpose: Copilot shows every call it makes with how it ended, an
 
 ## The agent
 
-The desktop Chat entry and its private thread use the person's chosen name and Open Bot Avatar. The Chat entry and panel button show a 24 px face, the private conversation and incoming call show a 32 px face, and the Meet microphone button shows a 22 px face. A body and eye color change reaches the same open surfaces. The system's reduced-motion setting keeps the matching still image. While Meet is listening, a rename discards the old wake-name window and continues with the new name.
+The desktop Chat entry and its private thread use the person's chosen name and Open Bot Avatar. The Chat entry shows a 24 px face, the private conversation and incoming call show a 32 px face, and the Meet microphone button shows a 22 px face. A body and eye color change reaches the same open surfaces. The system's reduced-motion setting keeps the matching still image. While Meet is listening, a rename discards the old wake-name window and continues with the new name.
 
 The person's Workspace Agent (WA1): its face and label above the greeting, its settings, its rules and its memory, and Admin › Apps › Workspace Agent. **Not measured.** The brief asks for the Gemini app's settings ("Saved info", Gems) and the Admin console's Gemini settings, captured at 1440x900 and 390x844; the batch that built WA1 had no browser and no access to Google's products, so nothing below is a measure of Google's. Every value is the interface pack's token or one already measured above; a reviewer with access compares and records the measures here, with the date and the window width.
 

@@ -1,19 +1,17 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
+import { NewMark, ProductIcon } from "@open-workspace/client-core/shell";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { fileAsNow, listFiles } from "@open-workspace/client-core/storage";
 import {
   Check,
   ChevronLeft,
-  ClipboardList,
   Eye,
   Palette,
-  Plus,
   Send,
   Sparkles,
-  Table,
   Trash2,
   UserPlus,
   X,
@@ -238,7 +236,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           <div className="fm-templates">
             <button type="button" className="fm-template-card" disabled={busy} onClick={() => void handleCreateBlank()}>
               <div className="fm-template-preview">
-                <Plus size={38} color="currentColor" />
+                <NewMark size={56}/>
               </div>
               <span className="fm-template-title">{t("forms.home.blankForm")}</span>
               <span className="fm-template-sub">{t("forms.home.blankSubtitle")}</span>
@@ -292,7 +290,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                   : undefined;
                 return (
                   <div key={item.id} className="fm-form-card" style={cardStyle}>
-                    <a className="fm-form-card-top" href={href} tabIndex={-1} aria-hidden="true"><SavedFileCover module="forms" id={item.fileId}><ClipboardList size={40}/></SavedFileCover></a>
+                    <a className="fm-form-card-top" href={href} tabIndex={-1} aria-hidden="true"><SavedFileCover module="forms" id={item.fileId}><ProductIcon kind="forms" size={40}/></SavedFileCover></a>
                     <div className="fm-form-card-body">
                       <a className="fm-form-card-title" href={href}>{item.title}</a>
                       <div className="fm-form-card-meta">
@@ -309,7 +307,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                       </a>
                       {item.baseFileId && (
                         <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(item.baseFileId)}`}>
-                          <Table size={12} /> {t("forms.action.smartTable")}
+                          <ProductIcon kind="base" size={12}/> {t("forms.action.smartTable")}
                         </a>
                       )}
                       {item.role === "editor" && (
@@ -470,7 +468,7 @@ export function FormWorkspace({
             <a className="fm-btn fm-btn-sm fm-btn-ghost" href={backHref}>
               <ChevronLeft size={15} /> {t("forms.action.allForms")}
             </a>
-            <ClipboardList size={22} className="fm-topbar-icon" />
+            <ProductIcon kind="forms" size={22}/>
             <strong className="fm-topbar-title">{liveTitle ?? form.title}</strong>
             <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>
             {result.canEdit && tab === "questions" && (
@@ -507,7 +505,7 @@ export function FormWorkspace({
               </button>
             )}
             <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
-              <Table size={14} /> {t("forms.action.smartTable")}
+              <ProductIcon kind="base" size={14}/> {t("forms.action.smartTable")}
             </a>
             <a className="fm-btn fm-btn-sm" href={`#/forms/${encodeURIComponent(form.id)}/respond`}>
               <Eye size={14} /> {t("forms.action.preview")}

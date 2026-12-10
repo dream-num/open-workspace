@@ -482,6 +482,8 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .phone-drawer-head button { display: grid; place-items: center; width: 48px; height: var(--ow-control-height-48); border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: inherit; }
 
 /* Material Design 3 plain tooltip for icon-only controls (TooltipHost.tsx). */
+/* What the shell keeps across pages (kept.tsx): the elements take no room; what they hold places itself. */
+.ow-kept, .ow-kept-place, .ow-kept-dock { display: contents; }
 .ow-tooltip { position: fixed; z-index: 1100; pointer-events: none; max-width: 280px; padding: 4px 8px; border-radius: var(--ow-radius-4);
   background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-control);
   font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

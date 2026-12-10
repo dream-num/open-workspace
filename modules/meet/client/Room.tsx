@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
-import { setInCall } from "@open-workspace/client-core/capture/call-presence";
+import { inCall, setInCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { release, useKeptPlaced } from "@open-workspace/client-core/kept";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
@@ -16,6 +17,8 @@ import { loadMediaDevice } from "./call/device";
 import { audioConstraints, canShareScreen, capture, captureSource, listDevices, videoConstraints, watchDevices, type DeviceProblem, type Devices } from "./call/devices";
 import { createLocalMedia, type LocalChoice, type LocalMedia, type LocalMediaState } from "./call/local";
 import { startCallMedia, type CallMedia, type CallMediaState } from "./call/session";
+import { CALL_SLOT, keptCall } from "./call/kept";
+import { MiniCall } from "./MiniCall";
 import { createNoisePreference, type NoisePreference, type OpenMicrophone } from "./call/noise";
 import { useMediaPreferences, videoFilterOf, type MediaPreferencesState } from "./call/enhancement";
 import { NoiseCancellation } from "./NoiseCancellation";
@@ -39,11 +42,20 @@ import { AgendaPanel, AgendaPill, useCallAgenda } from "./AgendaPanel";
 import { SourcesPanel } from "./SourcesPanel";
 import type { AgentState, CallLiveMessage } from "@open-workspace/core/call-agent";
 
-interface Props { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }
+interface Props {
+  kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean;
+  /** The key the shell holds this room by (Meet.tsx), when it is held above the routes (RTC-063). */
+  keptKey?: string;
+}
 
 export default function Room(props: Props) {
   const session = useSession();
   const t = useT();
+  const placed = useKeptPlaced(CALL_SLOT) || !props.keptKey;
+  // Away from its page a room that is not in a call has nothing to show and lets go, as ScopedRoom does.
+  const signedOut = session !== undefined && !session?.principal?.workspace;
+  useEffect(() => { if (props.keptKey && !placed && signedOut) release(CALL_SLOT, props.keptKey); }, [props.keptKey, placed, signedOut]);
+  if (!placed && signedOut) return null;
   if (session === undefined) return <div className="mg-wait" role="status">{t("meet.room.joining")}</div>;
   const principal = session?.principal;
   if (!principal?.workspace) return <Ended title={t("meet.ended.failed")}/>;
@@ -51,8 +63,10 @@ export default function Room(props: Props) {
   return <ScopedRoom key={scope} {...props} storageKey={`meet.endpoint.${scope}`}/>;
 }
 
-function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKey: string }) {
+function ScopedRoom({ kind, id, answer, phone, keptKey, storageKey }: Props & { storageKey: string }) {
   const t = useT();
+  // Held by the shell, the room goes on while the person is elsewhere in the workspace, and stands in the dock (RTC-063).
+  const placed = useKeptPlaced(CALL_SLOT) || !keptKey;
   const account = useSession();
   const [meeting, setMeeting] = useState<MeetingView>();
   const [joined, setJoined] = useState<JoinAnswer>();
@@ -169,6 +183,15 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
     window.addEventListener("pagehide", gone);
     return () => { window.removeEventListener("pagehide", gone); setInCall(false); };
   }, [activeCall]);
+  // The page of another meeting offers to go back to this one or to leave it, rather than replacing it (RTC-063).
+  const leaving = useRef<() => Promise<void>>(async () => {});
+  useEffect(() => {
+    if (!activeCall || !keptKey) return;
+    keptCall.set({ key: keptKey, href: kind === "meeting" ? `#/meet/${id}` : `#/meet/call/${id}`, leave: () => leaving.current() });
+    return () => keptCall.clear(keptKey);
+  }, [activeCall, keptKey, kind, id]);
+  // Away from its page, a room that is not in a call has nothing to keep: the shell lets go of it.
+  useEffect(() => { if (keptKey && !placed && !activeCall) release(CALL_SLOT, keptKey); }, [keptKey, placed, activeCall]);
   const captions = useCallCaptions(activeCall, setProblem);
   const reactions = useCallReactions(activeCall, setProblem);
   const breakout = useCallBreakout(activeCall);
@@ -257,6 +280,9 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       setEnded(everyone ? "meet.ended.ended" : "meet.ended.left");
     } catch (error) { setProblem(errorText(error)); }
   };
+  leaving.current = () => leave();
+  // In the dock only the call itself is drawn: what comes before it or after it belongs to the meeting's page.
+  if (!placed && (!activeCall || !snapshot)) return null;
 
   if (ended) return <Ended title={t(ended)}/>;
   if (problem && !joined) return <Ended title={t("meet.ended.failed")} text={problem}/>;
@@ -359,7 +385,7 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       {person.hand && <span className="mc-hand" aria-label={t("meet.call.handRaised")}><Hand size={20} filled/></span>}
     </div>;
   });
-  return <div className="mc">
+  return <><div className={placed ? "mc" : "mc mc-away"}>
     <div className="mc-stage-pills">
       <AgendaPill view={agendaState.view} timekeeping={agendaState.timekeeping} onOpen={() => setPanel("agenda")}/>
       <ListeningPill listening={currentListening} participants={snapshot.participants}/>
@@ -468,7 +494,17 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
       <nav className="mc-bar-end">{panels.map((name) => <button key={name} type="button" aria-pressed={panel === name} onClick={() => setPanel(panel === name ? undefined : name)}>{t(`meet.panel.${name}`)}</button>)}</nav>
     </footer>
     {presentDialog && <PresentFileDialog call={snapshot.call.id} presenting={presenting} host={host} onStarted={() => void refresh()} onClose={() => setPresentDialog(false)}/>}
-  </div>;
+  </div>
+  {!placed && <MiniCall
+    title={meeting?.title || meeting?.code || t("meet.call.title")}
+    microphone={{ on: own.microphone === "on", why: whyNot("media.publishAudio"), busy: own.busy.includes("microphone") }}
+    camera={{ on: own.camera === "on", why: whyNot("media.publishVideo"), busy: own.busy.includes("camera") }}
+    hand={Boolean(self?.hand)}
+    back={kind === "meeting" ? `#/meet/${id}` : `#/meet/call/${id}`}
+    onToggle={(source) => void local.toggle(source)}
+    onHand={() => { void callCapability("rtc.participant.hand", { call, raised: !self?.hand }).then(refresh, (error) => setProblem(errorText(error))); }}
+    onLeave={() => void leave()}
+  />}</>;
 }
 /**
  * The device's media in the call it joined (call/session.ts): opened with the join's grant where the call has media,
@@ -690,6 +726,7 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
   // What the person turned on in the lobby is on in the call, even if joining before the preview opened; a device that could not be opened or stopped here is not asked for again.
   const join = (event: FormEvent) => {
     event.preventDefault();
+    if (elsewhere) return;
     onJoin({ microphone: audio && !micPreview.problem && micState !== "ended", camera: video && !cameraPreview.problem && cameraState !== "ended" },
       { ...(microphone ? { microphone } : {}), ...(camera ? { camera } : {}), ...(speaker ? { speaker } : {}), ...(phone ? { facing } : {}) });
   };
@@ -697,6 +734,8 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
   const guest = principal?.workspace?.role === "guest";
   const asks = meeting && meeting.you === "none" && (meeting.access === "restricted" || guest);
   const here = meeting?.call ? t("meet.green.inProgress") : t("meet.green.nobody");
+  // One call per browser (RTC-063): while another tab is in one, this one does not join a second.
+  const elsewhere = useSyncExternalStore(watchInCall, inCall, () => false);
   const problemText = (problem?: DeviceProblem) => problem ? t(`meet.device.${problem}`) : undefined;
   const cameraNotice = video && (cameraState === "paused" || cameraState === "ended") ? t(`meet.camera.${cameraState}`) : undefined;
   const micNotice = audio && (micState === "paused" || micState === "ended") ? t(`meet.microphone.${micState}`) : undefined;
@@ -753,7 +792,8 @@ function GreenRoom({ meeting, phone, onJoin, onRefresh, noise, mediaPrefs, relay
         <p className="mg-here">{here}</p>
         {meeting && <LobbyAgent meeting={meeting.id} host={meeting.host} listening={meeting.call?.listening} meetingView={meeting} refreshMeeting={onRefresh}/>}
         {meeting && <AfterMeetingControls meeting={meeting} onMeetingChanged={onMeetingChanged}/>}
-        <button type="submit" className="mg-join" disabled={!meeting}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
+        {elsewhere && <p className="mg-elsewhere" role="status">{t("meet.green.elsewhere")}</p>}
+        <button type="submit" className="mg-join" disabled={!meeting || elsewhere} title={elsewhere ? t("meet.green.elsewhere") : undefined}>{asks ? t("meet.green.ask") : t("meet.green.joinNow")}</button>
         <LobbyNetworkCheck relayOnly={relayOnly} onRelayOnlyChange={onRelayOnlyChange}/>
         <p className="mg-other">{t("meet.green.otherWays")}</p>
         <button type="button" className="mg-present" disabled title={t("meet.green.presentWhy")}><ScreenShare size={20}/>{t("meet.green.present")}</button>

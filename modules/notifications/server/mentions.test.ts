@@ -472,6 +472,12 @@ test("when it cannot be asked whether the person may still read the place, nobod
   clock.now += 5000;
   await work();
   assert.deepEqual(await titles("bob"), []);
+  // An outage longer than the task's eight attempts: it waits for the service rather than failing for good.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    clock.now += 6000;
+    await work();
+  }
+  assert.deepEqual(await titles("bob"), []);
   // Being told, it is no longer undone; once the service answers again, the next attempt tells.
   await assert.rejects(holds.undo(as("ada"), held.id), (error: WorkspaceError) => error.code === "conflict");
   down.authorization = false;

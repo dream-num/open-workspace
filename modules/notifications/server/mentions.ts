@@ -10,7 +10,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
-import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
+import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { NotificationsRepository, StoredPendingMention } from "./repository.ts";
 
 /*
@@ -140,14 +140,24 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
     }));
   }
 
+  /** What cannot be asked now: the task waits for the service, beyond its attempts, and tries again. */
+  const unreachable = (what: string, error: unknown) =>
+    new WorkspaceError("unavailable", `${what} could not be asked: ${(error as Error)?.message ?? String(error)}`, { retryable: true, retryAfter: 5 });
+
   /**
    * Why a mention that is due tells nobody after all; nothing when it is to be told. What cannot be asked now is not
-   * guessed: the error leaves the task to be tried again, and the row stays marked as being told meanwhile.
+   * guessed: the task waits until it can be, however long that takes, and the row stays marked as being told meanwhile.
+   * A row still held a day after it was due is swept, and its task then finds nothing to tell.
    */
   async function lost(pending: StoredPendingMention): Promise<MentionDropReason | undefined> {
     const { workspace, user } = pending;
     // Whoever left the organization in the meantime is told nothing of it.
-    const roles = options.memberships?.roles && await options.memberships.roles(workspace, [user]);
+    let roles: Map<string, unknown> | undefined;
+    try {
+      roles = options.memberships?.roles && await options.memberships.roles(workspace, [user]);
+    } catch (error) {
+      throw unreachable(`Whether ${user} still belongs to the organization`, error);
+    }
     if (roles && !roles.has(user)) return "access";
     // One who could not read the place when they were mentioned is told only that they were (PEO-005), as before.
     if (!pending.readable || !pending.resource) return undefined;
@@ -165,7 +175,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         log(new Error(`A mention in ${pending.resource.type} was told without asking who may read it: nothing decides access to that type.`));
         return undefined;
       }
-      throw new RetryLater(`Whether ${user} may still read the place could not be asked: ${(error as Error).message}`, 5_000);
+      throw unreachable(`Whether ${user} may still read the place`, error);
     }
   }
 
@@ -190,7 +200,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
     name: MENTION_QUEUE, concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 100_000, organizationShare: 4,
   });
   tasks.define({
-    kind: MENTION_TELL, queue: MENTION_QUEUE, maxAttempts: 8,
+    kind: MENTION_TELL, queue: MENTION_QUEUE, maxAttempts: 8, waitForService: true,
     description: "Tells the person a held mention names, once the organization's delay has ended and the mention is still there.",
     async run(input: { mention: string }, { context }) {
       const pending = await repository.claimMention(context.workspace, input.mention, now());

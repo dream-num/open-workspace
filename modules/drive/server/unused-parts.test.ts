@@ -255,6 +255,25 @@ test("OD2: a kept version keeps its parts until the content's owner releases it,
   assert.equal((await base.partDeclaration("default", "doc"))?.keepsVersions, false);
 });
 
+test("OD2: a release judges only what the released versions named: clean leaves a part added since the last save", async () => {
+  const { unused, state, save, put, marks, base } = await setup();
+  const [one, two] = [await put("doc"), await put("doc")];
+  await save("doc", [one.name], { earlierVersions: "kept" });
+  const second = await save("doc", [two.name], { earlierVersions: "kept" });
+  state.clock += 1000;
+  const arriving = await put("doc");
+  state.clock += 1000;
+  await unused.release("default", "doc", second);
+  // The first version's picture is judged unused by the release; the part on its way in is not.
+  assert.deepEqual((await unused.clean(ada, "doc")).removed.map((part) => part.name), [one.name]);
+  assert.ok(await base.part("default", "doc", arriving.name));
+  const mark = (await marks("doc"))[arriving.name]!;
+  assert.ok(mark > (await base.partDeclaration("default", "doc"))!.declaredAt, "still later than any judgment");
+  // It still goes after the period if no save names it, counted from the release at the latest.
+  assert.deepEqual(await unused.sweep(mark + GRACE - 1), { files: 0, parts: 0, bytes: 0 });
+  assert.deepEqual(await unused.sweep(mark + GRACE), { files: 1, parts: 1, bytes: 100 });
+});
+
 test("OD2: after a save that said nothing of parts nothing is removed, and the next declaration counts the period from itself", async () => {
   const { unused, state, save, put, marks } = await setup();
   const [kept, dropped] = [await put("doc"), await put("doc")];

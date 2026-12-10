@@ -217,10 +217,15 @@ export function unusedPartsOf(options: UnusedPartsOptions) {
       const from = Math.min(before, declared.revision);
       if (from <= declared.keptFrom) return;
       const at = Math.max(now(), declared.declaredAt);
+      // A part added since the last save was judged by no save, and a release judges only what the released versions
+      // named: such a part stays marked later than the judgment, so that `clean` leaves it as it did before.
+      const arriving = (await store.parts(workspace, fileId))
+        .filter((part) => part.unusedSince !== undefined && part.unusedSince > declared.declaredAt && part.unusedSince <= at).map((part) => part.name);
       await store.releasePartUses(workspace, fileId, from);
       // The owner of the content spoke again: what it left unused is judged, as by a save.
       await store.putPartDeclaration(workspace, { ...declared, keptFrom: from, declaredAt: at });
       await store.markUnusedParts(workspace, fileId, at);
+      if (arriving.length) await store.markUnusedParts(workspace, fileId, at + 1, arriving);
     });
   }
 

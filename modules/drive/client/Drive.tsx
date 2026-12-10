@@ -9,7 +9,7 @@ import {
 import { Fragment, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent, type FormEvent as ReactFormEvent, type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
-import { Cover } from "@open-workspace/client-core/covers";
+import { Cover, hasCover } from "@open-workspace/client-core/covers";
 import { readPreference, useFileLayout } from "@open-workspace/client-core/home/preferences";
 import { Dialog, HelpDialog, PhoneDrawer, SettingsDialog } from "@open-workspace/client-core/home/dialogs";
 import { appName, appOfKind, describe, fileKinds, kindById, type AppPageProps } from "@open-workspace/client-core/apps";
@@ -872,6 +872,7 @@ export function Drive({ route, files }: AppPageProps) {
         : isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
         : file.kind === "project" ? <SharedDriveCover file={file}/>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
+          : !driveList && !file.protected && hasCover(file) ? <Cover file={file}><span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span></Cover>
           // Without a picture, the card names what the file is, so an Office original or a PDF is told apart from an
           // empty file of an editor by more than the colour of its mark.
           : <span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span>}

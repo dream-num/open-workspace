@@ -6,7 +6,7 @@ import { routes, type ServerStatus } from "@open-workspace/core/api";
  * offers what a module provides once the server reports that module. What the two sides say to each other is
  * written once, in platform/core/src/api.ts.
  */
-export { CONTENT_KIND, CONTENT_REVISION, COVER_CROP, routes, type ServerStatus } from "@open-workspace/core/api";
+export { CONTENT_KIND, CONTENT_REVISION, COVER_CROP, COVER_REVISION, coverTargetFor, routes, type ServerStatus } from "@open-workspace/core/api";
 
 /** The routes the Univer exchange clients call, as the Server SDK's File and Exchange Endpoints serve them. */
 export function exchangeEndpoints(origin = window.location.origin) {

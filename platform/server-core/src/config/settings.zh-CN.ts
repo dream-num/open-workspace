@@ -70,6 +70,10 @@ export default {
     label: "封面服务地址",
     description: "根据已保存的内容绘制文件封面的可选服务。",
   },
+  "workspace.coversDebounceSeconds": {
+    label: "封面重绘静默秒数",
+    description: "持续协同编辑暂停多少秒后在后台重绘已有文件封面（0 到 300 秒，默认 30 秒）。",
+  },
   "workspace.data": {
     label: "数据目录",
     description: "服务器存放上传的文件、转换的文件以及（使用 SQLite 时）数据库的位置。",

@@ -103,6 +103,8 @@ export const routes = {
   importedSnapshot: (id: string) => `${API}/import/${id}/snapshot`,
   /** POST a file's saved content as JSON; answers with a PNG of its first page. */
   cover: (unit: CoverUnit | ":unit") => `${API}/cover/${unit}`,
+  /** GET the persisted PNG cover of an authorized Drive file (native Univer, Office original or PDF). */
+  fileCover: (id: string) => `${API}/files/${id}/cover`,
   /** POST a whiteboard's content as JSON; answers with a PowerPoint file. */
   boardExport: `${API}/export/board`,
   /** GET: the active browser Univer license token for signed-in editors (never includes the server licenseKey). */
@@ -112,13 +114,76 @@ export const routes = {
 /** The document types the server can draw a cover of. An app names one of them for each kind of file it makes. */
 export const coverUnits = ["sheet", "doc", "slide", "board", "base"] as const;
 export type CoverUnit = (typeof coverUnits)[number];
+/** Which renderer produces a file's cover: a Univer unit snapshot or a PDF page. */
+export type CoverRenderKind = CoverUnit | "pdf";
+/** How a Drive file is rendered and framed as a cover card. */
+export interface CoverTarget {
+  render: CoverRenderKind;
+  unit: CoverUnit;
+  whole?: boolean;
+  ownBackground?: boolean;
+}
 /** Sent with a cover when only part of the picture is the cover: `left,top,width,height` in pixels. */
 export const COVER_CROP = "X-Cover-Crop";
+/** Sent with a persisted file cover to report the file revision it was rendered from. */
+export const COVER_REVISION = "X-Cover-Revision";
+
+const UPLOAD_COVER_BY_EXT: Readonly<Record<string, CoverTarget>> = {
+  pdf: { render: "pdf", unit: "doc" },
+  doc: { render: "doc", unit: "doc" },
+  docx: { render: "doc", unit: "doc" },
+  xls: { render: "sheet", unit: "sheet" },
+  xlsx: { render: "sheet", unit: "sheet" },
+  csv: { render: "sheet", unit: "sheet" },
+  tsv: { render: "sheet", unit: "sheet" },
+  ppt: { render: "slide", unit: "slide", whole: true },
+  pptx: { render: "slide", unit: "slide", whole: true },
+};
+
+const UPLOAD_COVER_BY_MIME: Readonly<Record<string, CoverTarget>> = {
+  "application/pdf": { render: "pdf", unit: "doc" },
+  "application/msword": { render: "doc", unit: "doc" },
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": { render: "doc", unit: "doc" },
+  "application/vnd.ms-excel": { render: "sheet", unit: "sheet" },
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": { render: "sheet", unit: "sheet" },
+  "text/csv": { render: "sheet", unit: "sheet" },
+  "text/tab-separated-values": { render: "sheet", unit: "sheet" },
+  "application/vnd.ms-powerpoint": { render: "slide", unit: "slide", whole: true },
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": { render: "slide", unit: "slide", whole: true },
+};
+
+/** Resolves whether a Drive file can have a server-rendered cover (native Univer, Office original, or PDF). */
+export function coverTargetFor(file: { kind: string; name?: string; mediaType?: string }): CoverTarget | undefined {
+  switch (file.kind) {
+    case "doc":
+    case "smartdoc":
+      return { render: "doc", unit: "doc" };
+    case "sheet":
+      return { render: "sheet", unit: "sheet" };
+    case "slide":
+      return { render: "slide", unit: "slide", whole: true };
+    case "base":
+      return { render: "base", unit: "base" };
+    case "board":
+      return { render: "board", unit: "board", whole: true, ownBackground: true };
+    case "pdf":
+      return { render: "pdf", unit: "doc" };
+    case "upload": {
+      const ext = file.name?.match(/\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+      if (ext && UPLOAD_COVER_BY_EXT[ext]) return UPLOAD_COVER_BY_EXT[ext];
+      const mime = file.mediaType?.split(";")[0]?.trim().toLowerCase();
+      return mime ? UPLOAD_COVER_BY_MIME[mime] : undefined;
+    }
+    default:
+      return undefined;
+  }
+}
 
 /** HTTP endpoints of the optional renderer, relative to WORKSPACE_COVERS_URL (T5). */
 export const coverServiceRoutes = {
   ready: "health/ready",
   render: (unit: CoverUnit) => `cover/${unit}`,
+  renderPdf: "cover/pdf",
 } as const;
 
 /** The renderer distinguishes missing assets and a missing browser from a healthy deployment. */

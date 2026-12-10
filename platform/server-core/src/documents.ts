@@ -87,6 +87,25 @@ export interface Documents {
    * `capabilities` hold protected content back by themselves. Optional, for implementations made before it.
    */
   protect?(caller: Caller, id: string, use: ContentUse): Promise<void>;
+  /**
+   * Authoritative source content for server-side cover generation (DS2). Returns metadata plus either the saved
+   * Univer snapshot or the uploaded blob key. Callers serving a cover to a user must still check `allowed(..., "read")`
+   * and `protect(..., "preview")` first; files with `protected: true` or `inTrash: true` must never have covers drawn.
+   */
+  coverSource?(workspace: string, id: string): Promise<CoverSource | undefined>;
+}
+
+/** What the server needs to draw and persist a file's cover without a browser sending its content back. */
+export interface CoverSource {
+  id: string;
+  kind: string;
+  name: string;
+  revision: number;
+  protected: boolean;
+  inTrash: boolean;
+  snapshot?: unknown;
+  blobKey?: string;
+  mediaType?: string;
 }
 
 /** An editor's snapshot, and the few lines of text a file list shows of it. */

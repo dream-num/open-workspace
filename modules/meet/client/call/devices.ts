@@ -4,6 +4,7 @@
  * unplugged is said as it is. Joining without any device is allowed: the person listens and watches.
  */
 
+import { canCapture, captureSource as captureScreen } from "@open-workspace/client-core/capture";
 import type { Captured, LocalChoice, LocalSource } from "./local.ts";
 
 export type DeviceProblem = "denied" | "missing" | "busy" | "unsupported" | "failed";
@@ -53,24 +54,20 @@ export async function reopenMicrophone(constraints: MediaTrackConstraints, devic
 }
 
 /** Whether this browser can share a screen at all: a phone's cannot. */
-export const canShareScreen = () => typeof navigator !== "undefined" && !!navigator.mediaDevices?.getDisplayMedia;
+export const canShareScreen = () => canCapture();
 
 /**
  * What a call's control asks the browser for (call/local.ts): the microphone, the camera, or a screen with its sound
- * where the browser offers one. The browser's own picker chooses what is shared, and closing it without choosing is
- * no problem: the person changed their mind.
+ * where the capture source offers one. Its picker chooses what is shared, and closing it without choosing is no
+ * problem: the person changed their mind.
  */
 export async function captureSource(source: LocalSource, choice: LocalChoice, phone: boolean, noiseSuppression = true): Promise<Captured> {
   if (source === "screen") {
-    if (!canShareScreen()) return { tracks: {}, problem: "unsupported" };
-    try {
-      const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      const [screen] = stream.getVideoTracks(), [sound] = stream.getAudioTracks();
-      return { tracks: { ...(screen ? { screen } : {}), ...(sound ? { "screen-audio": sound } : {}) } };
-    } catch (error) {
-      const problem = problemOf(error);
-      return { tracks: {}, ...(problem === "denied" ? {} : { problem }) };
-    }
+    // The workspace's one capture source (CAP-001): the browser's picker here, a shell's own elsewhere.
+    const picked = await captureScreen().pick({ purpose: "share", sound: true });
+    if ("problem" in picked) return { tracks: {}, ...(picked.problem === "dismissed" ? {} : { problem: picked.problem }) };
+    const [screen] = picked.stream.getVideoTracks(), [sound] = picked.stream.getAudioTracks();
+    return { tracks: { ...(screen ? { screen } : {}), ...(sound ? { "screen-audio": sound } : {}) } };
   }
   const captured = await capture(source === "microphone" ? { audio: audioConstraints(choice.microphone, noiseSuppression) } : { video: videoConstraints(choice.camera, phone ? choice.facing ?? "user" : undefined) });
   const track = source === "microphone" ? captured.stream?.getAudioTracks()[0] : captured.stream?.getVideoTracks()[0];

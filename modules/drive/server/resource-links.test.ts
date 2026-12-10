@@ -200,11 +200,11 @@ test("Drive resource links parse all file and folder patterns and resolve per-re
     assert.equal(bobCards[1].summarize, true);
   }
 
-  // PDF has no Office cover unit, but can still be summarized when model is configured.
+  // PDF now renders page 1 as a document cover and can still be summarized when model is configured.
   assert.equal(bobCards[2]?.state, "ok");
   if (bobCards[2]?.state === "ok") {
     assert.equal(bobCards[2].kind, "pdf");
-    assert.equal(bobCards[2].cover, undefined);
+    assert.ok(bobCards[2].cover && "unit" in bobCards[2].cover && bobCards[2].cover.unit === "doc");
     assert.equal(bobCards[2].summarize, true);
   }
 

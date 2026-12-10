@@ -48,7 +48,7 @@ const products: Record<OfficeKind, Product> = {
     name: "Whiteboard", label: "Whiteboard", plural: "Whiteboards", title: "Untitled whiteboard", color: "#e8710a", icon: Whiteboard,
     frame: "sheet", cover: { unit: "board", whole: true, ownBackground: true },
   },
-  pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, converts: ["pdf"], mountCapabilities: ["canEdit", "canPrint"] },
+  pdf: { name: "PDF", label: "PDF", plural: "PDFs", title: "Untitled PDF", color: "#d93025", icon: FileType, cover: { unit: "doc" }, converts: ["pdf"], mountCapabilities: ["canEdit", "canPrint"] },
 };
 
 // A browser agent's page carries the app's token in its address: it is taken out before the page draws, and before the

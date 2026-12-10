@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
-import { useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 
 /*
  * The layers that open over a page: popover menus and dialogs, built on Base UI, which positions them inside
@@ -45,6 +45,11 @@ export function PopoverMenu({
 }: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
   const holder = useRef<HTMLSpanElement>(null);
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    if (startOpen) onOpenChangeRef.current?.(true);
+  }, [startOpen]);
   const handleOpenChange = (next: boolean) => {
     setOpen(next);
     onOpenChange?.(next);

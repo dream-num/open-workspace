@@ -269,9 +269,9 @@ export default function AccountPanel() {
   return (
     <div className="account-panel">
       <div className="account-person">
-        <Avatar user={previewUser} name={profile?.name ?? name} size={52}/>
+        <Avatar user={previewUser} name={profile?.name?.trim() || name} size={52}/>
         <div className="account-person-meta">
-          <strong>{profile?.name ?? name}</strong>
+          <strong>{profile?.name?.trim() || name}</strong>
           <span>{user.email ?? t(filesPlace().name)}</span>
           {withAccounts && (
             <div className="account-person-head">

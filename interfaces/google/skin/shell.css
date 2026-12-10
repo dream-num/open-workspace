@@ -131,12 +131,17 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .popover.account.account-named.open > .popover-trigger { background: color-mix(in srgb, var(--ow-color-primary) 10%, var(--ow-color-surface)); border-color: var(--ow-color-primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 38%, transparent); }
 .account-trigger-name { min-width: 0; max-width: 132px; overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 600px) {
-  .popover.account.account-named > .popover-trigger { width: 40px; max-width: 40px; gap: 0; padding: 4px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
-  .popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
-  .popover.account.account-named.open > .popover-trigger { background: var(--ow-color-state-active); }
+  .popover.account.account-named > .popover-trigger,
+  :root[data-theme="dark"] .popover.account.account-named > .popover-trigger { width: 40px; max-width: 40px; gap: 0; padding: 4px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
+  .popover.account.account-named > .popover-trigger:hover,
+  :root[data-theme="dark"] .popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+  .popover.account.account-named.open > .popover-trigger,
+  :root[data-theme="dark"] .popover.account.account-named.open > .popover-trigger { background: var(--ow-color-state-active); }
   .account-trigger-name { display: none; }
 }
 :root[data-form-factor="mobile"] .popover.account.account-named > .popover-trigger { width: 40px; max-width: 40px; gap: 0; padding: 4px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
+:root[data-form-factor="mobile"] .popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+:root[data-form-factor="mobile"] .popover.account.account-named.open > .popover-trigger { background: var(--ow-color-state-active); }
 :root[data-form-factor="mobile"] .account-trigger-name { display: none; }
 /* Rich multi-line hover/focus tooltip under the top-right account trigger. */
 .account-tooltip { position: fixed; z-index: 1100; pointer-events: none; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 184px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 12px; border-radius: var(--ow-radius-8);

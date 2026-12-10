@@ -130,7 +130,7 @@ export function AccountMenu({ organization = true }: { organization?: boolean } 
   }, [tip, hideTooltip]);
 
   useLayoutEffect(() => {
-    if (!tip || tip.ready || !tipRef.current) return;
+    if (!tip || !tipRef.current) return;
     if (!tip.trigger.isConnected) { setTip(null); return; }
     const trigger = tip.trigger.getBoundingClientRect();
     const box = tipRef.current.getBoundingClientRect();
@@ -142,8 +142,9 @@ export function AccountMenu({ organization = true }: { organization?: boolean } 
     if (top + box.height > window.innerHeight - VIEWPORT_MARGIN_PX) {
       top = Math.round(Math.max(VIEWPORT_MARGIN_PX, trigger.top - box.height - TOOLTIP_GAP_PX));
     }
+    if (tip.ready && tip.left === left && tip.top === top) return;
     setTip((prev) => prev && prev.trigger === tip.trigger ? { ...prev, left, top, ready: true } : prev);
-  }, [tip]);
+  }, [tip, orgLine, personLine, detailLine, user.email]);
 
   const tooltip = tip && !menuOpen ? (
     <div

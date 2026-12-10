@@ -37,9 +37,11 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
     }
     if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
     pending++;
+    const accept = String(request.headers.accept ?? "").toLowerCase();
+    const format = accept.includes("image/webp") ? "webp" : "png";
     try {
-      const image = await renderer.renderPdf(request.body);
-      return reply.type("image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
+      const image = await renderer.renderPdf(request.body, format);
+      return reply.type(image.contentType ?? "image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
     } catch (error) {
       return reply.code(isContentError(error) ? 422 : 503).send({ message: "The PDF cover could not be drawn." });
     } finally { pending--; }

@@ -3,6 +3,33 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 
 const unavailable = () => new WorkspaceError("unavailable", "The cover service is unavailable. Try again after it recovers.");
 
+export type CoverImageType = "image/png" | "image/webp";
+
+export interface RenderedCover {
+  bytes: Buffer;
+  contentType: CoverImageType;
+  crop?: string;
+}
+
+export interface CoverClient {
+  status(): Promise<ModuleStatus["covers"]>;
+  render(unit: CoverUnit, content: Record<string, unknown>): Promise<RenderedCover>;
+  renderPdf(bytes: Uint8Array, options?: { preferWebp?: boolean }): Promise<RenderedCover>;
+}
+
+const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+const RIFF_MAGIC = Buffer.from("RIFF", "ascii");
+const WEBP_MAGIC = Buffer.from("WEBP", "ascii");
+
+function isValidImage(bytes: Buffer, contentType: CoverImageType): boolean {
+  if (contentType === "image/png") {
+    return bytes.byteLength >= 8 && bytes.subarray(0, 8).equals(PNG_MAGIC);
+  }
+  return bytes.byteLength >= 12
+    && bytes.subarray(0, 4).equals(RIFF_MAGIC)
+    && bytes.subarray(8, 12).equals(WEBP_MAGIC);
+}
+
 // The renderer accepts at most 12 million pixels. Allow four bytes per pixel and PNG overhead.
 async function readBounded(reply: Response, limit: number) {
   const reader = reply.body?.getReader();
@@ -21,29 +48,18 @@ async function readBounded(reply: Response, limit: number) {
   finally { reader.releaseLock(); }
 }
 
-export interface RenderedCover {
-  bytes: Buffer;
-  crop?: string;
-}
-
-export interface CoverClient {
-  status(): Promise<ModuleStatus["covers"]>;
-  render(unit: CoverUnit, content: Record<string, unknown>): Promise<RenderedCover>;
-  renderPdf(bytes: Uint8Array): Promise<RenderedCover>;
-}
-
-const PNG_MAGIC = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
-
-async function readPngReply(reply: Response): Promise<RenderedCover> {
-  if (!reply.ok || reply.headers.get("content-type")?.split(";")[0] !== "image/png") {
+async function readImageReply(reply: Response): Promise<RenderedCover> {
+  const rawType = reply.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  const contentType: CoverImageType | undefined = rawType === "image/png" || rawType === "image/webp" ? rawType : undefined;
+  if (!reply.ok || !contentType) {
     await reply.body?.cancel();
     if (reply.status === 422) throw new WorkspaceError("invalid_input", "This document cannot be drawn as a cover.");
     throw unavailable();
   }
   const bytes = await readBounded(reply, 50 * 1024 * 1024);
-  if (!bytes.subarray(0, 8).equals(PNG_MAGIC)) throw unavailable();
+  if (!isValidImage(bytes, contentType)) throw unavailable();
   const crop = reply.headers.get(COVER_CROP);
-  return { bytes, crop: crop && /^\d+,\d+,[1-9]\d*,[1-9]\d*$/.test(crop) ? crop : undefined };
+  return { bytes, contentType, crop: crop && /^\d+,\d+,[1-9]\d*,[1-9]\d*$/.test(crop) ? crop : undefined };
 }
 
 /** The workspace sends only the submitted snapshot or PDF bytes to the deployment's configured renderer. */
@@ -74,18 +90,19 @@ export function coverClient(address?: string): CoverClient {
       method: "POST", headers: { "content-type": "application/json", accept: "image/png" }, body: JSON.stringify(content),
       redirect: "error", signal: AbortSignal.timeout(32_000),
     }).catch(() => { throw unavailable(); });
-    return readPngReply(reply);
+    return readImageReply(reply);
   }
-  async function renderPdf(bytes: Uint8Array): Promise<RenderedCover> {
+  async function renderPdf(bytes: Uint8Array, options?: { preferWebp?: boolean }): Promise<RenderedCover> {
     if (!base) throw new WorkspaceError("not_configured", "Set WORKSPACE_COVERS_URL to enable file covers.");
+    const accept = options?.preferWebp === false ? "image/png" : "image/webp, image/png;q=0.9";
     const reply = await fetch(new URL(coverServiceRoutes.renderPdf, base), {
       method: "POST",
-      headers: { "content-type": "application/pdf", accept: "image/png" },
+      headers: { "content-type": "application/pdf", accept },
       body: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength),
       redirect: "error",
       signal: AbortSignal.timeout(32_000),
     }).catch(() => { throw unavailable(); });
-    return readPngReply(reply);
+    return readImageReply(reply);
   }
   return { status, render, renderPdf };
 }

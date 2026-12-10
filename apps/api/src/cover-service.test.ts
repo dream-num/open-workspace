@@ -172,3 +172,82 @@ test("persisted file covers serve native docs and PDF uploads over HTTP and MCP,
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   assert.equal((await site.call("GET", routes.fileCover(labeledId), undefined, admin)).status, 403);
 });
+
+test("background cover rendering integrates with OWS TASKS covers queue and coalesces continuous saves across nodes", async (context) => {
+  const webpImage = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
+  const pngImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+  let unitRenders = 0;
+  let pdfRenders = 0;
+
+  const provider = fastify();
+  provider.addContentTypeParser("application/pdf", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+  provider.get("/health/ready", (_req, reply) => reply.send({ ready: true }));
+  provider.post<{ Params: { unit: string } }>("/cover/:unit", (request, reply) => {
+    if (request.params.unit === "pdf") {
+      pdfRenders++;
+      const wantsWebp = String(request.headers.accept ?? "").includes("image/webp");
+      return reply.type(wantsWebp ? "image/webp" : "image/png").send(wantsWebp ? webpImage : pngImage);
+    }
+    unitRenders++;
+    return reply.type("image/png").send(pngImage);
+  });
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  const site = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,covers",
+    WORKSPACE_COVERS_URL: address,
+    WORKSPACE_COVERS_DEBOUNCE_SECONDS: "60",
+    WORKSPACE_WORKER: "embedded",
+    WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  context.after(async () => { await provider.close(); });
+
+  const owner = await site.person("worker-owner", "member");
+
+  // 1. Uploaded PDF enqueues on OWS's `covers` worker queue, renders WebP via worker, and serves from cache with 0 extra renders.
+  const pdfCreated = await site.call("POST", routes.files, { kind: "upload", name: "Cluster.pdf", parentId: null, mediaType: "application/pdf", size: 12 }, owner);
+  const pdfId = pdfCreated.body.id as string;
+  await site.server.app.inject({
+    method: "PUT",
+    url: routes.fileBytes(pdfId),
+    headers: { ...owner, "content-type": "application/octet-stream" },
+    payload: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+
+  const waitFor = async (check: () => Promise<boolean> | boolean, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await check()) return;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+  };
+
+  // Drive the OWS embedded worker pipeline (outbox -> office.covers subscriber -> covers TASKS queue -> worker execution).
+  await waitFor(() => pdfRenders >= 1);
+  assert.equal(pdfRenders, 1, "worker rendered uploaded PDF cover on the covers TASKS queue");
+
+  const fetchedPdf = await site.server.app.inject({ method: "GET", url: routes.fileCover(pdfId), headers: owner });
+  assert.equal(fetchedPdf.statusCode, 200);
+  assert.equal(fetchedPdf.headers["content-type"], "image/webp");
+  assert.deepEqual(fetchedPdf.rawPayload, webpImage);
+  assert.equal(pdfRenders, 1, "GET /files/:id/cover served worker-rendered WebP from BLOB_STORAGE");
+
+  // 2. Rapid continuous saves to a doc with an existing cover coalesce into ONE delayed task on the `covers` queue.
+  const doc = await site.call("POST", routes.files, { kind: "doc", name: "Burst", parentId: null }, owner);
+  const docId = doc.body.id as string;
+  const s1 = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v1" }, preview: "v1", base: doc.body.createdAt }, owner);
+  // Seed initial cover via GET so subsequent saves enter the debounced bucket path.
+  const initial = await site.server.app.inject({ method: "GET", url: routes.fileCover(docId), headers: owner });
+  assert.equal(initial.statusCode, 200);
+  await new Promise((r) => setTimeout(r, 150));
+  const rendersBeforeBurst = unitRenders;
+
+  const s2 = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v2" }, preview: "v2", base: s1.body.savedAt }, owner);
+  await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v3" }, preview: "v3", base: s2.body.savedAt }, owner);
+  const queuedBurst = async () => (await site.database.work.tasks.list({ workspace: "default", limit: 100 }))
+    .filter((task) => task.kind === "office.cover.render" && task.queue === "covers" && (task.input as { fileId?: string })?.fileId === docId && task.state === "queued");
+  await waitFor(async () => (await queuedBurst()).length >= 1);
+  await new Promise((r) => setTimeout(r, 200));
+  const coverTasks = await queuedBurst();
+  assert.equal(coverTasks.length, 1, "multiple saves within debounce window coalesced into one delayed OWS task");
+  assert.equal(unitRenders, rendersBeforeBurst, "debounced task waits until runAfter before rendering");
+});

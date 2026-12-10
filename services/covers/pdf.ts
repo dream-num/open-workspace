@@ -38,7 +38,7 @@ const HARNESS_HTML = `<!doctype html>
 import * as pdfjsLib from "/build/pdf.min.mjs";
 pdfjsLib.GlobalWorkerOptions.workerSrc = "/build/pdf.worker.min.mjs";
 
-window.renderPdfPage = async (base64, targetWidth, maxHeight) => {
+window.renderPdfPage = async (base64, targetWidth, maxHeight, mimeType, quality) => {
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
@@ -68,7 +68,7 @@ window.renderPdfPage = async (base64, targetWidth, maxHeight) => {
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, width, height);
     await page.render({ canvasContext: context, viewport }).promise;
-    const dataUrl = canvas.toDataURL("image/png");
+    const dataUrl = mimeType === "image/webp" ? canvas.toDataURL("image/webp", quality) : canvas.toDataURL("image/png");
     page.cleanup();
     return { width, height, dataUrl };
   } finally {
@@ -97,7 +97,7 @@ function startStaticServer(): Promise<{ server: Server; origin: string }> {
           res.writeHead(200, {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store",
-            "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self';",
+            "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self';",
           });
           res.end(HARNESS_HTML);
           return;
@@ -183,7 +183,7 @@ export function createPdfCoverRenderer() {
     }
   }
 
-  async function render(bytes: Uint8Array): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  async function render(bytes: Uint8Array, format: "png" | "webp" = "png"): Promise<{ bytes: Uint8Array; width: number; height: number; contentType: "image/png" | "image/webp" }> {
     if (!bytes.byteLength) throw new PdfContentError("The PDF is empty.");
     active++;
     clearTimeout(idle);
@@ -191,21 +191,23 @@ export function createPdfCoverRenderer() {
     try {
       const { page } = await session;
       const base64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
+      const mimeType: "image/png" | "image/webp" = format === "webp" ? "image/webp" : "image/png";
       let renderTimer: NodeJS.Timeout | undefined;
       const timer = new Promise<never>((_, reject) => {
         renderTimer = setTimeout(() => reject(new Error("PDF cover render timed out.")), RENDER_TIMEOUT);
         renderTimer.unref();
       });
       const rendered = await Promise.race([
-        page.evaluate(async (payload, width, height) => {
-          const fn = (window as unknown as { renderPdfPage: (b: string, w: number, h: number) => Promise<{ width: number; height: number; dataUrl: string }> }).renderPdfPage;
-          return fn(payload, width, height);
-        }, base64, TARGET_WIDTH, MAX_HEIGHT),
+        page.evaluate(async (payload, width, height, mime, quality) => {
+          const fn = (window as unknown as { renderPdfPage: (b: string, w: number, h: number, m: string, q: number) => Promise<{ width: number; height: number; dataUrl: string }> }).renderPdfPage;
+          return fn(payload, width, height, mime, quality);
+        }, base64, TARGET_WIDTH, MAX_HEIGHT, mimeType, 0.86),
         timer,
       ]).finally(() => clearTimeout(renderTimer));
-      const prefix = "data:image/png;base64,";
-      if (!rendered?.dataUrl?.startsWith(prefix)) throw new PdfContentError("The PDF produced no PNG.");
-      return { bytes: Buffer.from(rendered.dataUrl.slice(prefix.length), "base64"), width: rendered.width, height: rendered.height };
+      const actualMime: "image/png" | "image/webp" = rendered?.dataUrl?.startsWith("data:image/webp;base64,") ? "image/webp" : "image/png";
+      const prefix = `data:${actualMime};base64,`;
+      if (!rendered?.dataUrl?.startsWith(prefix)) throw new PdfContentError("The PDF produced no image.");
+      return { bytes: Buffer.from(rendered.dataUrl.slice(prefix.length), "base64"), width: rendered.width, height: rendered.height, contentType: actualMime };
     } catch (error) {
       if (error instanceof PdfContentError) throw error;
       const message = error instanceof Error ? error.message : String(error);

@@ -25,7 +25,8 @@ test("renders a saved spreadsheet with the separate Chromium service", {
   assert.equal(image.statusCode, 200, image.statusCode === 200 ? undefined : image.body);
   assert.equal(image.headers["content-type"], "image/png");
   assert.deepEqual([...image.rawPayload.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-  assert.ok(image.rawPayload.readUInt32BE(16) >= 640 && image.rawPayload.readUInt32BE(20) >= 480);
+  // Sheets render at 1.5x HiDPI (~960x720) so cells stay razor sharp on Retina cards.
+  assert.ok(image.rawPayload.readUInt32BE(16) >= 960 && image.rawPayload.readUInt32BE(20) >= 720);
 });
 
 /** Minimal valid single-page PDF with visible text, so the PDF cover test needs no external fixture. */
@@ -66,6 +67,19 @@ test("renders page 1 of a PDF and refuses invalid PDF bytes with 422", {
   assert.equal(image.headers["content-type"], "image/png");
   assert.deepEqual([...image.rawPayload.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
   assert.ok(image.rawPayload.readUInt32BE(16) >= 640 && image.rawPayload.readUInt32BE(20) >= 640);
+
+  // When Accept prefers image/webp, PDF covers return crisp 960px WebP directly.
+  const webp = await service.inject({
+    method: "POST",
+    url: "/cover/pdf",
+    headers: { "content-type": "application/pdf", accept: "image/webp, image/png;q=0.9" },
+    payload: samplePdf("Quarterly PDF Cover"),
+  });
+  assert.equal(webp.statusCode, 200, webp.statusCode === 200 ? undefined : webp.body);
+  assert.equal(webp.headers["content-type"], "image/webp");
+  assert.equal(webp.rawPayload.subarray(0, 4).toString("ascii"), "RIFF");
+  assert.equal(webp.rawPayload.subarray(8, 12).toString("ascii"), "WEBP");
+  assert.ok(webp.rawPayload.byteLength < image.rawPayload.byteLength, "WebP should be smaller than PNG");
 
   const bad = await service.inject({
     method: "POST",

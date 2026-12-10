@@ -43,6 +43,8 @@ export interface CoverQueue {
   schedule(workspace: string, fileId: string, scene: CoverScene): void;
   /** Cancels any pending render and deletes the persisted cover for `(workspace, fileId)`. */
   remove(workspace: string, fileId: string): Promise<void>;
+  /** Bumps local epoch and cancels local timers/queued work without mutating shared storage (used on api nodes when worker purges). */
+  invalidate(workspace: string, fileId: string): void;
   /** Stops all pending timers during graceful shutdown. */
   close(): void;
 }
@@ -177,6 +179,16 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
       }).catch(() => {
         if (!closed) armTimer(workspace, fileId, debounceMs);
       });
+    },
+    invalidate(workspace, fileId) {
+      const key = fileKey(workspace, fileId);
+      epochs.set(key, epochOf(key) + 1);
+      cancelTimer(key);
+      if (bgQueuedKeys.delete(key)) {
+        for (let i = bgQueue.length - 1; i >= 0; i--) {
+          if (bgQueue[i]!.key === key) bgQueue.splice(i, 1);
+        }
+      }
     },
     async remove(workspace, fileId) {
       const key = fileKey(workspace, fileId);

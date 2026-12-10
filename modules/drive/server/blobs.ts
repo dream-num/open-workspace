@@ -5,7 +5,8 @@ import type { FilesRepository, StoredContent } from "./repository.ts";
 /*
  * The bytes of files in the deployment's store of bytes (N1, DRV-03, DRV-09). A file's bytes are written once under a
  * key of their own, made from the file's id, and become its content only when a row names that key, in the
- * transaction of the change. What a row stops naming, because new bytes or a snapshot replaced them or the file was
+ * transaction of the change. The parts a file owns (parts.ts) are kept the same way, each under a key of its own.
+ * What a row stops naming, because new bytes or a snapshot replaced them or the file was
  * deleted for good, is removed once that transaction has committed; what a process left behind when it ended at the
  * wrong moment is removed by the sweep, a day later, and only when no row names it. A failed or repeated try writes
  * under a new key, so it never touches bytes a row names.
@@ -82,6 +83,8 @@ export function releasing(repository: FilesRepository, release: (keys: string[])
         for (const id of ids) {
           const key = blobOf(id, await store.content(workspace, id));
           if (key) named.push(key);
+          // A file's parts go with it, and their bytes with them (OD1).
+          for (const part of await store.parts(workspace, id)) named.push(part.blob);
         }
         await store.remove(workspace, ids);
         await settle(named);

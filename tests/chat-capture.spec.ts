@@ -333,15 +333,26 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       expect([played.width, played.height]).toEqual([1280, 720]);
       console.log("[chat-capture] recording as the reader's player reads it:", JSON.stringify({ name: await queuedName, ...played }));
 
-      // And the bubble's own player plays it: after Play its time moves, and it shows no error.
+      // And the bubble's own player plays it: after Play its time moves, and it shows no error. The conversation goes
+      // on meanwhile: another message arrives and the bubble is drawn again, and the player keeps its file. What the
+      // player says about itself is in the failure, since a player that stands still gives no other sign of why.
       await bubble.getByRole("button", { name: /^Play video Screen recording / }).click();
       const card = bubble.locator(".ch-video-card");
       await expect.poll(() => card.getAttribute("data-video-state"), { timeout: 15_000 }).not.toBe("poster");
-      await expect.poll(() => card.evaluate((element) => {
-        if (element.getAttribute("data-video-state") === "error") return "error";
+      const meanwhile = `While it plays ${stamp}`;
+      await ada.getByRole("textbox", { name: "Message", exact: true }).fill(meanwhile);
+      await ada.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect(message(grace, meanwhile)).toBeVisible({ timeout: 15_000 });
+      const player = () => card.evaluate((element) => {
         const video = element.querySelector("video");
-        return video && (video.currentTime > 0.2 || video.ended) ? "plays" : "waiting";
-      }), { timeout: 30_000 }).toBe("plays");
+        return {
+          state: element.getAttribute("data-video-state"),
+          plays: Boolean(video && (video.currentTime > 0.2 || video.ended)),
+          source: video?.hasAttribute("src") ?? false,
+          paused: video?.paused, ready: video?.readyState, network: video?.networkState, at: video?.currentTime, error: video?.error?.code ?? null,
+        };
+      });
+      await expect.poll(async () => { const now = await player(); return now.plays && now.source && now.state === "playing" ? "plays" : JSON.stringify(now); }, { timeout: 30_000 }).toBe("plays");
 
       // Discard keeps nothing: a second recording is thrown away from its bar and the composer stays empty.
       await capture.getByRole("button", { name: "More ways to capture" }).click();

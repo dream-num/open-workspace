@@ -1151,7 +1151,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           : <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread && !openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/main`} conversation={view} me={me} people={memberList} catalog={catalog} editing={editing} quotePick={quotePick?.message.conversation === id && !quotePick.thread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === null ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === null ? undefined : current)}
-              onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)}
+              onSend={(draft) => send(draft)} onVoice={(clip) => sendVoice(clip)} onEdit={edit} onCancelEdit={() => setEditing(undefined)} onNotice={showToast}
               label={t("chat.messageField")} placeholder={view.kind === "ephemeral" ? t("chat.ephemeral.plainTextPlaceholder", { name }) : t("chat.messagePlaceholder", { name })}/>}
       </div>
       {openThread && <aside className="ch-thread" data-kind={view.kind} aria-label={t("chat.thread")}>
@@ -1186,7 +1186,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
           : <Composer activeSurface={!loading && view.id === id && !unavailable && thread === openThread} workspace={storage.workspace} drafts={storage.drafts} microphone={storage.microphone} key={`${id}/${openThread}`} conversation={view} thread={openThread} me={me} people={memberList} catalog={catalog} editing={threadEditing} quotePick={quotePick?.message.conversation === id && quotePick.thread === openThread ? quotePick : undefined}
               reedit={reeditPick && reeditPick.thread === openThread ? { key: reeditPick.key, draft: reeditPick.draft } : undefined}
               onReeditApplied={() => setReeditPick((current) => current?.thread === openThread ? undefined : current)}
-              onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)}
+              onSend={(draft) => send(draft, openThread)} onVoice={(clip) => sendVoice(clip, openThread)} onEdit={edit} onCancelEdit={() => setThreadEditing(undefined)} onNotice={showToast}
               label={t("chat.replyField")} placeholder={t("chat.replyPlaceholder")}/>}
       </aside>}
       {side === "tasks" && !openThread && <SpaceTasksPanel conversation={view} me={me} onClose={() => setSide(undefined)}/>}

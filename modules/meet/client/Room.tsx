@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { appById, turnedOff } from "@open-workspace/client-core/apps";
+import { setInCall } from "@open-workspace/client-core/capture/call-presence";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
@@ -160,6 +161,14 @@ function ScopedRoom({ kind, id, answer, phone, storageKey }: Props & { storageKe
   }, [call, endpointId, kind, id, phone]);
   // Captions this person reads for themselves (MA2), ephemeral reactions & breakouts (MA7), plus live listening and agent state notices.
   const activeCall = joined?.admission.outcome === "admit" && !ended ? call : undefined;
+  // The workspace knows this person is in a call while they are: their own screen recording waits (CHAT-168).
+  useEffect(() => {
+    if (!activeCall) return;
+    setInCall(true);
+    const gone = () => setInCall(false);
+    window.addEventListener("pagehide", gone);
+    return () => { window.removeEventListener("pagehide", gone); setInCall(false); };
+  }, [activeCall]);
   const captions = useCallCaptions(activeCall, setProblem);
   const reactions = useCallReactions(activeCall, setProblem);
   const breakout = useCallBreakout(activeCall);

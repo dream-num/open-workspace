@@ -295,7 +295,8 @@ export function InlineVideoCard({ card, driveHref }: {
 }) {
   const t = useT();
   const [playing, setPlaying] = useState(false);
-  const [playbackError, setPlaybackError] = useState("");
+  // Whether the file could not be played; the text is chosen when it is drawn, so that nothing here depends on `t`.
+  const [playbackError, setPlaybackError] = useState(false);
   const [rangeUnsupported, setRangeUnsupported] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
   const contentUrl = routes.fileContent(card.id);
@@ -313,7 +314,7 @@ export function InlineVideoCard({ card, driveHref }: {
         controller.abort();
         if (!live) return;
         if (!response.ok && response.status !== 206) {
-          setPlaybackError(t("chat.media.videoError"));
+          setPlaybackError(true);
         } else if (!supportsRange) {
           setRangeUnsupported(true);
         }
@@ -327,10 +328,12 @@ export function InlineVideoCard({ card, driveHref }: {
       controller.abort();
       releaseVideoElement(element ?? videoRef.current);
     };
-  }, [playing, contentUrl, t]);
+    // Only what the player plays is named here. `useT` answers a new function each time the bubble is drawn, and with it
+    // among these every new drawing, a message arriving is enough, ended the effect and emptied the player mid-play.
+  }, [playing, contentUrl]);
 
   function startPlayback() {
-    setPlaybackError("");
+    setPlaybackError(false);
     setRangeUnsupported(false);
     setPlaying(true);
   }
@@ -338,7 +341,7 @@ export function InlineVideoCard({ card, driveHref }: {
   function closePlayback() {
     releaseVideoElement(videoRef.current);
     setPlaying(false);
-    setPlaybackError("");
+    setPlaybackError(false);
     setRangeUnsupported(false);
   }
 
@@ -380,7 +383,7 @@ export function InlineVideoCard({ card, driveHref }: {
           </div>
           {playbackError ? (
             <div className="ch-video-error" role="alert">
-              <p>{playbackError}</p>
+              <p>{t("chat.media.videoError")}</p>
               <div className="ch-video-error-actions">
                 <a className="text-button" href={driveHref}>{t("chat.media.openInDrive")}</a>
                 <a className="text-button" href={contentUrl} download={name}>{t("chat.media.download")}</a>
@@ -405,7 +408,7 @@ export function InlineVideoCard({ card, driveHref }: {
                 }}
                 onError={() => {
                   releaseVideoElement(videoRef.current);
-                  setPlaybackError(t("chat.media.videoError"));
+                  setPlaybackError(true);
                 }}
               />
               {rangeUnsupported && (

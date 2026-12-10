@@ -21,6 +21,8 @@ export interface QueuedAttachment {
   preview?: string;
   /** Localized or server error text when state === "failed". */
   error?: string;
+  /** Made by the composer's capture button (CHAT-173): a screen recording keeps a way to copy its link. */
+  captured?: "screenshot" | "recording";
 }
 
 export function canSendAttachments(items: readonly QueuedAttachment[]): boolean {

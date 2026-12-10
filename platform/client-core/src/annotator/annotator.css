@@ -1,0 +1,54 @@
+/*
+ * The annotator (CHAT-164): a dark stage over the page, the picture fitted to it, and one bar of tools.
+ *
+ * A picture is judged against the same ground in a light and in a dark interface, as in the image viewers people
+ * know, so the stage is dark in both and does not follow the theme. Its colours are the roles of Material 3's dark
+ * scheme, named here once (the pack's dark values, interfaces/google/tokens.css), and everything below uses the roles.
+ * Shapes and sizes are the pack's tokens: 40px icon buttons that are circles because they are square, common buttons
+ * 40px high with the button radius, and nothing that is not square takes the circle radius.
+ */
+.ow-annot {
+  --annot-surface: #131314;
+  --annot-surface-container: #1e1f20;
+  --annot-on-surface: #e3e3e3;
+  --annot-on-surface-variant: #c4c7c5;
+  --annot-outline: #8e918f;
+  --annot-primary: #a8c7fa;
+  --annot-on-primary: #062e6f;
+  --annot-secondary-container: #004a77;
+  --annot-on-secondary-container: #c2e7ff;
+  --annot-hover: rgb(227 227 227 / 0.08);
+  --annot-disabled: rgb(227 227 227 / 0.38);
+  position: fixed; inset: 0; z-index: 1300; display: grid; grid-template-rows: auto auto minmax(0, 1fr);
+  background: var(--annot-surface); color: var(--annot-on-surface);
+  font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body);
+}
+.ow-annot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: var(--ow-control-height-56); padding: 8px 16px; background: var(--annot-surface-container); }
+.ow-annot-bar h2 { margin: 0; margin-inline-end: 8px; color: var(--annot-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
+.ow-annot-group { display: inline-flex; align-items: center; gap: 4px; }
+.ow-annot-grow { flex: 1; }
+.ow-annot-group button { display: inline-grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--annot-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-annot-group button:hover:not([disabled]) { background: var(--annot-hover); color: var(--annot-on-surface); }
+.ow-annot-group button[aria-pressed="true"] { background: var(--annot-secondary-container); color: var(--annot-on-secondary-container); }
+.ow-annot-group button[disabled] { color: var(--annot-disabled); cursor: default; }
+.ow-annot button:focus-visible, .ow-annot-text:focus-visible { outline: 2px solid var(--annot-primary); outline-offset: 2px; }
+.ow-annot-swatch span { display: block; width: 20px; height: 20px; border-radius: var(--ow-radius-circle); border: 2px solid var(--annot-on-surface); }
+.ow-annot-swatch[aria-pressed="true"] span { outline: 2px solid var(--annot-on-secondary-container); outline-offset: 2px; }
+.ow-annot-width span { display: block; width: 20px; border-radius: var(--ow-radius-2); background: currentColor; }
+.ow-annot-cancel, .ow-annot-done { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: var(--ow-control-height-40); border-radius: var(--ow-radius-20); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ow-annot-cancel { padding: 0 12px; border: 0; background: transparent; color: var(--annot-primary); }
+.ow-annot-cancel:hover { background: color-mix(in srgb, var(--annot-primary) 8%, transparent); }
+.ow-annot-done { padding: 0 24px; border: 0; background: var(--annot-primary); color: var(--annot-on-primary); }
+.ow-annot-done:hover { background: color-mix(in srgb, var(--annot-primary) 92%, var(--annot-on-primary)); }
+.ow-annot-hint { margin: 0; padding: 8px 16px; color: var(--annot-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.ow-annot-hint span { margin-inline-start: 8px; color: var(--annot-outline); font-variant-numeric: tabular-nums; }
+.ow-annot-stage { display: grid; place-items: center; min-height: 0; padding: 8px 16px 16px; overflow: hidden; }
+.ow-annot-holder { position: relative; display: inline-block; max-width: 100%; max-height: 100%; min-height: 0; line-height: 0; }
+.ow-annot-holder canvas { display: block; max-width: 100%; max-height: calc(100vh - 152px); max-height: calc(100dvh - 152px); background: var(--ow-palette-neutral-0); box-shadow: var(--ow-elevation-control); cursor: crosshair; touch-action: none; }
+.ow-annot-holder[data-tool="text"] canvas { cursor: text; }
+.ow-annot-text { position: absolute; box-sizing: content-box; min-width: 120px; min-height: 0; height: auto; field-sizing: content; margin: 0; padding: 0 2px; border: 1px dashed var(--annot-primary); border-radius: var(--ow-radius-2); background: rgb(255 255 255 / 0.85); font-family: var(--ow-font-family-display); font-weight: var(--ow-font-weight-medium); resize: none; overflow: hidden; white-space: pre; }
+@media (max-width: 600px) {
+  .ow-annot-bar { padding: 8px; gap: 4px 8px; }
+  .ow-annot-bar h2 { display: none; }
+  .ow-annot-done { padding: 0 16px; }
+}

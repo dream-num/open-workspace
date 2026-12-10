@@ -147,11 +147,16 @@ export const mentionKey = (mention: MentionRef) =>
 /** The data of `<module>.mention.removed`: the mention that is no longer there, as `MentionCreated` named it. */
 export interface MentionRemoved {
   mention: MentionRef;
+  /** `deleted` when the place the mention was made in is gone; absent or `removed` when the name was taken out of it. */
+  reason?: "removed" | "deleted";
 }
 
 export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
   type: "object", required: ["mention"],
-  properties: { mention: mentionRefSchema },
+  properties: {
+    mention: mentionRefSchema,
+    reason: { type: "string", enum: ["removed", "deleted"], description: "deleted when the place the mention was made in is gone; removed, or absent, when the name was taken out of it." },
+  },
 };
 
 /**
@@ -236,6 +241,11 @@ export const mentionHoldEventTypes = {
 } as const;
 
 const heldMention = { type: "string", description: "The held mention, as notifications.mention.pending gives it." };
+const heldPlace = {
+  app: { type: "string", description: "The app the mention was made in, such as chat or todos." },
+  resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } }, description: "The resource it was made in." },
+  anchor: mentionAnchorSchema,
+};
 
 export const mentionHoldEvents: EventDefinition[] = [{
   type: mentionHoldEventTypes.held, version: 1, resource: NOTIFICATION_INBOX,
@@ -253,10 +263,10 @@ export const mentionHoldEvents: EventDefinition[] = [{
   description: "A held mention will tell nobody: its author undid it, it was edited out, its place was deleted, or its person could no longer read the place. Its subject is the author.",
   data: {
     type: "object", required: ["mention", "reason"],
-    properties: { mention: heldMention, person: { type: "string" }, reason: { type: "string", enum: [...mentionDropReasons] } },
+    properties: { mention: heldMention, person: { type: "string" }, reason: { type: "string", enum: [...mentionDropReasons] }, ...heldPlace },
   },
 }, {
   type: mentionHoldEventTypes.told, version: 1, resource: NOTIFICATION_INBOX,
-  description: "The delay of a held mention ended and its person was told, in their list and on their phones as they chose. Its subject is the author.",
-  data: { type: "object", required: ["mention"], properties: { mention: heldMention, person: { type: "string" } } },
+  description: "A mention's person was told, in their list and on their phones as they chose: the delay of a held mention ended, or the organization has no delay. Its subject is the author. The module the mention was made in may listen to it to raise what marks the mention there.",
+  data: { type: "object", required: ["mention"], properties: { mention: heldMention, person: { type: "string" }, ...heldPlace } },
 }];

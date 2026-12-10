@@ -117,7 +117,7 @@ Needs: OD1. The owner's decision of 2026-12-10 on [#1287](https://github.com/dre
 1. The contracts in `platform/core/src/file-parts.ts`: `FilePart.unusedSince`, `filePartOperations.clean`, `filePartsRemovedEvent`, `FILE_PARTS_USED_FIELD`. Done
 2. The documents port: `SavedContent.parts` (`UsedParts`) and `releasePartVersions`. Done
 3. `file_part_declarations`, `file_part_uses` and `file_parts.unused_since` on both databases (migration 831), the repository's methods with their contract, the tables copied by a move to PostgreSQL. Done
-4. `server/unused-parts.ts`: what a save declares, read and kept in the save's transaction on the page's route and on the port's `create`, `save` and `mirror`; marks; the worker's hourly pass; `drive.file.part.clean`; `files.file.part.removed`; a copy starting with what its source declared; `files.unusedPartDays`. Done
+4. `server/unused-parts.ts`: what a save declares, read and kept in the save's transaction on the page's route and on the port's `create`, `save` and `mirror`; marks; the worker's hourly pass over the files it can judge; `drive.file.part.clean`; `files.file.part.removed`; a copy starting with what its source declared; `files.unusedPartDays`; nothing removed while someone keeps a draft of the file; every write of content that keeps the revision making the declaration unknown (`undeclaring`). Done
 5. The page's `saveContent(id, snapshot, preview, { parts })` in `platform/client-core`. Done
 
 The acceptance scenarios, each a test in `apps/api/src/file-parts-unused.test.ts` through HTTP and MCP on SQLite and PostgreSQL:
@@ -127,10 +127,12 @@ The acceptance scenarios, each a test in `apps/api/src/file-parts-unused.test.ts
 - **OD2-AT-03.** A part named only by an older version a module keeps stays, whatever time passes, and is there after that version is restored. The page's save cannot give up what the module keeps. Once the module releases the version, the part goes after the period.
 - **OD2-AT-04.** A copy made within the period has the part, bytes and all, and loses it after a period of its own unless its content names it again.
 - **OD2-AT-05.** A file that never declared its parts loses nothing, by the pass or at once. A save that says nothing of parts changes nothing and removes nothing. A part added and not yet named is not swept before the period has passed since it was added, and is not cleaned at once.
-- **OD2-AT-06.** `drive.file.part.clean` removes a file's unused parts at once, over HTTP and MCP, for its owner; an editor, a reader and a stranger are refused; a part in use is never removed; a file in Trash is refused.
-- **OD2-AT-07.** The period of grace is the setting `files.unusedPartDays`.
+- **OD2-AT-06.** `drive.file.part.clean` removes a file's unused parts at once, over HTTP and MCP, for its owner and, in a shared drive, its managers; an editor, a content manager, a reader and a stranger are refused; a part in use is never removed; a file in Trash is refused.
+- **OD2-AT-07.** The period of grace is the setting `files.unusedPartDays`, the deployment's, which an organization's administrators change in Admin.
 
-Proves: the scenarios above; the rules with a set clock in `server/unused-parts.test.ts` (a save racing with the removal, a version released by its owner, a save that said nothing, Trash, a lock, a legal hold, a copy); the repository's contract in `server/testing.ts`, in memory, on SQLite and on PostgreSQL; the move to PostgreSQL in `platform/database/src/tools/move.test.ts`; the page's side in `platform/client-core/src/storage/parts.test.ts`.
+Beside them, in the same file on both databases: a part a person's kept draft may name stays while the draft is kept, and the draft kept as a copy has it; content written without a word of parts and without a new revision (an imported snapshot, bytes put into a document) removes nothing until a save declares again; a limit on parts lowered below what a document owns stops no save that names the parts it owns.
+
+Proves: the scenarios above; the rules with a set clock in `server/unused-parts.test.ts` (a save racing with the removal, the same bytes handed in while the pass removes their part, a version released by its owner, a save that said nothing, content written keeping its revision, a lowered limit, Trash, a lock, a legal hold, a copy); the repository's contract in `server/testing.ts`, in memory, on SQLite and on PostgreSQL; the move to PostgreSQL in `platform/database/src/tools/move.test.ts`; the page's side in `platform/client-core/src/storage/parts.test.ts`.
 
 Leaves for OD2's next steps: the image editor saving its source as a part and naming it with every save (`saveContent`'s `parts`); Office naming its pictures with every `mirror` and `save`, with `earlierVersions: "kept"`, and releasing the versions it prunes; and what is written under "Open" in the design.
 

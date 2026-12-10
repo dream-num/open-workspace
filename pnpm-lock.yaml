@@ -1455,6 +1455,9 @@ importers:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/media-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

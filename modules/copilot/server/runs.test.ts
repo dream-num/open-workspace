@@ -979,3 +979,50 @@ test("runs.background() halts with conflict while organization Emergency Stop is
   assert.equal(resumed.state, "done");
   runs.close();
 });
+
+test("appending built-in tools (ask_for_plan / answer) never exceeds the 128-tool OpenAI ceiling", async (t) => {
+  const entries = Array.from({ length: 140 }, (_, i) => catalogTool(`app${i}.item.list`, `app${i}`));
+  const admin: ExecutionContext = { ...ada, role: "admin", scopes: ["read", "write", "admin"] };
+  const repo = memoryCopilot();
+  const requests = createRequests({ repository: memoryRequests() });
+  const config = memoryConfig();
+  const configuration = createConfiguration({ definitions: policySettings, repository: config, secrets: sealedSecrets(config, Buffer.alloc(32)), deployment: { values: new Map(), unknown: [] } });
+  const agents = createAgents({ repository: repo, configuration, policy: createPolicy(configuration, () => "none") });
+  let seenStart: string[] = [];
+  let seenBg: string[] = [];
+  const baseProvider = scripted(async () => ({ answer: "Done.", state: "done" }));
+  let mode: "start" | "bg" = "start";
+  const runs = createRuns({
+    repository: repo,
+    registry: registry(entries),
+    contexts,
+    profiles,
+    settings,
+    requests,
+    agents,
+    provider: {
+      ...baseProvider,
+      start(task, offered, hooks) {
+        const names = offered.map((tool) => tool.name);
+        if (mode === "start") seenStart = names;
+        else seenBg = names;
+        return baseProvider.start(task, offered, hooks);
+      },
+    },
+  });
+  t.after(() => runs.close());
+
+  const started = await runs.start({ prompt: "List my items." }, admin);
+  for await (const _ of runs.follow(started.id, 0, admin, AbortSignal.timeout(2000))) { /* wait */ }
+  assert.equal(seenStart.length, 128);
+  assert.ok(seenStart.includes("ask_for_plan"), "administrator still receives ask_for_plan within the 128-tool cap");
+
+  mode = "bg";
+  await runs.background({
+    prompt: "Summarize items",
+    source: { kind: "person" },
+    answer: { type: "object", required: ["ok"], properties: { ok: { type: "boolean" } } },
+  }, admin, new AbortController().signal);
+  assert.equal(seenBg.length, 128);
+  assert.ok(seenBg.includes("give_answer"), "background structured-answer run stays within the 128-tool cap");
+});

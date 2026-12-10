@@ -35,7 +35,7 @@ export interface FilePart {
   mediaType: string;
   /** The name of the file the bytes came from, when its writer gave one. */
   fileName?: string;
-  /** When it was written, in milliseconds since 1970. For a copied file's part, when the copy was made. */
+  /** When its bytes were first written, in milliseconds since 1970. A copied file's part keeps the time of the part it was copied from. */
   createdAt: number;
 }
 
@@ -50,7 +50,7 @@ export const filePartSchema = {
     size: { type: "integer", minimum: 0, description: "How many bytes it holds." },
     mediaType: { type: "string", description: "What the bytes are, as a media type.", examples: ["image/png"] },
     fileName: { type: "string", description: "The name of the file the bytes came from, when one was given." },
-    createdAt: { type: "number", description: "When it was written, in milliseconds since 1970." },
+    createdAt: { type: "number", description: "When its bytes were first written, in milliseconds since 1970." },
   },
 } as const;
 

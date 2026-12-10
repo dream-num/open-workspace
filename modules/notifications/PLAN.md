@@ -67,6 +67,7 @@ Mentions told after the organization's delay and undone before it ([decision 009
 - [x] `MentionNotice` in the client core; Chat and To-dos publish the removal and show the notice
 - [x] After review: holding and cancelling independent of the order and the number of deliveries (rows with a state and the newest event's order); asking again fails closed; a sweep; `author.for`
 - [x] The owner's rule for Chat (2026-12-10): the message at once, only the mention's alert held; `chat.alert.requested`, `MENTION_DELAY`, the told event naming the place
+- [x] After the third review: a member's own choices reach nobody else. `chat.alert.requested` (version 2) names only the member and the message; whether an alert tells anything is asked of Chat when it is due (`MENTION_ALERTS`). `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (both databases: another member's live channel and program, the outbox)
 - [ ] Whether a mention is also delivered into a Chat conversation (decision 0094, "Open"): not built, asked of the owner
 - [ ] The side-by-side with a Google product: there is none for a delayed mention; the notice is recorded as a deliberate difference in [docs/ui/README.md](../../docs/ui/README.md#people)
 

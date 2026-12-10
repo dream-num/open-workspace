@@ -15,8 +15,8 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, storedContent, storedDraft,
-  storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, partColumns, partValues, storedContent,
+  storedDraft, storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -228,9 +228,36 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
       const found = new Set((await on.query<{ key: string }>(`
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key = ANY($1)
         UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key = ANY($1)
+        UNION SELECT blob_key AS key FROM file_parts WHERE blob_key = ANY($1)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id = ANY($2)
       `, [keys, legacyKeys(keys)])).rows.map((row) => row.key));
       return keys.filter((key) => found.has(key));
+    },
+    async parts(on, workspace, fileId) {
+      // By code unit, as SQLite orders names, whatever the database's collation is.
+      return (await on.query<PartRow>('SELECT * FROM file_parts WHERE workspace_id = $1 AND file_id = $2 ORDER BY created_at, name COLLATE "C"', [workspace, fileId])).rows.map(storedPart);
+    },
+    async part(on, workspace, fileId, name) {
+      const [row] = (await on.query<PartRow>("SELECT * FROM file_parts WHERE workspace_id = $1 AND file_id = $2 AND name = $3", [workspace, fileId, name])).rows;
+      return row && storedPart(row);
+    },
+    // A part belongs to a file of the same organization, and a name the file has is never written again.
+    async putPart(on, workspace, part) {
+      const values = partValues(workspace, part);
+      return ((await on.query(`
+        INSERT INTO file_parts (${partColumns.join(", ")}) SELECT ${partColumns.map((_, index) => `$${index + 1}`).join(", ")}
+        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id, name) DO NOTHING
+      `, values)).rowCount ?? 0) > 0;
+    },
+    async partTotals(on, workspace, fileId) {
+      const [row] = (await on.query<{ count: string | number; bytes: string | number }>(
+        "SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM file_parts WHERE workspace_id = $1 AND file_id = $2", [workspace, fileId])).rows;
+      return { count: Number(row.count), bytes: Number(row.bytes) };
+    },
+    async partSizes(on, workspace) {
+      const { rows } = await on.query<{ file_id: string; bytes: string | number }>("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = $1 GROUP BY file_id", [workspace]);
+      return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
     },
     async putUpload(on, upload) {
       await on.query(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map((_, index) => `$${index + 1}`).join(", ")})`, uploadValues(upload));

@@ -887,15 +887,15 @@ copilotScenario("BP56 F.6: form created, published, answered and read over MCP; 
         title: "Team Offsite RSVP",
         description: "Let us know your travel and dietary needs.",
         questions: [
-          { title: "Full name", type: "short_answer", required: true },
-          { title: "Dietary preference", type: "multiple_choice", required: true, options: ["None", "Vegetarian", "Vegan"] },
+          { title: "Full name", type: "short_answer", description: null, required: true, options: null, points: null, correctAnswers: null },
+          { title: "Dietary preference", type: "multiple_choice", description: null, required: true, options: ["None", "Vegetarian", "Vegan"], points: null, correctAnswers: null },
         ],
       }),
     },
     {
       text: JSON.stringify({
         questions: [
-          { title: "T-shirt size", type: "dropdown", required: false, options: ["S", "M", "L", "XL"] },
+          { title: "T-shirt size", type: "dropdown", description: null, required: false, options: ["S", "M", "L", "XL"], points: null, correctAnswers: null },
         ],
       }),
     },

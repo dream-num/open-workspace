@@ -1,24 +1,29 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { kindById } from "./apps";
 import { contentRevision, type Kind, type WorkspaceFile } from "./model";
-import { COVER_CROP, routes, serverStatus } from "./server";
+import { COVER_CROP, coverTargetFor, routes, serverStatus } from "./server";
 import { readContent, readCover, readFile, saveCover } from "./storage";
 
 /*
- * File covers. A cover is a picture of a file's first page, drawn by the workspace server from the saved
- * snapshot (modules/office/server/covers) and kept in the browser next to the file.
+ * File covers (T5, DS2). A cover is a picture of a file's first page, rendered and persisted on the workspace
+ * server (modules/office/server/covers) in BLOB_STORAGE, and cached locally in the browser as a lightweight WebP.
  *
- * When a cover is drawn follows what file services generally do: derive it from saved content, in the
- * background, and never while a file is being opened. Two things ask for one:
- *  - leaving the editor, once the last save has landed;
- *  - a file list showing a file whose cover is missing or older than its content, which catches files that
- *    were imported, converted, or edited in a tab that was closed before the cover was drawn.
- * Until the new cover arrives the old one stays up.
+ * When backed by the workspace server (`modules.files`), the browser asks `GET /workspace-api/files/:id/cover`
+ * without downloading the document's full snapshot — supporting native Univer files, native PDFs, uploaded Office
+ * originals (`.docx`, `.xlsx`, `.pptx`, `.csv`, `.tsv`), and uploaded `.pdf` files across Drive, Search, Product
+ * Homes, Mail attachments, and Chat link cards. Browser-only local mode keeps the `POST /workspace-api/cover/:unit`
+ * fallback for local IndexedDB snapshots.
  */
 
-/** How the server draws a kind, as its app declares it; a kind without this keeps its drawn miniature. */
-const coverOf = (kind: Kind) => kindById(kind)?.cover;
-export const hasCover = (kind: Kind) => coverOf(kind) !== undefined;
+/** How a file is framed as a cover, combining app manifest settings with shared core cover targets. */
+const coverOf = (file: Pick<WorkspaceFile, "kind" | "name" | "mediaType">) =>
+  kindById(file.kind)?.cover ?? coverTargetFor(file);
+
+/** Returns true when a file kind or specific Drive file (including Office/PDF uploads) can render a cover. */
+export const hasCover = (kindOrFile: Kind | Pick<WorkspaceFile, "kind" | "name" | "mediaType">) =>
+  typeof kindOrFile === "string"
+    ? kindById(kindOrFile)?.cover !== undefined || coverTargetFor({ kind: kindOrFile }) !== undefined
+    : coverOf(kindOrFile) !== undefined;
 
 /** Covers are stored at this width, twice a card's, so they stay sharp on a dense screen. */
 const WIDTH = 640;
@@ -30,12 +35,13 @@ const SETTLE = 4000;
 const RETRY = 5000;
 
 interface Shown { url: string; revision: number; edge: string }
+interface QueuedItem { revision: number; file: WorkspaceFile }
 const shown = new Map<string, Shown>();
 const listeners = new Map<string, Set<() => void>>();
-const queued = new Map<string, number>();
-// A revision that could not be drawn (an empty board, say) is not tried again until the content changes.
+const queued = new Map<string, QueuedItem>();
+// A revision that could not be drawn (an empty board, protected file, or unsupported content) is not tried again until the content changes.
 const failed = new Map<string, number>();
-const retries = new Map<string, { revision: number; delay: number; timer?: number }>();
+const retries = new Map<string, { revision: number; file: WorkspaceFile; delay: number; timer?: number }>();
 let working = false;
 let refreshedAt = 0;
 
@@ -53,16 +59,16 @@ function clearRetry(id: string) {
 }
 
 /** Retry only while a card using this revision is mounted. Large outages reach one retry per minute. */
-function retry(id: string, revision: number) {
+function retry(id: string, item: QueuedItem) {
   if (!listeners.get(id)?.size) return;
   const previous = retries.get(id);
-  if (previous?.revision === revision && previous.timer !== undefined) return;
+  if (previous?.revision === item.revision && previous.timer !== undefined) return;
   clearRetry(id);
-  const delay = previous?.revision === revision ? Math.min(previous.delay * 2, 60_000) : RETRY;
-  const entry = { revision, delay, timer: undefined as number | undefined };
+  const delay = previous?.revision === item.revision ? Math.min(previous.delay * 2, 60_000) : RETRY;
+  const entry = { revision: item.revision, file: item.file, delay, timer: undefined as number | undefined };
   entry.timer = window.setTimeout(() => {
     entry.timer = undefined;
-    queued.set(id, revision);
+    queued.set(id, { revision: entry.revision, file: entry.file });
     void work();
   }, delay);
   retries.set(id, entry);
@@ -109,20 +115,38 @@ async function shrink(image: Blob, crop: string | null) {
   return { blob, width: canvas.width, height: canvas.height, edge };
 }
 
-async function draw(id: string) {
-  // The file is read again here: by the time its turn comes it may have been saved again, or removed.
+async function draw(id: string, hintedFile: WorkspaceFile) {
+  const status = await serverStatus();
+  if (status?.modules.files) {
+    // Server-backed workspace (DS2): fetch the persisted cover directly by file id without downloading snapshots.
+    const file = (await readFile(id).catch(() => undefined)) ?? hintedFile;
+    if (!file || !hasCover(file) || file.trashedAt || file.protected) return;
+    if (file.kind !== "upload" && !file.savedAt) return;
+    const revision = contentRevision(file);
+    if ((await readCover(id))?.revision === revision) return void load(id, true);
+    const response = await fetch(window.location.origin + routes.fileCover(encodeURIComponent(id)), { cache: "no-store" });
+    // 403/404/422 mean protected, empty, missing, or unrenderable: stop retrying until the file changes.
+    if (response.status === 403 || response.status === 404 || response.status === 422) {
+      return void failed.set(id, revision);
+    }
+    if (!response.ok) throw new Error(`The cover could not be loaded (${response.status}).`);
+    await saveCover(id, { ...await shrink(await response.blob(), response.headers.get(COVER_CROP)), revision });
+    await load(id, true);
+    channel.postMessage(id);
+    return;
+  }
+
+  // Browser-only local storage fallback: send the locally stored snapshot to POST /workspace-api/cover/:unit.
   const file = await readFile(id);
-  const unit = file && coverOf(file.kind)?.unit;
-  if (!file || !unit || file.trashedAt) return;
+  const target = file && coverOf(file);
+  if (!file || !target || file.trashedAt || file.protected || file.kind === "upload" || file.kind === "pdf") return;
   const revision = contentRevision(file);
   if ((await readCover(id))?.revision === revision) return void load(id, true);
   const content = await readContent(id);
-  // A file that was never opened has no snapshot yet, and an upload waiting to be converted is still bytes.
   if (content === undefined || content instanceof Blob) return;
-  const response = await fetch(window.location.origin + routes.cover(unit), {
+  const response = await fetch(window.location.origin + routes.cover(target.unit), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(content),
   });
-  // 422 says this content cannot be drawn. Anything else is the renderer's trouble, and is worth another try.
   if (response.status === 422) return void failed.set(id, revision);
   if (!response.ok) throw new Error(`The cover could not be drawn (${response.status}).`);
   await saveCover(id, { ...await shrink(await response.blob(), response.headers.get(COVER_CROP)), revision });
@@ -144,7 +168,7 @@ async function work() {
       }
       if (!state?.ready) {
         if (state && state.reason !== "unconfigured") {
-          for (const [id, revision] of queued) retry(id, revision);
+          for (const [id, item] of queued) retry(id, item);
         } else {
           for (const id of queued.keys()) clearRetry(id);
         }
@@ -152,12 +176,12 @@ async function work() {
         break;
       }
       const [id] = queued.keys();
-      const revision = queued.get(id)!;
+      const item = queued.get(id)!;
       queued.delete(id);
       try {
-        await draw(id);
-        if (retries.get(id)?.revision === revision) clearRetry(id);
-      } catch { retry(id, revision); }
+        await draw(id, item.file);
+        if (retries.get(id)?.revision === item.revision) clearRetry(id);
+      } catch { retry(id, item); }
     }
   } finally {
     working = false;
@@ -166,12 +190,13 @@ async function work() {
 
 /** Asks for a new cover when the stored one was drawn from older content. Safe to call often. */
 export function requestCover(file: WorkspaceFile) {
-  if (!hasCover(file.kind) || file.importName) return;
+  if (!hasCover(file) || file.importName || file.protected) return;
+  if (file.kind !== "upload" && !file.savedAt) return;
   const revision = contentRevision(file);
-  if (shown.get(file.id)?.revision === revision || failed.get(file.id) === revision || queued.get(file.id) === revision) return;
+  if (shown.get(file.id)?.revision === revision || failed.get(file.id) === revision || queued.get(file.id)?.revision === revision) return;
   if (retries.get(file.id)?.revision === revision) return;
   clearRetry(file.id);
-  queued.set(file.id, revision);
+  queued.set(file.id, { revision, file });
   void work();
 }
 
@@ -185,7 +210,7 @@ export function coverAfterEditing(id: string) {
 export function useCover(file: WorkspaceFile) {
   const [, setVersion] = useState(0);
   const revision = contentRevision(file);
-  const supported = hasCover(file.kind);
+  const supported = hasCover(file) && !file.protected;
   useEffect(() => {
     if (!supported) return;
     const listener = () => setVersion((version) => version + 1);
@@ -204,21 +229,22 @@ export function useCover(file: WorkspaceFile) {
       set.delete(listener);
       if (!set.size) { listeners.delete(file.id); clearRetry(file.id); }
     };
-  // The file object is new on every catalog read; only its identity and content version matter here.
-  }, [file.id, revision, supported]);
+  // The file object is new on every catalog read; only its identity, name, and content version matter here.
+  }, [file.id, file.name, file.mediaType, revision, supported]);
   return supported ? shown.get(file.id) : undefined;
 }
 
-/** Use the file kind's icon until a saved file has a rendered image; new templates retain their miniature. */
+/** Use the file kind's icon or fallback children until a saved file has a rendered image. */
 export function Cover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
   const cover = useCover(file);
   if (!cover) {
+    if (file.kind === "upload") return <>{children}</>;
     const kind = kindById(file.kind);
     if (!kind?.cover || !file.savedAt) return <>{children}</>;
     const Icon = kind.icon;
     return <span className="file-cover-icon" aria-hidden="true" style={{ color: kind.color }}><Icon size={40}/></span>;
   }
-  const drawn = coverOf(file.kind);
+  const drawn = coverOf(file);
   // A cover fills the width of its frame from the top. One that is shown whole sits on the frame's white, or
   // on the color of its own edge when the picture has a background that should carry on.
   return drawn?.whole

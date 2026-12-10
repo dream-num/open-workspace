@@ -8,7 +8,7 @@ import type { LocalizationPreferencesView } from "@open-workspace/core/localizat
 import { signaturePage } from "./support/signature-page";
 import { vacationPage } from "./support/vacation-page";
 import { compressRtf, writeMsg } from "../modules/mail/server/msg-fixture.ts";
-import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { PAGE, api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
  * Mail in Admin (E1; MAIL-010, MAT-01): with no mail server connected, the deployment's administrator finds Mail under
@@ -103,10 +103,9 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await setting(hedy, "mail.stalwart.secret", SECRET);
     // What an earlier run left behind is cleared: the workspace keeps shared mailboxes, the stand-in starts afresh.
     for (const shared of (await call<{ shared: { address: string }[] }>(hedy, "mail.shared.list")).shared) await call(hedy, "mail.shared.remove", { mailbox: shared.address });
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
-    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
+    await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: graceId, address: BOB, bound: true });
 
     // The administrator makes support@ in Admin › Apps › Mail, lets Ada read and send, and Grace only read.
     await visit(hedy, "#/admin/p/mail.settings");
@@ -122,8 +121,8 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await sharedRegion.getByRole("button", { name: "Create shared mailbox" }).click();
     const support = sharedRegion.getByRole("region", { name: SUPPORT });
     await expect(support).toContainText("No members yet.");
-    for (const name of ["Ada Lovelace", "Grace Hopper"]) {
-      await support.getByLabel("Add a member, who may read").selectOption({ label: name });
+    for (const [id, name] of [[adaId, "Ada Lovelace"], [graceId, "Grace Hopper"]]) {
+      await support.getByLabel("Add a member, who may read").selectOption(id);
       await support.getByRole("button", { name: "Add", exact: true }).click();
       await expect(support.getByRole("checkbox", { name: `${name} may read its mail` })).toBeChecked();
     }
@@ -184,8 +183,8 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     // The audit names Ada as who sent as support@.
     const audit = await call<{ actor: { id: string }; capability: string }[]>(hedy, "admin.audit.list", { resource: SUPPORT });
     expect(audit.length).toBeGreaterThan(0);
-    expect(audit.map((record) => [record.actor.id, record.capability])).toContainEqual([idOf("Ada Lovelace"), "mail.message.reply"]);
-    expect(audit.every((record) => record.actor.id === idOf("Ada Lovelace"))).toBe(true);
+    expect(audit.map((record) => [record.actor.id, record.capability])).toContainEqual([adaId, "mail.message.reply"]);
+    expect(audit.every((record) => record.actor.id === adaId)).toBe(true);
 
     // MAT-15's search, in the mailbox in use: by sender, dates and files together in support@, and nothing of it in alice@.
     await visit(ada, `#/mail/${encodeURIComponent(SUPPORT)}/inbox`);
@@ -316,10 +315,9 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await setting(hedy, "mail.stalwart.mode", "test");
     await setting(hedy, "mail.stalwart.url", address);
     await setting(hedy, "mail.stalwart.secret", SECRET);
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
-    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
+    await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: graceId, address: BOB, bound: true });
     await call(hedy, "mailfixture.provider.point", { endpoints: {}, remoteHosts: ["127.0.0.1"] });
     sheet = (await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: "Budget 2027", rows: [["First budget"]] })).id;
 
@@ -400,7 +398,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await attached.getByRole("button", { name: "Close" }).click();
 
     // Shared through Drive, the card shows the sheet and opens it in a new tab; taken back, it is restricted again (MAT-09).
-    await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
+    await call(ada, "drive.access.grant", { id: sheet, subject: { kind: "user", id: graceId }, role: "viewer" });
     const open = files.getByRole("link", { name: /Open Budget 2027/ });
     await expect(open).toContainText("Budget 2027");
     const [tab] = await Promise.all([grace.context().waitForEvent("page"), open.click()]);
@@ -444,7 +442,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     });
     try {
       await pending.promise;
-      await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: idOf("Grace Hopper") } });
+      await call(ada, "drive.access.revoke", { id: sheet, subject: { kind: "user", id: graceId } });
       await rereadCard("restricted");
       await expect(restricted).toBeVisible();
       const oldReply = grace.waitForResponse(response => response.url() === fileUrl && response.ok());
@@ -531,10 +529,9 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await setting(hedy, "mail.stalwart.mode", "test");
     await setting(hedy, "mail.stalwart.url", address);
     await setting(hedy, "mail.stalwart.secret", SECRET);
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list");
-    const idOf = (name: string) => members.find((member) => member.name === name)!.userId;
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Ada Lovelace"), address: ALICE, bound: true });
-    await call(hedy, "mail.admin.binding.set", { user: idOf("Grace Hopper"), address: BOB, bound: true });
+    const [adaId, graceId] = await Promise.all([sessionUserId(ada), sessionUserId(grace)]);
+    await call(hedy, "mail.admin.binding.set", { user: adaId, address: ALICE, bound: true });
+    await call(hedy, "mail.admin.binding.set", { user: graceId, address: BOB, bound: true });
     const plan = `Plan notes ${Date.now()}`;
     doc = await make(ada, "doc", plan);
 
@@ -632,7 +629,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /The plan/ }).click();
     const files = grace.getByRole("group", { name: "Files in this message" });
     await expect(files.getByRole("link", { name: /Restricted file/ })).not.toContainText(plan);
-    await call(ada, "drive.access.grant", { id: doc, subject: { kind: "user", id: idOf("Grace Hopper") }, role: "viewer" });
+    await call(ada, "drive.access.grant", { id: doc, subject: { kind: "user", id: graceId }, role: "viewer" });
     await grace.reload();
     const open = files.getByRole("link", { name: `Open ${plan} in a new tab` });
     await expect(open).toHaveAttribute("data-kind", "doc");
@@ -788,8 +785,7 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     await ada.setViewportSize({ width: 1440, height: 900 });
   } finally {
     // Ada's connections end, and the organization's settings and the server's addresses are as other tests expect.
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list").catch(() => []);
-    const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
+    const adaId = await sessionUserId(ada).catch(() => undefined);
     if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
     await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
     await call(hedy, "mailfixture.provider.point", { endpoints: {} }).catch(() => undefined);
@@ -872,8 +868,7 @@ test("MAIL-007, MAIL-025: a person signs in to an IMAP server by OAuth, opens a 
     await expect(ada).toHaveURL(/#\/mail\/boss%40gmail\.test\/inbox$/);
     await expect(ada.getByRole("list", { name: "Messages" })).toContainText("For the boss");
   } finally {
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list").catch(() => []);
-    const adaId = members.find((member) => member.name === "Ada Lovelace")?.userId;
+    const adaId = await sessionUserId(ada).catch(() => undefined);
     if (adaId) await call(hedy, "mail.admin.account.end", { user: adaId }).catch(() => undefined);
     await setting(hedy, "mail.imap.servers", []).catch(() => undefined);
     await setting(hedy, "mail.microsoft.sharedMailboxes", []).catch(() => undefined);
@@ -891,8 +886,7 @@ test("MAT-16 and MAT-17: a member schedules a vacation reply and sends an editab
     await setting(owner, "mail.stalwart.mode", "test");
     await setting(owner, "mail.stalwart.url", await startStandIn());
     await setting(owner, "mail.stalwart.secret", SECRET);
-    const members = await call<{ userId: string; name: string }[]>(owner, "organization.member.list");
-    const user = members.find(member => member.name === "Ada Lovelace")!.userId;
+    const user = await sessionUserId(ada);
     const overview = await call<{ bindings: { user: string; address: string }[] }>(owner, "mail.admin.overview.get");
     if (!overview.bindings.some(binding => binding.user === user && binding.address === ALICE)) {
       await call(owner, "mail.admin.binding.set", { user, address: ALICE, bound: true });

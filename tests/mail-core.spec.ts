@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
  * BP22 Mail core on Stalwart (docs/parity/business-plus.md, 14 D1 rows):
@@ -134,8 +134,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     await expect(domainsRow.getByRole("link", { name: "Manage company domains" })).toHaveAttribute("href", "#/admin/p/organization.domains");
 
     // Provision a new domain-bound Stalwart mailbox for Grace from Admin › Apps › Mail.
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list", {});
-    const graceId = members.find((m) => /Grace Hopper/i.test(m.name))!.userId;
+    const graceId = await sessionUserId(grace);
     const peopleRow = hedy.getByRole("region", { name: "People's mailboxes" });
     await peopleRow.getByRole("combobox", { name: "Person" }).selectOption(graceId);
     await peopleRow.getByLabel("Mailbox", { exact: true }).fill(graceAddress);

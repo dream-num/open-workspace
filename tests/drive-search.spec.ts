@@ -126,6 +126,7 @@ test("DS1: the search box suggests files, Enter opens results whose chips and ad
 
 test("DS1: an Office original without a picture is named on its card, apart from a file of an editor", async ({ page }) => {
   await make(page, "sheet", "Native budget");
+  await make(page, "base", "Customer records");
   await page.goto("/#/files");
   await page.getByLabel("File upload").setInputFiles({ name: "Quarterly prices.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: await readFile("tests/fixtures/prices.xlsx") });
   await page.getByRole("radio", { name: "Grid layout" }).click();
@@ -141,4 +142,12 @@ test("DS1: an Office original without a picture is named on its card, apart from
   const renamed = cell(page, "Budget export");
   await expect(renamed.getByTestId("drive-format-badge")).toHaveText("CSV");
   await expect(renamed.locator(".dr-card-glyph use")).toHaveAttribute("href", /#file-sheet$/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const compact = cell(page, "Customer records");
+  await expect(compact.locator(".dr-card-type")).toHaveText("Smart Tables");
+  const bounds = await compact.boundingBox();
+  const title = await compact.getByText("Customer records", { exact: true }).boundingBox();
+  const more = await compact.getByRole("button", { name: "Actions for Customer records" }).boundingBox();
+  expect(title!.width).toBeGreaterThan(55);
+  expect(more!.x + more!.width).toBeLessThanOrEqual(bounds!.x + bounds!.width);
 });

@@ -9,7 +9,8 @@ import { useLiveEvents } from "@open-workspace/client-core/live";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { download, errorText } from "@open-workspace/client-core/shell";
 import { fileAsNow } from "@open-workspace/client-core/storage";
-import { CalendarDays, Download, FileText, Image, Lock, X } from "@open-workspace/client-core/ui/icons";
+import { CalendarDays, Download, Lock, X } from "@open-workspace/client-core/ui/icons";
+import { extension, uploadFormatLabel, uploadIcon } from "@open-workspace/client-core/uploads";
 import {
   extractSafeHtmlText,
   isPlainMimePart,
@@ -17,6 +18,7 @@ import {
   MAIL_PLAIN_MIME_PART,
   normalizeMailBodyText,
   splitMailParagraphs,
+  type MailAttachment,
   type MailCalendarInvite,
   type MailCard,
   type MailMessage,
@@ -25,6 +27,13 @@ import {
 import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
 import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
+
+export function MailAttachmentName({ file }: { file: MailAttachment }) {
+  const upload = { name: file.name, mediaType: file.type };
+  const Icon = uploadIcon(upload);
+  const format = !extension(file.name) && uploadFormatLabel(upload);
+  return <><Icon size={20} aria-hidden/><span className="ml-file-name">{file.name}</span>{format && <small>{format}</small>}</>;
+}
 
 export interface MailAnchorHighlight {
   messageId: string;
@@ -504,7 +513,7 @@ export function MessagePreview({ mailbox, message, attachment, name, onClose }: 
         : <PlainBody text={preview.text}/>}
       {preview.attachments.length > 0 && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {preview.attachments.map((file) => <li key={file.part}>
-          {file.type.startsWith("image/") ? <Image size={20} aria-hidden="true"/> : <FileText size={20} aria-hidden="true"/>}<span className="ml-file-name">{file.name}</span>
+          <MailAttachmentName file={file}/>
           <button type="button" className="ml-round small" onClick={() => save(file.part)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}
       </ul>}

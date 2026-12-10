@@ -865,10 +865,11 @@ export function Drive({ route, files }: AppPageProps) {
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
-    <div className="dr-card-head">{file.kind !== "upload" && <FileMark file={file}/>}
-      {isDocument(file.kind) && <small className="dr-card-app">{t(productName(file.kind))}</small>}
-      {file.kind === "upload" && (formatBadge(file) ?? <FileMark file={file}/>)}
-      <strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <div className="dr-card-head"><span className="dr-card-title">
+      <span className="dr-card-type">{file.kind === "upload" ? (formatBadge(file) ?? <FileMark file={file}/>) : <FileMark file={file}/>}
+        {isDocument(file.kind) && <small>{t(productName(file.kind))}</small>}</span>
+      <strong title={file.name}><UserText>{file.name}</UserText></strong>
+    </span>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>

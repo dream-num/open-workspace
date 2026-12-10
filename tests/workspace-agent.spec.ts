@@ -112,8 +112,8 @@ test("Copilot offers the person's own agent; they rename it Mochi, change its fa
   await settingsDialog.getByRole("button", { name: "Close" }).click();
   await expect(settingsDialog).toHaveCount(0);
   const entry = page.getByRole("button", { name: "Ask Mochi", exact: true });
-  await expect(entry.locator(".cp-face")).toHaveAttribute("data-shape", "ghost");
-  await expect(entry.locator("canvas")).toBeVisible();
+  await expect(entry.locator("img")).toBeVisible();
+  await expect(entry.locator("canvas")).toHaveCount(0);
   const privateChat = chat.getByRole("region", { name: "Mochi", exact: true });
   await expect(privateChat.getByRole("heading", { name: "Mochi", exact: true })).toBeVisible();
   await expect(privateChat.locator(".cp-agent-heading .cp-face")).toHaveAttribute("data-shape", "ghost");

@@ -12,6 +12,7 @@ import { editorLocale, markContentLanguage } from "./locale";
 import { docLocales, docPlugins, docPresets } from "./doc.plugins";
 import { resolveLicense } from "./license";
 import { editorTheme, syncEditorTheme } from "./theme";
+import { registerCollaborativeDocComment } from "./doc-comment";
 import { documentSurface } from "./doc-surface";
 import { extractDocParagraphFromStream, type ExtractedDocParagraph } from "./evidence-anchor";
 import type { EditorSession, MountEditor } from "./session";
@@ -42,7 +43,7 @@ export const phone = true;
 export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.MODERN): MountEditor<DocSession> => async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
-  const resolvedLicense = resolveLicense();
+  const resolvedLicense = resolveLicense(Boolean(options.collaboration));
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
@@ -87,6 +88,7 @@ export const createMount = (flavor: DocumentFlavor.TRADITIONAL | DocumentFlavor.
 
     const pageless = () => model?.getDocumentStyle().documentFlavor !== DocumentFlavor.TRADITIONAL;
     const injector = univer.__getInjector();
+    if (together && !options.view && !options.presentation) registerCollaborativeDocComment(injector);
     const selections = injector.get(DocSelectionManagerService);
     const permissionService = injector.get(IPermissionService);
     if (options.readOnly) setDocumentPermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);

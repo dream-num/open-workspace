@@ -38,6 +38,7 @@ import type { ServiceAccounts } from "@open-workspace/server-core/service-accoun
 import { token } from "@open-workspace/server-core/module";
 import type { ToolChange, toolChanges } from "./tool-changes.ts";
 import { presentationExportSource } from "./presentation-export.ts";
+import { attachDocCommentAnchors } from "./doc-comment-anchor.ts";
 import { visibleSheets, visibleSlides } from "./knowledge-comments.ts";
 import { indexPdf } from "./knowledge-pdf.ts";
 import { slideElementText } from "./slide-text.ts";
@@ -630,6 +631,14 @@ export function setUpCollaboration(options: CollaborationOptions) {
         }
       }
     }
+    if (changeset.type === UniverType.UNIVER_DOC && await attachDocCommentAnchors(changeset, async () => {
+      const loaded = await service.getUnitLoadDataWithBlocks({ unitID: changeset.unitID, type: changeset.type, revision: changeset.baseRev },
+        { userID: ctx.userID, customData: { trusted: true } });
+      return await dataOf(changeset.type, loaded) as IDocumentData;
+    }, async threadID => {
+      const { comments: threads } = await comments.listComments({ unitID: changeset.unitID, threadIDs: [threadID] }, ctx);
+      return threads[threadID]?.replies.some(reply => reply.replyId === threadID && reply.userId === ctx.userID) ?? false;
+    })) ctx.customData.docCommentOnly = action === "comment";
     await next();
     // BP65 (W.2): when a human person edits a document directly, clear active visual AI text marks while preserving provenance history.
     if (action === "edit" && context && !agentCall(context) && context.actor.kind === "person" && !ctx.customData.trusted) {
@@ -979,7 +988,7 @@ export function setUpCollaboration(options: CollaborationOptions) {
   service.on("changesetCommitted", ({ changeset, customData, userID }) => {
     const context = contextIn(customData);
     const unitID = changeset.unitID;
-    const commentOnly = isCommentOnlyChangeset(changeset);
+    const commentOnly = customData?.docCommentOnly === true || isCommentOnlyChangeset(changeset);
     const before = waiting.get(unitID);
     if (before) clearTimeout(before.timer);
     const by: Caller = context ? callerOf(context) : before?.by ?? { workspace: "", user: userID };

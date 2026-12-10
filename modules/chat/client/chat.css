@@ -1522,3 +1522,41 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Capture (CHAT-172; docs/ui/chat.md "Capture"): one split button, its main part a screenshot and its arrow a menu; then
+   what a screen recording shows in the composer while it is made and reviewed. */
+.ch-capture { display: inline-flex; align-items: center; flex: none; }
+.ch-capture .ch-capture-main { display: grid; place-items: center; width: 32px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: var(--ow-radius-circle) 0 0 var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-capture .ch-capture-main:only-child { width: 36px; border-radius: var(--ow-radius-circle); }
+.ch-capture .ch-capture-main:hover:not(:disabled), .ch-capture-more .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ch-capture .ch-capture-main:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ch-capture-more .popover-trigger { display: grid; place-items: center; width: 20px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: 0 var(--ow-radius-circle) var(--ow-radius-circle) 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-capture button:focus-visible, .ch-capture-panel button:focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
+.ch-capture.recording .ch-capture-main { display: inline-flex; gap: 6px; width: auto; padding-inline: 10px; border-radius: 18px; color: var(--ow-color-error); font-variant-numeric: tabular-nums; font-size: var(--ow-font-size-12); }
+.ch-capture-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--ow-color-error); animation: ch-capture-pulse 1.6s ease-in-out infinite; }
+.ch-capture-panel.paused .ch-capture-dot { animation: none; opacity: 0.4; }
+@keyframes ch-capture-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .ch-capture-dot { animation: none; } }
+.ch-plus .ch-narrow-only { display: none; }
+@container (max-width: 419.98px) {
+  .ch-tools > .ch-capture { display: none; }
+  .ch-plus .ch-narrow-only { display: flex; }
+}
+.ch-capture-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 12px; padding: 8px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.ch-capture-panel small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-capture-choices { display: grid; gap: 4px; }
+.ch-capture-choices label { display: flex; align-items: center; gap: 8px; }
+.ch-capture-count { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--ow-color-error); color: var(--ow-color-on-error, #fff); font-weight: 500; font-variant-numeric: tabular-nums; }
+.ch-capture-time { font-variant-numeric: tabular-nums; }
+.ch-capture-panel .ch-capture-go, .ch-capture-panel .ch-capture-quiet { display: inline-flex; align-items: center; gap: 6px; height: var(--ow-control-height-36); padding: 0 16px; border-radius: 18px; font: inherit; font-weight: 500; cursor: pointer; }
+.ch-capture-panel .ch-capture-go { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary, #fff); }
+.ch-capture-panel .ch-capture-quiet { border: 1px solid var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
+.ch-capture-panel .ch-capture-quiet:hover { background: var(--ow-color-state-hover); }
+.ch-capture-panel .ch-capture-icon { display: grid; place-items: center; width: 36px; height: var(--ow-control-height-36); padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-capture-panel .ch-capture-icon:hover { background: var(--ow-color-state-hover-variant); }
+.ch-capture-panel.review { align-items: flex-start; }
+.ch-capture-panel.review video { width: 240px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: var(--ow-radius-8, 8px); background: #000; }
+.ch-capture-review { display: grid; gap: 4px; min-width: 0; }
+.ch-capture-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ch-queue-item .ch-queue-edit { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-queue-item .ch-queue-edit:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }

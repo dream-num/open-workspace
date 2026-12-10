@@ -20,6 +20,15 @@ test("personal agent >= 24px renders composite owner circle with bottom-right Ag
   assert.ok(model.badgeSize >= 14);
 });
 
+test("the round badge is half the avatar with a 14px floor, and the face fills it", () => {
+  for (const [size, badge] of [[24, 14], [28, 14], [32, 16], [40, 20], [64, 32], [96, 48]] as const) {
+    assert.equal(badgeSizeFor(size), badge, `badge for ${size}px`);
+    const model = resolveAgentAvatarModel({ agentId: "svc-atlas", agentName: "Atlas", size, owner: { kind: "organization", name: "Acme" } });
+    assert.equal(model.badgeSize, badge);
+    assert.equal(model.badgeFaceSize, model.badgeSize);
+  }
+});
+
 test("organization agent uses Admin Brand mark when configured and falls back to org initial", () => {
   const withMark = resolveAgentAvatarModel({
     agentId: "svc-atlas",

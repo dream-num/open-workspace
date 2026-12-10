@@ -98,7 +98,7 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
 
   // Reload Ada's page and verify order, rename, collapse state, and mixed assignments all persisted on the server.
   await ada.reload();
-  const customHeaders = nav.locator(".ch-section-custom h2");
+  const customHeaders = nav.locator(".ch-section-custom .ch-section-title");
   await expect(customHeaders).toHaveText([secTwoRenamed, secOne]);
   await expect(nav.getByRole("region", { name: secOne }).locator(".ch-section-toggle")).toHaveAttribute("aria-expanded", "false");
 

@@ -3,7 +3,7 @@ import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
-  CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
+  CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
@@ -1033,7 +1033,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "edit", resource: "chat.preference" }],
       description: "Reorders the caller's personal custom Chat sidebar sections by the given section id list and returns the updated ordered list with each section's active conversations.",
       input: object({
-        sections: { type: "array", items: { type: "string" }, description: "Section ids in the desired display order." },
+        sections: { type: "array", maxItems: CHAT_SECTION_MAX_COUNT, items: { type: "string" }, description: "Section ids in the desired display order." },
       }, ["sections"]),
       output: { type: "array", items: chatSectionSchema },
     }, (input, context) => chat.reorderSections(context, input as { sections: string[] })),

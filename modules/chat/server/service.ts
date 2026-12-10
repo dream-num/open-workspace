@@ -2350,15 +2350,19 @@ export function createChat(deps: ChatDeps) {
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions };
     },
 
-    /** Lists the caller's personal custom sidebar sections in display order, filtering to active conversations. */
+    /** Lists the caller's personal custom sidebar sections in display order, filtering to active accessible conversations. */
     async sections(context: ExecutionContext): Promise<ChatSectionView[]> {
-      await callerRole(context);
+      const role = await callerRole(context);
       const [sections, items, active] = await Promise.all([
         repository.sections(context.workspace, context.actor.id),
         repository.sectionItems(context.workspace, context.actor.id),
         repository.activeConversations(context.workspace, context.actor.id),
       ]);
-      const activeIds = new Set(active.map((entry) => entry.id));
+      const activeIds = new Set(
+        active
+          .filter((entry) => (role !== "guest" || admitsGuests(entry)) && (entry.kind !== "self" || entry.lastPosition > 0))
+          .map((entry) => entry.id),
+      );
       const bySection = new Map<string, string[]>();
       for (const item of items) {
         if (!activeIds.has(item.conversation)) continue;
@@ -2390,8 +2394,8 @@ export function createChat(deps: ChatDeps) {
         if (existing.length >= CHAT_SECTION_MAX_COUNT) {
           throw new WorkspaceError("invalid_input", `You can create at most ${CHAT_SECTION_MAX_COUNT} custom sections.`);
         }
-        const lower = name.toLocaleLowerCase();
-        if (existing.some((entry) => entry.name.toLocaleLowerCase() === lower)) {
+        const lower = name.toLowerCase();
+        if (existing.some((entry) => entry.name.toLowerCase() === lower)) {
           throw new WorkspaceError("conflict", `A section named "${name}" already exists.`);
         }
         const position = existing.length ? Math.max(...existing.map((entry) => entry.position)) + 1 : 0;
@@ -2439,8 +2443,8 @@ export function createChat(deps: ChatDeps) {
         if (!existing) throw new WorkspaceError("not_found", "Section not found.");
         if (nextName !== undefined) {
           const all = await store.sections(context.workspace, context.actor.id);
-          const lower = nextName.toLocaleLowerCase();
-          if (all.some((entry) => entry.id !== existing.id && entry.name.toLocaleLowerCase() === lower)) {
+          const lower = nextName.toLowerCase();
+          if (all.some((entry) => entry.id !== existing.id && entry.name.toLowerCase() === lower)) {
             throw new WorkspaceError("conflict", `A section named "${nextName}" already exists.`);
           }
         }

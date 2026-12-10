@@ -46,7 +46,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const [builtinCollapsed, setBuiltinCollapsed] = useState<{ direct: boolean; spaces: boolean }>({ direct: false, spaces: false });
   const [sectionDialog, setSectionDialog] = useState<{ section?: ChatSectionView; assignConversation?: string }>();
   const [dropTarget, setDropTarget] = useState<string | null>(null);
-  const draggingRef = useRef<string | null>(null);
+  const draggingRef = useRef<{ id: string; kind: ConversationView["kind"]; section: string | null } | null>(null);
   const [invitations, setInvitations] = useState<ChatInvitationView[]>([]);
   const [invitationError, setInvitationError] = useState("");
   const [drawer, setDrawer] = useState(() => window.matchMedia?.("(min-width: 900px)").matches ?? true);
@@ -92,9 +92,9 @@ export default function Chat({ app, route, files }: AppPageProps) {
   }, [ready, storage]);
   const offered = translation && translation.scope === storage?.scope && translation.status.message.state === "ready" ? translation.status : undefined;
   const load = useCallback(() => {
-    void chatApi.conversations().then(setConversations, () => setConversations([]));
-    void chatApi.sections().then(setSections, () => setSections([]));
-    void chatApi.invitations().then(setInvitations, () => setInvitations([]));
+    void chatApi.conversations().then(setConversations, () => setConversations((prev) => prev ?? []));
+    void chatApi.sections().then(setSections, () => undefined);
+    void chatApi.invitations().then(setInvitations, () => setInvitations((prev) => prev));
   }, []);
   useEffect(() => {
     if (!storage) return;
@@ -120,29 +120,33 @@ export default function Chat({ app, route, files }: AppPageProps) {
     });
   };
   const toggleCustomCollapsed = (section: ChatSectionView) => {
+    const previous = sections;
     const nextCollapsed = !section.collapsed;
     setSections((prev) => prev.map((entry) => entry.id === section.id ? { ...entry, collapsed: nextCollapsed } : entry));
-    void chatApi.updateSection(section.id, { collapsed: nextCollapsed }).then(load, load);
+    void chatApi.updateSection(section.id, { collapsed: nextCollapsed }).catch(() => setSections(previous));
   };
   const moveSectionOrder = (index: number, delta: -1 | 1) => {
     const target = index + delta;
     if (target < 0 || target >= sections.length) return;
+    const previous = sections;
     const next = [...sections];
     const [moved] = next.splice(index, 1);
     next.splice(target, 0, moved!);
     setSections(next.map((entry, idx) => ({ ...entry, position: idx })));
-    void chatApi.reorderSections(next.map((entry) => entry.id)).then(setSections, load);
+    void chatApi.reorderSections(next.map((entry) => entry.id)).then(setSections, () => setSections(previous));
   };
   const removeSection = (section: ChatSectionView) => {
+    const previous = sections;
     setSections((prev) => prev.filter((entry) => entry.id !== section.id));
-    void chatApi.deleteSection(section.id).then(load, load);
+    void chatApi.deleteSection(section.id).catch(() => setSections(previous));
   };
   const assignConversation = (conversationId: string, targetSectionId: string | null) => {
+    const previous = sections;
     setSections((prev) => prev.map((entry) => {
       const filtered = entry.conversations.filter((id) => id !== conversationId);
       return entry.id === targetSectionId ? { ...entry, conversations: [...filtered, conversationId] } : { ...entry, conversations: filtered };
     }));
-    void chatApi.assignSection(conversationId, targetSectionId).then(load, load);
+    void chatApi.assignSection(conversationId, targetSectionId).catch(() => setSections(previous));
   };
   useEffect(() => {
     if (ready) {
@@ -297,8 +301,16 @@ export default function Chat({ app, route, files }: AppPageProps) {
   const navLink = (href: string, label: string, icon: React.ReactNode, active: boolean) =>
     <a className="ch-shortcut" href={href} aria-current={active ? "page" : undefined}>{icon}<span>{label}</span></a>;
   const DRAG_MIME = "application/x-ow-chat-conversation";
-  const onSectionDragOver = (targetKey: string) => (event: DragEvent<HTMLElement>) => {
-    if (!draggingRef.current && !event.dataTransfer.types.includes(DRAG_MIME)) return;
+  const canDropInto = (targetKey: string, targetSectionId: string | null): boolean => {
+    const dragged = draggingRef.current;
+    if (!dragged) return false;
+    if (dragged.section === targetSectionId) return false;
+    if (targetKey === "default:direct") return dragged.kind !== "space" && dragged.section !== null;
+    if (targetKey === "default:spaces") return dragged.kind === "space" && dragged.section !== null;
+    return true;
+  };
+  const onSectionDragOver = (targetKey: string, targetSectionId: string | null) => (event: DragEvent<HTMLElement>) => {
+    if (!canDropInto(targetKey, targetSectionId) && !(draggingRef.current === null && event.dataTransfer.types.includes(DRAG_MIME))) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dropTarget !== targetKey) setDropTarget(targetKey);
@@ -308,25 +320,35 @@ export default function Chat({ app, route, files }: AppPageProps) {
       setDropTarget(null);
     }
   };
-  const onSectionDrop = (targetSectionId: string | null) => (event: DragEvent<HTMLElement>) => {
+  const onSectionDrop = (targetKey: string, targetSectionId: string | null) => (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     setDropTarget(null);
-    const convId = event.dataTransfer.getData(DRAG_MIME) || draggingRef.current;
+    const dragged = draggingRef.current;
+    const convId = event.dataTransfer.getData(DRAG_MIME) || dragged?.id;
     draggingRef.current = null;
     if (!convId) return;
+    const item = allConversations.find((entry) => entry.id === convId);
     const currentSection = sectionByConversation.get(convId) ?? null;
-    if (currentSection !== targetSectionId) assignConversation(convId, targetSectionId);
+    if (currentSection === targetSectionId) return;
+    if (targetKey === "default:direct" && item?.kind === "space") return;
+    if (targetKey === "default:spaces" && item && item.kind !== "space") return;
+    assignConversation(convId, targetSectionId);
   };
   const unreadSummary = (items: ConversationView[]) => {
     let unread = 0;
     let threads = 0;
+    let mentions = 0;
     for (const item of items) {
       unread += item.unread;
       threads += item.threadUnread;
+      mentions += item.mentions;
     }
-    if (unread > 0) return <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: unread })}>{unread}</span>;
-    if (threads > 0) return <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: threads })}/>;
-    return null;
+    if (!unread && !threads && !mentions) return null;
+    return <>
+      {mentions > 0 && <span className="ch-badge mention" aria-label={t("chat.mentioned")}>@</span>}
+      {unread > 0 ? <span className="ch-badge" aria-label={t("chat.unreadMessages", { count: unread })}>{unread}</span>
+        : threads > 0 && <span className="ch-dot" aria-label={t("chat.unreadThreads", { count: threads })}/>}
+    </>;
   };
   const conversationLink = (view: ConversationView) => {
     const name = nameOf(view, me, t);
@@ -341,7 +363,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
       className="ch-nav-row"
       draggable
       onDragStart={(event) => {
-        draggingRef.current = view.id;
+        draggingRef.current = { id: view.id, kind: view.kind, section: assignedSectionId };
         event.dataTransfer.setData(DRAG_MIME, view.id);
         event.dataTransfer.effectAllowed = "move";
       }}
@@ -426,16 +448,18 @@ export default function Chat({ app, route, files }: AppPageProps) {
           className={`ch-section ${dropTarget === "default:direct" ? "drop-target" : ""}`}
           data-section="direct"
           aria-label={t("chat.directMessages")}
-          onDragOver={onSectionDragOver("default:direct")}
+          onDragOver={onSectionDragOver("default:direct", null)}
           onDragLeave={onSectionDragLeave("default:direct")}
-          onDrop={onSectionDrop(null)}
+          onDrop={onSectionDrop("default:direct", null)}
         >
           <div className="ch-section-head">
-            <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.direct} onClick={() => toggleBuiltinCollapsed("direct")}>
-              {builtinCollapsed.direct ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-              <h2>{t("chat.directMessages")}</h2>
-              {builtinCollapsed.direct && unreadSummary([...(unassignedSelf ? [unassignedSelf] : []), ...direct])}
-            </button>
+            <h2 className="ch-section-heading">
+              <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.direct} onClick={() => toggleBuiltinCollapsed("direct")}>
+                {builtinCollapsed.direct ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
+                <span className="ch-section-title">{t("chat.directMessages")}</span>
+                {builtinCollapsed.direct && unreadSummary([...(unassignedSelf ? [unassignedSelf] : []), ...direct])}
+              </button>
+            </h2>
           </div>
           {!builtinCollapsed.direct && <>
             {unassignedSelf && conversationLink(unassignedSelf)}
@@ -448,16 +472,18 @@ export default function Chat({ app, route, files }: AppPageProps) {
           className={`ch-section ${dropTarget === "default:spaces" ? "drop-target" : ""}`}
           data-section="spaces"
           aria-label={t("chat.spaces")}
-          onDragOver={onSectionDragOver("default:spaces")}
+          onDragOver={onSectionDragOver("default:spaces", null)}
           onDragLeave={onSectionDragLeave("default:spaces")}
-          onDrop={onSectionDrop(null)}
+          onDrop={onSectionDrop("default:spaces", null)}
         >
           <div className="ch-section-head">
-            <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.spaces} onClick={() => toggleBuiltinCollapsed("spaces")}>
-              {builtinCollapsed.spaces ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-              <h2>{t("chat.spaces")}</h2>
-              {builtinCollapsed.spaces && unreadSummary(spaces)}
-            </button>
+            <h2 className="ch-section-heading">
+              <button type="button" className="ch-section-toggle" aria-expanded={!builtinCollapsed.spaces} onClick={() => toggleBuiltinCollapsed("spaces")}>
+                {builtinCollapsed.spaces ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
+                <span className="ch-section-title">{t("chat.spaces")}</span>
+                {builtinCollapsed.spaces && unreadSummary(spaces)}
+              </button>
+            </h2>
           </div>
           {!builtinCollapsed.spaces && (spaces.length ? spaces.map(conversationLink) : <p className="ch-nav-empty">{t("chat.noSpaces")}</p>)}
         </section>
@@ -468,16 +494,18 @@ export default function Chat({ app, route, files }: AppPageProps) {
             className={`ch-section ch-section-custom ${dropTarget === sec.id ? "drop-target" : ""}`}
             data-section={sec.id}
             aria-label={sec.name}
-            onDragOver={onSectionDragOver(sec.id)}
+            onDragOver={onSectionDragOver(sec.id, sec.id)}
             onDragLeave={onSectionDragLeave(sec.id)}
-            onDrop={onSectionDrop(sec.id)}
+            onDrop={onSectionDrop(sec.id, sec.id)}
           >
             <div className="ch-section-head">
-              <button type="button" className="ch-section-toggle" aria-expanded={!sec.collapsed} onClick={() => toggleCustomCollapsed(sec)}>
-                {sec.collapsed ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
-                <h2>{sec.name}</h2>
-                {sec.collapsed && unreadSummary(items)}
-              </button>
+              <h2 className="ch-section-heading">
+                <button type="button" className="ch-section-toggle" aria-expanded={!sec.collapsed} onClick={() => toggleCustomCollapsed(sec)}>
+                  {sec.collapsed ? <ChevronRight size={16}/> : <ChevronDown size={16}/>}
+                  <span className="ch-section-title">{sec.name}</span>
+                  {sec.collapsed && unreadSummary(items)}
+                </button>
+              </h2>
               <Popover className="ch-section-menu" label={t("chat.sections.options", { name: sec.name })} icon={<EllipsisVertical size={16}/>}>
                 <button type="button" onClick={() => setSectionDialog({ section: sec })}><Pencil size={16}/><span>{t("chat.sections.rename")}</span></button>
                 <button type="button" disabled={index === 0} onClick={() => moveSectionOrder(index, -1)}><ArrowUp size={16}/><span>{t("chat.sections.moveUp")}</span></button>

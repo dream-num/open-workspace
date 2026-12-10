@@ -623,6 +623,7 @@ export function SectionDialog({
   const [name, setName] = useState(section?.name ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [createdId, setCreatedId] = useState<string>();
   async function submit(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
@@ -633,9 +634,10 @@ export function SectionDialog({
       if (section) {
         await chatApi.updateSection(section.id, { name: trimmed });
       } else {
-        const created = await chatApi.createSection(trimmed);
+        const targetId = createdId ?? (await chatApi.createSection(trimmed)).id;
+        if (!createdId) setCreatedId(targetId);
         if (assignConversation) {
-          await chatApi.assignSection(assignConversation, created.id);
+          await chatApi.assignSection(assignConversation, targetId);
         }
       }
       onSaved();

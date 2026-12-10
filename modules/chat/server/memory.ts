@@ -935,7 +935,19 @@ export function memoryChat(): ChatRepository {
         return stored && stored.user === user ? copy(stored) : undefined;
       },
       async putSection(entry) {
-        t().sections.set(key(entry.workspace, entry.id), copy(entry));
+        const k = key(entry.workspace, entry.id);
+        const existing = t().sections.get(k);
+        if (existing) {
+          t().sections.set(k, {
+            ...existing,
+            name: entry.name,
+            position: entry.position,
+            collapsed: entry.collapsed,
+            changedAt: entry.changedAt,
+          });
+          return;
+        }
+        t().sections.set(k, copy(entry));
       },
       async deleteSection(workspace, user, id) {
         const stored = t().sections.get(key(workspace, id));

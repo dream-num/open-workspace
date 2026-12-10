@@ -2,8 +2,11 @@ import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { registerMessages } from "@open-workspace/client-core/i18n";
-import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import { FORM_KIND, FORM_RESOURCE_TYPE, type FormDefinition } from "@open-workspace/forms-contracts";
+import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
+import sprite from "./product-mark.svg?no-inline";
+
+const FormsMark = artworkIcon(sprite, "app-forms");
 
 registerMessages("forms", {
   "en-US": () => import("./messages"),
@@ -39,8 +42,8 @@ function FormMiniature({ templateId }: MiniatureProps) {
 export const forms: AppManifest = {
   id: "forms",
   name: "Forms",
-  color: "#673ab7",
-  icon: ClipboardList,
+  color: "#7746c0",
+  icon: FormsMark,
   Page: lazy(() => import("./FormsApp")),
   publicPage: { path: "public-forms", Page: lazy(() => import("./PublicForm")) },
   kinds: [
@@ -49,8 +52,8 @@ export const forms: AppManifest = {
       label: "Form",
       plural: "Forms",
       title: "Untitled form",
-      color: "#673ab7",
-      icon: ClipboardList,
+      color: "#7746c0",
+      icon: FormsMark,
       frame: "page",
       create: async ({ parentId, name, templateId }) => {
         const created = await callCapability<FormDefinition>("forms.form.create", {

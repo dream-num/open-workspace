@@ -2,8 +2,12 @@ import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { callCapability } from "@open-workspace/client-core/capabilities";
-import { AppWindow, Building } from "@open-workspace/client-core/ui/icons";
+import { Building } from "@open-workspace/client-core/ui/icons";
 import { COMPANY_HOME, PUBLISHED_SITE, SITE_KIND, type CompanyHomeEntry } from "@open-workspace/sites-contracts";
+import { artworkIcon } from "@open-workspace/client-core/ui/symbol";
+import sprite from "./product-mark.svg?no-inline";
+
+const SitesMark = artworkIcon(sprite, "app-sites");
 
 const SITE_PAGE_TYPE = ["sites", "page"].join(".");
 
@@ -34,14 +38,14 @@ function SiteMiniature({ templateId }: MiniatureProps) {
 export const sites: AppManifest = {
   id: "sites",
   name: "Sites",
-  color: "#5e35b1",
-  icon: AppWindow,
+  color: "#5069ca",
+  icon: SitesMark,
   startPage: true,
   Page: lazy(() => import("./Sites")),
   publicPage: { path: "public-sites", Page: lazy(() => import("./PublicSite")) },
   title: (route, _files, t) => route.startsWith("/sites/preview/") ? t("sites.previewTitle") : undefined,
   kinds: [{
-    id: SITE_KIND, label: "Site", plural: "Sites", title: "Untitled site", color: "#5e35b1", icon: AppWindow, frame: "sheet",
+    id: SITE_KIND, label: "Site", plural: "Sites", title: "Untitled site", color: "#5069ca", icon: SitesMark, frame: "sheet",
     View: lazy(() => import("./Editor")), Miniature: SiteMiniature,
     templates: [
       { id: "event", name: "Event", subtitle: "Personal" },

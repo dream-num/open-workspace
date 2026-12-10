@@ -39,7 +39,7 @@ import { composing, limited, limitedInput, NAME_LENGTH, UserText } from "@open-w
 import { AppsLauncher, download, errorText, FileDialog, filePath, ProductIcon, ShareDialog, type Action, NewMark } from "@open-workspace/client-core/shell";
 import { AppPanels } from "@open-workspace/client-core/panels";
 import { createFile, createFromUpload, deleteFile, duplicateFile, filesChanged, filesPlace, readContent, sharingHere, updateFile } from "@open-workspace/client-core/storage";
-import { convertsOnUpload, editorsFor, officeFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
+import { convertsOnUpload, editorsFor, uploadFormatLabel, uploadIcon, uploadTone, viewerFor } from "@open-workspace/client-core/uploads";
 import { RESUMABLE_ABOVE } from "@open-workspace/drive-contracts/uploads";
 import type { MenuEntry, MenuItem, OpenMenu } from "./menus";
 import { FileLabelsEditor } from "./FileLabelsEditor";
@@ -838,7 +838,7 @@ export function Drive({ route, files }: AppPageProps) {
   const sample = (file: WorkspaceFile) => file.firstDaySample && <small>{t("drive.firstDaySample")}</small>;
   const formatBadge = (file: WorkspaceFile) => {
     if (file.kind !== "upload") return null;
-    const format = officeFormatLabel(file);
+    const format = uploadFormatLabel(file);
     return format ? <span className={`dr-format-badge tone-${uploadTone(file)}`} data-testid="drive-format-badge">{format}</span> : null;
   };
   const labelBadges = (file: WorkspaceFile) => file.labels?.length
@@ -865,11 +865,16 @@ export function Drive({ route, files }: AppPageProps) {
   </div>;
   const card = (file: WorkspaceFile) => <div key={file.id} role="gridcell" className={`dr-item dr-card ${home ? "with-reason" : ""}`}
     aria-describedby={home ? `dr-foot-${file.id}` : undefined} {...itemProps(file)}>
-    <div className="dr-card-head"><FileMark file={file}/><strong title={file.name}><UserText>{file.name}</UserText></strong>{formatBadge(file)}{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
+    <div className="dr-card-head">{file.kind !== "upload" && <FileMark file={file}/>}
+      {isDocument(file.kind) && <small className="dr-card-app">{t(productName(file.kind))}</small>}
+      {file.kind === "upload" && (formatBadge(file) ?? <FileMark file={file}/>)}
+      <strong title={file.name}><UserText>{file.name}</UserText></strong>{sample(file)}{aiDisclosureBadge(file)}{lockBadge(file)}{labelBadges(file)}{shield(file)}
       {file.starred && <StarFilled size={14} className="dr-starred" aria-label={t("drive.starred")}/>}{more(file)}</div>
     <div className={`dr-card-thumb ${kindById(file.kind)?.margins ? "padded" : ""} ${file.kind === "project" ? "dr-drive-thumb" : ""}`}>
       {isDocument(file.kind) && file.protected ? <Miniature kind={file.kind} templateId={file.templateId}/>
-        : isDocument(file.kind) ? <Cover file={file}><Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/></Cover>
+        : isDocument(file.kind) ? <Cover file={file}>{file.preview || file.templateId
+          ? <Miniature kind={file.kind} templateId={file.templateId} preview={file.preview}/>
+          : <span className="dr-card-glyph"><FileMark file={file} size={40}/></span>}</Cover>
         : file.kind === "project" ? <SharedDriveCover file={file}/>
         : !driveList && file.preview?.startsWith("data:image/") ? <img src={file.preview} alt="" loading="lazy" draggable={false}/>
           : !driveList && !file.protected && hasCover(file) ? <Cover file={file}><span className="dr-card-glyph"><FileMark file={file} size={64}/>{file.kind === "upload" && <small className="dr-card-glyph-label">{typeLabel(file, t)}</small>}</span></Cover>

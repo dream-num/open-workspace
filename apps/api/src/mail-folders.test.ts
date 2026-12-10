@@ -176,12 +176,19 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.ok(!graceHears.some((event) => event.type === "mail.draft.changed"), "Grace hears nothing of Ada's drafts");
 
     // A program preparing a reply can leave its subject and recipients to the selected message.
-    const reply = await tool<{ draft: { id: string } }>("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, text: "Ready for review" }, grace);
+    const reply = await tool<{ draft: { id: string } }>("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, messages: [inbox[0].id], text: "Ready for review" }, grace);
     const reopened = await ok<{ draft: { to: string[]; subject: string; text: string } }>("mail.draft.get", { mailbox: BOB, draft: reply.draft.id }, grace);
     assert.deepEqual([reopened.draft.to, reopened.draft.subject, reopened.draft.text], [[ALICE], "Re: Kickoff", "Ready for review"]);
     assert.equal((await ok<{ total: number }>("mail.message.search", { mailbox: BOB, folder: "sent" }, grace)).total, 0);
     assert.equal(await refusedTool("mail_draft_save", { mailbox: BOB, reply: inbox[0].id, text: "Private" }, ada), true);
-    await ok("mail.draft.discard", { mailbox: BOB, draft: reply.draft.id }, grace);
+    const revised = await ok<{ draft: { id: string; attachments: { name: string; blobId: string }[] } }>("mail.draft.save", {
+      mailbox: BOB, draft: reply.draft.id, keep: [], messages: [inbox[0].id], text: "Updated review",
+    }, grace);
+    assert.deepEqual(revised.draft.attachments.map(file => file.name), ["Kickoff.eml"]);
+    const snapshot = await tool<{ content: string }>("mail_attachment_get", { mailbox: BOB, message: revised.draft.id, attachment: revised.draft.attachments[0].blobId }, grace);
+    const original = await ok<{ content: string }>("mail.message.original.get", { mailbox: BOB, message: inbox[0].id }, grace);
+    assert.equal(snapshot.content, original.content);
+    await ok("mail.draft.discard", { mailbox: BOB, draft: revised.draft.id }, grace);
 
     // Each employee activates the same Flow. Only a current reader may see a mailbox event or its inputs.
     assert.ok((await ok<{ name: string }[]>("automation.function.list", {}, grace)).some(item => item.name === "mail.message.star:1@default"));

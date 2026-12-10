@@ -155,6 +155,7 @@ export interface DraftInput {
   subject?: string;
   text?: string;
   attachments?: SendInput["attachments"];
+  messages?: string[];
   keep?: string[];
   reply?: string;
 }
@@ -1715,7 +1716,7 @@ export function createMail(deps: {
         if (answered.messageId) { inReplyTo = answered.messageId; references = [...answered.references, answered.messageId]; }
       }
       const kept = (before?.attachments ?? []).filter((file) => !input.keep || input.keep.includes(file.blobId));
-      const added = files(input.attachments);
+      const added = [...files(input.attachments), ...await attachedMessages(context, mailbox.address, input.messages)];
       await checkSize(context.workspace, [...kept, ...added], "outbound");
       const draftPolicy = await settings.securityPolicy(context.workspace);
       const draftScan = scanForMalware({ text: input.text ?? "", attachments: [...kept.map((file) => ({ name: file.name })), ...added] }, draftPolicy);

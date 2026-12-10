@@ -326,7 +326,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await expect(ada.getByText("Ordinary mail: encrypted between servers only where both support it, and not end-to-end encrypted.")).toBeVisible();
     await ada.getByRole("button", { name: "Forward as attachment" }).click();
     const composer = ada.getByRole("dialog", { name: "Fwd: Notes" });
-    await expect(composer.getByRole("list", { name: "Attached messages" })).toContainText("Notes.eml");
+    await expect(composer.getByText("Notes.eml", { exact: true })).toBeVisible();
     await composer.getByLabel("To", { exact: true }).fill(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test, carol@outside.example`);
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
@@ -337,8 +337,19 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
     await expect(cards).toContainText(`${BOB}, defer@openworkspace.test, nobody@openworkspace.test can't open this file.`);
     await expect(cards).toContainText("carol@outside.example is outside your organization");
     await expect(cards.getByRole("button", { name: "Share in Drive" })).toBeVisible();
-    await composer.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(ada.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test");
+    await composer.getByRole("button", { name: "Save & close" }).click();
+    await expect(composer).toHaveCount(0);
+    const [draftTab] = await Promise.all([
+      ada.context().waitForEvent("page"),
+      ada.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: /^Drafts/ }).click({ button: "middle" }),
+    ]);
+    try {
+      await draftTab.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Fwd: Notes/ }).click();
+      const reopened = draftTab.getByRole("dialog", { name: "Fwd: Notes" });
+      await expect(reopened.getByText("Notes.eml", { exact: true })).toHaveCount(1);
+      await reopened.getByRole("button", { name: "Send", exact: true }).click();
+      await expect(draftTab.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test");
+    } finally { await draftTab.close(); }
 
     // Ada sees each recipient's delivery under what she sent (MAT-03).
     await ada.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent" }).click();

@@ -738,7 +738,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
           mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
           to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text,
-          attachments: writing.attachments, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
+          attachments: writing.attachments, messages: writing.messages, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
           reply: { ...messageField, description: "For a new draft: the message it answers." },
         } },
         output: draftAnswer,

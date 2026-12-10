@@ -82,30 +82,40 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const done = useRef(false);
   const finishing = useRef<{ keep: boolean; result: Promise<boolean> } | undefined>(undefined);
   const [closing, setClosing] = useState(false);
-  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.id);
+  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.messages?.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
   const save = () => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
       const now = latest.current;
-      if (!keeps || done.current || now.synced || !written(now)) return now;
+      if (!keeps || done.current || (now.synced && !now.messages?.length) || !written(now)) return now;
       setSaved("saving");
       try {
         const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
         const answer = await mailApi.saveDraft({
           mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: draftText(now, window.location.origin),
           attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
+          ...(now.messages?.length ? { messages: now.messages.map(entry => entry.id) } : {}),
           ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
         });
         // Replacing an IMAP or Gmail message gives every part a new provider ID, including retained files.
         const uploaded = [...now.attachments.filter(file => file.blobId), ...pending];
         const current = latest.current;
-        const next: Draft = { ...current, id: answer.draft.id, synced: current === now, attachments: current.attachments.map((file) => {
+        const attachments = current.attachments.map((file) => {
           const savedFile = answer.draft.attachments[uploaded.indexOf(file)];
           return savedFile ? { ...file, blobId: savedFile.blobId } : file;
-        }) };
+        });
+        // A forwarded original becomes a file of the provider draft on the first successful save.
+        const messages = [];
+        for (const entry of current.messages ?? []) {
+          const index = now.messages?.indexOf(entry) ?? -1;
+          const file = index < 0 ? undefined : answer.draft.attachments[uploaded.length + index];
+          if (file) attachments.push(file);
+          else messages.push(entry);
+        }
+        const next: Draft = { ...current, id: answer.draft.id, synced: current === now && !messages.length, attachments, messages: messages.length ? messages : undefined };
         latest.current = next;
         if (!done.current) onChange(next);
-        setSaved(current === now ? "saved" : undefined);
+        setSaved(next.synced ? "saved" : undefined);
         return next;
       } catch (failure) {
         setSaved({ problem: errorText(failure) });
@@ -121,7 +131,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     if (!keeps) return;
     const timer = window.setTimeout(() => { if (!finishing.current) void save(); }, SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [changed, draft.cards, keeps]);
+  }, [changed, draft.cards, draft.messages, keeps]);
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -300,13 +310,14 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     const kept = draft.mode === "draft" ? await save() : await saving.current;
     if (draft.mode === "draft" && !kept) { setSending(false); return; }
     done.current = true;
+    const ready = latest.current;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
       text: draftText(draft, window.location.origin),
       // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
-      attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
-      ...(draft.messages?.length ? { messages: draft.messages.map((entry) => entry.id) } : {}),
-      ...(latest.current.id ? { draft: latest.current.id, keep: draft.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
+      attachments: ready.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
+      ...(ready.messages?.length ? { messages: ready.messages.map((entry) => entry.id) } : {}),
+      ...(ready.id ? { draft: ready.id, keep: ready.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
     };
     try {
       const outcome = draft.mode === "draft" && kept?.id ? await mailApi.sendDraft(draft.from, kept.id, draft.send)

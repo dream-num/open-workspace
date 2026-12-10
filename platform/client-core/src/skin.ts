@@ -48,7 +48,7 @@ export const skinClasses: readonly string[] = [
   "ow-iw-btn", "ow-iw-card", "ow-iw-check", "ow-iw-code", "ow-iw-dialog", "ow-iw-err", "ow-iw-field", "ow-iw-grid",
   "ow-iw-hint", "ow-iw-info", "ow-iw-job-head", "ow-iw-job-title", "ow-iw-lead", "ow-iw-ok", "ow-iw-pill",
   "ow-iw-section-head", "ow-iw-stat", "ow-iw-stats", "ow-iw-tab", "ow-iw-table", "ow-iw-table-wrap", "ow-iw-tabs",
-  "ow-iw-warn", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
+  "ow-iw-warn", "ow-kept", "ow-kept-dock", "ow-kept-place", "ow-layer", "ow-list", "ow-list-item", "ow-list-mark", "ow-menu",
   "ow-menu-arrow", "ow-menu-item", "ow-menu-mark", "ow-menu-separator", "ow-menubar", "ow-menubar-button", "ow-mirror",
   "ow-mode", "ow-mode-item", "ow-panel", "ow-panel-body", "ow-panel-button", "ow-panel-close", "ow-panel-head",
   "ow-popover-custom", "ow-popover-reset", "ow-popup",

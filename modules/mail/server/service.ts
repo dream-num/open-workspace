@@ -15,7 +15,7 @@ import { administers } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ADDRESS as ADDRESS, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
   renderMailMergeTemplate,
   type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
   type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
@@ -68,7 +68,6 @@ export const OUTSIDE_ADDRESS = "check@outside.invalid";
 /** How long a message from Alice may take to reach Bob: MAIL-091's five seconds. */
 const ARRIVAL_MS = 5_000;
 /** An address as Web Mail takes it: one @, something on both sides, no spaces or angle brackets. */
-const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 const HOSTNAME = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 function isLoopbackIp(address: string): boolean {
@@ -156,6 +155,7 @@ export interface DraftInput {
   subject?: string;
   text?: string;
   attachments?: SendInput["attachments"];
+  messages?: string[];
   keep?: string[];
   reply?: string;
 }
@@ -586,6 +586,19 @@ export function createMail(deps: {
     return found;
   }
 
+  async function readAttachmentBytes(context: ExecutionContext, target: Target, attachments: NonNullable<OutgoingMessage["attachments"]>) {
+    const list: { name: string; type: string; bytes: Uint8Array }[] = [];
+    for (const file of attachments) {
+      if ("bytes" in file) {
+        list.push(file);
+      } else {
+        const bytes = await providerFor(target.mailbox.provider).download(context.workspace, target.access, file);
+        list.push({ name: file.name, type: file.type, bytes });
+      }
+    }
+    return list;
+  }
+
   /**
    * Sends once (MAIL-021). The send is kept with its id and the Message-ID the workspace made before it is
    * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
@@ -602,22 +615,8 @@ export function createMail(deps: {
     await checkSize(context.workspace, message.attachments, "outbound");
     const policy = await settings.securityPolicy(context.workspace);
     const from = target.mailbox.address;
-    // Resolve blobId-only attachments (e.g. saved drafts or forwarded files) once when needed for scanning or SMTP relay.
-    let resolvedAttachments: { name: string; type: string; bytes: Uint8Array }[] | undefined;
-    const loadAttachments = async () => {
-      if (resolvedAttachments) return resolvedAttachments;
-      const list: { name: string; type: string; bytes: Uint8Array }[] = [];
-      for (const file of message.attachments ?? []) {
-        if ("bytes" in file) {
-          list.push(file);
-        } else {
-          const bytes = await providerFor(target.mailbox.provider).download(context.workspace, target.access, file);
-          list.push({ name: file.name, type: file.type, bytes });
-        }
-      }
-      resolvedAttachments = list;
-      return list;
-    };
+    let resolvedAttachments: ReturnType<typeof readAttachmentBytes> | undefined;
+    const loadAttachments = () => resolvedAttachments ??= readAttachmentBytes(context, target, message.attachments ?? []);
     // BP22: scan outbound body and attachments (including kept/forwarded blobId attachments) for malware and executables.
     const scanAttachments = policy.virusScanEnabled
       ? await loadAttachments()
@@ -1015,10 +1014,13 @@ export function createMail(deps: {
     return { mailbox: { address, name: address, provider: "stalwart", kind: "personal", rights: { read: false, sendAs: true, manage: false } }, access: { address }, senderGrant: { grant, review } };
   }
 
+  async function composedFiles(context: ExecutionContext, target: Target, input: SendInput) {
+    return [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)];
+  }
   async function composedNew(context: ExecutionContext, target: Target, input: SendInput): Promise<Composed> {
     return {
       to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: input.subject?.trim() ?? "", text: input.text ?? "",
-      attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+      attachments: await composedFiles(context, target, input),
     };
   }
   async function composedReply(context: ExecutionContext, target: Target, input: ReplyInput): Promise<Composed> {
@@ -1033,7 +1035,7 @@ export function createMail(deps: {
       to, cc, bcc: addresses(input.bcc, "bcc"), subject: prefixed("Re", input.subject ?? message.subject),
       text: `${written}\n\nOn ${new Date(message.receivedAt).toUTCString()}, ${message.from} wrote:\n${quoted(message.text)}`,
       ...(message.messageId ? { inReplyTo: message.messageId, references: [...message.references, message.messageId] } : {}),
-      attachments: [...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+      attachments: await composedFiles(context, target, input),
     };
   }
   async function composedForward(context: ExecutionContext, target: Target, input: ForwardInput): Promise<Composed> {
@@ -1043,7 +1045,7 @@ export function createMail(deps: {
     return {
       to: addresses(input.to, "to"), cc: addresses(input.cc, "cc"), bcc: addresses(input.bcc, "bcc"), subject: prefixed("Fwd", input.subject ?? message.subject),
       text: `${input.text ?? ""}\n\n${header.join("\n")}\n\n${message.text}`,
-      attachments: [...message.attachments as MailAttachment[], ...await draftFiles(context, target, input), ...files(input.attachments), ...await attachedMessages(context, input.mailbox, input.messages)],
+      attachments: [...message.attachments as MailAttachment[], ...await composedFiles(context, target, input)],
     };
   }
   async function composedDraft(context: ExecutionContext, target: Target, id: string): Promise<{ draft: MailDraft; message: Composed }> {
@@ -1716,7 +1718,7 @@ export function createMail(deps: {
         if (answered.messageId) { inReplyTo = answered.messageId; references = [...answered.references, answered.messageId]; }
       }
       const kept = (before?.attachments ?? []).filter((file) => !input.keep || input.keep.includes(file.blobId));
-      const added = files(input.attachments);
+      const added = [...files(input.attachments), ...await attachedMessages(context, mailbox.address, input.messages)];
       await checkSize(context.workspace, [...kept, ...added], "outbound");
       const draftPolicy = await settings.securityPolicy(context.workspace);
       const draftScan = scanForMalware({ text: input.text ?? "", attachments: [...kept.map((file) => ({ name: file.name })), ...added] }, draftPolicy);
@@ -2599,10 +2601,9 @@ export function createMail(deps: {
 
     /** Sends personalized bulk email (mail merge): each recipient receives an individual message without seeing others. */
     async bulkSend(context: ExecutionContext, input: {
-      mailbox: string; send?: string; subject: string; text: string;
+      mailbox: string; send?: string; subject: string; text: string; textSuffix?: string;
       recipients: MailBulkRecipient[];
-      attachments?: SendInput["attachments"];
-    }): Promise<MailBulkSendOutcome> {
+    } & Pick<SendInput, "attachments" | "draft" | "keep" | "messages">): Promise<MailBulkSendOutcome> {
       const target = await use(context, input.mailbox, "sendAs");
       if (!input.recipients.length) throw new WorkspaceError("invalid_input", "Provide at least one recipient for mail merge.");
       if (input.recipients.length > 100) throw new WorkspaceError("invalid_input", "A mail merge batch accepts at most 100 recipients.");
@@ -2616,13 +2617,15 @@ export function createMail(deps: {
         unique.push({ address: addr, fields: entry.fields });
       }
       const batchId = input.send?.trim() || randomUUID();
-      const decodedFiles = files(input.attachments);
-      await checkSize(context.workspace, decodedFiles, "outbound");
+      const selectedFiles = await composedFiles(context, target, input);
+      await checkSize(context.workspace, selectedFiles, "outbound");
+      // Every recipient gets the same bytes even if the provider replaces the draft during the batch.
+      const decodedFiles = await readAttachmentBytes(context, target, selectedFiles);
       const results: MailBulkResultItem[] = [];
       for (let index = 0; index < unique.length; index++) {
         const entry = unique[index];
         const renderedSubject = renderMailMergeTemplate(input.subject, entry.fields).trim();
-        const renderedText = renderMailMergeTemplate(input.text, entry.fields);
+        const renderedText = renderMailMergeTemplate(input.text, entry.fields) + (input.textSuffix ?? "");
         const perRecipientSendId = `${batchId}-${index + 1}`.slice(0, 128);
         try {
           const outcome = await deliver(

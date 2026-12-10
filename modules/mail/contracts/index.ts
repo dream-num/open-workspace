@@ -662,6 +662,8 @@ export function cardLinksOf(text: string, origin: string): { file: string; link:
   return found;
 }
 
+export const MAIL_ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+
 /** The most a message's files may weigh together, as Gmail allows: 25 MB (support.google.com/mail/answer/6584). */
 export const MAIL_ATTACHMENTS_LIMIT = 25 * 1024 * 1024;
 

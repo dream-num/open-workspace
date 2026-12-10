@@ -1,3 +1,5 @@
+import { cardLinksOf, mailCardLink } from "@open-workspace/mail-contracts";
+
 /*
  * A message being written, kept in the page per person and per mailbox (MAIL-023): a draft keeps the address it was
  * started from, and the mailbox in use shows only its own. The page keeps it for the browser's session, so that
@@ -7,7 +9,12 @@
 
 /** A file of a draft: with its content while only the page has it, with `blobId` once the provider keeps it. */
 export interface DraftFile { name: string; type: string; size: number; content?: string; blobId?: string }
+
+export const attachmentSize = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
+  ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
+
 export interface Draft {
+  inReplyTo?: string;
   /** The send's id, the same for every attempt to send this message (MAIL-021). */
   send: string;
   /** `draft`: one opened again from the Drafts, sent as it is kept there. */
@@ -32,6 +39,34 @@ export interface Draft {
   cards?: { file: string; name: string; kind?: string }[];
 }
 
+/** Keep Drive cards in the provider's plain-text draft in the same form recipients receive. */
+export function draftText(draft: Pick<Draft, "text" | "cards">, origin: string): string {
+  if (!draft.cards?.length) return draft.text;
+  const links = draft.cards.map(card => `${card.name.replace(/[\r\n]+/g, " ")}\n${mailCardLink(origin, card.file)}`);
+  return [draft.text, ...links].join("\n\n") + "\n";
+}
+
+export function reopenDraftBody(text: string, origin: string, cached?: Draft): Pick<Draft, "text" | "cards" | "synced"> {
+  if (cached?.cards?.length) {
+    if (draftText(cached, origin) === text) return { text: cached.text, cards: cached.cards, synced: true };
+    // Older clients saved the body alone. A matching provider draft ID can still recover its local cards.
+    if (cached.text === text) return { text, cards: cached.cards, synced: false };
+  }
+  let body = text.replace(/\r\n/g, "\n").replace(/\n$/, "");
+  const cards: NonNullable<Draft["cards"]> = [];
+  while (true) {
+    const start = body.lastIndexOf("\n\n");
+    if (start < 0) break;
+    const [name, link, ...rest] = body.slice(start + 2).split("\n");
+    if (!name || !link || rest.length) break;
+    const [card] = cardLinksOf(link, origin);
+    if (!card || link !== mailCardLink(origin, card.file)) break;
+    cards.push({ name, file: card.file });
+    body = body.slice(0, start);
+  }
+  return cards.length ? { text: body, cards: cards.reverse(), synced: true } : { text, synced: true };
+}
+
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function draftsOf(storage: Store, user: string) {
@@ -45,12 +80,14 @@ export function draftsOf(storage: Store, user: string) {
         return undefined;
       }
     },
-    /** Keeps the draft under the mailbox it is from; its files are left out when the browser has no room for them. */
+    /** The provider already has uploaded files. Only local files need their bytes in the session. */
     put(draft: Draft) {
+      const attachments = draft.attachments.map(file => draft.id && file.blobId
+        ? { name: file.name, type: file.type, size: file.size, blobId: file.blobId } : file);
       try {
-        storage.setItem(key(draft.from), JSON.stringify(draft));
+        storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments }));
       } catch {
-        try { storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments: [] })); } catch { /* No room at all: it stays on screen only. */ }
+        try { storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments: attachments.filter(file => file.blobId) })); } catch { /* No room at all: it stays on screen only. */ }
       }
     },
     remove(mailbox: string) { storage.removeItem(key(mailbox)); },

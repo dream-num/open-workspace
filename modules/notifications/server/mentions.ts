@@ -10,6 +10,7 @@ import type { Authorization } from "@open-workspace/server-core/authorization";
 import { placesOf, type ConfigurationService } from "@open-workspace/server-core/config/service";
 import type { Events } from "@open-workspace/server-core/events";
 import type { Memberships } from "@open-workspace/server-core/memberships";
+import type { MentionAlerts } from "@open-workspace/server-core/notifications";
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { NotificationsRepository, StoredPendingMention } from "./repository.ts";
 
@@ -34,6 +35,9 @@ import type { NotificationsRepository, StoredPendingMention } from "./repository
  *   task fails and is tried again: nobody is told on a guess. The notification's key makes a second attempt tell
  *   nobody twice (PEO-006), so a held mention is told exactly once.
  * - A delay of 0 holds nothing: the mention is told at once, unless a removal of it was handled first.
+ * - An alert a module asks for apart from its mention events (Chat's `chat.alert.requested`) carries nothing of what
+ *   its person chose: whether it tells them anything is asked of that module on the server when it is due
+ *   (`MENTION_ALERTS`), so a member's mute, None or pause reaches nobody else by any event.
  *
  * The author learns of each step by an event about their own inbox, which the live channel carries to them alone.
  */
@@ -58,8 +62,11 @@ export interface MentionToHold {
   request: NotificationRequest;
   /** What the person was told under the same key before is taken back when this is told. */
   replaces?: boolean;
-  /** Nothing is told when it is due: its app only hears that the delay ended (`notifications.mention.told`). */
-  quiet?: boolean;
+  /**
+   * Asked for apart by its module, as Chat's alert is: whether it tells anything is asked of that module when it is
+   * due (`MENTION_ALERTS`). Where it tells nothing, its app only hears that the delay ended (`notifications.mention.told`).
+   */
+  alert?: boolean;
   /** The order of the event that made it: its place in the outbox. */
   order: number;
 }
@@ -90,6 +97,8 @@ export interface MentionHoldOptions {
   memberships?: Memberships;
   /** Asked when a mention is due: whoever decides access may start after this module. */
   authorization?(): Authorization | undefined;
+  /** Asked when an alert is due whether it tells its person anything: the module that asked for it may start later. */
+  alerts?(): MentionAlerts | undefined;
   /** Whether the organization has notifications on. */
   isOn?(workspace: string): Promise<boolean>;
   now?(): number;
@@ -180,6 +189,34 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
   }
 
   /**
+   * Whether an alert tells its person anything now, by their own choices in its place, which only its module knows and
+   * no event carries. Without a module to ask it tells, as asked; one that cannot be asked now is waited for.
+   */
+  async function alertTells(workspace: string, user: string, resource?: { type: string; id: string }, anchor?: MentionAnchor): Promise<boolean> {
+    const alerts = options.alerts?.();
+    if (!alerts || !resource) {
+      log(new Error(`An alert for ${user} was told without asking its module whether it tells anything: nothing answers it.`));
+      return true;
+    }
+    try {
+      return await alerts.tells(workspace, user, { resource, ...(anchor ? { anchor } : {}) });
+    } catch (error) {
+      throw unreachable(`Whether the alert tells ${user} anything`, error);
+    }
+  }
+  /** Rows written before alerts stopped carrying the person's choice said `quiet`: they are asked about like any alert. */
+  const asks = (origin: StoredPendingMention["origin"]) => origin.alert === true || origin.quiet === true;
+
+  /**
+   * What a due mention tells: its request; for an alert its module says tells nothing, what the mention's own event of
+   * the same request asked instead (Chat's member picked by name is told on the bell, as before MN1), or nothing.
+   */
+  async function telling(pending: StoredPendingMention): Promise<NotificationRequest | undefined> {
+    if (!asks(pending.origin) || await alertTells(pending.workspace, pending.user, pending.resource, pending.anchor)) return pending.request;
+    return pending.origin.otherwise;
+  }
+
+  /**
    * Tells a mention once, however often it is tried. What the person was told of the place before gives way to the
    * mention, so one entry names it (`replaces`, Chat's plain notification of the message); the mention's own entry,
    * stored by an attempt that told it and then failed before the row was settled, stays, and the notification's key
@@ -219,7 +256,8 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         return { dropped: reason };
       }
       if (!pending.request) return { skipped: "Nothing is to be told of it." };
-      const { told } = pending.origin.quiet ? { told: [] } : await deliver(origin, pending.user, pending.request, pending.origin.replaces === true);
+      const request = await telling(pending);
+      const { told } = request ? await deliver(origin, pending.user, request, pending.origin.replaces === true) : { told: [] };
       await repository.atomically(async (store) => {
         if (await store.settleMention(pending.workspace, pending.id, { state: "told", at: now() })) {
           await tell(origin, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
@@ -248,7 +286,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         origin: {
           actor: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind }, requestId: context.requestId,
           ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.causationId ? { causationId: context.causationId } : {}),
-          ...(mention.replaces ? { replaces: true } : {}), ...(mention.quiet ? { quiet: true } : {}),
+          ...(mention.replaces ? { replaces: true } : {}), ...(mention.alert ? { alert: true } : {}),
         },
         state: "held", order, createdAt: at, dueAt: at + seconds * 1000,
       };
@@ -258,11 +296,11 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         if (everyone && order <= everyone.order) return "nothing" as const;
         const kept = await store.mentionOf(workspace, mention.person, request.key);
         if (!kept) return undefined;
-        // Another event of a mention still held that has more to tell: a quiet alert gives way to it (Chat's mention
-        // event of a member who muted the conversation is still told on the bell, as before MN1).
-        if (kept.state === "held" && kept.claimedAt === undefined && kept.origin.quiet && !mention.quiet && kept.origin.requestId === context.requestId) {
-          const { quiet: _quiet, ...origin } = kept.origin;
-          await store.putMention({ ...kept, request: pending.request, origin: { ...origin, ...(mention.replaces ? { replaces: true } : {}) }, order: Math.max(order, kept.order) });
+        // The mention's own event of the same request, while its alert is held: what it asks is told in the alert's place
+        // where the alert turns out to tell nothing (Chat's mention event of a member who muted the conversation is still
+        // told on the bell, as before MN1). Whether it does is asked only when it is due.
+        if (kept.state === "held" && kept.claimedAt === undefined && asks(kept.origin) && !kept.origin.otherwise && !mention.alert && kept.origin.requestId === context.requestId) {
+          await store.putMention({ ...kept, origin: { ...kept.origin, otherwise: pending.request }, order: Math.max(order, kept.order) });
           return "kept" as const;
         }
         // Held or told already: once is enough. Handed on again, or older than the removal handled before it: nothing.
@@ -276,7 +314,8 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
       if (seconds <= 0) {
         const refused = await stale(repository);
         if (refused) return refused;
-        if (!mention.quiet) await deliver(context, mention.person, pending.request!, mention.replaces === true);
+        const request = mention.alert && !await alertTells(workspace, mention.person, mention.resource, mention.anchor) ? undefined : pending.request;
+        if (request) await deliver(context, mention.person, request, mention.replaces === true);
         await tell(context, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
         return "told";
       }

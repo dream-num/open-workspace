@@ -50,6 +50,8 @@ The owner, 2026-12-10, on the question of what Undo takes back in Chat (pull req
 
 Point 2 stands for every app: the delay and the undo are one mechanism in the notifications module. A module that has marks of its own for a mention holds them back and raises them when that module says the person was told.
 
+Chat does not expand a group into its members: a mention of a group marks and tells nobody there, before MN1 and since, so the rule for a group applies where a module expands one.
+
 ## Open
 
 - **Whether a mention is also delivered as a message in Chat.** First it is told by the bell and, where the person chose it, an attention card. Not decided; asked of the owner.

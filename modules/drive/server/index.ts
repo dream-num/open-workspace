@@ -1556,6 +1556,8 @@ export const files: ServerModule = {
         const userFilter = request.users ? new Set(request.users) : undefined;
         const allFiles = await repository.catalog(request.workspace);
         const exportedFiles = allFiles.filter((file) => !userFilter || userFilter.has(file.owner));
+        // Which files own parts at all, in one question, so that the many that own none are not asked one by one.
+        const withParts = await repository.partSizes(request.workspace);
         const catalogRows = [];
         for (const file of exportedFiles) {
           if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
@@ -1598,7 +1600,7 @@ export const files: ServerModule = {
           }
           // The parts a file owns leave with it (OD1): each under the file's id and its own name, held to the same limit.
           const exportedParts: (ReturnType<typeof partOf> & { path?: string; skipped?: string })[] = [];
-          for (const part of file.kind !== "folder" && file.kind !== "project" ? await repository.parts(request.workspace, file.id) : []) {
+          for (const part of withParts[file.id] !== undefined ? await repository.parts(request.workspace, file.id) : []) {
             if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
             if (part.size > MAX_EXPORT_FILE_BYTES) {
               exportedParts.push({ ...partOf(part), skipped: `Part exceeds single-file export limit (${MAX_EXPORT_FILE_BYTES} bytes).` });

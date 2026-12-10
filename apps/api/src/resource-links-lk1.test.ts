@@ -231,7 +231,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     if (pdfCard?.state === "ok") {
       assert.equal(pdfCard.kind, "pdf");
       assert.equal(pdfCard.name, "AuditReport.pdf");
-      assert.equal(pdfCard.cover, undefined);
+      assert.equal(pdfCard.cover && "unit" in pdfCard.cover ? pdfCard.cover.unit : undefined, "doc");
     }
 
     assert.equal(folderCard?.state, "ok");

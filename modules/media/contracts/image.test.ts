@@ -1,0 +1,95 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { animated, checkedTransform, fits, identity, imageDocument, largest, limit, outputSize, shrunk, sniffed, turned, turnedSize, wholeFrame } from "./image.ts";
+
+const wide = { width: 1600, height: 1000 };
+const near = (actual: number, expected: number, within = 0.01) => assert.ok(Math.abs(actual - expected) <= within, `${actual} is not ${expected}`);
+
+test("the whole picture fits unturned, and no longer once it is rotated", () => {
+  assert.equal(fits(wide, wholeFrame(wide), 0), true);
+  assert.equal(fits(wide, wholeFrame(wide), 5), false);
+  assert.equal(fits(wide, { cx: 800, cy: 500, width: 1601, height: 1000 }, 0), false);
+});
+
+test("a frame is made smaller around its centre until it fits at an angle", () => {
+  const square = { width: 1000, height: 1000 };
+  const frame = shrunk(square, wholeFrame(square), 45);
+  // A square turned by 45 degrees inside a square keeps 1/sqrt(2) of its side.
+  near(frame.width, 1000 / Math.SQRT2);
+  near(frame.height, 1000 / Math.SQRT2);
+  assert.equal(fits(square, frame, 45), true);
+  assert.deepEqual(shrunk(square, wholeFrame(square), 0), wholeFrame(square));
+});
+
+test("a drag stops where the frame would leave the picture", () => {
+  const from = { cx: 800, cy: 500, width: 400, height: 400 };
+  const stopped = limit(wide, from, { ...from, cx: 1700 }, 0);
+  near(stopped.cx, 1400);
+  assert.equal(stopped.width, 400);
+});
+
+test("the largest frame of a proportion fills the picture's shorter side", () => {
+  const square = largest(wide, 0, 1);
+  near(square.width, 1000);
+  near(square.height, 1000);
+  const sixteenNine = largest(wide, 0, 16 / 9);
+  near(sixteenNine.width, 1600);
+  near(sixteenNine.height, 900);
+  const corner = largest(wide, 0, 1, { cx: 100, cy: 100 });
+  near(corner.width, 200);
+});
+
+test("a quarter turn counterclockwise turns the result as a whole", () => {
+  const start = { turns: 0 as const, angle: 10, frame: { cx: 1200, cy: 300, width: 300, height: 200 } };
+  const once = turned(wide, start);
+  assert.deepEqual(turnedSize(wide, once.turns), { width: 1000, height: 1600 });
+  // The top right of the picture becomes its top left.
+  assert.deepEqual(once.frame, { cx: 300, cy: 400, width: 200, height: 300 });
+  assert.equal(fits(turnedSize(wide, once.turns), once.frame, once.angle), true);
+  let back = once;
+  for (let more = 0; more < 3; more++) back = turned(wide, back);
+  assert.deepEqual(back, start);
+  assert.deepEqual(outputSize(once), { width: 200, height: 300 });
+});
+
+test("a transform is kept only when it names a frame on the picture", () => {
+  assert.deepEqual(checkedTransform(wide, identity(wide)), { transform: identity(wide) });
+  assert.ok("reason" in checkedTransform(wide, { turns: 4, angle: 0, frame: wholeFrame(wide) }));
+  assert.ok("reason" in checkedTransform(wide, { turns: 0, angle: 91, frame: wholeFrame(wide) }));
+  assert.ok("reason" in checkedTransform(wide, { turns: 1, angle: 0, frame: wholeFrame(wide) }));
+  assert.ok("reason" in checkedTransform(wide, { turns: 0, angle: 0, frame: { cx: 0, cy: 0, width: Number.NaN, height: 1 } }));
+  assert.ok("reason" in checkedTransform(wide, undefined));
+});
+
+test("a saved content is an image file only in its own shape, and a broken frame falls back to the whole picture", () => {
+  const source = { type: "image/png", data: "AAAA", ...wide };
+  assert.equal(imageDocument(undefined), undefined);
+  assert.equal(imageDocument({ version: 2, source }), undefined);
+  assert.equal(imageDocument({ version: 1, source: { ...source, type: "image/gif" } }), undefined);
+  assert.deepEqual(imageDocument({ version: 1, source, transform: { turns: 0, angle: 0, frame: { cx: 0, cy: 0, width: 9999, height: 1 } } })?.transform, identity(wide));
+  const kept = { turns: 2 as const, angle: -3, frame: { cx: 800, cy: 500, width: 100, height: 100 } };
+  assert.deepEqual(imageDocument({ version: 1, source, transform: kept })?.transform, kept);
+});
+
+const bytes = (...parts: (string | number[])[]) => Uint8Array.from(parts.flatMap((part) => typeof part === "string" ? [...part].map((letter) => letter.charCodeAt(0)) : part));
+const chunk = (name: string, length = 0) => bytes([0, 0, 0, length], name, Array(length).fill(0), [0, 0, 0, 0]);
+const png = (...chunks: Uint8Array[]) => bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], ...chunks.map((part) => [...part]));
+
+test("bytes are told apart by how they begin", () => {
+  assert.equal(sniffed(png(chunk("IHDR", 13))), "image/png");
+  assert.equal(sniffed(bytes([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
+  assert.equal(sniffed(bytes("RIFF", [0, 0, 0, 0], "WEBP")), "image/webp");
+  assert.equal(sniffed(bytes([0, 0, 0, 28], "ftypavif")), "image/avif");
+  assert.equal(sniffed(bytes("GIF89a")), "image/gif");
+  assert.equal(sniffed(bytes("<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>")), "image/svg+xml");
+  assert.equal(sniffed(bytes("II*", [0])), undefined);
+});
+
+test("a moving picture is recognized before it is opened for editing", () => {
+  assert.equal(animated(png(chunk("IHDR", 13), chunk("IDAT", 4))), false);
+  assert.equal(animated(png(chunk("IHDR", 13), chunk("acTL", 8), chunk("IDAT", 4))), true);
+  assert.equal(animated(bytes("RIFF", [0, 0, 0, 0], "WEBP", "VP8X", [10, 0, 0, 0], [0x02])), true);
+  assert.equal(animated(bytes("RIFF", [0, 0, 0, 0], "WEBP", "VP8X", [10, 0, 0, 0], [0x10])), false);
+  assert.equal(animated(bytes([0, 0, 0, 28], "ftypavis")), true);
+  assert.equal(animated(bytes([0xff, 0xd8, 0xff, 0xe0])), false);
+});

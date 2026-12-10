@@ -1429,11 +1429,35 @@ importers:
         specifier: workspace:*
         version: link:../../../platform/server-core
 
+  modules/media/client:
+    dependencies:
+      '@open-workspace/client-core':
+        specifier: workspace:*
+        version: link:../../../platform/client-core
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+      '@open-workspace/intl':
+        specifier: workspace:*
+        version: link:../../../platform/intl
+      '@open-workspace/media-contracts':
+        specifier: workspace:*
+        version: link:../contracts
+
+  modules/media/contracts:
+    dependencies:
+      '@open-workspace/core':
+        specifier: workspace:*
+        version: link:../../../platform/core
+
   modules/media/server:
     dependencies:
       '@open-workspace/core':
         specifier: workspace:*
         version: link:../../../platform/core
+      '@open-workspace/media-contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@open-workspace/server-core':
         specifier: workspace:*
         version: link:../../../platform/server-core

@@ -15,8 +15,9 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partValues, storedContent, storedDraft,
-  storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partDeclarationColumns,
+  partDeclarationValues, partValues, storedContent, storedDraft, storedPart, storedPartDeclaration, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartDeclarationRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -243,6 +244,59 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     partSizes(workspace) {
       const rows = database.prepare("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = ? GROUP BY file_id").all(workspace) as { file_id: string; bytes: number }[];
       return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
+    },
+    partDeclaration(workspace, fileId) {
+      const row = database.prepare("SELECT * FROM file_part_declarations WHERE workspace_id = ? AND file_id = ?").get(workspace, fileId) as PartDeclarationRow | undefined;
+      return row && storedPartDeclaration(row);
+    },
+    // A declaration belongs to a file of the same organization; a file has one, which the next replaces.
+    putPartDeclaration(workspace, declaration) {
+      database.prepare(`
+        INSERT INTO file_part_declarations (${partDeclarationColumns.join(", ")}) SELECT ${partDeclarationColumns.map(() => "?").join(", ")}
+        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id) DO UPDATE SET revision = excluded.revision, kept_from = excluded.kept_from,
+          keeps_versions = excluded.keeps_versions, declared_by = excluded.declared_by, declared_at = excluded.declared_at
+      `).run(...partDeclarationValues(workspace, declaration), workspace, declaration.fileId);
+    },
+    partUses(workspace, fileId) {
+      return (database.prepare("SELECT name, revision FROM file_part_uses WHERE workspace_id = ? AND file_id = ? ORDER BY name").all(workspace, fileId) as { name: string; revision: number }[])
+        .map((row) => ({ name: row.name, revision: Number(row.revision) }));
+    },
+    // A name is kept once, with the latest revision that names it.
+    usePartNames(workspace, fileId, revision, names) {
+      database.prepare(`
+        INSERT INTO file_part_uses (workspace_id, file_id, name, revision)
+        SELECT DISTINCT ?, ?, value, ? FROM json_each(?) WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET revision = MAX(file_part_uses.revision, excluded.revision)
+      `).run(workspace, fileId, revision, JSON.stringify(names), workspace, fileId);
+    },
+    releasePartUses(workspace, fileId, before) {
+      database.prepare("DELETE FROM file_part_uses WHERE workspace_id = ? AND file_id = ? AND revision < ?").run(workspace, fileId, before);
+    },
+    // Only a file whose content declared its parts has any marked: an undeclared file is never judged.
+    markUnusedParts(workspace, fileId, at, again) {
+      const named = "EXISTS (SELECT 1 FROM file_part_uses u WHERE u.workspace_id = file_parts.workspace_id AND u.file_id = file_parts.file_id AND u.name = file_parts.name)";
+      database.prepare(`UPDATE file_parts SET unused_since = NULL WHERE workspace_id = ? AND file_id = ? AND unused_since IS NOT NULL AND ${named}`).run(workspace, fileId);
+      database.prepare(`
+        UPDATE file_parts SET unused_since = ? WHERE workspace_id = ? AND file_id = ?
+          AND (unused_since IS NULL OR ? = 1 OR name IN (SELECT value FROM json_each(?))) AND NOT ${named}
+          AND EXISTS (SELECT 1 FROM file_part_declarations d WHERE d.workspace_id = file_parts.workspace_id AND d.file_id = file_parts.file_id)
+      `).run(at, workspace, fileId, again === true ? 1 : 0, JSON.stringify(Array.isArray(again) ? again : []));
+    },
+    removeParts(workspace, fileId, names) {
+      const given = JSON.stringify(names);
+      const rows = database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?)) ORDER BY created_at, name")
+        .all(workspace, fileId, given) as PartRow[];
+      database.prepare("DELETE FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name IN (SELECT value FROM json_each(?))").run(workspace, fileId, given);
+      return rows.map(storedPart);
+    },
+    workspacesWithUnusedParts() {
+      return (database.prepare("SELECT DISTINCT workspace_id FROM file_parts WHERE unused_since IS NOT NULL ORDER BY workspace_id").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
+    },
+    filesWithUnusedParts(workspace, before, limit, after = "") {
+      return (database.prepare(`
+        SELECT DISTINCT file_id FROM file_parts WHERE workspace_id = ? AND unused_since IS NOT NULL AND unused_since <= ? AND file_id > ? ORDER BY file_id LIMIT ?
+      `).all(workspace, before, after, limit) as { file_id: string }[]).map((row) => row.file_id);
     },
     putUpload(upload) {
       database.prepare(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map(() => "?").join(", ")})`).run(...uploadValues(upload));

@@ -6,7 +6,7 @@ import {
 } from "@open-workspace/core/team-drives";
 import type {
   FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
-  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredUpload,
+  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredPartDeclaration, StoredUpload,
 } from "./repository.ts";
 
 /*
@@ -30,6 +30,9 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let marks = new Map<string, FileMark>();
   // A file's parts, by the file's id and then by name: an id names one file in the whole deployment.
   let parts = new Map<string, Map<string, StoredFilePart>>();
+  // What a file's content declared of the parts it uses (OD2), by the file's id, and the names its kept versions use.
+  let partDeclarations = new Map<string, StoredPartDeclaration>();
+  let partUses = new Map<string, Map<string, number>>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion"> & { governance: TeamDriveGovernance }>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let publishSubmissionsMap = new Map<string, DrivePublishSubmission>();
@@ -255,6 +258,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files.delete(id);
         contents.delete(id);
         parts.delete(id);
+        partDeclarations.delete(id);
+        partUses.delete(id);
         drives.delete(id);
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
@@ -326,8 +331,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       if (files.get(part.fileId)?.workspace !== workspace) return false;
       const owned = parts.get(part.fileId) ?? new Map<string, StoredFilePart>();
       if (owned.has(part.name)) return false;
-      // A new map each time, so that a change that fails puts back the parts as they were (`atomically`).
-      parts.set(part.fileId, new Map(owned).set(part.name, structuredClone(part)));
+      // A new map each time, so that a change that fails puts back the parts as they were (`atomically`). A part is
+      // written without a mark, as the databases write it: only `markUnusedParts` says that one is unused.
+      const { unusedSince: _unusedSince, ...row } = part;
+      parts.set(part.fileId, new Map(owned).set(part.name, structuredClone(row)));
       return true;
     },
     async partTotals(workspace, fileId) {
@@ -343,6 +350,80 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         result[fileId] = [...owned.values()].reduce((sum, part) => sum + part.size, 0);
       }
       return result;
+    },
+    async partDeclaration(workspace, fileId) {
+      await pause();
+      const found = files.get(fileId)?.workspace === workspace ? partDeclarations.get(fileId) : undefined;
+      return found && { ...found };
+    },
+    async putPartDeclaration(workspace, declaration) {
+      writing();
+      await pause();
+      if (files.get(declaration.fileId)?.workspace !== workspace) return;
+      partDeclarations.set(declaration.fileId, { ...declaration });
+    },
+    async partUses(workspace, fileId) {
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return [];
+      return [...partUses.get(fileId) ?? []].map(([name, revision]) => ({ name, revision })).sort((left, right) => left.name < right.name ? -1 : left.name > right.name ? 1 : 0);
+    },
+    async usePartNames(workspace, fileId, revision, names) {
+      writing();
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return;
+      const used = new Map(partUses.get(fileId));
+      for (const name of names) used.set(name, Math.max(used.get(name) ?? revision, revision));
+      partUses.set(fileId, used);
+    },
+    async releasePartUses(workspace, fileId, before) {
+      writing();
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return;
+      partUses.set(fileId, new Map([...partUses.get(fileId) ?? []].filter(([, revision]) => revision >= before)));
+    },
+    async markUnusedParts(workspace, fileId, at, again) {
+      writing();
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return;
+      const used = partUses.get(fileId);
+      const declared = partDeclarations.has(fileId);
+      const next = new Map<string, StoredFilePart>();
+      for (const [name, part] of parts.get(fileId) ?? []) {
+        const { unusedSince, ...bare } = part;
+        if (used?.has(name)) next.set(name, bare);
+        else next.set(name, declared && (unusedSince === undefined || again === true || (Array.isArray(again) && again.includes(name))) ? { ...bare, unusedSince: at } : part);
+      }
+      parts.set(fileId, next);
+    },
+    async removeParts(workspace, fileId, names) {
+      writing();
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return [];
+      const owned = new Map(parts.get(fileId));
+      const removed: StoredFilePart[] = [];
+      for (const name of new Set(names)) {
+        const part = owned.get(name);
+        if (!part) continue;
+        removed.push(structuredClone(part));
+        owned.delete(name);
+      }
+      parts.set(fileId, owned);
+      return removed.sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    },
+    async workspacesWithUnusedParts() {
+      await pause();
+      const found = new Set<string>();
+      for (const [fileId, owned] of parts) {
+        const workspace = files.get(fileId)?.workspace;
+        if (workspace && [...owned.values()].some((part) => part.unusedSince !== undefined)) found.add(workspace);
+      }
+      return [...found].sort();
+    },
+    async filesWithUnusedParts(workspace, before, limit, after = "") {
+      await pause();
+      return [...parts].filter(([fileId, owned]) => files.get(fileId)?.workspace === workspace && fileId > after
+        && [...owned.values()].some((part) => part.unusedSince !== undefined && part.unusedSince <= before))
+        .map(([fileId]) => fileId).sort().slice(0, limit);
     },
     async putUpload(upload) {
       writing();
@@ -623,7 +704,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async atomically(change) {
       const before = {
         minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
-        files: new Map(files), contents: new Map(contents), parts: new Map(parts), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        files: new Map(files), contents: new Map(contents), parts: new Map(parts), partDeclarations: new Map(partDeclarations), partUses: new Map(partUses), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
         publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
         organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
@@ -639,6 +720,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         files = before.files;
         contents = before.contents;
         parts = before.parts;
+        partDeclarations = before.partDeclarations;
+        partUses = before.partUses;
         marks = before.marks;
         drives = before.drives;
         members = before.members;

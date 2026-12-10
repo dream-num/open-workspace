@@ -15,8 +15,9 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, partColumns, partValues, storedContent,
-  storedDraft, storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, legacyKeys, markOf, ownedEntry, partColumns, partDeclarationColumns,
+  partDeclarationValues, partValues, storedContent, storedDraft, storedPart, storedPartDeclaration, storedUpload, uploadColumns, uploadValues,
+  type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartDeclarationRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
@@ -258,6 +259,57 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async partSizes(on, workspace) {
       const { rows } = await on.query<{ file_id: string; bytes: string | number }>("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = $1 GROUP BY file_id", [workspace]);
       return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
+    },
+    async partDeclaration(on, workspace, fileId) {
+      const [row] = (await on.query<PartDeclarationRow>("SELECT * FROM file_part_declarations WHERE workspace_id = $1 AND file_id = $2", [workspace, fileId])).rows;
+      return row && storedPartDeclaration(row);
+    },
+    // A declaration belongs to a file of the same organization; a file has one, which the next replaces.
+    async putPartDeclaration(on, workspace, declaration) {
+      await on.query(`
+        INSERT INTO file_part_declarations (${partDeclarationColumns.join(", ")}) SELECT ${partDeclarationColumns.map((_, index) => `$${index + 1}`).join(", ")}
+        WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id) DO UPDATE SET revision = EXCLUDED.revision, kept_from = EXCLUDED.kept_from,
+          keeps_versions = EXCLUDED.keeps_versions, declared_by = EXCLUDED.declared_by, declared_at = EXCLUDED.declared_at
+      `, partDeclarationValues(workspace, declaration));
+    },
+    async partUses(on, workspace, fileId) {
+      // By code unit, as SQLite orders names, whatever the database's collation is.
+      return (await on.query<{ name: string; revision: string | number }>('SELECT name, revision FROM file_part_uses WHERE workspace_id = $1 AND file_id = $2 ORDER BY name COLLATE "C"', [workspace, fileId]))
+        .rows.map((row) => ({ name: row.name, revision: Number(row.revision) }));
+    },
+    // A name is kept once, with the latest revision that names it.
+    async usePartNames(on, workspace, fileId, revision, names) {
+      await on.query(`
+        INSERT INTO file_part_uses (workspace_id, file_id, name, revision)
+        SELECT DISTINCT $1::text, $2::text, name, $3::bigint FROM unnest($4::text[]) AS name WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = $1 AND id = $2)
+        ON CONFLICT (workspace_id, file_id, name) DO UPDATE SET revision = GREATEST(file_part_uses.revision, EXCLUDED.revision)
+      `, [workspace, fileId, revision, [...names]]);
+    },
+    async releasePartUses(on, workspace, fileId, before) {
+      await on.query("DELETE FROM file_part_uses WHERE workspace_id = $1 AND file_id = $2 AND revision < $3", [workspace, fileId, before]);
+    },
+    // Only a file whose content declared its parts has any marked: an undeclared file is never judged.
+    async markUnusedParts(on, workspace, fileId, at, again) {
+      const named = "EXISTS (SELECT 1 FROM file_part_uses u WHERE u.workspace_id = file_parts.workspace_id AND u.file_id = file_parts.file_id AND u.name = file_parts.name)";
+      await on.query(`UPDATE file_parts SET unused_since = NULL WHERE workspace_id = $1 AND file_id = $2 AND unused_since IS NOT NULL AND ${named}`, [workspace, fileId]);
+      await on.query(`
+        UPDATE file_parts SET unused_since = $3 WHERE workspace_id = $1 AND file_id = $2
+          AND (unused_since IS NULL OR $4::boolean OR name = ANY($5::text[])) AND NOT ${named}
+          AND EXISTS (SELECT 1 FROM file_part_declarations d WHERE d.workspace_id = file_parts.workspace_id AND d.file_id = file_parts.file_id)
+      `, [workspace, fileId, at, again === true, Array.isArray(again) ? [...again] : []]);
+    },
+    async removeParts(on, workspace, fileId, names) {
+      const { rows } = await on.query<PartRow>("DELETE FROM file_parts WHERE workspace_id = $1 AND file_id = $2 AND name = ANY($3::text[]) RETURNING *", [workspace, fileId, [...names]]);
+      return rows.map(storedPart).sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    },
+    async workspacesWithUnusedParts(on) {
+      return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM file_parts WHERE unused_since IS NOT NULL ORDER BY workspace_id")).rows.map((row) => row.workspace_id);
+    },
+    async filesWithUnusedParts(on, workspace, before, limit, after = "") {
+      return (await on.query<{ file_id: string }>(`
+        SELECT DISTINCT file_id FROM file_parts WHERE workspace_id = $1 AND unused_since IS NOT NULL AND unused_since <= $2 AND file_id > $3 ORDER BY file_id LIMIT $4
+      `, [workspace, before, after, limit])).rows.map((row) => row.file_id);
     },
     async putUpload(on, upload) {
       await on.query(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map((_, index) => `$${index + 1}`).join(", ")})`, uploadValues(upload));

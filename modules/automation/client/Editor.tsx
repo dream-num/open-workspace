@@ -14,11 +14,13 @@ import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
-import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
+import { ArrowLeft, Bell, CircleAlert, CircleCheck, Clock3, Download, FlaskConical, GitBranch, Hand, History, Repeat, Search, ShieldCheck, Sparkles, Trash2, X, Undo2, Redo2, ZoomIn, ZoomOut, Fit } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
-import { appOfModule, Chart, STARTER, stepName } from "./Chart";
+import { appOfModule } from "./FlowMarks";
+import { Chart, STARTER, stepName } from "./Chart";
 import { RunSummary, StepDetail, stepsByPointer } from "./Run";
 import { OrganizationApprovals } from "./OrganizationApprovals";
+import { Activity } from "./Home";
 import { StepPanel } from "./StepPanel";
 
 /*
@@ -28,7 +30,7 @@ import { StepPanel } from "./StepPanel";
  * again; what runs changes only when a checked revision is turned on.
  */
 
-type Side = "step" | "checks" | "test" | "versions";
+type Side = "activity" | "step" | "checks" | "test" | "versions";
 
 export function FlowEditor({ id, back, me }: { id: string; back: string; me?: string }) {
   const t = useT();
@@ -56,6 +58,8 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const queue = useRef(Promise.resolve());
   const canvas = useRef<HTMLDivElement>(null);
   const drawn = useRef(false);
+  const history = useRef<{ undo: FlowDocument[]; redo: FlowDocument[] }>({ undo: [], redo: [] });
+  const insertionButton = useRef<HTMLElement | null>(null);
 
   const functions = useMemo(() => new Map((loaded.value?.[1] ?? []).map((fn) => [fn.name, fn])), [loaded.value]);
   const test = useLoaded(() => runId ? api.getRun(runId) : Promise.resolve(undefined as FlowRunView | undefined), [runId]);
@@ -118,7 +122,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   }, [definition]);
 
   /** Keeps a change as a draft against the revision it was made from, then checks the new revision. */
-  const change = (next: FlowDocument) => {
+  const save = (next: FlowDocument) => {
     const edit = ++generation.current;
     setDefinition(next);
     setFindings(undefined);
@@ -147,6 +151,31 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const organizationReview = requiresOrganizationReview(definition);
   const errors = (findings ?? []).filter((finding) => finding.severity === "error");
 
+  const change = (next: FlowDocument) => {
+    history.current.undo.push(definition);
+    history.current.redo = [];
+    save(next);
+  };
+  const restore = (direction: "undo" | "redo") => {
+    if (!editable) return;
+    const previous = history.current[direction].pop();
+    if (!previous) return;
+    history.current[direction === "undo" ? "redo" : "undo"].push(definition);
+    setSelected(STARTER);
+    setSide("step");
+    setAdding(undefined);
+    save(previous);
+  };
+  const showSide = (next: Side) => { setAdding(undefined); setSide(next); };
+  const openPicker = (slot: Slot) => {
+    insertionButton.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setAdding(slot);
+  };
+  const closePicker = () => {
+    setAdding(undefined);
+    insertionButton.current?.focus();
+  };
+
   const insert = (slot: Slot, made: { name: string; task: Parameters<typeof insertTask>[4] }[]) => {
     let next = definition;
     let pointer = "";
@@ -155,6 +184,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     change(next);
     setSelected(made.length > 1 ? (taskAt(next, `${slot.sequence}/${slot.index}/${made[0].name}`) ? `${slot.sequence}/${slot.index}/${made[0].name}` : pointer) : pointer);
     setSide("step");
+    requestAnimationFrame(() => canvas.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus({ preventScroll: true }));
   };
   const callTask = (fn: FlowFunction, base: string) => {
     const taskName = uniqueName(definition, base);
@@ -176,6 +206,11 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     if (moved.document === definition) return;
     change(moved.document);
     setSelected(moved.pointer);
+  };
+  const remove = (pointer: string) => {
+    change(removeTask(definition, pointer));
+    setSelected(STARTER);
+    showSide("step");
   };
   const shift = (pointer: string, offset: -1 | 1) => {
     const slot = slotOf(pointer);
@@ -201,7 +236,7 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   };
   const rename = async () => {
     if (!name.trim() || name === flow.name) { setName(flow.name); return; }
-    try { await api.rename(id, name.trim()); setFlow({ ...flow, name: name.trim() }); } catch (error) { setProblem(errorText(error)); setName(flow.name); }
+    try { await api.rename(id, name.trim()); setFlow((current) => current && { ...current, name: name.trim() }); } catch (error) { setProblem(errorText(error)); setName(flow.name); }
   };
   const fit = () => {
     const box = canvas.current;
@@ -212,25 +247,15 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
   const statusText = status === "saving" ? t("flows.editor.saving") : status === "checking" ? t("flows.editor.checking") : status === "failed" ? t("flows.editor.notSaved")
     : errors.length ? t("flows.editor.problems", { count: String(errors.length) }) : t("flows.editor.checksPass");
 
-  return <div className="fl-editor">
-    <header className="fl-editor-bar">
-      <a className="fl-back" href={back} aria-label={t("flows.editor.back")} title={t("flows.editor.back")}><ArrowLeft size={20}/></a>
-      <input className="fl-name" aria-label={t("flows.editor.name")} value={name} readOnly={!editable} onChange={(event) => setName(event.target.value)} onBlur={rename}
-        onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
-      <span className={`fl-status ${errors.length ? "invalid" : ""}`} role="status">{errors.length ? <CircleAlert size={18}/> : <CircleCheck size={18}/>}{statusText}</span>
-      {flow.paused && <span className="fl-paused" role="note">{t("flows.editor.paused", { reason: flow.paused.reason })}</span>}
-      <span className="fl-bar-gap"/>
-      <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} onClick={() => setSide("checks")}><CircleAlert size={18}/>{t("flows.editor.checks")}</button>
-      <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} onClick={() => setSide("versions")}><History size={18}/>{t("flows.editor.versions")}</button>
-      <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => setSide(side === "test" ? "step" : "test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
-      <button type="button" className="fl-tab" onClick={() => setExporting(true)}><Download size={18}/>{t("flows.export.button")}</button>
-      {administrator && editable && (flow.enabled ? flow.service : !organizationReview && !needsPersonalActivation(definition)) &&
-        <button type="button" className="fl-tab" disabled={!flow.enabled && !canRun} onClick={() => setApprovals(true)}><ShieldCheck size={18}/>{t(flow.enabled ? "flows.orgApprovals.title" : "flows.orgApprovals.organization")}</button>}
-      <button type="button" role="switch" aria-checked={flow.enabled} className={`fl-switch ${flow.enabled ? "on" : ""}`} disabled={!editable || ((organizationReview || flow.service) && !administrator) || (!flow.enabled && !canRun)} onClick={turn}>
-        <span aria-hidden/>{flow.enabled ? t("flows.editor.on") : t("flows.editor.off")}</button>
-      {editable && <button type="button" className="fl-icon-button" aria-label={t("flows.editor.trash")} title={t("flows.editor.trash")}
-        onClick={() => api.remove(id).then(() => { location.hash = "#/flows/mine"; }, (error: unknown) => setProblem(errorText(error)))}><Trash2 size={20}/></button>}
-    </header>
+  return <div className="fl-editor" onKeyDown={(event) => {
+    if (!editable || (!event.metaKey && !event.ctrlKey) || event.altKey || event.nativeEvent.isComposing ||
+      (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable=true]"))) return;
+    const key = event.key.toLowerCase();
+    if (key === "z" || key === "y") {
+      event.preventDefault();
+      restore(key === "y" || event.shiftKey ? "redo" : "undo");
+    }
+  }}>
     {problem && <p className="fl-error" role="alert">{problem}</p>}
     {flow.newerVersionAvailable && flow.nodeUpgrades && flow.nodeUpgrades.length > 0 && <div className="fl-ds-banner" role="status">
       <div className="fl-ds-banner-list">
@@ -259,33 +284,61 @@ export function FlowEditor({ id, back, me }: { id: string; back: string; me?: st
     {!editable && <p className="fl-note" role="note">{t("flows.editor.readOnly", { name: flow.owner.name })}
       <button type="button" className="fl-text-button" onClick={() => api.create(definition, t("flows.editor.copyName", { name: flow.name })).then((copy) => { location.hash = `#/flows/f/${copy.id}`; }, (error: unknown) => setProblem(errorText(error)))}>{t("flows.editor.copy")}</button></p>}
     <div className="fl-editor-body">
-      <div className="fl-canvas" ref={canvas}>
-        <div className="fl-zoom" role="toolbar" aria-label={t("flows.editor.zoom")}>
-          <button type="button" aria-label={t("flows.editor.zoomOut")} title={t("flows.editor.zoomOut")} onClick={() => setZoom((value) => Math.max(0.3, value - 0.1))}><ZoomOut size={18}/></button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button type="button" aria-label={t("flows.editor.zoomIn")} title={t("flows.editor.zoomIn")} onClick={() => setZoom((value) => Math.min(1.5, value + 0.1))}><ZoomIn size={18}/></button>
-          <button type="button" aria-label={t("flows.editor.fit")} title={t("flows.editor.fit")} onClick={fit}><Fit size={18}/></button>
+      <div className="fl-editor-work">
+        <header className="fl-editor-bar">
+          <a className="fl-back" href={back} aria-label={t("flows.editor.back")} title={t("flows.editor.back")}><ArrowLeft size={20}/></a>
+          <input className="fl-name" aria-label={t("flows.editor.name")} value={name} readOnly={!editable} onChange={(event) => setName(event.target.value)} onBlur={rename}
+            onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}/>
+          <span className={`fl-status ${errors.length ? "invalid" : ""}`} role="status">{errors.length ? <CircleAlert size={18}/> : <CircleCheck size={18}/>}{statusText}</span>
+          {flow.paused && <span className="fl-paused" role="note">{t("flows.editor.paused", { reason: flow.paused.reason })}</span>}
+          <div className="fl-edit-tools" role="group" aria-label={t("flows.editor.tools")}>
+            <button type="button" className="fl-icon-button" title={t("flows.editor.undo")} aria-label={t("flows.editor.undo")} disabled={!editable || !history.current.undo.length} onClick={() => restore("undo")}><Undo2 size={18}/></button>
+            <button type="button" className="fl-icon-button" title={t("flows.editor.redo")} aria-label={t("flows.editor.redo")} disabled={!editable || !history.current.redo.length} onClick={() => restore("redo")}><Redo2 size={18}/></button>
+            <button type="button" className={`fl-tab ${side === "activity" ? "on" : ""}`} aria-label={t("flows.nav.activity")} title={t("flows.nav.activity")} onClick={() => showSide("activity")}><Clock3 size={18}/></button>
+            <button type="button" className={`fl-tab ${side === "checks" ? "on" : ""}`} title={t("flows.editor.checks")} aria-label={t("flows.editor.checks")} onClick={() => showSide("checks")}><CircleAlert size={18}/></button>
+            <button type="button" className={`fl-tab ${side === "versions" ? "on" : ""}`} title={t("flows.editor.versions")} aria-label={t("flows.editor.versions")} onClick={() => showSide("versions")}><History size={18}/></button>
+            <button type="button" className="fl-tab" title={t("flows.export.button")} aria-label={t("flows.export.button")} onClick={() => setExporting(true)}><Download size={18}/></button>
+            {administrator && editable && (flow.enabled ? flow.service : !organizationReview && !needsPersonalActivation(definition)) &&
+              <button type="button" className="fl-tab" disabled={!flow.enabled && !canRun} title={t(flow.enabled ? "flows.orgApprovals.title" : "flows.orgApprovals.organization")} aria-label={t(flow.enabled ? "flows.orgApprovals.title" : "flows.orgApprovals.organization")} onClick={() => setApprovals(true)}><ShieldCheck size={18}/></button>}
+            {editable && <button type="button" className="fl-icon-button" aria-label={t("flows.editor.trash")} title={t("flows.editor.trash")}
+              onClick={() => api.remove(id).then(() => { location.hash = "#/flows/mine"; }, (error: unknown) => setProblem(errorText(error)))}><Trash2 size={20}/></button>}
+          </div>
+        </header>
+        <div className="fl-canvas" ref={canvas}>
+          <div className="fl-zoom" role="toolbar" aria-label={t("flows.editor.zoom")}>
+            <button type="button" aria-label={t("flows.editor.zoomOut")} title={t("flows.editor.zoomOut")} onClick={() => setZoom((value) => Math.max(0.3, value - 0.1))}><ZoomOut size={18}/></button>
+            <span>{Math.round(zoom * 100)}%</span>
+            <button type="button" aria-label={t("flows.editor.zoomIn")} title={t("flows.editor.zoomIn")} onClick={() => setZoom((value) => Math.min(1.5, value + 0.1))}><ZoomIn size={18}/></button>
+            <button type="button" aria-label={t("flows.editor.fit")} title={t("flows.editor.fit")} onClick={fit}><Fit size={18}/></button>
+          </div>
+          <div className="fl-zoomed" style={zoom === 1 ? undefined : { transform: `scale(${zoom})` }}>
+            <Chart definition={definition} functions={functions} starters={starters} findings={findings} selected={side === "test" || side === "step" ? selected : undefined}
+              onSelect={(pointer) => { setSelected(pointer); if (side !== "test") showSide("step"); }}
+              onRemove={editable && side !== "test" ? remove : undefined} onInsert={editable && side !== "test" ? openPicker : undefined} onMove={editable && side !== "test" ? (pointer, slot) => move(pointer, slot) : undefined}
+              steps={side === "test" && test.value ? stepsByPointer(test.value) : undefined} ended={Boolean(test.value && finished(test.value.state))}/>
+          </div>
         </div>
-        <div className="fl-zoomed" style={{ transform: `scale(${zoom})` }}>
-          <Chart definition={definition} functions={functions} starters={starters} findings={findings} selected={side === "test" || side === "step" ? selected : undefined}
-            onSelect={(pointer) => { setSelected(pointer); if (side !== "test") setSide("step"); }}
-            onInsert={editable && side !== "test" ? setAdding : undefined} onMove={editable && side !== "test" ? (pointer, slot) => move(pointer, slot) : undefined}
-            steps={side === "test" && test.value ? stepsByPointer(test.value) : undefined} ended={Boolean(test.value && finished(test.value.state))}/>
+        <div className="fl-run-controls">
+          <button type="button" className={`fl-tab ${side === "test" ? "on" : ""}`} disabled={!editable} onClick={() => showSide(side === "test" ? "step" : "test")}><FlaskConical size={18}/>{t("flows.editor.test")}</button>
+          <button type="button" role="switch" aria-checked={flow.enabled} className="fl-button primary" disabled={!editable || ((organizationReview || flow.service) && !administrator) || (!flow.enabled && !canRun)} onClick={turn}>
+            {flow.enabled ? t("flows.editor.turnOff") : t("flows.editor.turnOn")}</button>
         </div>
       </div>
-      <aside className="fl-side" aria-label={t(`flows.editor.side.${side}`)}>
-        {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}
-          onChange={change} onRemove={(pointer) => { change(removeTask(definition, pointer)); setSelected(STARTER); }} onMove={shift} onPlace={move}/>}
-        {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
-        {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
-        {side === "versions" && <Versions id={id} flow={flow} revision={revision.current} locale={locale}/>}
-        {side === "test" && <TestRun flow={flow} definition={definition} revision={revision.current} starters={starters} run={test.value} reload={() => void test.reload()}
-          onRun={(started) => { setRunId(started); setSelected(STARTER); }} selected={selected} me={me} canRun={canRun}/>}
+      <aside className="fl-side" aria-label={t(adding ? "flows.add.title" : side === "activity" ? "flows.nav.activity" : `flows.editor.side.${side}`)}>
+        {adding ? <AddStep key={adding.sequence + adding.index} functions={[...functions.values()]} onClose={closePicker} onChoose={choose}/> : <>
+          {side === "step" && <StepPanel file={id} definition={definition} node={node} selected={selected} functions={functions} starters={starters} findings={findings ?? []} editable={editable} activeSchedule={flow.enabled ? flow.schedule : undefined}
+            onChange={change} onRemove={remove} onMove={shift} onPlace={move}/>}
+          {side === "step" && selected === STARTER && startsOnAgent(definition) && <Judgments id={id} locale={locale}/>}
+          {side === "activity" && <div className="fl-panel"><h2>{t("flows.nav.activity")}</h2><Activity compact onlyFlow={id}/></div>}
+          {side === "checks" && <Checks findings={findings} nodes={all} onPick={(pointer) => { setSelected(pointer); setSide("step"); }}/>}
+          {side === "versions" && <Versions id={id} flow={flow} revision={revision.current} locale={locale}/>}
+          {side === "test" && <TestRun flow={flow} definition={definition} revision={revision.current} starters={starters} run={test.value} reload={() => void test.reload()}
+            onRun={(started) => { setRunId(started); setSelected(STARTER); }} selected={selected} me={me} canRun={canRun}/>}
+        </>}
       </aside>
     </div>
     {administrator && editable && approvals && <OrganizationApprovals flow={flow} revision={revision.current} onChange={setFlow} onClose={() => setApprovals(false)}/>}
     {exporting && <ExportModal id={id} revision={revision.current} name={flow.name} onClose={() => setExporting(false)}/>}
-    {adding && <AddStep functions={[...functions.values()]} onClose={() => setAdding(undefined)} onChoose={choose}/>}
   </div>;
 }
 
@@ -401,6 +454,7 @@ function AddStep({ functions, onClose, onChoose }: {
   const t = useT();
   const [query, setQuery] = useState("");
   const search = useRef<HTMLInputElement>(null);
+  useEffect(() => { search.current?.focus(); }, []);
   const words = query.trim().toLowerCase();
   const matches = (text: string) => !words || text.toLowerCase().includes(words);
   // The steps that ask a model have a section and names of their own. One whose feature the organization turned off is
@@ -409,35 +463,47 @@ function AddStep({ functions, onClose, onChoose }: {
   // Asking for approval is the engine's own step, offered beside Check if and the loop (F3).
   const approval = functions.find((fn) => fn.id === decisionSteps.ask.id);
   const until = functions.find((fn) => fn.id === waitUntilStep.id);
-  const others = functions.filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && (words || fn.id !== waitUntilStep.id) && matches(`${fn.id} ${fn.description} ${stepName(fn.name, t)}`));
+  const logic = ([
+    { kind: "checkIf", label: "flows.step.checkIf", line: "flows.add.checkIfLine", Icon: GitBranch },
+    { kind: "loop", label: "flows.step.forEach", line: "flows.add.loopLine", Icon: Repeat },
+    { kind: "filter", label: "flows.step.filter", line: "flows.add.filterLine", Icon: GitBranch },
+    { kind: "wait", label: "flows.step.wait", line: "flows.add.waitLine", Icon: Clock3 },
+    { kind: "listen", label: "flows.step.listen", line: "flows.add.listenLine", Icon: Bell },
+    { kind: "try", label: "flows.step.try", line: "flows.add.tryLine", Icon: ShieldCheck },
+  ] as const).filter(({ label, line }) => matches(`${t(label)} ${t(line)}`));
+  const special = [
+    ...(approval ? [{ fn: approval, label: "flows.step.ask", line: "flows.add.askLine", Icon: Hand }] : []),
+    ...(until ? [{ fn: until, label: "flows.step.waitUntil", line: "flows.add.waitUntilLine", Icon: Clock3 }] : []),
+  ].filter(({ fn, label, line }) => matches(`${fn.id} ${t(label)} ${t(line)}`));
+  const others = functions.filter((fn) => !isAiStep(fn.id) && fn.id !== decisionSteps.ask.id && fn.id !== waitUntilStep.id && matches(`${fn.id} ${fn.description} ${stepName(fn.name, t)}`));
   const modules = [...new Set(others.map((fn) => fn.id.split(".")[0]))];
   const option = (fn: FlowFunction, label: string, line = fn.description.split(". ")[0], icon?: ReactNode) => <button key={fn.name} type="button" className="fl-option" disabled={fn.availability.state !== "ready"}
     title={fn.availability.state !== "ready" ? fn.availability.reason : fn.description} onClick={() => onChoose({ kind: "call", fn })}>
     <span className="fl-option-title">{icon}{label}</span>
     <span className="fl-option-line">{fn.availability.state !== "ready" ? fn.availability.reason ?? t("flows.add.unavailable") : line}</span>
   </button>;
-  return <Modal className="fl-add" labelledBy="fl-add-title" onClose={onClose} focus={search}>
+  return <div className="fl-add" role="dialog" aria-labelledby="fl-add-title" onKeyDown={(event) => {
+    if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+  }}>
     <div className="fl-add-head">
       <h2 id="fl-add-title">{t("flows.add.title")}</h2>
       <button type="button" className="fl-icon-button" aria-label={t("flows.add.close")} onClick={onClose}><X size={20}/></button>
     </div>
     <label className="fl-add-search"><Search size={18}/><input ref={search} type="search" aria-label={t("flows.add.search")} placeholder={t("flows.add.search")} value={query} onChange={(event) => setQuery(event.target.value)}/></label>
     <div className="fl-add-list">
-      {!words && <section aria-label={t("flows.add.logic")}>
-        <h3>{t("flows.add.logic")}</h3>
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "checkIf" })}><span className="fl-option-title"><GitBranch size={18}/>{t("flows.step.checkIf")}</span><span className="fl-option-line">{t("flows.add.checkIfLine")}</span></button>
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "loop" })}><span className="fl-option-title"><Repeat size={18}/>{t("flows.step.forEach")}</span><span className="fl-option-line">{t("flows.add.loopLine")}</span></button>
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "filter" })}><span className="fl-option-title"><GitBranch size={18}/>{t("flows.step.filter")}</span><span className="fl-option-line">{t("flows.add.filterLine")}</span></button>
-        {approval && option(approval, t("flows.step.ask"), t("flows.add.askLine"), <Hand size={18}/>)}
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "wait" })}><span className="fl-option-title"><Clock3 size={18}/>{t("flows.step.wait")}</span><span className="fl-option-line">{t("flows.add.waitLine")}</span></button>
-        {until && option(until, t("flows.step.waitUntil"), t("flows.add.waitUntilLine"), <Clock3 size={18}/>)}
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "listen" })}><span className="fl-option-title"><Bell size={18}/>{t("flows.step.listen")}</span><span className="fl-option-line">{t("flows.add.listenLine")}</span></button>
-        <button type="button" className="fl-option" onClick={() => onChoose({ kind: "try" })}><span className="fl-option-title"><ShieldCheck size={18}/>{t("flows.step.try")}</span><span className="fl-option-line">{t("flows.add.tryLine")}</span></button>
-      </section>}
       {ai.length > 0 && <section aria-label={t("flows.ai.group")}>
         <h3>{t("flows.ai.group")}</h3>
         {ai.map((fn) => option(fn, stepName(fn.name, t), t(`flows.ai.${fn.id.slice(AI_STEP_PREFIX.length)}Line`), <Sparkles size={18}/>))}
       </section>}
+      {(logic.length > 0 || special.length > 0) && <section aria-label={t("flows.add.logic")}>
+        <h3>{t("flows.add.logic")}</h3>
+        {logic.map(({ kind, label, line, Icon }) => <button key={kind} type="button" className="fl-option" onClick={() => onChoose({ kind })}>
+          <span className="fl-option-title"><Icon size={18}/>{t(label)}</span><span className="fl-option-line">{t(line)}</span>
+        </button>)}
+
+        {special.map(({ fn, label, line, Icon }) => option(fn, t(label), t(line), <Icon size={18}/>))}
+      </section>}
+      {!ai.length && !logic.length && !special.length && !modules.length && <p role="status">{t("flows.add.noMatches")}</p>}
       {modules.map((module) => {
         const app = appOfModule(module);
         return <section key={module} aria-label={module}>
@@ -446,7 +512,7 @@ function AddStep({ functions, onClose, onChoose }: {
         </section>;
       })}
     </div>
-  </Modal>;
+  </div>;
 }
 
 /** A test run of the draft on chosen input, watched card by card on the chart (FLW-021). */

@@ -37,7 +37,7 @@ copilotScenario("each app's capabilities are listed on HTTP, MCP, the command li
   const modules = (await capability("workspace.module.list", {}, ada)).body as { id: string; state: string }[];
   assert.deepEqual(modules.filter((module) => module.state === "not_loaded"), []);
   const catalog = (await call("GET", "/workspace-api/capabilities", undefined, ada)).body as CatalogEntry[];
-  assert.deepEqual([...new Set(catalog.map((entry) => entry.module))].sort(), ["admin", "approvals", "authorization", "automation", "calendar", "chat", "contacts", "copilot", "decisions", "drive", "exchange", "forms", "identity", "knowledge", "localization", "mail", "meet", "minutes", "models", "nextcloud", "notifications", "office", "organization", "outbound", "recording", "region", "rtc", "sites", "todos", "transcription", "translation", "workspace"]);
+  assert.deepEqual([...new Set(catalog.map((entry) => entry.module))].sort(), ["admin", "approvals", "authorization", "automation", "calendar", "chat", "contacts", "copilot", "decisions", "drive", "exchange", "forms", "identity", "knowledge", "localization", "mail", "media", "meet", "minutes", "models", "nextcloud", "notifications", "office", "organization", "outbound", "recording", "region", "rtc", "sites", "todos", "transcription", "translation", "workspace"]);
 
   // Over HTTP: each capability says, for each channel, that it is served there or why it is not.
   for (const entry of catalog) {

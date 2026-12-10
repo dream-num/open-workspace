@@ -164,19 +164,24 @@ test("a module whose needs nobody loaded stops the server, and says what is miss
 });
 
 test("a planned module is listed and never started, and naming one stops the server", async (context) => {
-  assert.ok(planned.includes("media"), "media is still under development");
-  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "files,media" })), (error: Error) => {
+  // No module of the workspace is planned any more (media was the last), so one stands in for the next whose place is made.
+  const sketch: ServerModule = {
+    manifest: { id: "sketch", version: "0.0.0", platform: PLATFORM_API, state: "planned" },
+    start() { throw new Error("sketch is planned and not built yet."); },
+  };
+  const available = [...installed, sketch], listed = [...planned, "sketch"];
+  await assert.rejects(compose(settings({ WORKSPACE_MODULES: "files,sketch" }), available), (error: Error) => {
     assert.ok(error instanceof SettingError);
-    assert.equal(error.message, "WORKSPACE_MODULES names media, which is planned and not built yet.");
+    assert.equal(error.message, "WORKSPACE_MODULES names sketch, which is planned and not built yet.");
     return true;
   });
   // Every module loaded: the planned ones are still only listed.
-  const server = await compose(settings({}));
+  const server = await compose(settings({}), available);
   context.after(() => server.close());
   const modules = (await server.app.inject({ method: "POST", url: "/workspace-api/capabilities/workspace.module.list", payload: {} })).json() as { id: string; state: string }[];
-  assert.deepEqual(modules.filter((module) => module.state === "planned").map((module) => module.id), planned);
+  assert.deepEqual(modules.filter((module) => module.state === "planned").map((module) => module.id), listed);
   assert.ok(modules.filter((module) => module.state !== "planned").every((module) => module.state === "running"));
-  assert.deepEqual(Object.keys((await server.app.inject({ method: "GET", url: "/workspace-api/server" })).json().modules).filter((id) => planned.includes(id)), []);
+  assert.deepEqual(Object.keys((await server.app.inject({ method: "GET", url: "/workspace-api/server" })).json().modules).filter((id) => listed.includes(id)), []);
 });
 
 test("the database is SQLite or PostgreSQL, and PostgreSQL needs its address", async () => {

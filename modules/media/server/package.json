@@ -1,6 +1,6 @@
 {
   "name": "@open-workspace/media-server",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@open-workspace/core": "workspace:*",
+    "@open-workspace/media-contracts": "workspace:*",
     "@open-workspace/server-core": "workspace:*"
   },
   "openWorkspace": {

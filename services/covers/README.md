@@ -41,7 +41,7 @@ Start the workspace in another terminal with `WORKSPACE_COVERS_URL=http://127.0.
 | --- | --- |
 | `GET /health/ready` | 200 with `{"ready":true}`, or 503 with `{"ready":false,"reason":"browser"}` or `"page"` |
 | `POST /cover/{unit}` with a JSON snapshot | 200 with PNG bytes and an optional `x-cover-crop` header containing left, top, width and height |
-| `POST /cover/pdf` with `application/pdf` bytes | 200 with PNG bytes of page 1 rendered offline via `pdfjs-dist` inside headless Chromium |
+| `POST /cover/pdf` with `application/pdf` bytes | 200 with crisp 960px page-1 image (`image/webp` when `Accept` prefers WebP, else `image/png`) rendered offline via `pdfjs-dist` inside headless Chromium |
 | Unrenderable snapshot or PDF | 422 |
 | Queue full | 429 with `Retry-After: 1` |
 | Temporary renderer failure | 503 |

@@ -36,6 +36,14 @@ export async function organizationName(page: Page): Promise<string> {
   return (await (await page.request.get(api("session"))).json() as { principal: { workspace: { name: string } } }).principal.workspace.name;
 }
 
+/** The signed-in account's ID, including when another member has the same display name. */
+export async function sessionUserId(page: Page): Promise<string> {
+  const response = await page.request.get(api("session"));
+  expect(response.ok()).toBe(true);
+  const session = await response.json() as { principal: { user: { id: string } } };
+  return session.principal.user.id;
+}
+
 /** Selects an organization, defaulting to the deployment's first. */
 export async function workIn(page: Page, workspace = "default") {
   expect((await page.request.put(api("session/workspace"), { data: { workspace } })).ok()).toBe(true);

@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { call, closeAccounts, prepareAccounts, sessionUserId, visit } from "./support/accounts";
 
 /*
  * BP23 Mail import E2E tests (MIG-001 to MIG-005, MIG-AT-01 to MIG-AT-03):
@@ -248,8 +248,7 @@ test("BP23: Member self-service mail import respects org policy and imports pers
     await setSetting(hedy, "mail.stalwart.secret", SECRET);
     await setSetting(hedy, "mail.import.personal", false);
 
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list", {});
-    const graceId = members.find((m) => /Grace Hopper/i.test(m.name))!.userId;
+    const graceId = await sessionUserId(grace);
     await call(hedy, "mail.admin.mailbox.create", { user: graceId, address: graceAddress, name: "Grace Hopper" });
 
     // 1. With mail.import.personal disabled, Grace sees disabled banner + disabled Start import button.

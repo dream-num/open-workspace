@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useS
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
 import { appName, type AppPageProps } from "@open-workspace/client-core/apps";
+import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
@@ -31,7 +32,7 @@ import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
 import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
 import { buildMailParagraphEvidenceTarget } from "./evidence-anchor";
-import { addressList, draftsOf, type Draft } from "./drafts";
+import { addressList, attachmentSize, draftsOf, reopenDraftBody, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
@@ -143,8 +144,6 @@ const newSend = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Mat
 /** When a message came, as Gmail's list says it: the time today, the day this year, the date before. */
 /** The zone the reader's settings resolved (G7): mail's times are theirs, never the browser's unless they follow it. */
 const useReaderZone = () => useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
-const sizeText = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
-  ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 
 /** The menu of mailboxes (MAIL-022, BP40): the current one's picture and address at the top right, unified inbox when multiple exist, and the others a click away. */
 function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, onAdd }: {
@@ -549,7 +548,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
         {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
           <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span>
           {file.aiDisclosure?.containsAiGenerated && <span className="ml-ai-badge" data-testid="mail-attachment-ai-badge">{t("mail.aiDisclosure.containsAi")}</span>}
-          <span className="ml-muted">{sizeText(file.size, locale)}</span>
+          <span className="ml-muted">{attachmentSize(file.size, locale)}</span>
           {opensInPlace(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}
@@ -575,7 +574,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [status, setStatus] = useState<MailStatus>();
   const [mailboxes, setMailboxes] = useState<Mailbox[]>();
   const [problem, setProblem] = useState("");
-  const [list, setList] = useState<Omit<MailPageAnswer, "messages"> & { messages: ListedMessage[] }>();
+  const [listAnswer, setList] = useState<Omit<MailPageAnswer, "messages"> & { query: SearchQuery; messages: ListedMessage[] }>();
   const [listProblem, setListProblem] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [position, setPosition] = useState(0);
@@ -645,8 +644,8 @@ export default function WebMail({ app, route }: AppPageProps) {
     setThread(undefined);
     setAnchorResolution(undefined);
     setPosition(0);
-    setTyped(place.view === "search" ? place.query : "");
   }, [address]);
+  useEffect(() => { setTyped(place.view === "search" ? place.query : ""); }, [address, place.view, place.query]);
   useEffect(() => { setPosition(0); }, [place.view, place.query, place.label]);
 
   const loadList = useCallback(() => {
@@ -654,18 +653,18 @@ export default function WebMail({ app, route }: AppPageProps) {
     setListProblem("");
     if (address === ALL_INBOXES) {
       const readable = mailboxes.filter((mailbox) => mailbox.rights.read && mailbox.state !== "reconnect");
-      if (!readable.length) { setList({ mailbox: ALL_INBOXES, messages: [], total: 0, position: 0 }); return; }
+      if (!readable.length) { setList({ mailbox: ALL_INBOXES, query, messages: [], total: 0, position }); return; }
       void answers.ask("list", ALL_INBOXES, async () => {
         const pages = await Promise.all(readable.map((mailbox) =>
           mailApi.search(mailbox.address, { folder: "inbox" }, 0).then((page) => page.messages.map((message): ListedMessage => ({ ...message, mailbox: mailbox.address })), () => [] as ListedMessage[])));
         const merged = pages.flat().sort((left, right) => right.receivedAt - left.receivedAt);
         return { mailbox: ALL_INBOXES, messages: merged.slice(position, position + PAGE_SIZE), total: merged.length, position };
-      }).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
+      }).then((answer) => { if (answer) setList({ ...answer.value, query, position }); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
       return;
     }
     // A mailbox waiting to be reconnected says so once, above the list, rather than failing each call.
-    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
-    void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
+    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, query, messages: [], total: 0, position }); return; }
+    void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList({ ...answer.value, query, position }); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
   // Returning from a conversation reads the current folder even when its live update was missed.
   useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message, folderVersion]);
@@ -868,7 +867,22 @@ export default function WebMail({ app, route }: AppPageProps) {
     const kept = next || draft?.from === current.address ? undefined : drafts.get(current.address);
     if (composer.current && !await composer.current.saveAndClose()) return;
     if (request !== openingDraft.current) return;
-    if (kept) { setDraft(kept); return; }
+    if (kept) {
+      try {
+        // Another tab may have sent or discarded this provider draft since we closed it.
+        const saved = kept.id ? (await mailApi.draft(kept.from, kept.id)).draft : undefined;
+        // Older session caches dropped all files on a quota error. Restore confirmed files from the mailbox.
+        if (request === openingDraft.current) setDraft(saved && kept.synced !== false ? { ...kept, attachments: saved.attachments } : kept);
+        return;
+      } catch (failure) {
+        if (request !== openingDraft.current) return;
+        if (!(failure instanceof CapabilityRefusal && failure.code === "not_found")) {
+          setNotice(errorText(failure));
+          return;
+        }
+        drafts.remove(kept.from);
+      }
+    }
     const fresh: Draft = { send: newSend(), mode: "new", from: current.address, to: "", cc: "", bcc: "", subject: "", text: "", attachments: [], ...next };
     if (current.personalSettings) {
       try {
@@ -983,9 +997,11 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (request !== openingDraft.current) return;
     void mailApi.draft(current.address, id).then(({ draft: kept }) => {
       if (request !== openingDraft.current) return;
-      const cached = drafts.get(current.address);
+      const local = drafts.get(current.address);
+      const cached = local?.id === kept.id ? local : undefined;
       setDraft({
-        send: cached?.id === kept.id ? cached.send : newSend(), mode: "draft", id: kept.id, synced: true, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject, text: kept.text,
+        send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
+        ...reopenDraftBody(kept.text, window.location.origin, cached), inReplyTo: kept.inReplyTo,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
     }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
@@ -1054,6 +1070,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     </section>{dialog}</div>;
   }
 
+  const list = listAnswer && listAnswer.mailbox === address && listAnswer.query === query && listAnswer.position === position ? listAnswer : undefined;
   const listed = list?.messages ?? [];
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });
@@ -1174,10 +1191,15 @@ export default function WebMail({ app, route }: AppPageProps) {
         else loadList();
         loadFolders();
       }}
-      onBulkSent={(outcome) => {
+      onBulkSent={async (outcome, draftId) => {
         if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
         setDraft(current => current?.send === draft.send ? undefined : current);
-        setNotice(t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed }));
+        let notice = t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed });
+        if (draftId && !outcome.failed) {
+          try { await mailApi.discardDraft(draft.from, draftId); }
+          catch (failure) { notice += " " + t("mail.merge.draftCleanupFailed", { reason: errorText(failure) }); }
+        }
+        setNotice(notice);
         loadList();
         loadFolders();
       }}

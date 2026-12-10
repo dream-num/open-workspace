@@ -362,12 +362,18 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(unblockedIn.folder, "inbox");
 
     // 9. Personalized bulk email (mail merge) over MCP: individual messages, no cross-recipient leakage, legal signature included.
+    const attachment = { name: "brief.txt", type: "text/plain", content: Buffer.from("Mail merge brief").toString("base64") };
+    const { draft: template } = await ok<{ draft: { id: string; attachments: { blobId: string }[] } }>("mail.draft.save", {
+      mailbox: "alice@openworkspace.test", subject: "Template", attachments: [attachment, { ...attachment, name: "omitted.txt" }],
+    });
     const bulk = await tool<{ batchId: string; total: number; sent: number; failed: number; results: { address: string; subject: string; status: string }[] }>(
       "mail_bulk_send",
       {
         mailbox: "alice@openworkspace.test",
+        draft: template.id, keep: [template.attachments[0].blobId],
         subject: "Welcome {{name}} from {{company}}",
         text: "Hi {{name}}, your {{company}} workspace is ready.",
+        textSuffix: "\n\nNotes for {{name}}\nhttps://workspace.example/#/file/notes",
         recipients: [
           { address: "bob@openworkspace.test", fields: { name: "Bob", company: "Northwind" } },
           { address: "grace@openworkspace.test", fields: { name: "Grace", company: "Contoso" } },
@@ -383,11 +389,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       .messages.find((m) => m.subject === "Welcome Bob from Northwind")!;
     assert.ok(bobBulk);
     assert.deepEqual(bobBulk.to, ["bob@openworkspace.test"]);
-    const bobBulkThread = await ok<{ messages: { text: string; to: string[] }[] }>("mail.thread.get", { mailbox: "bob@openworkspace.test", message: bobBulk.id });
+    const bobBulkThread = await ok<{ messages: { text: string; to: string[]; attachments: { name: string; blobId: string }[] }[] }>("mail.thread.get", { mailbox: "bob@openworkspace.test", message: bobBulk.id });
     assert.ok(bobBulkThread.messages[0].text.includes("Hi Bob, your Northwind workspace is ready."));
+    assert.ok(bobBulkThread.messages[0].text.includes("Notes for {{name}}\nhttps://workspace.example/#/file/notes"));
     assert.ok(bobBulkThread.messages[0].text.includes(legalFooter));
     assert.ok(!bobBulkThread.messages[0].text.includes("Grace"));
     assert.deepEqual(bobBulkThread.messages[0].to, ["bob@openworkspace.test"]);
+    assert.deepEqual(bobBulkThread.messages[0].attachments.map(file => file.name), [attachment.name]);
+    const downloaded = await ok<{ content: string }>("mail.attachment.get", { mailbox: "bob@openworkspace.test", message: bobBulk.id, attachment: bobBulkThread.messages[0].attachments[0].blobId });
+    assert.equal(downloaded.content, attachment.content);
+    await ok("mail.draft.discard", { mailbox: "alice@openworkspace.test", draft: template.id });
 
     const graceBulk = (await ok<{ messages: { id: string; subject: string; to: string[] }[] }>("mail.message.search", { mailbox: "grace@openworkspace.test", folder: "inbox" }))
       .messages.find((m) => m.subject === "Welcome Grace from Contoso")!;

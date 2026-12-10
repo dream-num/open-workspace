@@ -20,6 +20,15 @@ import type { FilesRepository } from "./repository.ts";
  * with the file: to its shared drive or to its owner.
  */
 
+/**
+ * What one file counts in the storage of the place it is in: its content, by the larger of what its entry says and
+ * what is stored, and the parts it owns beside it in full (OD1). The usage report, the check of a move across a quota
+ * boundary and a shared drive's own report all count by this, so that none of them says less than another.
+ */
+export function countedBytes(file: { id: string; size?: number }, contentSizes: Record<string, number>, partSizes: Record<string, number>): number {
+  return Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0) + (partSizes[file.id] ?? 0)));
+}
+
 export function driveStorageContributor(repository: FilesRepository): StorageUsageContributor {
   return {
     app: "drive",
@@ -50,8 +59,7 @@ export function driveStorageContributor(repository: FilesRepository): StorageUsa
         if (file.kind === "folder" || file.kind === "project") continue;
         // Mounted external files keep no bytes in Open Workspace storage.
         if (file.source) continue;
-        // A file's parts count in full beside its content, wherever the file counts (OD1).
-        const size = Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0) + (partSizes[file.id] ?? 0)));
+        const size = countedBytes(file, contentSizes, partSizes);
         const driveId = driveIdOf(catalog, file.id);
         const trashed = isTrashed(catalog, file);
 

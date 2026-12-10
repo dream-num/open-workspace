@@ -94,7 +94,11 @@ function startStaticServer(): Promise<{ server: Server; origin: string }> {
       try {
         const pathname = decodeURIComponent((req.url ?? "/").split("?")[0]);
         if (pathname === "/" || pathname === "/index.html") {
-          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; worker-src 'self' blob:; img-src 'self' data: blob:; connect-src 'self';",
+          });
           res.end(HARNESS_HTML);
           return;
         }
@@ -126,14 +130,17 @@ function startStaticServer(): Promise<{ server: Server; origin: string }> {
 export function createPdfCoverRenderer() {
   let session: Promise<{ server: Server; browser: Browser; page: Page }> | undefined;
   let idle: NodeJS.Timeout | undefined;
+  let active = 0;
 
   async function stop() {
     clearTimeout(idle);
+    idle = undefined;
     const current = session;
     session = undefined;
     if (!current) return;
     await current.then(async ({ server, browser }) => {
       await browser.close().catch(() => {});
+      server.closeAllConnections?.();
       await new Promise<void>((done) => server.close(() => done()));
     }).catch(() => {});
   }
@@ -154,7 +161,10 @@ export function createPdfCoverRenderer() {
         // Block any non-loopback network requests so untrusted PDFs cannot phone home.
         await page.setRequestInterception(true);
         page.on("request", (request) => {
-          if (request.url().startsWith(origin) || request.url().startsWith("data:") || request.url().startsWith("blob:")) {
+          const url = request.url();
+          let sameOrigin = false;
+          try { sameOrigin = new URL(url).origin === origin; } catch { sameOrigin = false; }
+          if (sameOrigin || url.startsWith("data:") || url.startsWith("blob:")) {
             void request.continue();
           } else {
             void request.abort();
@@ -175,6 +185,7 @@ export function createPdfCoverRenderer() {
 
   async function render(bytes: Uint8Array): Promise<{ bytes: Uint8Array; width: number; height: number }> {
     if (!bytes.byteLength) throw new PdfContentError("The PDF is empty.");
+    active++;
     clearTimeout(idle);
     session ??= ensureSession();
     try {
@@ -196,6 +207,7 @@ export function createPdfCoverRenderer() {
       if (!rendered?.dataUrl?.startsWith(prefix)) throw new PdfContentError("The PDF produced no PNG.");
       return { bytes: Buffer.from(rendered.dataUrl.slice(prefix.length), "base64"), width: rendered.width, height: rendered.height };
     } catch (error) {
+      if (error instanceof PdfContentError) throw error;
       const message = error instanceof Error ? error.message : String(error);
       if (/InvalidPDFException|PasswordException|MissingPDFException|FormatError|EMPTY_PDF|EMPTY_PAGE/i.test(message)) {
         throw new PdfContentError(message, { cause: error });
@@ -203,9 +215,12 @@ export function createPdfCoverRenderer() {
       await stop();
       throw error;
     } finally {
+      active--;
       clearTimeout(idle);
-      idle = setTimeout(() => { void stop(); }, IDLE);
-      idle.unref();
+      if (active === 0) {
+        idle = setTimeout(() => { if (active === 0) void stop(); }, IDLE);
+        idle.unref();
+      }
     }
   }
 

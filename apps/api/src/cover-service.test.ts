@@ -71,7 +71,6 @@ test("persisted file covers serve native docs and PDF uploads over HTTP and MCP,
   });
   const address = await provider.listen({ host: "127.0.0.1", port: 0 });
   const site = await accountsServer(context, {
-    WORKSPACE_MODULES: "files,covers",
     WORKSPACE_COVERS_URL: address,
     WORKSPACE_COVERS_DEBOUNCE_SECONDS: "60",
   });
@@ -141,4 +140,35 @@ test("persisted file covers serve native docs and PDF uploads over HTTP and MCP,
   // 3. Trashed file cover is refused with 404.
   await site.call("PATCH", routes.file(docId), { trashedAt: Date.now() }, owner);
   assert.equal((await site.call("GET", routes.fileCover(docId), undefined, owner)).status, 404);
+
+  // 4. EN2 protection and noDownload sensitivity labels refuse covers with 403 and purge persisted blobs.
+  const admin = await site.person("sec-admin", "admin");
+  const en2Doc = await site.call("POST", routes.files, { kind: "doc", name: "Secret Spec", parentId: null }, admin);
+  const en2Id = en2Doc.body.id as string;
+  await site.call("PUT", routes.fileContent(en2Id), { content: { id: en2Id, title: "Secret" }, preview: "Secret", base: en2Doc.body.createdAt }, admin);
+  assert.equal((await site.server.app.inject({ method: "GET", url: routes.fileCover(en2Id), headers: admin })).statusCode, 200);
+
+  const protectRes = await site.capability("authorization.protection.set", {
+    resource: { type: "drive.file", id: en2Id },
+    reverifyHours: 1,
+    approvers: "administrators",
+  }, admin);
+  assert.equal(protectRes.status, 200, JSON.stringify(protectRes.body));
+  assert.equal((await site.call("GET", routes.fileCover(en2Id), undefined, admin)).status, 403);
+
+  const labeledDoc = await site.call("POST", routes.files, { kind: "doc", name: "Restricted Doc", parentId: null }, admin);
+  const labeledId = labeledDoc.body.id as string;
+  await site.call("PUT", routes.fileContent(labeledId), { content: { id: labeledId, title: "Restricted" }, preview: "Restricted", base: labeledDoc.body.createdAt }, admin);
+  assert.equal((await site.server.app.inject({ method: "GET", url: routes.fileCover(labeledId), headers: admin })).statusCode, 200);
+
+  const labelDef = await site.capability("drive.label.definition.create", {
+    name: "No Download",
+    description: "Forbids download and previews",
+    rules: { noDownload: true },
+  }, admin);
+  assert.equal(labelDef.status, 200, JSON.stringify(labelDef.body));
+  const labelId = (labelDef.body.output ?? labelDef.body).id as string;
+  const assign = await site.capability("drive.file.label.set", { id: labeledId, labelId }, admin);
+  assert.equal(assign.status, 200, JSON.stringify(assign.body));
+  assert.equal((await site.call("GET", routes.fileCover(labeledId), undefined, admin)).status, 403);
 });

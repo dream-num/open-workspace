@@ -46,7 +46,9 @@ export const covers: ServerModule = {
       renderSource: (source) => renderCoverFromSource(source, {
         renderer,
         uploads: uploadsArea,
-        serverLicense: config.serverLicense,
+        // Only configure exchange-node with the startup license when the exchange module is not active;
+        // otherwise exchange owns the live / Admin-configured license.
+        ...(editorSnapshots ? {} : { serverLicense: config.serverLicense }),
       }),
       log: (message) => app.log.debug(message),
     });
@@ -56,11 +58,15 @@ export const covers: ServerModule = {
       if (!documents?.coverSource) {
         throw new WorkspaceError("unavailable", "Drive file catalog is unavailable.");
       }
-      if (!await documents.allowed(caller, id, "read")) {
+      const entry = await documents.find(caller, id);
+      if (!entry) {
         throw new WorkspaceError("not_found", "The file is unavailable.");
       }
       if (documents.protect) {
         await documents.protect(caller, id, "preview");
+      }
+      if (entry.protected || !await documents.allowed(caller, id, "read")) {
+        throw new WorkspaceError("forbidden", "Covers are not generated for protected or restricted files.");
       }
       const source = await documents.coverSource(caller.workspace, id);
       if (!source || source.inTrash) {
@@ -133,17 +139,26 @@ export const covers: ServerModule = {
       }
     });
 
-    // Background pre-rendering & cleanup from committed Drive events (DS2).
+    // Background pre-rendering & cleanup from committed Drive / Authorization events (DS2).
     const stopListening = events && documents?.coverSource
       ? events.listen((event) => {
-        const data = event.data as { id?: string; ids?: string[]; kind?: string; name?: string; fields?: string[]; resource?: { id?: string } };
+        const data = event.data as {
+          id?: string;
+          fileId?: string;
+          ids?: string[];
+          kind?: string;
+          name?: string;
+          fields?: string[];
+          resource?: string | { id?: string };
+          protected?: boolean;
+        };
         if (event.type === "files.file.created" && data.id) {
-          if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && data.kind !== "upload") return;
+          if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && (data.kind !== "upload" || Boolean(data.name))) return;
           if (config.coversUrl) queue.schedule(event.workspace, data.id, "immediate");
           return;
         }
         if (event.type === "files.file.saved" && data.id) {
-          if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && data.kind !== "upload") return;
+          if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && (data.kind !== "upload" || Boolean(data.name))) return;
           if (config.coversUrl) queue.schedule(event.workspace, data.id, "save");
           return;
         }
@@ -159,8 +174,34 @@ export const covers: ServerModule = {
           }).catch(() => undefined);
           return;
         }
-        if (event.type === "authorization.protection.changed" && data.resource?.id) {
-          void queue.remove(event.workspace, data.resource.id).catch(() => undefined);
+        if (event.type === "drive.label.file.changed") {
+          const targetId = data.fileId ?? data.id;
+          if (!targetId) return;
+          void documents.coverSource?.(event.workspace, targetId).then((source) => {
+            if (!source || source.inTrash || source.protected) return queue.remove(event.workspace, targetId);
+          }).catch(() => undefined);
+          return;
+        }
+        if (event.type === "authorization.protection.changed") {
+          const resourceId = typeof data.resource === "string" ? data.resource : data.resource?.id;
+          if (!resourceId || data.protected === false) return;
+          // Purge the protected resource itself and any direct/nested children if a folder or Shared Drive was protected.
+          void (async () => {
+            await queue.remove(event.workspace, resourceId);
+            if (!documents.children) return;
+            const pending = [resourceId];
+            const seen = new Set(pending);
+            while (pending.length) {
+              const parent = pending.shift()!;
+              const kids = await documents.children(event.workspace, parent).catch(() => []);
+              for (const child of kids) {
+                if (seen.has(child.id)) continue;
+                seen.add(child.id);
+                await queue.remove(event.workspace, child.id).catch(() => undefined);
+                if (child.kind === "folder" || child.kind === "project") pending.push(child.id);
+              }
+            }
+          })().catch(() => undefined);
         }
       })
       : undefined;

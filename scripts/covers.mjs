@@ -80,9 +80,10 @@ export function ensureCoversServiceInstalled(root, { quiet = false } = {}) {
   }
   if (!quiet) console.log("Installing covers service dependencies (services/covers)...");
   const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-  const result = spawnSync(pnpm, ["install", "--ignore-workspace", "--frozen-lockfile"], {
+  const result = spawnSync(pnpm, ["install", "--ignore-workspace", "--frozen-lockfile", "--prefer-offline"], {
     cwd: serviceDir,
     stdio: quiet ? "ignore" : "inherit",
+    shell: process.platform === "win32",
     env: { ...process.env, CI: "1" },
   });
   return result.status === 0;
@@ -113,7 +114,8 @@ function spawnCoversProcess({ root, port, env, pageRoot }) {
       PORT: String(port),
       WORKSPACE_RENDER_PAGE: pageRoot,
     },
-    stdio: ["ignore", "ignore", "pipe"],
+    // Ignore stdout/stderr so an unread OS pipe buffer can never stall the companion process.
+    stdio: ["ignore", "ignore", "ignore"],
   });
   return child;
 }
@@ -147,7 +149,13 @@ export async function startLocalCoversCompanion({
   }
   const browserEnv = coversBrowserEnv(root, { ...envFile, ...env });
   const resolved = await runtime.resolveUniverRenderBrowser({ env: browserEnv }).catch(() => ({ status: "missing" }));
-  const port = await findFreeLoopbackPort(COVERS_PORT_START, COVERS_PORT_END, excludePorts);
+  let port;
+  try {
+    port = await findFreeLoopbackPort(COVERS_PORT_START, COVERS_PORT_END, excludePorts);
+  } catch (error) {
+    log(`File covers: ${error instanceof Error ? error.message : String(error)} Continuing without local covers.`);
+    return { managed: false, ready: false, env: {}, children: [], stop() {} };
+  }
   const url = `http://127.0.0.1:${port}`;
   const children = [];
   let stopped = false;
@@ -208,6 +216,8 @@ export async function startLocalCoversCompanion({
       const ready = await waitForCoversReady(url, child);
       if (ready && !stopped) {
         log(`File covers: ready (${installed.executablePath}).`);
+      } else {
+        if (child.exitCode === null) child.kill();
       }
     } catch (error) {
       if (!stopped) {
@@ -302,7 +312,7 @@ async function cli() {
   if (!existsSync(join(pageRoot, "index.html"))) {
     console.log("Building render page (pnpm build:render)...");
     const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
-    const built = spawnSync(pnpm, ["build:render"], { cwd: root, stdio: "inherit" });
+    const built = spawnSync(pnpm, ["build:render"], { cwd: root, stdio: "inherit", shell: process.platform === "win32" });
     if (built.status !== 0) process.exit(built.status ?? 1);
   }
 

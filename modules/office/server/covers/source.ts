@@ -9,7 +9,7 @@ import type { CoverClient, RenderedCover } from "./client.ts";
  * Resolves a Drive file's authoritative content into a rendered PNG cover (DS2):
  *  - Native Univer snapshots (`doc`, `smartdoc`, `sheet`, `slide`, `base`, `board`): sent directly to `services/covers`.
  *  - Native Univer PDF (`pdf`): exported to PDF bytes in memory via `@univerjs-pro/exchange-node`, then rendered via `POST /cover/pdf`.
- *  - Uploaded PDFs (`.pdf`): bytes read from `BLOB_STORAGE.area("files")` and sent directly to `POST /cover/pdf` (no Univer conversion).
+ *  - Uploaded PDFs (`.pdf`): bytes read from `BLOB_STORAGE.area("blobs")` and sent directly to `POST /cover/pdf` (no Univer conversion).
  *  - Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`): imported in memory via
  *    `@univerjs-pro/exchange-node` without duplicating or modifying the original file, then rendered by `services/covers`.
  */
@@ -24,12 +24,15 @@ async function loadExchangeNode(license?: { license?: string; licenseKey?: strin
     exchangePromise = (async () => {
       const mod = await import("@univerjs-pro/exchange-node");
       await import("@univerjs-pro/exchange-node/pdf");
-      // When the covers module runs without the exchange module, configure the server license lazily once.
+      // Only configure when caller explicitly supplies a fallback license (standalone covers without exchange).
       if (license?.license || license?.licenseKey) {
         await mod.configureExchange({ license: license.license, licenseKey: license.licenseKey }).catch(() => mod.configureExchange({}));
       }
       return mod;
-    })();
+    })().catch((error) => {
+      exchangePromise = undefined;
+      throw error;
+    });
   }
   return exchangePromise;
 }

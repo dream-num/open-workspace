@@ -60,6 +60,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
 
   const timers = new Map<string, PendingDebounce>();
   const inFlight = new Map<string, Promise<StoredCover>>();
+  const epochs = new Map<string, number>();
   const bgQueue: { key: string; workspace: string; fileId: string }[] = [];
   const bgQueuedKeys = new Set<string>();
   let bgActive = 0;
@@ -67,6 +68,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
 
   const fileKey = (workspace: string, fileId: string) => `${workspace}\0${fileId}`;
   const revKey = (workspace: string, fileId: string, revision: number) => `${workspace}\0${fileId}\0${revision}`;
+  const epochOf = (key: string) => epochs.get(key) ?? 0;
 
   function cancelTimer(key: string) {
     const entry = timers.get(key);
@@ -79,12 +81,19 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
     const cached = await store.read(workspace, fileId, source.revision);
     if (cached) return cached;
 
+    const fKey = fileKey(workspace, fileId);
     const rKey = revKey(workspace, fileId, source.revision);
     const existing = inFlight.get(rKey);
     if (existing) return existing;
 
+    const startEpoch = epochOf(fKey);
     const work = (async (): Promise<StoredCover> => {
       const rendered = await renderSource(source);
+      // If `remove()` was called while Chromium was rendering (deleted/trashed/protected), never persist.
+      if (epochOf(fKey) !== startEpoch) {
+        await store.remove(workspace, fileId).catch(() => undefined);
+        return { ...rendered, revision: source.revision };
+      }
       await store.write(workspace, fileId, source.revision, rendered);
       return { ...rendered, revision: source.revision };
     })();
@@ -170,7 +179,14 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
       });
     },
     async remove(workspace, fileId) {
-      cancelTimer(fileKey(workspace, fileId));
+      const key = fileKey(workspace, fileId);
+      epochs.set(key, epochOf(key) + 1);
+      cancelTimer(key);
+      if (bgQueuedKeys.delete(key)) {
+        for (let i = bgQueue.length - 1; i >= 0; i--) {
+          if (bgQueue[i]!.key === key) bgQueue.splice(i, 1);
+        }
+      }
       await store.remove(workspace, fileId);
     },
     close() {

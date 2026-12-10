@@ -78,6 +78,37 @@ test("CoverStore persists covers in BlobStorage, invalidates old revisions, and 
   const afterRemove: string[] = [];
   for await (const item of area.list()) afterRemove.push(item.key);
   assert.equal(afterRemove.length, 0);
+
+  // Out-of-order older revision write must never delete a newer persisted revision.
+  await store.write("ws1", "f2", 200, { bytes: PNG_B, crop: "0,0,2,2" });
+  await store.write("ws1", "f2", 100, { bytes: PNG_A });
+  assert.deepEqual(await store.read("ws1", "f2", 200), { bytes: PNG_B, crop: "0,0,2,2", revision: 200 });
+});
+
+test("CoverQueue never persists a cover if remove() races with an in-flight render", async () => {
+  const area = memoryArea();
+  const store = createCoverStore(area);
+  let releaseRender!: () => void;
+  const renderBlocked = new Promise<void>((resolve) => { releaseRender = resolve; });
+  const source: CoverSource = { id: "race-1", kind: "doc", name: "Secret", revision: 1, protected: false, inTrash: false, snapshot: { body: "v1" } };
+
+  const queue = createCoverQueue({
+    store,
+    debounceMs: 50,
+    loadSource: async () => source,
+    renderSource: async () => {
+      await renderBlocked;
+      return { bytes: PNG_A };
+    },
+  });
+
+  const pending = queue.getOrRender("ws1", "race-1", source);
+  await new Promise((r) => setTimeout(r, 15));
+  await queue.remove("ws1", "race-1");
+  releaseRender();
+  await pending;
+  assert.equal(await store.has("ws1", "race-1"), false, "removed file cover must not be resurrected by in-flight render");
+  queue.close();
 });
 
 test("CoverQueue renders missing covers immediately, debounces continuous saves, and deduplicates concurrent requests", async () => {

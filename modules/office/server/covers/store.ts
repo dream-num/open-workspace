@@ -102,21 +102,26 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
         const rawCrop = (await buffer(await area.read(cropKey(hash, rev)))).toString("utf8").trim();
         if (/^\d+,\d+,[1-9]\d*,[1-9]\d*$/.test(rawCrop)) crop = rawCrop;
       } catch { /* no crop sidecar */ }
-      latestRev.set(hash, rev);
+      const previous = latestRev.get(hash);
+      if (previous === undefined || rev > previous) latestRev.set(hash, rev);
       return { bytes, revision: rev, ...(crop ? { crop } : {}) };
     },
     async write(workspace, fileId, revision, cover) {
       const hash = hashOf(workspace, fileId);
       const rev = Math.max(0, Math.trunc(revision));
       const previous = latestRev.get(hash);
-      await writeOnceBlob(area, imageKey(hash, rev), cover.bytes);
+      // Write optional crop sidecar BEFORE the PNG so `.png` acts as the atomic visibility marker.
       if (cover.crop) {
         await writeOnceBlob(area, cropKey(hash, rev), Buffer.from(cover.crop, "utf8"));
       }
-      latestRev.set(hash, rev);
-      if (previous !== undefined && previous !== rev) {
-        await area.remove(imageKey(hash, previous)).catch(() => undefined);
-        await area.remove(cropKey(hash, previous)).catch(() => undefined);
+      await writeOnceBlob(area, imageKey(hash, rev), cover.bytes);
+      // Only advance `latestRev` and sweep `previous` monotonically so an out-of-order older render never deletes a newer one.
+      if (previous === undefined || rev > previous) {
+        latestRev.set(hash, rev);
+        if (previous !== undefined) {
+          await area.remove(imageKey(hash, previous)).catch(() => undefined);
+          await area.remove(cropKey(hash, previous)).catch(() => undefined);
+        }
       }
     },
     async remove(workspace, fileId) {

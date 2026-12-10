@@ -95,6 +95,14 @@ export const CHAT_USE = "copilot.chat";
 export class NoTaskModel extends Error {}
 /** OpenAI's published limit of tools in one request; a catalog larger than it is cut, the open app's first. */
 const MAX_TOOLS = 128;
+
+/** Appends built-in run tools (e.g. `ask_for_plan`, `sources`, `give_answer`) without exceeding OpenAI's 128-tool cap. */
+function appendBuiltInTools(tools: AgentTool[], extras: AgentTool[]) {
+  if (!extras.length) return;
+  const keep = Math.max(0, MAX_TOOLS - extras.length);
+  if (tools.length > keep) tools.length = keep;
+  tools.push(...extras);
+}
 // Everyday file names differ from the nouns in Office capability IDs.
 const officeKindsInSpeech: [string, RegExp][] = [
   ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]/iu],
@@ -1784,7 +1792,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           && (!actingContext.delegation || actingContext.delegation.administer === true)
           && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(actingContext).catch(() => undefined))?.orgWidePrivileges.length);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin))) tools.push(planTool(live));
+        if (!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin))) appendBuiltInTools(tools, [planTool(live)]);
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -2152,8 +2160,10 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         // sources through the audience of its place alone.
         const tools = await toolsFor(live, undefined, shared ? offeredInTurn(shared) : input.tools);
         const sources = shared ? sourcesTool(live) : undefined;
-        if (sources) tools.push(sources);
-        if (input.answer) tools.push(answerTool(live, input.answer));
+        appendBuiltInTools(tools, [
+          ...(sources ? [sources] : []),
+          ...(input.answer ? [answerTool(live, input.answer)] : []),
+        ]);
         if (live.shared) for (const tool of tools) live.shared.offered.add(tool.capability);
         // What the agent remembers about its person is theirs alone: it is not given to a run that answers in public (AGH-012).
         // Conversely, place memory is loaded ONLY for shared runs of that specific place, never for personal runs (AGH-015).

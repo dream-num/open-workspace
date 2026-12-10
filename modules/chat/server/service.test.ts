@@ -279,6 +279,24 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
 });
 
+test("MN1: an edit that no longer names someone publishes the mention's removal, for that person and that message alone", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob"]);
+  const sent = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, text: "@Grace @Bob hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }, { ref: personRef("bob", room.id), start: 7, length: 4 }],
+  }, as("ada"));
+  assert.deepEqual(setup.of("chat.mention.created").map((event) => (event.data as { mention: { id: string } }).mention.id).sort(), ["bob", "grace"]);
+  assert.deepEqual(setup.of("chat.mention.removed"), []);
+  // Ada takes Bob's name out; Grace's stays picked.
+  await setup.call("chat.message.edit", { conversation: room.id, message: sent.id, text: "@Grace hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
+  assert.deepEqual(setup.of("chat.mention.removed").map((event) => [event.subject, event.data]), [[room.id, {
+    mention: { kind: "person", id: "bob", resource: { workspace: "acme", type: "chat.conversation", id: room.id }, anchor: { kind: "message", id: sent.id } },
+  }]]);
+  // An edit that changes no name publishes nothing more.
+  await setup.call("chat.message.edit", { conversation: room.id, message: sent.id, text: "@Grace hello again", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
+  assert.equal(setup.of("chat.mention.removed").length, 1);
+});
+
 test("PEO-004: group and agent references resolve for the reader and keep their UTF-16 ranges after a rename", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

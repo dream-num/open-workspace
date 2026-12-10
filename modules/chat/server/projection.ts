@@ -224,6 +224,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
     };
     await store.putMessage(edited);
     await publish("chat.message.edited", { conversation: conversation.id, message: target.id, thread: target.thread || null }, conversation.id);
+    // Whoever the edit no longer names: a mention still held for them tells nobody (MN1, decision 0094).
+    for (const user of target.mentions.filter((id) => !edited.mentions.includes(id))) {
+      await publish("chat.mention.removed", { mention: { kind: "person", id: user, resource: { workspace, type: CONVERSATION, id: conversation.id }, anchor: { kind: "message", id: target.id } } }, conversation.id);
+    }
     return edited;
   }
   if (event.type === "transcript") {

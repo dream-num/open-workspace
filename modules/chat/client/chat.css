@@ -70,6 +70,14 @@
 .ch-new-section:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ch-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-nav-item.unread .ch-nav-name { font-weight: var(--ow-font-weight-bold); }
+/* Agents: the person's own agent is its bare face, 24px like a person's picture, never on a tile; an organization
+   agent's composite avatar has the same 24px, and the space it is asked in follows its name, muted, on the same line. */
+.ch-agent-face, .ch-agent-avatar { display: inline-grid; place-items: center; flex: 0 0 auto; width: 24px; height: 24px; }
+.ch-agent-face > .cp-face { background: none; box-shadow: none; }
+.ch-agent-name { display: flex; align-items: baseline; gap: 6px; }
+.ch-agent-name > span:first-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ch-agent-space { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ch-nav-item[aria-current] .ch-agent-space { color: inherit; opacity: .8; }
 .ch-nav-empty { padding: 4px 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-scrim { display: none; }
 .ch-content { flex: 1; min-width: 0; display: flex; gap: 16px; padding-block: 0 16px; padding-inline: 0 16px; }

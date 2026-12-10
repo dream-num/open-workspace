@@ -1,3 +1,4 @@
+import type { FormCoverContent } from "@open-workspace/core/api";
 import type { MinutesDocumentRequest } from "@open-workspace/core/call-artifacts";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
@@ -56,6 +57,8 @@ export interface Documents {
   allowed(caller: Caller, id: string, action: Action): Promise<boolean>;
   /** Everything the caller may do with a file at once, or `undefined` for one they have no role on. */
   capabilities(caller: Caller, id: string): Promise<FileCapabilities | undefined>;
+  /** Whether a list may show content from this file. Resource access is checked by the calling module. */
+  permitsCover?(workspace: string, id: string): Promise<boolean>;
   /** The file, whoever may see it: for what works on a file on behalf of the people who may (W8). */
   entry(workspace: string, id: string): Promise<(WorkspaceFile & { accessOwner?: string; owner?: string; sharedDriveId?: string; inTrash?: boolean }) | undefined>;
   /** Direct non-trashed children of `parentId` (or personal root when `null`) in `workspace`, for background maintenance. */
@@ -96,6 +99,19 @@ export interface Documents {
    */
   coverSource?(workspace: string, id: string): Promise<CoverSource | undefined>;
 }
+
+/** Module-owned content and authorization for versioned file covers. */
+export interface FileCoverPages<T> {
+  draftVersion(workspace: string, id: string): Promise<number | undefined>;
+  versionFor(context: ExecutionContext, id: string): Promise<number | undefined>;
+  snapshot(workspace: string, id: string, version: number): Promise<T | undefined>;
+}
+export type SiteCoverPages = FileCoverPages<{ files: { path: string; type: string; content: string }[] }>;
+export interface FormCoverPages extends FileCoverPages<FormCoverContent> {
+  relatedFiles(workspace: string, baseId: string): Promise<string[]>;
+}
+export const FORM_COVER_PAGES = token<FormCoverPages>("forms.cover-pages", "the authorized form content for the shared cover renderer");
+export const SITE_COVER_PAGES = token<SiteCoverPages>("sites.cover-pages", "the authorized first page of a Site for the shared cover renderer");
 
 /** What the server needs to draw and persist a file's cover without a browser sending its content back. */
 export interface CoverSource {

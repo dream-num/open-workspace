@@ -429,9 +429,13 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     const together = sharingHere();
     const opening = closing.current.then(async () => {
       if (!alive) return;
-      const [product, stored, who] = await Promise.all([
+      const [product, early, who] = await Promise.all([
         loadEditor(kind, form), together && !entry.importName ? Promise.resolve(undefined) : readContent(entry.id), together ? whoIsHere() : undefined,
       ]);
+      if (!alive) return;
+      // An editor that does not collaborate has no unit on the server: its content is the file's own there too, and
+      // is read once the editor is known to be such a one (the image editor is, modules/media).
+      const stored = together && !entry.importName && !product.collaborates ? await readContent(entry.id) : early;
       if (!alive) return;
       // An upload not converted yet has no unit; someone who may not edit it reads a conversion made here instead.
       const person = together && product.collaborates && !(stored instanceof Blob && !writable) ? who?.principal?.user : undefined;

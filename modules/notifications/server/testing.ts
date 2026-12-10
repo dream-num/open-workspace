@@ -82,6 +82,15 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     assert.deepEqual(await store.withdraw("default", "ring", ["bob"]), []);
     assert.deepEqual(await store.withdraw("default", "ring", ["bob"], "all"), [ring]);
     assert.deepEqual(await store.withdraw("default", "ring", ["bob"], "all"), []);
+    // A held mention's telling takes what was told of its place before, and never itself (MN1).
+    const plain = notification("plain", { user: "carol", key: "place", category: "message" });
+    const named = notification("named", { user: "dave", key: "place", category: "mention" });
+    await store.add(plain);
+    await store.add(named);
+    assert.deepEqual([await store.told("default", "carol", "place"), await store.told("default", "carol", "place", "mention"), await store.told("default", "dave", "place", "mention")], [true, false, true]);
+    assert.deepEqual(await store.withdraw("default", "place", ["dave"], "all", "mention"), []);
+    assert.deepEqual(await store.withdraw("default", "place", undefined, "all", "mention"), [plain]);
+    assert.deepEqual(await store.withdraw("default", "place", ["dave"], "all"), [named]);
     // Old ones are swept by organization.
     await store.add(notification("n6", { workspace: "other", at: 50 }));
     assert.equal(await store.sweep("default", 150), 1);

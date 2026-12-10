@@ -74,11 +74,11 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await drop(on, found);
       return found;
     },
-    withdraw: async (on, workspace, key, users, selection = "unread") => {
+    withdraw: async (on, workspace, key, users, selection = "unread", except) => {
       const found = (await on.query<NotificationRow>(
         `SELECT * FROM notifications WHERE workspace_id = $1 AND notification_key = $2
-         AND ($3::boolean OR read_at IS NULL) AND ($4::text[] IS NULL OR user_id = ANY($4::text[])) ORDER BY id`,
-        [workspace, key, selection === "all", users ?? null],
+         AND ($3::boolean OR read_at IS NULL) AND ($4::text[] IS NULL OR user_id = ANY($4::text[])) AND ($5::text IS NULL OR category <> $5::text) ORDER BY id`,
+        [workspace, key, selection === "all", users ?? null, except ?? null],
       )).rows.map(notificationRow);
       await drop(on, found.map((entry) => entry.id));
       return found;
@@ -122,8 +122,8 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await on.query(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`, deliveryValues(entry));
     },
-    told: async (on, workspace, user, key) =>
-      (await on.query("SELECT 1 FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [workspace, user, key])).rows.length > 0,
+    told: async (on, workspace, user, key, category) =>
+      (await on.query("SELECT 1 FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3 AND ($4::text IS NULL OR category = $4::text)", [workspace, user, key, category ?? null])).rows.length > 0,
     mentionOf: async (on, workspace, user, key) => {
       const row = (await on.query<PendingMentionRow>("SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [workspace, user, key])).rows[0];
       return row && pendingMentionRow(row);

@@ -58,7 +58,7 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const putNotice = sql(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
     ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,
       audience = excluded.audience, channels = excluded.channels, title = excluded.title, body = excluded.body, urgency = excluded.urgency`);
-  const told = sql("SELECT 1 AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
+  const told = sql("SELECT 1 AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND notification_key = ? AND (? IS NULL OR category = ?)");
   const mentionOf = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
   const mentionsAt = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND notification_key = ? ORDER BY id");
   const dropMention = sql("DELETE FROM notification_pending_mentions WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
@@ -127,11 +127,13 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
       drop(found);
       return found;
     },
-    withdraw: (workspace, key, users, selection = "unread") => {
+    withdraw: (workspace, key, users, selection = "unread", except) => {
       if (users && !users.length) return [];
       const which = users ? ` AND user_id IN (${marks(users.length)})` : "";
       const unread = selection === "all" ? "" : " AND read_at IS NULL";
-      const found = (sql(`SELECT * FROM notifications WHERE workspace_id = ? AND notification_key = ?${unread}${which} ORDER BY id`).all(workspace, key, ...(users ?? [])) as NotificationRow[]).map(notificationRow);
+      const kept = except === undefined ? "" : " AND category <> ?";
+      const found = (sql(`SELECT * FROM notifications WHERE workspace_id = ? AND notification_key = ?${unread}${which}${kept} ORDER BY id`)
+        .all(workspace, key, ...(users ?? []), ...(except === undefined ? [] : [except])) as NotificationRow[]).map(notificationRow);
       drop(found.map((entry) => entry.id));
       return found;
     },
@@ -159,7 +161,7 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     },
     deliveries: (notification) => (deliveries.all(notification) as DeliveryRow[]).map(deliveryRow),
     putDelivery: (entry) => void putDelivery.run(...deliveryValues(entry)),
-    told: (workspace, user, key) => told.get(workspace, user, key) !== undefined,
+    told: (workspace, user, key, category) => told.get(workspace, user, key, category ?? null, category ?? null) !== undefined,
     mentionOf: (workspace, user, key) => { const row = mentionOf.get(workspace, user, key) as PendingMentionRow | undefined; return row && pendingMentionRow(row); },
     mentionsAt: (workspace, key) => (mentionsAt.all(workspace, key) as PendingMentionRow[]).map(pendingMentionRow),
     putMention: (entry) => {

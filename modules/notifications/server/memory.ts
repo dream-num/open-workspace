@@ -67,9 +67,9 @@ export function memoryNotifications(): NotificationsRepository {
       state.attentionHistory = state.attentionHistory.filter((entry) => !(entry.workspaceId === workspace && removed.includes(entry.itemId)));
       return removed;
     },
-    async withdraw(workspace, key, users, selection = "unread") {
+    async withdraw(workspace, key, users, selection = "unread", except) {
       const gone = state.notifications.filter((entry) => entry.workspace === workspace && entry.key === key &&
-        (selection === "all" || entry.readAt === undefined) && (!users || users.includes(entry.user)));
+        (selection === "all" || entry.readAt === undefined) && (!users || users.includes(entry.user)) && entry.category !== except);
       const goneIds = new Set(gone.map((entry) => entry.id));
       state.notifications = state.notifications.filter((entry) => !gone.includes(entry));
       state.deliveries = state.deliveries.filter((entry) => !goneIds.has(entry.notification));
@@ -262,7 +262,7 @@ export function memoryNotifications(): NotificationsRepository {
       found.acknowledgedBy = actorId;
       return copy(found);
     },
-    async told(workspace, user, key) { return state.notifications.some((entry) => entry.workspace === workspace && entry.user === user && entry.key === key); },
+    async told(workspace, user, key, category) { return state.notifications.some((entry) => entry.workspace === workspace && entry.user === user && entry.key === key && (category === undefined || entry.category === category)); },
     async mentionOf(workspace, user, key) { const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.user === user && entry.key === key); return found && copy(found); },
     async mentionsAt(workspace, key) { return state.pendingMentions.filter((entry) => entry.workspace === workspace && entry.key === key).sort((left, right) => left.id.localeCompare(right.id)).map(copy); },
     async putMention(mention) {

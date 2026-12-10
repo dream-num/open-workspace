@@ -167,6 +167,23 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
     }
   }
 
+  /**
+   * Tells a mention once, however often it is tried. What the person was told of the place before gives way to the
+   * mention, so one entry names it (`replaces`, Chat's plain notification of the message); the mention's own entry,
+   * stored by an attempt that told it and then failed before the row was settled, stays, and the notification's key
+   * then makes `notify` tell nobody a second time: no second entry, no second push.
+   */
+  async function deliver(origin: ExecutionContext, user: string, request: NotificationRequest, replaces: boolean) {
+    if (replaces) {
+      await repository.atomically(async (store) => {
+        for (const { id } of await store.withdraw(origin.workspace, request.key, [user], "all", request.category)) {
+          await events?.publish(origin, "notifications.notification.read", { notifications: [id], state: "removed" }, { subject: user });
+        }
+      });
+    }
+    return options.notify(origin, request);
+  }
+
   tasks.defineQueue({
     name: MENTION_QUEUE, concurrency: 8, timeoutMs: 60_000, maxWaiting: 1_000_000, maxWaitingPerOrganization: 100_000, organizationShare: 4,
   });
@@ -190,16 +207,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         return { dropped: reason };
       }
       if (!pending.request) return { skipped: "Nothing is to be told of it." };
-      // What the person was told of the place before gives way to the mention, so one entry names it.
-      if (pending.origin.replaces) {
-        await repository.atomically(async (store) => {
-          for (const { id } of await store.withdraw(pending.workspace, pending.key, [pending.user], "all")) {
-            await events?.publish(origin, "notifications.notification.read", { notifications: [id], state: "removed" }, { subject: pending.user });
-          }
-        });
-      }
-      // Kept under the mention's key, so an attempt after a failure below tells nobody a second time.
-      const { told } = await options.notify(origin, pending.request);
+      const { told } = await deliver(origin, pending.user, pending.request, pending.origin.replaces === true);
       await repository.atomically(async (store) => {
         if (await store.settleMention(pending.workspace, pending.id, { state: "told", at: now() })) {
           await tell(origin, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
@@ -249,15 +257,16 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
       if (seconds <= 0) {
         const refused = await stale(repository);
         if (refused) return refused;
-        await options.notify(context, request);
+        await deliver(context, mention.person, pending.request!, mention.replaces === true);
         await tell(context, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
         return "told";
       }
       return repository.atomically(async (store) => {
         const refused = await stale(store);
         if (refused) return refused;
-        // Told of this place before: once is enough (PEO-006), unless this mention is to take that telling's place.
-        if (!mention.replaces && await store.told(workspace, pending.user, pending.key)) return "kept" as const;
+        // Told of this place before: once is enough (PEO-006). A mention that is to take that telling's place holds only
+        // where the person was not told of it as a mention already.
+        if (await store.told(workspace, pending.user, pending.key, mention.replaces ? request.category : undefined)) return "kept" as const;
         await store.putMention(pending);
         await tasks.enqueue(MENTION_TELL, { mention: pending.id }, systemContext(workspace, context),
           { runAfter: pending.dueAt, priority: "interactive", idempotencyKey: `${MENTION_TELL}:${pending.id}` });

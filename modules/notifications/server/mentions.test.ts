@@ -304,6 +304,46 @@ test("a held mention survives a restart, and one whose telling was interrupted i
   assert.deepEqual((await second.published("notifications.mention.told")).map((event) => (event.data as { person: string }).person).sort(), ["bob", "carol"]);
 });
 
+test("Chat: a telling tried again after it told tells nobody twice, and leaves the mention as its person left it", async () => {
+  const first = await setUp();
+  // Bob was told of the message as of any message, and its mention's alert is held.
+  await first.handle(chatNotice("bob", "all"));
+  await first.handle(chatAlert("bob"));
+  const [held] = (await first.holds.pending(as("ada"))).mentions;
+  // The telling stores the mention and fails before the row is settled, as a worker stopped there would.
+  let fail = 1;
+  const second = await setUp({
+    stores: first.stores,
+    repository: (store) => {
+      const failing = (inner: NotificationsRepository): NotificationsRepository => ({
+        ...inner,
+        settleMention: async (workspace, id, end) => { if (id === held.id && end.state === "told" && fail-- > 0) throw new Error("The worker stopped."); return inner.settleMention(workspace, id, end); },
+        atomically: (change) => inner.atomically((within) => change(failing(within))),
+      });
+      return failing(store);
+    },
+  });
+  second.clock.now += 5000;
+  await second.work();
+  const [told] = (await second.service.list(as("bob"), {})).notifications;
+  assert.equal(told.category, "mention");
+  // Bob reads it; then the telling is tried again.
+  await second.service.read(as("bob"), { ids: [told.id] });
+  second.clock.now += 120_000;
+  await second.work();
+  assert.equal((await second.stores.repository.pendingMention("default", held.id))?.state, "told");
+  const after = (await second.service.list(as("bob"), {})).notifications;
+  assert.deepEqual(after.map((entry) => [entry.id, entry.category, entry.readAt !== undefined]), [[told.id, "mention", true]]);
+  // Told of the message once and of its mention once; only the message's entry was taken back.
+  const created = (await second.published("notifications.notification.created")).filter((event) => event.subject === "bob");
+  assert.equal(created.length, 2);
+  assert.deepEqual((await second.published("notifications.notification.read")).filter((event) => event.subject === "bob" && (event.data as { state: string }).state === "removed").length, 1);
+  assert.deepEqual((await second.published("notifications.mention.told")).map((event) => (event.data as { person: string }).person), ["bob"]);
+  // A mention event of the same message coming now, told already as a mention, holds nothing.
+  await second.handle(chatMention("bob", "m1", { requestid: "later" }));
+  assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
+});
+
 test("a removal handled before its mention still wins, and an event handed on again reopens nothing (events come in no order, at least once)", async () => {
   const { holds, handle, clock, work, published, titles, service } = await setUp();
   // Ada names Bob and takes the name out again at once; the worker hands the removal on first.

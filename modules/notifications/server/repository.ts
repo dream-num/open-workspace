@@ -272,8 +272,11 @@ export interface NotificationsRepository {
   mark(workspace: string, user: string, ids: string[] | undefined, readAt: number | null): Promise<string[]>;
   /** Removes a person's notifications; answers the ids that were there. */
   remove(workspace: string, user: string, ids: string[]): Promise<string[]>;
-  /** Removes unread entries under the key by default. Stopping a call also removes read ringing entries. */
-  withdraw(workspace: string, key: string, users?: string[], selection?: "unread" | "all"): Promise<StoredNotification[]>;
+  /**
+   * Removes unread entries under the key by default. Stopping a call also removes read ringing entries. An entry of
+   * the `except` category stays: a held mention's telling takes what was told of the place before, not itself (MN1).
+   */
+  withdraw(workspace: string, key: string, users?: string[], selection?: "unread" | "all", except?: string): Promise<StoredNotification[]>;
   /** Removes an organization's notifications from before `before`, with their deliveries; answers how many. */
   sweep(workspace: string, before: number): Promise<number>;
 
@@ -294,8 +297,8 @@ export interface NotificationsRepository {
   /** Records one, replacing an earlier one of the same notification and device. */
   putDelivery(delivery: StoredDelivery): Promise<void>;
 
-  /** Whether this person was told under this key before, read or not: then a mention there tells them nothing more. */
-  told(workspace: string, user: string, key: string): Promise<boolean>;
+  /** Whether this person was told under this key before, read or not, of this category when one is given: then a mention there tells them nothing more. */
+  told(workspace: string, user: string, key: string, category?: string): Promise<boolean>;
   /** What is kept of a person's mention under a key, in whatever state; with an empty `user`, what is known of everyone there. */
   mentionOf(workspace: string, user: string, key: string): Promise<StoredPendingMention | undefined>;
   /** Every row kept under a key, people's and the one for everyone, by id. */

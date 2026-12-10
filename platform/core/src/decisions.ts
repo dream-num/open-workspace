@@ -15,6 +15,8 @@ import { externalRecordSchema, resourceRefSchema, type ExternalRecordReference, 
 // Decision & Lifecycle Enums (Z.1, Z.3a, Z.14, Z.15, Z.16)
 // ---------------------------------------------------------------------------
 
+export const DECISION_RESOURCE_TYPE = "decisions.decision";
+
 export const DECISION_STATES = [
   "open",
   "preparing",
@@ -26,6 +28,18 @@ export const DECISION_STATES = [
   "withdrawn",
 ] as const;
 export type DecisionState = (typeof DECISION_STATES)[number];
+
+export const AWAITING_DECISION_STATES: readonly DecisionState[] = ["open", "preparing", "ready"];
+export const DECIDED_STATES: readonly DecisionState[] = ["decided", "carrying_out", "done", "reviewed"];
+
+export interface DecisionProjectCounts {
+  projectId: string | null;
+  total: number;
+  waiting: number;
+  decided: number;
+  carryingOut: number;
+}
+
 
 export const DECISION_SOURCE_PATHS = [
   "structured",

@@ -38,7 +38,7 @@ export const skinClasses: readonly string[] = [
   "ob-profile-grid", "ob-skills-card", "ob-skills-list", "ob-status", "ob-step-stack", "ob-welcome-line",
   "ob-welcome-shell", "open",
   "ow-agent-avatar", "ow-agent-avatar-badge", "ow-agent-avatar-departed", "ow-agent-avatar-img", "ow-agent-avatar-org", "ow-agent-avatar-owner",
-  "ow-checkbox", "ow-colors", "ow-estop-banner", "ow-estop-link", "ow-estop-reason", "ow-estop-text",
+  "ow-annot", "ow-annot-bar", "ow-annot-cancel", "ow-annot-done", "ow-annot-group", "ow-annot-grow", "ow-annot-hint", "ow-annot-holder", "ow-annot-stage", "ow-annot-swatch", "ow-annot-text", "ow-annot-width", "ow-checkbox", "ow-colors", "ow-estop-banner", "ow-estop-link", "ow-estop-reason", "ow-estop-text",
   "ow-fb-ack", "ow-fb-active", "ow-fb-backdrop", "ow-fb-badge", "ow-fb-body", "ow-fb-btn", "ow-fb-canvas", "ow-fb-canvas-hint", "ow-fb-canvas-wrap", "ow-fb-checkbox", "ow-fb-chip", "ow-fb-chips", "ow-fb-close", "ow-fb-confirm", "ow-fb-confirm-head", "ow-fb-controls", "ow-fb-dialog", "ow-fb-dismiss", "ow-fb-error", "ow-fb-field", "ow-fb-footer", "ow-fb-header", "ow-fb-input", "ow-fb-labels", "ow-fb-lead",
   "ow-fb-more", "ow-fb-more-btn", "ow-fb-more-menu", "ow-fb-more-menu-above", "ow-fb-note", "ow-fb-note-row", "ow-fb-panel", "ow-fb-panel-title", "ow-fb-privacy", "ow-fb-privacy-list",
   "ow-fb-report-item", "ow-fb-req-actions", "ow-fb-req-bar", "ow-fb-req-btn", "ow-fb-req-close", "ow-fb-req-line",
@@ -99,7 +99,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel", "data-panel-expanded", "data-phone-review", "data-popup-open", "data-print-restricted", "data-theme", "data-tool"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

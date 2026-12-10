@@ -583,13 +583,14 @@ export function createChat(deps: ChatDeps) {
     if (!rows.length) return [];
     const { workspace } = context;
     const at = now();
-    const [unread, guests, history, voice, calls, policies] = await Promise.all([
+    const [unread, guests, history, voice, calls, policies, capture] = await Promise.all([
       repository.unread(workspace, context.actor.id, at),
       guestRules(workspace),
       settings.history(workspace),
       settings.voice(workspace),
       callsFor(context),
       settings.policies(workspace),
+      settings.capture(workspace, context.actor.id),
     ]);
     const takeBack: TakeBackPolicy = {
       mode: policies.messageTakeBack,
@@ -739,6 +740,8 @@ export function createChat(deps: ChatDeps) {
         ...(lastView ? { last: lastView } : {}), may: permissionsOf(conversation, member, context.role, guests, calls, voice.messages, agentsAvailable, policy), history,
         ...(agents.has(conversation.id) ? { agent: agents.get(conversation.id)! } : {}),
         voiceMessageSeconds: voice.maxSeconds,
+        // An ephemeral conversation takes plain text alone (CHAT-161): nothing is captured into it.
+        capture: conversation.kind === "ephemeral" ? { ...capture, screenshots: false, screenRecording: false } : capture,
         takeBack,
         messageWindows,
         ...(ephemeralView ? { ephemeral: ephemeralView } : {}),

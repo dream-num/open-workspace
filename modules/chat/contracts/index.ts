@@ -243,6 +243,14 @@ export const WAVEFORM_MAX = 1024;
  * module's `models.voice.messageMaxSeconds` is the setting.
  */
 export const VOICE_MESSAGE_SECONDS = 600;
+/**
+ * The longest screen recording the composer makes unless the organization says otherwise (CHAT-169): Google Chat's
+ * three minutes for a recorded message. Administrators may raise it to the 30 minutes of Google Vids' recorder.
+ */
+export const SCREEN_RECORDING_SECONDS = 180;
+export const SCREEN_RECORDING_SECONDS_LIMIT = 1800;
+/** What a conversation's composer may capture (CHAT-169). */
+export interface ConversationCapture { screenshots: boolean; screenRecording: boolean; screenRecordingSeconds: number }
 /** The most bytes a second of a recording may take: what 16 kHz 16-bit mono PCM takes, above any speech codec. */
 export const VOICE_BYTES_PER_SECOND = 32_000;
 
@@ -755,6 +763,11 @@ export interface ConversationView {
   history: { member: HistoryPolicy; guest: HistoryPolicy };
   /** The longest voice message that may be sent here, in seconds (VOI-008). */
   voiceMessageSeconds: number;
+  /**
+   * What the composer may capture here: a screenshot, a screen recording, and the longest recording (CHAT-169). Never in
+   * an ephemeral conversation, which takes plain text alone (CHAT-161).
+   */
+  capture: ConversationCapture;
   /**
    * The conversation is end-to-end encrypted: the composer's microphone then listens on the device only (VOI-032).
    * Absent until encrypted conversations are built (README, "Later"); the page honours it from now on.

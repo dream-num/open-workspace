@@ -17,7 +17,8 @@ import type { NotificationsService } from "./service.ts";
  * - `chat.alert.requested`: where the organization holds mentions, Chat delivers the message at once and asks for the
  *   mention's own alert apart (the owner, 2026-12-10). It is held like any mention, under the key of the message, and
  *   when it is told it takes the place of what the person was told of the message before. Chat raises its own marks
- *   when `notifications.mention.told` says so.
+ *   when `notifications.mention.told` says so. A quiet one, for a member whom the conversation's rules give no alert,
+ *   tells nothing when its delay ends: it only lets Chat raise its marks, and it can be undone like any other.
  * - `rtc.invitation.offered`, `.answered`, `.closed`: a call rings on the invitee's phones and stops ringing; one
  *   nobody answered leaves a missed call (RTC-056).
  *
@@ -48,7 +49,7 @@ interface Mention {
   readable?: boolean;
   reason?: string;
 }
-interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
+interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string; quiet?: boolean }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
 /** The event types to subscribe to, of those the loaded modules declare. */
@@ -122,8 +123,9 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
       ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), order };
   }
   if (event.type === "chat.alert.requested") {
-    const { message } = event.data as ChatNotice;
-    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, replaces: true, order };
+    const { message, quiet } = event.data as ChatNotice;
+    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, replaces: true,
+      ...(quiet === true ? { quiet: true } : {}), order };
   }
   return undefined;
 }

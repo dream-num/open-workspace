@@ -58,6 +58,8 @@ export interface MentionToHold {
   request: NotificationRequest;
   /** What the person was told under the same key before is taken back when this is told. */
   replaces?: boolean;
+  /** Nothing is told when it is due: its app only hears that the delay ended (`notifications.mention.told`). */
+  quiet?: boolean;
   /** The order of the event that made it: its place in the outbox. */
   order: number;
 }
@@ -207,7 +209,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         return { dropped: reason };
       }
       if (!pending.request) return { skipped: "Nothing is to be told of it." };
-      const { told } = await deliver(origin, pending.user, pending.request, pending.origin.replaces === true);
+      const { told } = pending.origin.quiet ? { told: [] } : await deliver(origin, pending.user, pending.request, pending.origin.replaces === true);
       await repository.atomically(async (store) => {
         if (await store.settleMention(pending.workspace, pending.id, { state: "told", at: now() })) {
           await tell(origin, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
@@ -236,7 +238,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         origin: {
           actor: { id: context.actor.id, name: context.actor.name, kind: context.actor.kind }, requestId: context.requestId,
           ...(context.correlationId ? { correlationId: context.correlationId } : {}), ...(context.causationId ? { causationId: context.causationId } : {}),
-          ...(mention.replaces ? { replaces: true } : {}),
+          ...(mention.replaces ? { replaces: true } : {}), ...(mention.quiet ? { quiet: true } : {}),
         },
         state: "held", order, createdAt: at, dueAt: at + seconds * 1000,
       };
@@ -246,6 +248,13 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         if (everyone && order <= everyone.order) return "nothing" as const;
         const kept = await store.mentionOf(workspace, mention.person, request.key);
         if (!kept) return undefined;
+        // Another event of a mention still held that has more to tell: a quiet alert gives way to it (Chat's mention
+        // event of a member who muted the conversation is still told on the bell, as before MN1).
+        if (kept.state === "held" && kept.claimedAt === undefined && kept.origin.quiet && !mention.quiet && kept.origin.requestId === context.requestId) {
+          const { quiet: _quiet, ...origin } = kept.origin;
+          await store.putMention({ ...kept, request: pending.request, origin: { ...origin, ...(mention.replaces ? { replaces: true } : {}) }, order: Math.max(order, kept.order) });
+          return "kept" as const;
+        }
         // Held or told already: once is enough. Handed on again, or older than the removal handled before it: nothing.
         if (kept.state !== "dropped" || order <= kept.order) return "kept" as const;
         // Another event of the mention the row was made from: one request names a person at a place once, though a
@@ -257,7 +266,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
       if (seconds <= 0) {
         const refused = await stale(repository);
         if (refused) return refused;
-        await deliver(context, mention.person, pending.request!, mention.replaces === true);
+        if (!mention.quiet) await deliver(context, mention.person, pending.request!, mention.replaces === true);
         await tell(context, mentionHoldEventTypes.told, pending.author, { mention: pending.id, person: pending.user, ...placeOf(pending) });
         return "told";
       }

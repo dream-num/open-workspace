@@ -344,6 +344,29 @@ test("Chat: a telling tried again after it told tells nobody twice, and leaves t
   assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
 });
 
+test("Chat: a quiet alert tells nothing when its delay ends, is undone like any other, and gives way to the mention's own event", async () => {
+  const { holds, handle, clock, work, published, titles } = await setUp();
+  /** The alert of a member the conversation's rules tell nothing: muted, told of nothing there, or paused. */
+  const quiet = (user: string, message: string) =>
+    envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user, quiet: true }, { subject: "room", requestid: `send-${message}` });
+  // Carol muted the conversation and everyone was named; Bob muted it too and was picked by name, so the mention's
+  // own event of the same request tells him on the bell, as before MN1; a third is undone.
+  await handle(quiet("carol", "m1"));
+  await handle(quiet("bob", "m2"));
+  await handle(chatMention("bob", "m2", { requestid: "send-m2" }));
+  await handle(quiet("carol", "m3"));
+  const held = (await holds.pending(as("ada"))).mentions;
+  assert.deepEqual(held.map((entry) => [entry.person.id, entry.anchor?.id]).sort(), [["bob", "m2"], ["carol", "m1"], ["carol", "m3"]]);
+  await holds.undo(as("ada"), held.find((entry) => entry.anchor?.id === "m3")!.id);
+  clock.now += 5000;
+  await work();
+  assert.deepEqual([await titles("carol"), await titles("bob")], [[], ["Ada Lovelace mentioned you in a message"]]);
+  // Chat hears that the delay ended for the two left, and raises its marks for them.
+  assert.deepEqual((await published("notifications.mention.told")).map((event) => [(event.data as { person: string }).person, (event.data as { anchor: { id: string } }).anchor.id]).sort(),
+    [["bob", "m2"], ["carol", "m1"]]);
+  assert.deepEqual((await published("notifications.mention.dropped")).map((event) => [(event.data as { anchor: { id: string } }).anchor.id, (event.data as { reason: string }).reason]), [["m3", "undone"]]);
+});
+
 test("a removal handled before its mention still wins, and an event handed on again reopens nothing (events come in no order, at least once)", async () => {
   const { holds, handle, clock, work, published, titles, service } = await setUp();
   // Ada names Bob and takes the name out again at once; the worker hands the removal on first.

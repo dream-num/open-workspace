@@ -66,9 +66,10 @@ export interface StoredPendingMention {
   /**
    * Who caused it and the ids its event carried, for the notification's own events when it is told. `replaces`: what
    * the person was told under the same key before is taken back when this is told, as Chat's plain notification of a
-   * message is when its mention is told.
+   * message is when its mention is told. `quiet`: nothing is told when it is due; only `notifications.mention.told`
+   * is published, for an app that raises its own marks then (Chat, for a member whose rules give no alert).
    */
-  origin: { actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean };
+  origin: { actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean; quiet?: boolean };
   /** `held` until the delay ends; then `told`, or `dropped` with why. */
   state: "held" | "told" | "dropped";
   reason?: "undone" | "removed" | "deleted" | "access";

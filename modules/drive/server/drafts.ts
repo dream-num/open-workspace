@@ -8,8 +8,10 @@ import {
 } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
+import type { BlobStorage } from "@open-workspace/server-core/storage";
 import { driveIdOf, type FilesAccess } from "./access.ts";
 import type { Announce } from "./documents.ts";
+import { stageParts } from "./parts.ts";
 import type { PutNewFile } from "./projects.ts";
 import type { FilesRepository, OwnedFile, StoredDraft } from "./repository.ts";
 import type { DriveQuotaCheck } from "./storage-quota.ts";
@@ -57,6 +59,9 @@ export interface DraftsOptions {
   checkCreation?(caller: Caller, kind: string): Promise<void>;
   /** Enforces pooled storage quotas for draft saves and draft copies into shared drives (BP26). */
   checkQuota?: DriveQuotaCheck;
+  /** Where the bytes of parts are, and what removes committed bytes no row names: a copy takes the original's parts along (OD1). */
+  blobs?: BlobStorage;
+  release?(keys: string[]): Promise<void>;
 }
 
 export function draftsOf(options: DraftsOptions) {
@@ -148,24 +153,37 @@ export function draftsOf(options: DraftsOptions) {
     const now = Date.now();
     const entry: WorkspaceFile = { id: newId, kind: original.kind, name: title, parentId, createdAt: now, modifiedAt: now, savedAt: now, preview: draft.preview };
     if (entry.kind !== "project") await options.checkCreation?.(caller, entry.kind);
+    const sourceParts = options.blobs ? await repository.parts(caller.workspace, id) : [];
+    const partBytes = sourceParts.reduce((sum, part) => sum + part.size, 0);
     if (parentId && options.checkQuota) {
       const catalog = await repository.catalog(caller.workspace, [parentId]);
       const targetEntry = catalog.find((item) => item.id === parentId);
       const targetDriveId = targetEntry ? (targetEntry.kind === "project" ? targetEntry.id : driveIdOf(catalog, targetEntry.id)) : undefined;
       if (targetDriveId) {
-        await options.checkQuota(caller, { driveId: targetDriveId }, Buffer.byteLength(draft.body, "utf8"), "move");
+        await options.checkQuota(caller, { driveId: targetDriveId }, Buffer.byteLength(draft.body, "utf8") + partBytes, "move");
       }
     }
-    await repository.atomically(async (inside) => {
-      await access.checkMove(inside, caller, id, parentId, ["duplicate"]);
-      const current = await inside.draft(caller.workspace, id, caller.user);
-      if (!current || current.keptAt !== draft.keptAt) throw new WorkspaceError("conflict", "The draft changed while it was being copied. Try again.");
-      await putNewFile(inside, caller, entry);
-      await inside.putContent(caller.workspace, newId, { kind: "snapshot", body: draft.body });
-      await inside.removeDraft(caller.workspace, id, caller.user);
-      await announce(caller, "files.file.created", { id: newId, kind: entry.kind, name: entry.name, parentId }, newId);
-      await announce(caller, "files.draft.removed", { id, copy: newId }, id);
-    });
+    // The draft is the original's content as its person changed it, so it names the original's parts: the copy owns
+    // copies of them, as a copy of the file does.
+    const staged = options.blobs && sourceParts.length
+      ? await stageParts({ blobs: options.blobs, workspace: caller.workspace, source: sourceParts, sourceId: id, target: newId, by: caller.user })
+      : undefined;
+    try {
+      await repository.atomically(async (inside) => {
+        await access.checkMove(inside, caller, id, parentId, ["duplicate"]);
+        const current = await inside.draft(caller.workspace, id, caller.user);
+        if (!current || current.keptAt !== draft.keptAt) throw new WorkspaceError("conflict", "The draft changed while it was being copied. Try again.");
+        await putNewFile(inside, caller, entry);
+        await inside.putContent(caller.workspace, newId, { kind: "snapshot", body: draft.body });
+        await staged?.commit(inside);
+        await inside.removeDraft(caller.workspace, id, caller.user);
+        await announce(caller, "files.file.created", { id: newId, kind: entry.kind, name: entry.name, parentId }, newId);
+        await announce(caller, "files.draft.removed", { id, copy: newId }, id);
+      });
+    } catch (error) {
+      if (staged) await options.release?.(staged.keys);
+      throw error;
+    }
     return (await access.view(caller, newId))!;
   }
 

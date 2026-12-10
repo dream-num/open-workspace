@@ -16,18 +16,20 @@ import type { FilesRepository } from "./repository.ts";
  *
  * Files inside a shared drive are attributed to their shared drive (`byDrive[driveId]`) and to `totalBytes`
  * once — never double-counted into individual members' personal quotas. Personal My Drive files and saved
- * drafts are attributed to their owner (`byUser[owner]`) and to `totalBytes`.
+ * drafts are attributed to their owner (`byUser[owner]`) and to `totalBytes`. The parts a file owns (parts.ts) count
+ * with the file: to its shared drive or to its owner.
  */
 
 export function driveStorageContributor(repository: FilesRepository): StorageUsageContributor {
   return {
     app: "drive",
     async measure(workspace) {
-      const [catalog, drives, contentSizes, draftSizes] = await Promise.all([
+      const [catalog, drives, contentSizes, draftSizes, partSizes] = await Promise.all([
         repository.catalog(workspace),
         repository.teamDrives(workspace, ""),
         repository.contentSizes ? repository.contentSizes(workspace) : Promise.resolve({} as Record<string, number>),
         repository.draftSizes ? repository.draftSizes(workspace) : Promise.resolve({ count: 0, totalBytes: 0, byUser: {} as Record<string, number> }),
+        repository.partSizes ? repository.partSizes(workspace) : Promise.resolve({} as Record<string, number>),
       ]);
 
       let totalBytes = 0;
@@ -48,7 +50,8 @@ export function driveStorageContributor(repository: FilesRepository): StorageUsa
         if (file.kind === "folder" || file.kind === "project") continue;
         // Mounted external files keep no bytes in Open Workspace storage.
         if (file.source) continue;
-        const size = Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0)));
+        // A file's parts count in full beside its content, wherever the file counts (OD1).
+        const size = Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0) + (partSizes[file.id] ?? 0)));
         const driveId = driveIdOf(catalog, file.id);
         const trashed = isTrashed(catalog, file);
 

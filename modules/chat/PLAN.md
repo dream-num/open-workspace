@@ -179,7 +179,8 @@ The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-p
 
 - [x] `chat.mention.removed` declared beside `chat.mention.created`, published for each person an edit of a message no longer names
 - [x] The platform's `MentionNotice` in a conversation, with `mentionMade()` after a send with a mention and after an edit
-- [ ] Whether Undo also edits the name out of the sent message, and whether a mention is delivered into a conversation as a message: not settled ([notifications design, "Open"](../notifications/DESIGN.md#open))
+- [x] The owner's rule of 2026-12-10: the message delivered at once, only the mention's own alert held, for a name and for everyone (`chat.alert.requested`, `chat_mention_holds`, `raiseMentionAlert`); an edit that takes everyone out publishes the removal for every member
+- [ ] Whether a mention is also delivered into a conversation as a message: not settled ([notifications design, "Open"](../notifications/DESIGN.md#open))
 
 ## Every step
 

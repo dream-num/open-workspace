@@ -55,6 +55,8 @@ Mentions told after the organization's delay and undone before it ([decision 009
 | Whoever lost access to the place, or left, before the delay ends is told nothing | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (access revoked in Drive) |
 | The delay is the organization's setting with a published default; 0 tells at once | `apps/api/src/mention-delay.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
 | A card is shown only where the organization has cards on | `server/attention.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
+| A removal handled before its mention, or an event handed on again, tells nobody | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (ten make-and-remove pairs at the worker's own pace, both databases) |
+| In Chat the message is delivered at once and only the mention's alert is held, for a name and for everyone; Undo or an edit takes the alert back | `modules/chat/server/service.test.ts`; `apps/api/src/mention-delay.test.ts` (both databases); `tests/mention-delay.spec.ts` |
 | PAT-07 with Chat and to-dos: told once for each mention | `server/mentions.test.ts` (one held mention for Chat's two events); `apps/api/src/mention-delay.test.ts` (To-dos) |
 
 - [x] The contract in `platform/core/src/mention.ts`: the removal, the held mention, the capabilities and events, the delay's setting
@@ -63,6 +65,8 @@ Mentions told after the organization's delay and undone before it ([decision 009
 - [x] `notifications.mention.pending` and `.undo` over HTTP, MCP, the command line and flows; three events about the author's inbox
 - [x] The organization's switch for attention cards, and both settings in Admin › Apps › Notifications
 - [x] `MentionNotice` in the client core; Chat and To-dos publish the removal and show the notice
+- [x] After review: holding and cancelling independent of the order and the number of deliveries (rows with a state and the newest event's order); asking again fails closed; a sweep; `author.for`
+- [x] The owner's rule for Chat (2026-12-10): the message at once, only the mention's alert held; `chat.alert.requested`, `MENTION_DELAY`, the told event naming the place
 - [ ] Whether a mention is also delivered into a Chat conversation (decision 0094, "Open"): not built, asked of the owner
 - [ ] The side-by-side with a Google product: there is none for a delayed mention; the notice is recorded as a deliberate difference in [docs/ui/README.md](../../docs/ui/README.md#people)
 

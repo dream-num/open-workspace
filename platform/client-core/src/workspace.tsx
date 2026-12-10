@@ -14,6 +14,7 @@ import { AttentionHost } from "./AttentionHost";
 import { EmergencyStopBanner } from "./EmergencyStopBanner";
 import { FeedbackHost } from "./feedback/FeedbackHost";
 import { PanelHost } from "./panels";
+import { KeptHost } from "./kept";
 import { TooltipHost } from "./TooltipHost";
 import { provideSurface } from "./surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
@@ -67,7 +68,8 @@ export function Workspace() {
     return () => window.removeEventListener("hashchange", change);
   }, [inPublicPage]);
   if (Guest) return <Suspense fallback={<main className="message" role="status"/>}><Guest key={route} route={route}/></Suspense>;
-  return <WorkspacePage route={route}/>;
+  // What must keep running across pages, a call, is held beside them, so that changing the page does not end it.
+  return <><WorkspacePage route={route}/><KeptHost/></>;
 }
 
 function TabTitle({ title }: { title: string }) {

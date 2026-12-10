@@ -113,6 +113,14 @@ test("persisted file covers serve native docs and PDF uploads over HTTP and MCP,
   assert.equal(tool.body.result.content[0].data, unitImage.toString("base64"));
   assert.equal(unitHits, hitsAfterFirst);
 
+  // Updating the document creates a new revision and writes a fresh write-once cover cleanly.
+  const saved2 = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "Spec v2" }, preview: "Spec v2", base: saved.body.savedAt }, owner);
+  assert.equal(saved2.status, 200, JSON.stringify(saved2.body));
+  const afterUpdate = await site.server.app.inject({ method: "GET", url: routes.fileCover(docId), headers: owner });
+  assert.equal(afterUpdate.statusCode, 200, afterUpdate.body);
+  assert.deepEqual(afterUpdate.rawPayload, unitImage);
+  assert.ok(Number(afterUpdate.headers[COVER_REVISION.toLowerCase()]) >= saved2.body.savedAt);
+
   // 2. Uploaded PDF original renders directly via POST /cover/pdf without converting to a Univer doc.
   const pdfCreated = await site.call("POST", routes.files, { kind: "upload", name: "Handbook.pdf", parentId: null, mediaType: "application/pdf", size: 12 }, owner);
   assert.equal(pdfCreated.status, 201, JSON.stringify(pdfCreated.body));

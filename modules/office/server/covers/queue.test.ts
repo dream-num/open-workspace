@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "node:test";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CoverSource } from "@open-workspace/server-core/documents";
 import type { BlobStorage, StoredBlob } from "@open-workspace/server-core/storage";
 import { createCoverQueue } from "./queue.ts";
@@ -22,6 +23,7 @@ function memoryArea(): BlobStorage {
           return { key, offset: Buffer.concat(chunks).byteLength, store: {} };
         },
         async commit() {
+          if (map.has(key)) throw new WorkspaceError("conflict", "This object key has already been committed.");
           const data = Buffer.concat(chunks);
           map.set(key, data);
           return { size: data.byteLength, sha256: "test" };
@@ -61,13 +63,15 @@ test("CoverStore persists covers in BlobStorage, invalidates old revisions, and 
   assert.deepEqual(hit, { bytes: PNG_A, crop: "0,0,10,10", revision: 100 });
   assert.equal(await store.read("ws1", "f1", 200), undefined, "stale revision misses cache");
 
-  // Writing revision 200 replaces the pointer and removes revision 100's PNG blob.
+  // Writing revision 200 persists cleanly under write-once storage and removes revision 100's blobs.
+  await store.write("ws1", "f1", 200, { bytes: PNG_B });
+  // Re-writing the same revision 200 is idempotent under write-once storage.
   await store.write("ws1", "f1", 200, { bytes: PNG_B });
   const hit2 = await store.read("ws1", "f1", 200);
   assert.deepEqual(hit2, { bytes: PNG_B, revision: 200 });
   const keys: string[] = [];
   for await (const item of area.list()) keys.push(item.key);
-  assert.equal(keys.length, 2, `expected only meta + latest png, got: ${keys.join(", ")}`);
+  assert.equal(keys.length, 1, `expected only latest png (no crop), got: ${keys.join(", ")}`);
 
   await store.remove("ws1", "f1");
   assert.equal(await store.has("ws1", "f1"), false);

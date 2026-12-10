@@ -10,7 +10,7 @@ import { filesAccess } from "./access.ts";
 import { releasing } from "./blobs.ts";
 import { memoryFiles } from "./memory.ts";
 import { partsOf } from "./parts.ts";
-import { unusedPartsOf } from "./unused-parts.ts";
+import { UNKNOWN_REVISION, undeclaring, unusedPartsOf } from "./unused-parts.ts";
 
 /*
  * Which parts a file's content uses, and the removal of those nothing uses (OD2), on Drive's own rules with the
@@ -40,7 +40,7 @@ async function setup() {
     const named = new Set(await base.referencedBlobs(keys));
     for (const key of keys) if (!named.has(key)) await memory.remove(key);
   };
-  const repository = releasing(base, release);
+  const repository = undeclaring(releasing(base, release));
   const events: { type: string; data: Record<string, unknown>; by: string }[] = [];
   const state = { clock: 1_000_000, locked: false, hold: undefined as string | undefined, maxNames: 5, failing: undefined as string | undefined };
   const access = filesAccess(repository, undefined);
@@ -71,6 +71,7 @@ async function setup() {
       const { owner, ownerName: _name, ...bare } = file;
       const saved = { ...bare, savedAt: state.clock, modifiedAt: state.clock };
       await store.put("default", owner, saved);
+      await store.putContent("default", id, { kind: "snapshot", body: JSON.stringify({ savedAt: state.clock }) });
       if (declared) await unused.declare(store, "default", { fileId: id, revision: state.clock, replaced: file.savedAt ?? file.createdAt, by: "ada", ...(more.fromPage ? { fromPage: true } : {}) }, declared, state.clock);
       return state.clock;
     });
@@ -219,6 +220,38 @@ test("OD2: after a save that said nothing of parts nothing is removed, and the n
   assert.deepEqual(await marks("doc"), { [kept.name]: undefined, [dropped.name]: again });
   assert.deepEqual(await unused.sweep(again + GRACE - 1), { files: 0, parts: 0, bytes: 0 });
   assert.deepEqual(await unused.sweep(again + GRACE), { files: 1, parts: 1, bytes: 100 });
+});
+
+test("OD2: content written without a word of parts and without a new revision makes the declaration unknown, and the same content written again does not", async () => {
+  const { unused, state, save, put, marks, base, repository } = await setup();
+  const [kept, dropped] = [await put("doc"), await put("doc")];
+  await save("doc", [kept.name, dropped.name]);
+  const left = await save("doc", [kept.name]);
+  const write = (body: string, more: { sha256?: string } = {}) => repository.atomically((store) => store.putContent("default", "doc", { kind: "snapshot", body, ...more }));
+  // The content there, written again with its hash as verify.ts does: the declaration holds.
+  await write(JSON.stringify({ savedAt: left }), { sha256: "0".repeat(64) });
+  assert.equal((await base.partDeclaration("default", "doc"))?.revision, left);
+  // Other content, the file keeping its revision, as an imported snapshot is stored: nothing is known any more.
+  await write(JSON.stringify({ imported: true }));
+  assert.equal((await base.partDeclaration("default", "doc"))?.revision, UNKNOWN_REVISION);
+  assert.deepEqual(await marks("doc"), { [kept.name]: undefined, [dropped.name]: left }, "the marks wait as they were");
+  assert.deepEqual(await unused.sweep(left + 100 * GRACE), { files: 0, parts: 0, bytes: 0 });
+  assert.deepEqual(await unused.clean(ada, "doc"), { id: "doc", removed: [], bytes: 0 });
+  // A copy of it has nothing to go by.
+  await base.put("default", "grace", entry("copy", { savedAt: left }));
+  await repository.atomically(async (store) => unused.inherit(store, "default", (await store.catalog("default", ["doc"]))[0], { id: "copy", savedAt: left, createdAt: 1 }, "grace"));
+  assert.equal(await base.partDeclaration("default", "copy"), undefined);
+  // The next save that declares is believed, and what it leaves unused is unused from it.
+  state.clock = left + 2 * GRACE;
+  const again = await save("doc", [kept.name]);
+  assert.equal((await base.partDeclaration("default", "doc"))?.revision, again);
+  assert.deepEqual(await marks("doc"), { [kept.name]: undefined, [dropped.name]: again });
+  assert.deepEqual(await unused.sweep(again + GRACE - 1), { files: 0, parts: 0, bytes: 0 });
+  assert.deepEqual(await unused.sweep(again + GRACE), { files: 1, parts: 1, bytes: 100 });
+  // A save that moves the revision and says nothing leaves the declaration behind, which no longer holds either.
+  const silent = await save("doc");
+  assert.equal((await base.partDeclaration("default", "doc"))?.revision, again);
+  assert.notEqual(silent, again);
 });
 
 test("OD2: a file in Trash, a locked file and a file under a legal hold lose nothing, and one file that fails does not stop the pass", async () => {

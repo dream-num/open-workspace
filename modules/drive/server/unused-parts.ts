@@ -13,7 +13,7 @@ import { driveIdOf, type FilesAccess } from "./access.ts";
 import type { FileApprovalService } from "./approvals.ts";
 import type { Announce } from "./documents.ts";
 import { partOf } from "./parts.ts";
-import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts";
+import type { FilesRepository, OwnedFile, StoredContent, StoredFilePart } from "./repository.ts";
 
 /*
  * Which parts a file's content uses, and the removal of the ones nothing uses (OD2; the owner's decision of
@@ -29,8 +29,9 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  *   it, the release of the versions that named it, or its own arrival before any save names it. A save that names it
  *   again takes the mark away. Once the organization's period of grace has passed since the mark, the worker removes
  *   the part and its bytes leave the storage; `drive.file.part.clean` removes at once what a save left unused.
- * - Never guess. A file whose content never declared its parts loses none. Nor does a file whose content was saved
- *   since its last declaration by something that said nothing of parts, a file someone keeps a draft of (drafts.ts:
+ * - Never guess. A file whose content never declared its parts loses none. Nor does a file whose content was written
+ *   since its last declaration by something that said nothing of parts (`undeclaring`, below, sees to every way
+ *   content is written), a file someone keeps a draft of (drafts.ts:
  *   content Drive keeps that may name any of its parts, and that becomes a file with them), a file in Trash, a
  *   locked file or a file under a legal hold: their marks wait.
  * - Every removal asks the rule again in the transaction that removes, under the lock every save of the file is
@@ -83,6 +84,44 @@ export type UnusedParts = ReturnType<typeof unusedPartsOf>;
  */
 export interface UnusedPartsSweep { sweep(at?: number): Promise<{ files: number; parts: number; bytes: number }> }
 export const UNUSED_PARTS_SWEEP = token<UnusedPartsSweep>("drive.unused-parts-sweep", "the removal of the parts of files that no content has used for the period of grace");
+
+/**
+ * The revision of a declaration whose file's content was written since by something that said nothing of parts. No
+ * content has it, so the declaration is never believed again, and the next save that declares counts what it leaves
+ * unused from itself.
+ */
+export const UNKNOWN_REVISION = -1;
+
+/** Whether two contents of a file are the same, whatever else a row says of them (verify.ts adds a SHA-256). */
+const sameContent = (left: StoredContent, right: StoredContent) =>
+  left.kind === right.kind && (left.body ?? null) === (right.body ?? null) && (left.blob ?? null) === (right.blob ?? null);
+
+/**
+ * The repository, with every write of a file's content that says nothing of parts making the file's declaration
+ * unknown (OD2). A declaration holds for the content revision it was made for, so a write that moves the revision
+ * (a save, a mirror, bytes put into an upload) leaves it behind by itself. This is for the writes that keep the
+ * revision: an imported snapshot, which keeps the file's dates; bytes put into an editor's file; a mirror within the
+ * millisecond of the save before; and any way of writing content added later. A save that declares writes its
+ * declaration after its content, in the same transaction, which replaces what this wrote. Writing the content that
+ * was there again changes nothing.
+ */
+export function undeclaring(repository: FilesRepository): FilesRepository {
+  const wrap = (store: FilesRepository): FilesRepository => ({
+    ...store,
+    async putContent(workspace, id, content) {
+      const declared = await store.partDeclaration(workspace, id);
+      const before = declared && declared.revision !== UNKNOWN_REVISION ? await store.content(workspace, id) : undefined;
+      await store.putContent(workspace, id, content);
+      if (!declared || declared.revision === UNKNOWN_REVISION || (before && sameContent(before, content))) return;
+      const file = (await store.catalog(workspace, [id])).find((entry) => entry.id === id);
+      if (file && contentRevision(file) !== declared.revision) return;
+      await store.putPartDeclaration(workspace, { ...declared, revision: UNKNOWN_REVISION });
+    },
+    atomically: (change) => store.atomically((inside) => change(wrap(inside))),
+    checklistTransaction: store.checklistTransaction && ((change) => store.checklistTransaction!((inside) => change(wrap(inside)))),
+  });
+  return wrap(repository);
+}
 
 const invalid = (message: string, detail?: Record<string, string | number>) => new WorkspaceError("invalid_input", message, detail ? { detail } : {});
 const noFile = () => new WorkspaceError("not_found", "There is no such file.");

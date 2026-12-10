@@ -49,7 +49,10 @@ export interface StoredFilePart {
  */
 export interface StoredPartDeclaration {
   fileId: string;
-  /** The content revision the latest declaration was made for. The file's content may have been saved since without one. */
+  /**
+   * The content revision the latest declaration was made for. The file's content may have been saved since without
+   * one; -1 when content was written since without moving the revision (`UNKNOWN_REVISION`, unused-parts.ts).
+   */
   revision: number;
   /** The oldest content revision whose names are still kept: `revision` itself when no earlier version is kept. */
   keptFrom: number;

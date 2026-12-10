@@ -84,7 +84,7 @@ import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredCont
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
 import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
-import { UNUSED_PARTS_SWEEP, unusedPartCapabilities, unusedPartsOf } from "./unused-parts.ts";
+import { UNUSED_PARTS_SWEEP, undeclaring, unusedPartCapabilities, unusedPartsOf } from "./unused-parts.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 import driveSettingsZhCN from "./drive-settings.zh-CN.ts";
@@ -242,7 +242,8 @@ export const files: ServerModule = {
         app.log.warn({ err: error }, "The unreferenced bytes will be checked again by the sweep.");
       }
     };
-    const repository = releasing(filesRepository, release);
+    // Every write of content that says nothing of parts makes what the file declared of them unknown (OD2).
+    const repository = undeclaring(releasing(filesRepository, release));
     const storageQuota = services.find(STORAGE_QUOTA_PORT);
     const retention = services.find(RETENTION_PORT);
     const models = services.find(MODELS);

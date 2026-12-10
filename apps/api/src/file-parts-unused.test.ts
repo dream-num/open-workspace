@@ -339,6 +339,39 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual((await read(copy.id, droppedName, grace)).rawPayload, dropped);
   });
 
+  test(`OD2 on ${where}: content written without a word of parts, keeping the file's revision, makes what its content declared unknown`, async (context) => {
+    const { add, call, capability, file, names, person, save, server, sweepIn } = await on(context, engine);
+    const ada = await person("ada", "member");
+    const ways = {
+      // The route that stores the content of a file moved in from the browser; the entry keeps its dates.
+      "an imported snapshot": async (id: string) => (await call("PUT", routes.importedSnapshot(id), { text: "may name both again" }, ada)).status,
+      // Bytes put into an editor's file, as one waiting to convert an Office file takes them; its revision stays.
+      "bytes put into a document": async (id: string) => (await server.app.inject({
+        method: "PUT", url: routes.fileBytes(id), payload: randomBytes(64), headers: { host: "127.0.0.1:4999", ...ada, "content-type": "application/octet-stream" },
+      })).statusCode,
+    };
+    for (const [way, write] of Object.entries(ways)) {
+      const plan = await file(ada, way);
+      const [kept, dropped] = [randomBytes(700), randomBytes(800)];
+      const [keptName, droppedName] = [sha256(kept), sha256(dropped)];
+      await add(plan.id, ada, kept);
+      await add(plan.id, ada, dropped);
+      await save(plan.id, ada, "both", [keptName, droppedName]);
+      await save(plan.id, ada, "one", [keptName]);
+      const written = await write(plan.id);
+      assert.ok([200, 204].includes(written), `${way}: ${written}`);
+      // What the content now names is not known: nothing goes, by the pass or at once.
+      assert.deepEqual(await sweepIn(31), { files: 0, parts: 0, bytes: 0 }, way);
+      assert.deepEqual((await capability(filePartOperations.clean, { id: plan.id }, ada)).body, { id: plan.id, removed: [], bytes: 0 }, way);
+      assert.deepEqual(await names(plan.id, ada), [keptName, droppedName].sort(), way);
+      // The next save that says so is believed, and what it leaves unused is unused from that save.
+      await save(plan.id, ada, "one again", [keptName]);
+      assert.deepEqual(await sweepIn(29), { files: 0, parts: 0, bytes: 0 }, way);
+      assert.deepEqual(await sweepIn(31), { files: 1, parts: 1, bytes: 800 }, way);
+      assert.deepEqual(await names(plan.id, ada), [keptName], way);
+    }
+  });
+
   test(`OD2-AT-07 on ${where}: the period of grace is the deployment's setting`, async (context) => {
     const { add, file, names, person, save, sweepIn } = await on(context, engine, { WORKSPACE_FILES_UNUSED_PART_DAYS: "7" });
     const ada = await person("ada", "member");

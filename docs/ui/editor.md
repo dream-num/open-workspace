@@ -1,5 +1,7 @@
 # The editor shell, compared with Google's
 
+A file opened from another workspace page has a return link at the start of the right-hand header actions. The product mark follows the same destination and saves before leaving. Opening an editor directly keeps the product mark linked to its home.
+
 The seven editors share one shell, [Editor.tsx](../../platform/client-core/src/editor/Editor.tsx), styled in [editor.css](../../interfaces/google/skin/editor.css). It follows the shell of Google's editors, which is the same in Docs, Sheets and Slides. Sizes were read from Google Slides on 2026-11-19 in a window 2152px wide. The content of the menus is compared in [menus/](menus/).
 
 ## Title bar
@@ -87,6 +89,9 @@ A "Download snapshot" button used to sit where Google has Share. The Univer snap
 ## Viewing and commenting
 
 Someone who may only view sees a "View only" pill after the move button, 28px high, radius 14px, an eye and 14px/500 type on `#e9eef6`; someone who may comment sees "Comment only" with a comment icon in the same pill. The name cannot be changed and Move is disabled. On a workspace server the editor itself follows the role through Univer's permission points: a viewer's canvas takes no edits, a commenter adds comments and nothing else. A change of role reaches an open editor within a few seconds without reopening it, and someone whose access is taken away sees "You no longer have access to this file" in place of the document. Google shows the same with its mode switch set to Viewing; the "Comment only" pill is not yet measured against Google.
+
+Docs and Slides keep zoom and the permission-checked print action in their read-only toolbars. Commenters also get Insert comment. The Docs Editing switch and the Slides filmstrip creation button appear only with edit access. Changing a role updates these controls in the open file. On phones these two products use the workspace review toolbar for viewers and commenters, and the native mobile workbench for editors.
+
 - The toolbar's remaining differences are listed in its section above.
 - Base and Board keep the SDK's own toolbars; below the title bar they do not follow Google's layout.
 

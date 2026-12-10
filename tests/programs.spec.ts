@@ -30,8 +30,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
   expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "transcription", "minutes", "sites", "forms", "copilot", "agui", "a2a"]);
-  // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
-  // only where pages can be drawn.
+  // A stored file cover is readable without a renderer. Drawing a page needs a ready renderer.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
   const tools: { name: string; inputSchema: object }[] = [];
   let cursor: string | undefined;
@@ -90,8 +89,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_governance_get", "drive_drive_governance_update",
     "drive_publish_request", "drive_publish_list", "drive_publish_get",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove", "drive_drive_serviceaccount_list",
-    "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
-    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
+    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
+    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
@@ -208,6 +208,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
+    "mail_outbox_get", "mail_outbox_undo", "mail_outbox_retry",
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
     // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
     // fixture points Google's and Microsoft's addresses at the tests' stand-in.
@@ -237,12 +238,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // BP92: Forward-only decision evidence extraction (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
-    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_part_read", "sites_part_replace", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore", "sites_release_unpublish", "sites_analytics_get",
     // A Site's bound data, as the caller; making and changing a binding is for people, and an agent proposes one (S2). A record tried unsaved (S3).
     "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
+    "sites_binding_cell_read", "sites_binding_cell_write",
     // BP56: Forms bound 1:1 to smart tables (AI draft/suggest/summarize tools appear once a model is connected).
     "forms_form_create", "forms_form_get", "forms_form_list", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
     "forms_response_submit", "forms_response_list", "forms_response_get", "forms_response_mine", "forms_response_update", "forms_response_delete", "forms_response_summary",

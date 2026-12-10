@@ -9,7 +9,8 @@ import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrow
 // The Unit types the screenshot SDK draws are the cover units of platform/core/src/api.ts. PDF Units are not among them.
 import type { CoverUnit } from "@open-workspace/core/api";
 import { createPdfCoverRenderer, PdfContentError } from "./pdf.ts";
-
+import { launch, type Browser } from "puppeteer-core";
+import { captureSite, SiteCoverError } from "./site.ts";
 
 type Runtime = Awaited<ReturnType<typeof createUniverRenderRuntime>>;
 type Snapshot = Record<string, unknown>;
@@ -112,12 +113,13 @@ const recoverable = (error: unknown) =>
   || (isUniverRenderError(error) && (error.code === "RENDER_FAILED" || error.code === "RENDER_TARGET_INVALID"));
 
 /** Whether a failed cover is the file's own doing (nothing to draw, too large) and not worth asking for again. */
-export const isContentError = recoverable;
+export const isContentError = (error: unknown) => error instanceof SiteCoverError || recoverable(error);
 
 export function createCoverRenderer(options: { pageRoot: string; license?: string }) {
   const pageRoot = resolve(options.pageRoot);
-  const pdf = createPdfCoverRenderer();
+  const pdf = createPdfCoverRenderer(getBrowser);
   let runtime: Promise<Runtime> | undefined;
+  let browser: Browser | undefined;
   let idle: NodeJS.Timeout | undefined;
   // One cover at a time: the render page holds one Unit, and a queue keeps the browser's memory flat.
   let queue: Promise<unknown> = Promise.resolve();
@@ -126,50 +128,67 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     clearTimeout(idle);
     const current = runtime;
     runtime = undefined;
-    await Promise.all([
-      current?.then((instance) => instance.close()).catch(() => {}),
-      pdf.close().catch(() => {}),
-    ]);
+    const previous = browser;
+    browser = undefined;
+    await pdf.close().catch(() => {});
+    await previous?.close().catch(() => {});
+    await current?.then((instance) => instance.close()).catch(() => {});
   }
 
-  async function render(kind: CoverUnit, data: Snapshot): Promise<CoverImage> {
-    clearTimeout(idle);
-    runtime ??= createUniverRenderRuntime({ renderPageRoot: pageRoot, ...(options.license ? { license: options.license } : {}) });
-    try {
-      const screenshot = createUnitScreenshot({ runtime: await runtime, limits: { maxPages: 1, maxPixels: 12_000_000 } });
-      let failure: unknown;
-      for (const plan of plans(kind, data)) {
-        try {
-          // The snapshot arrives as JSON from the browser; the render page is what checks it.
-          const result = await screenshot.capture({
-            unitType: kind, unitData: plan.data, target: plan.target, signal: AbortSignal.timeout(RENDER_TIMEOUT),
-          } as unknown as UnitScreenshotInput);
-          const [image] = result.images;
-          if (!image) throw new Error("The renderer returned no image.");
-          const crop = plan.crop && {
-            ...plan.crop,
-            width: Math.min(plan.crop.width, image.width - plan.crop.left), height: Math.min(plan.crop.height, image.height - plan.crop.top),
-          };
-          return { bytes: image.bytes, width: image.width, height: image.height, ...(crop && crop.width > 0 && crop.height > 0 ? { crop } : {}) };
-        } catch (error) {
-          failure = error;
-          // Only a picture that cannot be framed this way is worth another plan; a lost browser is not.
-          if (!recoverable(error)) throw error;
-        }
-      }
-      throw failure;
-    } catch (error) {
-      // A page that could not draw one Unit is still good for the next. Anything else, such as a browser that
-      // went away or a render that timed out, starts the next cover with a fresh browser.
-      if (!recoverable(error)) await stop();
-      throw error;
-    } finally {
-      clearTimeout(idle);
-      // The browser closes in its turn, like a cover: a request that arrives while it is closing must not start
-      // the next browser on top of it.
-      idle = setTimeout(() => { queue = queue.then(stop, stop); }, IDLE);
-      idle.unref();
+  async function getBrowser(): Promise<Browser> {
+    if (runtime) await stop();
+    if (!browser) {
+      const resolved = await resolveUniverRenderBrowser();
+      if (resolved.status !== "found") throw new Error("Chromium is unavailable.");
+      browser = await launch({ executablePath: resolved.executablePath, headless: true, timeout: RENDER_TIMEOUT,
+        args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
     }
+    return browser;
+  }
+
+  async function render(kind: CoverUnit | "site", data: Snapshot): Promise<CoverImage> {
+    if (kind === "site") return captureSite(await getBrowser(), data, RENDER_TIMEOUT);
+    if (browser) await stop();
+    runtime ??= createUniverRenderRuntime({ renderPageRoot: pageRoot, ...(options.license ? { license: options.license } : {}) });
+    const screenshot = createUnitScreenshot({ runtime: await runtime, limits: { maxPages: 1, maxPixels: 12_000_000 } });
+    let failure: unknown;
+    for (const plan of plans(kind, data)) {
+      try {
+        // The snapshot arrives as JSON from the browser; the render page is what checks it.
+        const result = await screenshot.capture({
+          unitType: kind, unitData: plan.data, target: plan.target, signal: AbortSignal.timeout(RENDER_TIMEOUT),
+        } as unknown as UnitScreenshotInput);
+        const [image] = result.images;
+        if (!image) throw new Error("The renderer returned no image.");
+        const crop = plan.crop && {
+          ...plan.crop,
+          width: Math.min(plan.crop.width, image.width - plan.crop.left), height: Math.min(plan.crop.height, image.height - plan.crop.top),
+        };
+        return { bytes: image.bytes, width: image.width, height: image.height, ...(crop && crop.width > 0 && crop.height > 0 ? { crop } : {}) };
+      } catch (error) {
+        failure = error;
+        // Only a picture that cannot be framed this way is worth another plan; a lost browser is not.
+        if (!recoverable(error)) throw error;
+      }
+    }
+    throw failure;
+  }
+
+  function enqueue(work: () => Promise<CoverImage>) {
+    const next = queue.then(async () => {
+      clearTimeout(idle);
+      try {
+        return await work();
+      } catch (error) {
+        if (!isContentError(error)) await stop();
+        throw error;
+      } finally {
+        idle = setTimeout(() => { queue = queue.then(stop, stop); }, IDLE);
+        idle.unref();
+      }
+    });
+    queue = next.catch(() => {});
+    return next;
   }
 
   return {
@@ -179,15 +198,11 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
       const browser = await resolveUniverRenderBrowser().catch(() => undefined);
       return browser?.status === "found" ? { ready: true } : { ready: false, reason: "browser" };
     },
-    render(kind: CoverUnit, data: Snapshot) {
-      const next = queue.then(() => render(kind, data));
-      queue = next.catch(() => {});
-      return next;
+    render(kind: CoverUnit | "site", data: Snapshot) {
+      return enqueue(() => render(kind, data));
     },
-    renderPdf(bytes: Uint8Array, format: "png" | "webp" = "png"): Promise<CoverImage> {
-      const next = queue.then(() => pdf.render(bytes, format));
-      queue = next.catch(() => {});
-      return next;
+    renderPdf(bytes: Uint8Array, format: "png" | "webp" = "png") {
+      return enqueue(() => pdf.render(bytes, format));
     },
     close: stop,
   };

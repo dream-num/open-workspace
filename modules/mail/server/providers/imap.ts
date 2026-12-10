@@ -389,7 +389,7 @@ export function imapProvider(credentials: MailCredentials) {
         }
         const files = await attachmentBytes(session, roles, message.attachments);
         const raw = writeMessage(message, files);
-        const { value: recipients } = await signedIn(workspace, login, "SMTP", (secret) => smtpSend(binding.server!.smtp, binding.server!.user, secret, binding.address, everyone, raw));
+        const { value: recipients } = await signedIn(workspace, login, "SMTP", (secret) => smtpSend(binding.server!.smtp, binding.server!.user, secret, binding.address, everyone, raw, sendOptions?.beforeSmtpData));
         const accepted = recipients.filter((outcome) => outcome.state === "accepted").length;
         if (accepted && roles.sent) await session.append(roles.sent, "\\Seen", raw).catch(() => undefined);
         return { send: message.send, messageId: message.messageId, state: accepted === recipients.length ? "submitted" : accepted ? "partial" : "refused", recipients };

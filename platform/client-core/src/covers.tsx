@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { kindById } from "./apps";
 import { contentRevision, type Kind, type WorkspaceFile } from "./model";
 import { COVER_CROP, coverTargetFor, routes, serverStatus } from "./server";
@@ -245,6 +245,12 @@ export function useCover(file: WorkspaceFile) {
 
 /** Use the file kind's icon or fallback children until a saved file has a rendered image. */
 export function Cover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
+  const SavedCover = kindById(file.kind)?.SavedCover;
+  if (SavedCover) return <Suspense fallback={children}><SavedCover file={file}>{children}</SavedCover></Suspense>;
+  return <SnapshotCover file={file}>{children}</SnapshotCover>;
+}
+
+function SnapshotCover({ file, children }: { file: WorkspaceFile; children: ReactNode }) {
   const cover = useCover(file);
   if (!cover) {
     if (file.kind === "upload") return <>{children}</>;
@@ -261,3 +267,5 @@ export function Cover({ file, children }: { file: WorkspaceFile; children: React
     ? <img className="file-cover whole" src={cover.url} alt="" draggable={false} style={drawn?.ownBackground ? { background: cover.edge } : undefined}/>
     : <img className="file-cover" src={cover.url} alt="" draggable={false}/>;
 }
+
+export { SavedFileCover } from "./saved-cover";

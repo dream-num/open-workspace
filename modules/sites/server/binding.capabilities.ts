@@ -1,8 +1,8 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import {
-  bindingFieldTypes, bindingOperations, bindingProblems, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, sitesAddresses,
-  type BoundFilter, type BoundSort,
+  CELL_ADDRESS, bindingFieldTypes, bindingOperations, bindingProblems, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, sitesAddresses,
+  type BoundFilter, type BoundSort, type BoundValue,
 } from "@open-workspace/sites-contracts";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { BindingInput, Bindings } from "./bindings.ts";
@@ -51,27 +51,28 @@ const fieldProperties = {
 const fieldInput: JsonSchema = { type: "object", required: ["header"], additionalProperties: false, properties: fieldProperties };
 const fieldSchema: JsonSchema = { type: "object", required: ["header", "type", "visible", "writable", "required"], properties: fieldProperties };
 const bindingProperties = {
-  name: { type: "string", description: "What the page declares it by, as in data-workspace-list=\"equipment\": lower-case letters, digits and hyphens, unique in the Site." },
+  name: { type: "string", description: "A unique name for this binding; a scalar may also be referenced by encoded unitId:sheetId:A1. A list declares its name with data-workspace-list=\"equipment\": lower-case letters, digits and hyphens, unique in the Site." },
   source: { type: "string", description: "The spreadsheet's file id, as drive.file.list gives it." },
   sheet: { type: "string", description: "The worksheet's id, as office.range.list gives it. Not needed with a target picked as a range." },
   target: {
     type: "object", additionalProperties: false,
-    description: "What it points at: { name: <a named range's id> } or { table: <a table's id> }, as office.range.list gives them; or { range: \"A5:C20\", sheet: <the worksheet's name>, as: <a name for it> }, a block picked by its addresses, which is kept as a named range of the workbook so that it follows inserted rows.",
-    properties: { name: { type: "string" }, table: { type: "string" }, range: { type: "string" }, sheet: { type: "string" }, as: { type: "string" } },
+    description: "For an existing cell, use { cell: \"B2\" } with a stable worksheet id in sheet. For records, use { name: <a named range's id> } or { table: <a table's id> }, as office.range.list gives them; or { range: \"A5:C20\", sheet: <the worksheet's name>, as: <a name for it> }, a block picked by its addresses, which is kept as a named range of the workbook so that it follows inserted rows.",
+    properties: { cell: { type: "string", pattern: CELL_ADDRESS.source, description: "One fixed A1 address, such as B2. Supply the stable worksheet id in sheet. Use readwrite only for editable input cells." }, name: { type: "string" }, table: { type: "string" }, range: { type: "string" }, sheet: { type: "string" }, as: { type: "string" } },
   },
-  direction: { enum: ["read", "readwrite"], description: "readwrite for a binding whose form adds records. Left out, by its operations." },
+  direction: { enum: ["read", "readwrite"], description: "Use readwrite for an editable input cell or an append form. Use read for a formula output." },
   allow: { type: "object", additionalProperties: false, description: "Whether its records may be downloaded, by those the sheet's owner lets take a copy.", properties: { download: { type: "boolean" } } },
-  fields: { type: "array", minItems: 1, maxItems: 200, items: fieldInput, description: "Its fields. Left out, every column of the target as visible text." },
-  operations: { type: "array", minItems: 1, items: { enum: [...bindingOperations] }, description: "list: a read-only list. append: a form that adds one record. Left out, list." },
+  fields: { type: "array", minItems: 1, maxItems: 200, items: fieldInput, description: "Omit to show every source column as visible text. When selecting specific columns, read the first row and use its exact headers, including their original language." },
+  operations: { type: "array", minItems: 1, items: { enum: [...bindingOperations] }, description: "cell: display or edit an existing cell, the default for a cell target. list: show rows. append: add a new row." },
 };
 const bindingInput: JsonSchema = { type: "object", additionalProperties: false, properties: bindingProperties };
+export const newBindingInput: JsonSchema = { ...bindingInput, required: ["name", "source", "target"] };
 const bindingSchema: JsonSchema = {
   type: "object", required: ["id", "name", "source", "sheet", "target", "direction", "allow", "fields", "operations"],
   properties: {
     id: { type: "string" }, name: { type: "string" },
     source: { type: "object", required: ["workspace", "type", "id"], description: "The spreadsheet, a file of Drive.", properties: { workspace: { type: "string" }, type: { type: "string" }, id: { type: "string" } } },
     sheet: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
-    target: { type: "object", description: "{ name: { id } } for a named range or { table: { id } } for a table.", properties: { name: { type: "object", properties: { id: { type: "string" } } }, table: { type: "object", properties: { id: { type: "string" } } } } },
+    target: { type: "object", description: "{ name: { id } } for a named range or { table: { id } } for a table or { cell: \"B2\" } for a scalar.", properties: { cell: { type: "string" }, name: { type: "object", properties: { id: { type: "string" } } }, table: { type: "object", properties: { id: { type: "string" } } } } },
     direction: { enum: ["read", "readwrite"] }, allow: { type: "object", required: ["download"], properties: { download: { type: "boolean" } } },
     fields: { type: "array", items: fieldSchema }, operations: { type: "array", items: { enum: [...bindingOperations] } },
   },
@@ -87,7 +88,7 @@ export const bindingStateSchema: JsonSchema = {
 const accessSchema: JsonSchema = {
   type: "object", required: ["read", "append", "download", "reasons"],
   properties: {
-    read: { type: "boolean" }, append: { type: "boolean" }, download: { type: "boolean" },
+    read: { type: "boolean" }, writeCell: { type: "boolean" }, append: { type: "boolean" }, download: { type: "boolean" },
     reasons: { type: "object", description: "Why not, for each of the three that is false.", properties: { read: { type: "string" }, append: { type: "string" }, download: { type: "string" } } },
   },
 };
@@ -119,7 +120,20 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
     ({ definition, run: run as Capability["run"], ...more });
   const preview = (id: string, number: number) => `${workspaceUrl?.replace(/\/+$/, "") ?? ""}/${sitesAddresses.preview(id, number)}`;
 
+  const cellRef = { type: "string", minLength: 1, maxLength: 1200, description: "An approved cell binding's name, id or encoded unitId:sheetId:A1 reference." };
   return [
+    capability<{ site: string; binding: string; version?: number }>({
+      ...query, id: "sites.binding.cell.read", acts: [{ act: "read", resource: "sites.binding" }],
+      description: "Read a Site's approved single cell as its visitor, with the computed value and current input permission.",
+      input: { type: "object", required: ["site", "binding"], additionalProperties: false, properties: { site, binding: cellRef, version } },
+      output: { type: "object", required: ["binding", "value", "readable", "writable"], properties: { binding: { type: "string" }, value, readable: { type: "boolean" }, writable: { type: "boolean" } } },
+    }, ({ site, binding, version }, context) => bindings.readCell(context, site, binding, version)),
+    capability<{ site: string; binding: string; version?: number; expected: BoundValue; value: BoundValue }>({
+      ...command, channels: everywhere, id: "sites.binding.cell.write", idempotent: false, acts: [{ act: "edit", resource: "sites.binding" }],
+      description: "Save a literal in an approved editable input cell as the visitor, if its current value matches expected. Requires edit access to the workbook.",
+      input: { type: "object", required: ["site", "binding", "value", "expected"], additionalProperties: false, properties: { site, binding: cellRef, version, expected: value, value } },
+      output: { type: "object", required: ["value"], properties: { value } },
+    }, ({ site, binding, version, expected, value }, context) => bindings.writeCell(context, site, binding, expected, value, version), { retainResult: false }),
     capability<{ site: string; version?: number }>({
       ...query, id: "sites.binding.list",
       acts: [{ act: "read", resource: "sites.binding" }],
@@ -131,7 +145,7 @@ export function bindingCapabilities({ bindings, workspaceUrl }: BindingCapabilit
       ...command, ...byPeople, id: "sites.binding.create", idempotent: false,
       acts: [{ act: "create", resource: "sites.binding" }],
       description: "Binds a Site's draft to a named range or a table of a spreadsheet, as the draft's next version. Needs to edit the draft and to read the spreadsheet, or to edit it for a binding that adds records. A range picked as A5:C20 is kept as a named range of the workbook. Answers with the binding and the draft version. It holds no data: visitors read and write with their own permission on the spreadsheet.",
-      input: { type: "object", required: ["site", "baseVersion", "binding"], additionalProperties: false, properties: { site, baseVersion, binding: { ...bindingInput, required: ["name", "source", "target"] } } },
+      input: { type: "object", required: ["site", "baseVersion", "binding"], additionalProperties: false, properties: { site, baseVersion, binding: newBindingInput } },
       output: changed,
     }, async ({ site: id, baseVersion: from, binding }, context) => {
       const made = await bindings.create(context, id, from, binding);

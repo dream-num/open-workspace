@@ -7,6 +7,7 @@ Reference product: Google Forms (Material Design 3 / GM3), recorded on 2026-12-1
 - **Home (`#/forms`)**:
   - ProductBar header (`64px` height) with centered pill search and launcher.
   - Template gallery band on `--ow-color-surface-container-low` (`max-width: 1080px`), 6 template cards (`minmax(156px, 1fr)`, `118px` preview height on desktop, 2-column `92px` grid at `390px`), each rendering a dedicated vector miniature preview matching its theme accent color.
+  - Forms and Drive show the same 4:3 saved cover with the form title, theme and first two questions. Editing a question refreshes both open lists. See [file covers](covers.md).
   - Recent forms grid (`minmax(248px, 1fr)`) with an `8px` top accent stripe reflecting each form's own theme color, status/quiz pills, ICU-pluralized response count, and Open / Smart table / Delete actions.
 - **Form workspace (`#/forms/:id`)**:
   - Sticky topbar with back button, form mark, title, status badge, live auto-save indicator (`All changes saved` / `Saving…`), Customize theme drawer button, Collaborators share button (opens unified Drive `ShareDialog` on `baseFileId` for co-editors & response viewers), Smart table link, Preview link, primary Publish pill button, and centered `Questions / Responses / Settings` tabs accented with `--fm-accent` (and lightened in dark mode to preserve hue contrast).

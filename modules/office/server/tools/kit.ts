@@ -12,7 +12,7 @@ export interface ToolKit {
   fileOf(context: ExecutionContext, given: string, ...kinds: string[]): Promise<WorkspaceFile>;
   /** Opens the file and lets `work` read it; nothing it does is kept. */
   read<Unit, Result>(context: ExecutionContext, file: WorkspaceFile, kind: UnitKind<Unit>, work: (api: FUniver, unit: Unit) => Result | Promise<Result>, expectedRevision?: number): Promise<Result>;
-  /** Opens the file, lets `work` change it, and keeps the change as the caller's, made by the capability named. */
+  /** Opens the file, lets `work` change it, and keeps the change as the caller's. Use `readRevision` when the change depends on a value checked by `work`. */
   change<Unit, Result>(context: ExecutionContext, capability: string, file: WorkspaceFile, kind: UnitKind<Unit>,
-    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, expectedRevision?: number): Promise<Result>;
+    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, expectedRevision?: number | "readRevision"): Promise<Result>;
 }

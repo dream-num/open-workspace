@@ -128,6 +128,7 @@ export async function smtpGatewaySend(
   from: string,
   recipients: string[],
   message: Buffer,
+  beforeData?: () => Promise<void>,
 ): Promise<RecipientOutcome[]> {
   const conversation = await connected(server, credentials);
   try {
@@ -139,6 +140,7 @@ export async function smtpGatewaySend(
     }
     if (!outcomes.some((outcome) => outcome.state === "accepted")) { conversation.quit(); return outcomes; }
     expect(await conversation.say("DATA"), (code) => code === 354, "DATA");
+    await beforeData?.();
     const taken = await conversation.say(dotted(message));
     if (taken.code !== 250) return outcomes.map((outcome) => ({ ...outcome, state: "refused", reply: `${taken.code} ${taken.text}`, status: "bounced" }));
     conversation.quit();
@@ -156,7 +158,7 @@ function dotted(message: Buffer): Buffer {
 }
 
 /** Submits a message: each recipient as the server took it; none taken means nothing was sent. */
-export async function smtpSend(server: ImapServer, user: string, secret: ImapSecret, from: string, recipients: string[], message: Buffer): Promise<RecipientOutcome[]> {
+export async function smtpSend(server: ImapServer, user: string, secret: ImapSecret, from: string, recipients: string[], message: Buffer, beforeData?: () => Promise<void>): Promise<RecipientOutcome[]> {
   const conversation = await signedIn(server, user, secret);
   try {
     expect(await conversation.say(`MAIL FROM:<${from}>`), (code) => code === 250, "the sender");
@@ -167,6 +169,7 @@ export async function smtpSend(server: ImapServer, user: string, secret: ImapSec
     }
     if (!outcomes.some((outcome) => outcome.state === "accepted")) { conversation.quit(); return outcomes; }
     expect(await conversation.say("DATA"), (code) => code === 354, "DATA");
+    await beforeData?.();
     const taken = await conversation.say(dotted(message));
     if (taken.code !== 250) return outcomes.map((outcome) => ({ ...outcome, state: "refused", reply: `${taken.code} ${taken.text}` }));
     conversation.quit();

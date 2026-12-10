@@ -1537,6 +1537,10 @@ async function seeded() {
     version: 1, createdAt: now + 1, updatedAt: now + 1,
   });
   const mail = sqliteMail(database);
+  assert.ok(await mail.putHold({
+    workspace: "default", send: "held-mail", owner: "u-ada", mailbox: "ada@gmail.test", draft: "draft-to-resume",
+    task: "mail-worker-task", undoUntil: now + 15_000, fingerprint: "held-message", state: "waiting", sealed: "sealed-fixture",
+  }, null));
   await mail.putImportJob({
     workspace: "default", id: "import-job-move", scope: "organization", sourceKind: "imap", provider: "imap",
     name: "Legacy team move", ownerId: "u-ada", createdBy: "u-ada", sourceHost: "imap.legacy.example", sourcePort: 993,
@@ -1691,7 +1695,7 @@ function expectedTables() {
     { table: "contact_labels", rows: 0 }, { table: "contact_label_members", rows: 0 }, { table: "other_contacts", rows: 0 }, { table: "shared_external_contacts", rows: 0 }, { table: "contact_sync_state", rows: 0 },
     { table: "translation_messages", rows: 0 }, { table: "operations_restores", rows: 0 },
     { table: "language_packs", rows: 1 },
-    { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_external_sync", rows: 1 },
+    { table: "mail_send_holds", rows: 1 }, { table: "mail_star_operations", rows: 0 }, { table: "mail_imports", rows: 0 }, { table: "mail_bindings", rows: 0 }, { table: "mail_shared", rows: 0 }, { table: "mail_shared_members", rows: 0 }, { table: "mail_sends", rows: 0 }, { table: "mail_sign_ins", rows: 0 }, { table: "mail_delivery", rows: 0 }, { table: "mail_aliases", rows: 0 }, { table: "mail_org_rules", rows: 0 }, { table: "mail_blocked_senders", rows: 0 }, { table: "mail_import_jobs", rows: 1 }, { table: "mail_import_items", rows: 1 }, { table: "mail_external_sync", rows: 1 },
     { table: "cluster", rows: 0 }, { table: "cluster_nodes", rows: 0 }, { table: "cluster_tokens", rows: 0 },
     { table: "recording_recordings", rows: 1 }, { table: "transcription_transcripts", rows: 1 }, { table: "transcription_corrections", rows: 1 }, { table: "minutes_summaries", rows: 1 },
     { table: "chat_platform_installations", rows: 3 }, { table: "chat_platform_message_pairs", rows: 1 }, { table: "chat_platform_deliveries", rows: 2 },
@@ -2190,6 +2194,7 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await quotaMoved.listUsageSnapshots("default"), await quotaBefore.listUsageSnapshots("default"));
 
   const [mailBefore, mailMoved] = [sqliteMail(source), postgresMail(target)];
+  assert.deepEqual(await mailMoved.holdByTask("default", "mail-worker-task"), await mailBefore.hold("default", "held-mail"));
   assert.deepEqual(await mailMoved.importJob("default", "import-job-move"), await mailBefore.importJob("default", "import-job-move"));
   assert.deepEqual(await mailMoved.importItems("default", "import-job-move"), await mailBefore.importItems("default", "import-job-move"));
 

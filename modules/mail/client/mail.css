@@ -504,3 +504,41 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.ml-send-snackbar {
+  position: fixed;
+  inset-inline-start: max(24px, env(safe-area-inset-left));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 4px 8px 4px 16px;
+  border-radius: 6px;
+  background: #303134;
+  color: #fff;
+  box-shadow: 0 2px 6px #0004;
+  font-size: 14px;
+}
+.ml-send-snackbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ml-send-snackbar .ml-snackbar-action { color: #a8c7fa; font-weight: 600; }
+.ml-send-snackbar button:hover { background: #ffffff17; }
+.ml-send-snackbar button:focus-visible { outline: 2px solid #a8c7fa; outline-offset: -2px; }
+@media (max-width: 720px) {
+  .ml-send-snackbar { inset-inline-start: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); }
+  .ml-send-snackbar button { min-height: 44px; min-width: 44px; }
+}

@@ -421,7 +421,15 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     },
     async filesWithUnusedParts(workspace, before, limit, after = "") {
       await pause();
-      return [...parts].filter(([fileId, owned]) => files.get(fileId)?.workspace === workspace && fileId > after
+      // Only files that can be judged now: declared for their current content, outside Trash, without a draft, unlocked.
+      const judged = (fileId: string) => {
+        const kept = files.get(fileId);
+        const declared = partDeclarations.get(fileId);
+        return kept?.workspace === workspace && declared?.revision === (kept.file.savedAt ?? kept.file.createdAt) && kept.file.trashedAt === undefined
+          && ![...drafts.values()].some((draft) => draft.workspace === workspace && draft.fileId === fileId)
+          && !fileLocksMap.get(wsKey(workspace, fileId))?.locked;
+      };
+      return [...parts].filter(([fileId, owned]) => fileId > after && judged(fileId)
         && [...owned.values()].some((part) => part.unusedSince !== undefined && part.unusedSince <= before))
         .map(([fileId]) => fileId).sort().slice(0, limit);
     },

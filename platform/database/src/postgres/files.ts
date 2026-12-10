@@ -306,9 +306,17 @@ function catalog(database: PostgresDatabase, reads: string[], bounded = false): 
     async workspacesWithUnusedParts(on) {
       return (await on.query<{ workspace_id: string }>("SELECT DISTINCT workspace_id FROM file_parts WHERE unused_since IS NOT NULL ORDER BY workspace_id")).rows.map((row) => row.workspace_id);
     },
+    // Only files that can be judged now, so that a pass does not visit for ever what it can never clean.
     async filesWithUnusedParts(on, workspace, before, limit, after = "") {
       return (await on.query<{ file_id: string }>(`
-        SELECT DISTINCT file_id FROM file_parts WHERE workspace_id = $1 AND unused_since IS NOT NULL AND unused_since <= $2 AND file_id > $3 ORDER BY file_id LIMIT $4
+        SELECT DISTINCT p.file_id FROM file_parts p
+          JOIN files f ON f.workspace_id = p.workspace_id AND f.id = p.file_id
+          JOIN file_part_declarations d ON d.workspace_id = p.workspace_id AND d.file_id = p.file_id
+        WHERE p.workspace_id = $1 AND p.unused_since IS NOT NULL AND p.unused_since <= $2 AND p.file_id > $3
+          AND d.revision = COALESCE(f.saved_at, f.created_at) AND f.trashed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM file_drafts r WHERE r.workspace_id = p.workspace_id AND r.file_id = p.file_id)
+          AND NOT EXISTS (SELECT 1 FROM drive_file_locks l WHERE l.workspace_id = p.workspace_id AND l.file_id = p.file_id AND l.locked = 1)
+        ORDER BY p.file_id LIMIT $4
       `, [workspace, before, after, limit])).rows.map((row) => row.file_id);
     },
     async putUpload(on, upload) {

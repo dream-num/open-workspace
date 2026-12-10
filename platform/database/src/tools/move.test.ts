@@ -1913,7 +1913,9 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await moved.partUses("default", "sheet"), await before.partUses("default", "sheet"));
   assert.equal((await moved.partUses("default", "sheet")).length, 1);
   assert.deepEqual((await moved.parts("default", "sheet")).map((part) => part.unusedSince !== undefined), [false, true]);
-  assert.deepEqual(await moved.filesWithUnusedParts("default", Number.MAX_SAFE_INTEGER, 10), ["sheet"]);
+  assert.deepEqual(await moved.workspacesWithUnusedParts(), ["default"]);
+  // The sheet is locked by its approval, so the pass passes it by, on both sides of the move.
+  assert.deepEqual(await moved.filesWithUnusedParts("default", Number.MAX_SAFE_INTEGER, 10), await before.filesWithUnusedParts("default", Number.MAX_SAFE_INTEGER, 10));
   const movedSso = postgresSso(target);
   assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
   assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);

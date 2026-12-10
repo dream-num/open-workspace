@@ -296,7 +296,11 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.markUnusedParts(one, "d1", 500);
     assert.deepEqual(await marks(one, "d1"), { a: 500, b: undefined, c: undefined });
 
-    // Marked parts are found by organization and by file, up to a time, in pages.
+    // Marked parts are found by organization and by file, up to a time, in pages, in files whose declaration is their
+    // content's.
+    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60 }));
+    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 70 }));
+    await store.put(two, "grace", entry("dg", { kind: "doc", savedAt: 70 }));
     await store.putPartDeclaration(one, { fileId: "d2", revision: 70, keptFrom: 70, keepsVersions: false, declaredBy: "ada", declaredAt: 600 });
     await store.markUnusedParts(one, "d2", 600);
     await store.putPartDeclaration(two, { fileId: "dg", revision: 70, keptFrom: 70, keepsVersions: false, declaredBy: "grace", declaredAt: 700 });
@@ -308,6 +312,21 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.filesWithUnusedParts(one, 600, 1), ["d1"]);
     assert.deepEqual(await store.filesWithUnusedParts(one, 600, 1, "d1"), ["d2"]);
     assert.deepEqual(await store.filesWithUnusedParts(two, 700, 10), ["dg"]);
+    // A file that cannot be judged now is not found, so that a pass does not visit it for ever: its content saved
+    // since without a declaration, in Trash, a draft kept of it, or locked.
+    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 71 }));
+    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1"]);
+    await store.put(one, "ada", entry("d2", { kind: "doc", savedAt: 70 }));
+    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60, trashedAt: 65 }));
+    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d2"]);
+    await store.put(one, "ada", entry("d1", { kind: "doc", savedAt: 60 }));
+    await store.putDraft(one, { fileId: "d2", owner: "grace", body: "{}", preview: "", reason: "conflict", keptAt: 80 });
+    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1"]);
+    await store.removeDraft(one, "d2", "grace");
+    await store.putFileLock(one, { fileId: "d1", locked: true, lockedBy: "ada", lockedAt: 90, lockReason: "manual" });
+    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d2"]);
+    await store.putFileLock(one, { fileId: "d1", locked: false });
+    assert.deepEqual(await store.filesWithUnusedParts(one, 600, 10), ["d1", "d2"]);
 
     // An organization neither declares for, marks nor removes from another's file.
     await store.putPartDeclaration(two, { ...declared, declaredBy: "grace" });

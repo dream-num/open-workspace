@@ -293,9 +293,17 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     workspacesWithUnusedParts() {
       return (database.prepare("SELECT DISTINCT workspace_id FROM file_parts WHERE unused_since IS NOT NULL ORDER BY workspace_id").all() as { workspace_id: string }[]).map((row) => row.workspace_id);
     },
+    // Only files that can be judged now, so that a pass does not visit for ever what it can never clean.
     filesWithUnusedParts(workspace, before, limit, after = "") {
       return (database.prepare(`
-        SELECT DISTINCT file_id FROM file_parts WHERE workspace_id = ? AND unused_since IS NOT NULL AND unused_since <= ? AND file_id > ? ORDER BY file_id LIMIT ?
+        SELECT DISTINCT p.file_id FROM file_parts p
+          JOIN files f ON f.workspace_id = p.workspace_id AND f.id = p.file_id
+          JOIN file_part_declarations d ON d.workspace_id = p.workspace_id AND d.file_id = p.file_id
+        WHERE p.workspace_id = ? AND p.unused_since IS NOT NULL AND p.unused_since <= ? AND p.file_id > ?
+          AND d.revision = COALESCE(f.saved_at, f.created_at) AND f.trashed_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM file_drafts r WHERE r.workspace_id = p.workspace_id AND r.file_id = p.file_id)
+          AND NOT EXISTS (SELECT 1 FROM drive_file_locks l WHERE l.workspace_id = p.workspace_id AND l.file_id = p.file_id AND l.locked = 1)
+        ORDER BY p.file_id LIMIT ?
       `).all(workspace, before, after, limit) as { file_id: string }[]).map((row) => row.file_id);
     },
     putUpload(upload) {

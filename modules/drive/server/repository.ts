@@ -322,7 +322,11 @@ export interface FilesRepository {
   removeParts(workspace: string, fileId: string, names: readonly string[]): Promise<StoredFilePart[]>;
   /** The organizations that have a part marked as unused, for the removal after the period of grace. */
   workspacesWithUnusedParts(): Promise<string[]>;
-  /** The files of the organization with a part marked as unused at or before `before`, at most `limit`, by id after `after`. */
+  /**
+   * The files of the organization with a part marked as unused at or before `before` that can be judged now, at most
+   * `limit`, by id after `after`: declared for their current content, not in Trash themselves, with no draft kept and
+   * not locked. The removal asks all of it again, and what only it can ask (a folder in Trash, a legal hold).
+   */
   filesWithUnusedParts(workspace: string, before: number, limit: number, after?: string): Promise<string[]>;
   /** Records a new resumable upload (K4). */
   putUpload(upload: StoredUpload): Promise<void>;

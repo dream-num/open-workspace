@@ -105,7 +105,7 @@ const partUsesTables = (integer: string) => `
     FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
   );
   ALTER TABLE file_parts ADD COLUMN unused_since ${integer};
-  CREATE INDEX file_parts_unused ON file_parts (workspace_id, unused_since) WHERE unused_since IS NOT NULL;
+  CREATE INDEX file_parts_unused ON file_parts (workspace_id, file_id, unused_since) WHERE unused_since IS NOT NULL;
 `;
 
 export const filesMigrations: Migration[] = [{

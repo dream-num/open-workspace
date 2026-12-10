@@ -118,8 +118,9 @@ export async function stageParts(options: { blobs: BlobStorage; workspace: strin
   return {
     keys,
     async commit(store) {
-      const current = (await store.parts(workspace, sourceId)).map((part) => part.name).sort();
-      if (current.length !== rows.length || current.some((name, index) => name !== rows.map((row) => row.name).sort()[index])) {
+      const copied = new Set(rows.map((row) => row.name));
+      const current = await store.parts(workspace, sourceId);
+      if (current.length !== rows.length || current.some((part) => !copied.has(part.name))) {
         throw new WorkspaceError("conflict", "The source's parts changed while it was being copied. Try again.", { retryable: true });
       }
       for (const row of rows) await store.putPart(workspace, row);

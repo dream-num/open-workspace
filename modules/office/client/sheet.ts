@@ -26,7 +26,7 @@ export const phone = true;
 export const mount: MountEditor<SheetSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
-  const resolvedLicense = resolveLicense();
+  const resolvedLicense = resolveLicense(Boolean(options.collaboration));
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.

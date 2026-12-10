@@ -82,6 +82,8 @@ The page's queue handles one file at a time, and the server draws one picture at
 | Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover crops to the top-left 720×540 grid area for sharp table text | Full width from the top |
 | PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`, returning crisp WebP at 960px wide when negotiated), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
 | Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | Imported in memory via `@univerjs-pro/exchange-node` without modifying the original file, then rendered by `services/covers` | Same framing as the matching native kind (including adaptive portrait slide framing) |
+| Forms | The native canvas draws the saved title, theme and first two questions | 960 × 720 WebP shared by the Forms list and Drive |
+| Sites | Chromium captures the saved home page visible to the viewer | 960 × 720 WebP shared by the Sites list and Drive |
 | Other uploads | Pictures and videos get their thumbnail at upload; other binaries show their glyph and type label | Icon and type label |
 
 A template file that was never opened has no snapshot and keeps its drawn sketch until it has been opened and closed once. An empty whiteboard has nothing to draw.
@@ -101,7 +103,7 @@ Protected (EN2) and `noDownload` / `noPreview` label-restricted files never have
 | Interface | Note |
 | --- | --- |
 | `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `unconfigured` without a provider, `unavailable` when the provider cannot be reached, `page` for a missing render page or `browser` for a missing browser |
-| `GET /workspace-api/files/:id/cover` | Authorized persisted file cover endpoint (DS2). Checks Drive read access and EN2 protection, returns cached WebP/PNG from `BLOB_STORAGE` in O(1) when the revision matches, or renders and persists once (single-flight) for native Univer files, native PDFs, and uploaded Office/PDF originals. Reports `X-Cover-Revision` and optional `X-Cover-Crop` |
+| `GET /workspace-api/files/:id/cover` | Authorized persisted file cover endpoint (DS2). Checks Drive read access and EN2 protection, returns cached WebP/PNG from `BLOB_STORAGE` in O(1) when the revision matches, or renders and persists once (single-flight) for native Univer files, native PDFs, Sites, Forms and uploaded Office/PDF originals. Reports `X-Cover-Revision` and optional `X-Cover-Crop` |
 | `POST /workspace-api/cover/:unit` | Direct snapshot rendering for `sheet`, `doc`, `slide`, `board`, or `base` (kept for browser-only local mode and direct snapshot tools). Answers `image/png` with optional `X-Cover-Crop` |
 
 The [workspace adapter](../../modules/office/server/covers) integrates natively with the workspace's outbox and `TASKS` worker queues (`covers` queue, task kind `office.cover.render`, durable `office.covers` subscription to `files.file.created`, `files.file.saved`, `files.file.deleted`, `files.file.changed`, `drive.file.label.changed`, and `authorization.protection.changed`): new or uncovered files enqueue an immediate render, while continuous edits to files that already have a cover coalesce across all cluster nodes into one delayed task via deterministic time-bucket `idempotencyKey` and `runAfter` (`WORKSPACE_COVERS_DEBOUNCE_SECONDS`, default `30s`). Workers also run an hourly stale-revision sweep across `BLOB_STORAGE.area("covers")`. When `TASKS` is not bound (for example in unit tests), it falls back to an in-process queue. The MCP and CLI capabilities are `office.file.cover` (by Drive file id) and `office.page.render` (by raw snapshot).
@@ -130,3 +132,11 @@ Measured on 2026-11-19 on Linux with 8 GB of memory:
 - **The crop for Smart Tables was measured on the render page of SDK 1.5.2** (table list 251px, toolbar 82px) and has to be measured again when the SDK changes that layout.
 - **A long Smart Doc turned into a paged copy shows page corner marks**, a small difference from its pageless look in the editor.
 - **There is no manual refresh button.** A visible file card retries a temporary failure after 5 seconds (backing off up to one minute). An undrawable revision waits for a content change.
+
+## Sites and Forms
+
+The Sites home and Drive request the saved `index.html` through the shared `GET /workspace-api/files/:id/cover` route. Editors and publishers see the draft, viewers see the published release. The server resolves that version on each request, uses the shared revision-keyed blob store and checks authorization again before sending the image. Site creation and updates also enqueue the draft in the shared covers worker. A visible card re-reads after a change or live-channel reset.
+
+Chromium captures the top of a 640 × 480 CSS viewport at 1.5× resolution as a 960 × 720 WebP. Sites and PDF share the renderer's browser, serial queue and idle shutdown. Each Site gets an isolated context with scripts disabled and local HTML, styles, images and fonts served from the saved revision. External resources, linked Drive files and live sheet values are omitted.
+
+Forms and Drive load the same persisted WebP from the authorized file-cover endpoint. The worker queues a new form immediately and coalesces definition changes. The renderer draws a 960 × 720 image from its saved title, theme and up to two questions from the first section in display order using a native canvas. This path works without Chromium or the Office render page. It receives no responses, quiz keys or URLs. Reading the cached image requires Forms access and respects preview restrictions on the form and its bound table.

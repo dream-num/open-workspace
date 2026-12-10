@@ -2,7 +2,7 @@ import { COVER_CROP, COVER_REVISION, coverTargetFor, coverUnits, routes, type Co
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import { contextFor, Picture, type Capability } from "@open-workspace/server-core/capabilities";
-import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, type Caller, type CoverSource } from "@open-workspace/server-core/documents";
+import { callerOf, DOCUMENTS, EDITOR_SNAPSHOTS, FORM_COVER_PAGES, SITE_COVER_PAGES, type Caller, type CoverSource } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { WHOLE_FILE, type ServerModule } from "@open-workspace/server-core/module";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
@@ -49,7 +49,7 @@ export const covers: ServerModule = {
     id: "covers",
     version: "0.1.0",
     platform: 1,
-    optional: [DOCUMENTS, EDITOR_SNAPSHOTS, BLOB_STORAGE, EVENTS, TASKS],
+    optional: [DOCUMENTS, EDITOR_SNAPSHOTS, BLOB_STORAGE, EVENTS, TASKS, { ...SITE_COVER_PAGES, lookup: "on-use" }, { ...FORM_COVER_PAGES, lookup: "on-use" }],
   },
   start({ app, config, allow }, services) {
     const renderer = coverClient(config.coversUrl);
@@ -63,23 +63,49 @@ export const covers: ServerModule = {
     const uploadsArea = blobs?.area("blobs");
     const debounceMs = (config.coversDebounceSeconds ?? 30) * 1000;
 
+    function pagesFor(kind?: string) {
+      if (kind === "site") return services.find(SITE_COVER_PAGES);
+      if (kind === "form") return services.find(FORM_COVER_PAGES);
+    }
+
+    async function loadSource(workspace: string, id: string) {
+      const source = await documents?.coverSource?.(workspace, id);
+      if (!source || source.inTrash || source.protected) return source;
+      if (source.kind !== "site" && source.kind !== "form") return source;
+      const revision = await pagesFor(source.kind)?.draftVersion(workspace, id);
+      return revision === undefined ? undefined : { ...source, revision };
+    }
+
     const queue = createCoverQueue({
       store,
       debounceMs,
-      loadSource: async (workspace, fileId) => documents?.coverSource?.(workspace, fileId),
-      renderSource: (source) => renderCoverFromSource(source, {
-        renderer,
-        uploads: uploadsArea,
-        // Only configure exchange-node with the startup license when the exchange module is not active;
-        // otherwise exchange owns the live / Admin-configured license.
-        ...(editorSnapshots ? {} : { serverLicense: config.serverLicense }),
-      }),
+      loadSource,
+      renderSource: async (source, workspace) => {
+        if (source.kind === "site" || source.kind === "form") {
+          const page = await pagesFor(source.kind)?.snapshot(workspace, source.id, source.revision);
+          if (!page) throw new WorkspaceError("not_found", "The cover revision is unavailable.");
+          return renderer.render(source.kind, page);
+        }
+        return renderCoverFromSource(source, {
+          renderer,
+          uploads: uploadsArea,
+          // Only configure exchange-node with the startup license when the exchange module is not active;
+          // otherwise exchange owns the live / Admin-configured license.
+          ...(editorSnapshots ? {} : { serverLicense: config.serverLicense }),
+        });
+      },
       log: (message) => app.log.debug(message),
     });
 
+    async function removeCovers(workspace: string, id: string) {
+      await queue.remove(workspace, id);
+      const related = await services.find(FORM_COVER_PAGES)?.relatedFiles(workspace, id);
+      for (const formId of related ?? []) await queue.remove(workspace, formId);
+    }
+
     /** Purges persisted covers for a resource and any nested children (e.g. a newly protected folder or Shared Drive). */
     async function purgeTree(workspace: string, resourceId: string): Promise<void> {
-      await queue.remove(workspace, resourceId);
+      await removeCovers(workspace, resourceId);
       if (!documents?.children) return;
       const pending = [resourceId];
       const seen = new Set(pending);
@@ -89,7 +115,7 @@ export const covers: ServerModule = {
         for (const child of kids) {
           if (seen.has(child.id)) continue;
           seen.add(child.id);
-          await queue.remove(workspace, child.id).catch(() => undefined);
+          await removeCovers(workspace, child.id).catch(() => undefined);
           if (child.kind === "folder" || child.kind === "project") pending.push(child.id);
         }
       }
@@ -101,6 +127,24 @@ export const covers: ServerModule = {
         throw new WorkspaceError("unavailable", "Drive file catalog is unavailable.");
       }
       const entry = await documents.find(caller, id);
+      const hasModulePages = services.find(SITE_COVER_PAGES) || services.find(FORM_COVER_PAGES);
+      const kind = entry?.kind ?? (hasModulePages && (await documents.entry(caller.workspace, id))?.kind);
+      if (kind === "site" || kind === "form") {
+        const pages = pagesFor(kind);
+        const context = caller.context;
+        if (!context || !pages) throw new WorkspaceError("not_found", "The file is unavailable.");
+        const version = await pages.versionFor(context, id);
+        if (version === undefined) throw new WorkspaceError("not_found", "The cover is unavailable.");
+        await documents.protect?.(caller, id, "preview");
+        const source = await documents.coverSource(caller.workspace, id);
+        if (!source || source.inTrash || source.protected) throw new WorkspaceError("forbidden", "The cover is unavailable.");
+        const image = await queue.getOrRender(caller.workspace, id, { ...source, revision: version });
+        const current = await documents.entry(caller.workspace, id);
+        if (!current || current.inTrash || await pages.versionFor(context, id) !== version || await documents.permitsCover?.(caller.workspace, id) === false) {
+          throw new WorkspaceError("not_found", "The cover changed or is unavailable.");
+        }
+        return image;
+      }
       if (!entry) {
         throw new WorkspaceError("not_found", "The file is unavailable.");
       }
@@ -133,6 +177,7 @@ export const covers: ServerModule = {
         if (error.code === "not_found") return 404;
         if (error.code === "forbidden") return 403;
         if (error.code === "invalid_input") return 422;
+        if (error.code === "rate_limited") return 429;
       }
       return 503;
     };
@@ -164,7 +209,7 @@ export const covers: ServerModule = {
       preHandler: allow("read"),
       schema: {
         summary: "Get or render a file's persisted cover",
-        description: `Returns the persisted cover image (WebP or PNG) of an authorized Drive file (native document, Office original, or PDF), rendering and caching it on first access. Refuses protected or label-restricted files.`,
+        description: `Returns the persisted cover image (WebP or PNG) of an authorized Drive file (native document, Site home, Form, Office original, or PDF), rendering and caching it on first access. Refuses protected or label-restricted files.`,
         tags: ["covers"],
         params: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
       },
@@ -186,6 +231,11 @@ export const covers: ServerModule = {
       if (data.kind && !coverTargetFor({ kind: data.kind, name: data.name }) && (data.kind !== "upload" || Boolean(data.name))) return false;
       return true;
     };
+
+    function moduleSave(type: string) {
+      if (type === "sites.project.created" || type === "forms.form.created") return "immediate";
+      if (type === "sites.project.updated" || type === "forms.form.changed" || type === "forms.form.published" || type === "forms.form.unpublished") return "save";
+    }
 
     const systemContext = (workspace: string, requestId: string): ExecutionContext => ({
       workspace,
@@ -220,12 +270,12 @@ export const covers: ServerModule = {
             throw new WorkspaceError("forbidden", "Only the covers worker renders background file covers.");
           }
           if (!config.coversUrl) return { skipped: "unconfigured" };
-          const source = await documents.coverSource!(context.workspace, fileId);
+          const source = await loadSource(context.workspace, fileId);
           if (!source || source.inTrash || source.protected) {
-            await queue.remove(context.workspace, fileId).catch(() => undefined);
+            await removeCovers(context.workspace, fileId).catch(() => undefined);
             return { skipped: "unavailable" };
           }
-          if (!source.snapshot && !source.blobKey) return { skipped: "empty" };
+          if (source.kind !== "site" && source.kind !== "form" && !source.snapshot && !source.blobKey) return { skipped: "empty" };
           try {
             const cover = await queue.getOrRender(context.workspace, fileId, source);
             return { revision: cover.revision };
@@ -272,6 +322,13 @@ export const covers: ServerModule = {
       events.subscribe({
         name: "office.covers",
         types: [
+          "forms.form.created",
+          "forms.form.changed",
+          "forms.form.published",
+          "forms.form.unpublished",
+          "forms.form.deleted",
+          "sites.project.created",
+          "sites.project.updated",
           "files.file.created",
           "files.file.saved",
           "files.file.deleted",
@@ -285,7 +342,7 @@ export const covers: ServerModule = {
             return Boolean(config.coversUrl && isRenderableEvent(data));
           }
           if (event.type === "files.file.changed") {
-            return Boolean(data.id && data.fields?.some((field) => field === "trashedAt" || field === "protected"));
+            return Boolean(data.id && data.fields?.some((field) => field === "parentId" || field === "trashedAt" || field === "protected"));
           }
           if (event.type === "authorization.protection.changed") {
             return data.protected !== false;
@@ -294,6 +351,11 @@ export const covers: ServerModule = {
         },
         async handle(event) {
           const data = event.data as CoverEventData;
+          const scene = moduleSave(event.type);
+          if (scene && event.subject) {
+            await enqueueRender(event.workspace, event.subject, scene, event.id);
+            return;
+          }
           if (event.type === "files.file.created" && data.id) {
             await enqueueRender(event.workspace, data.id, "immediate", event.id);
             return;
@@ -302,22 +364,26 @@ export const covers: ServerModule = {
             await enqueueRender(event.workspace, data.id, "save", event.id);
             return;
           }
+          if (event.type === "forms.form.deleted" && event.subject) {
+            await queue.remove(event.workspace, event.subject);
+            return;
+          }
           if (event.type === "files.file.deleted") {
             for (const id of data.ids ?? (data.id ? [data.id] : [])) {
-              await queue.remove(event.workspace, id).catch(() => undefined);
+              await removeCovers(event.workspace, id).catch(() => undefined);
             }
             return;
           }
           if (event.type === "files.file.changed" && data.id) {
             const source = await documents.coverSource!(event.workspace, data.id);
-            if (!source || source.inTrash || source.protected) await queue.remove(event.workspace, data.id);
+            if (!source || source.inTrash || source.protected) await purgeTree(event.workspace, data.id);
             return;
           }
           if (event.type === "drive.file.label.changed") {
             const targetId = data.fileId ?? data.id;
             if (!targetId) return;
             const source = await documents.coverSource!(event.workspace, targetId);
-            if (!source || source.inTrash || source.protected) await queue.remove(event.workspace, targetId);
+            if (!source || source.inTrash || source.protected) await removeCovers(event.workspace, targetId);
             return;
           }
           if (event.type === "authorization.protection.changed") {
@@ -332,11 +398,15 @@ export const covers: ServerModule = {
       // cannot write back a cover that was just deleted, trashed, or protected.
       stopListening = events.listen((event) => {
         const data = event.data as CoverEventData;
+        if (event.type === "forms.form.deleted" && event.subject) {
+          queue.invalidate(event.workspace, event.subject);
+          return;
+        }
         if (event.type === "files.file.deleted") {
           for (const id of data.ids ?? (data.id ? [data.id] : [])) queue.invalidate(event.workspace, id);
           return;
         }
-        if (event.type === "files.file.changed" && data.id && data.fields?.some((field) => field === "trashedAt" || field === "protected")) {
+        if (event.type === "files.file.changed" && data.id && data.fields?.some((field) => field === "parentId" || field === "trashedAt" || field === "protected")) {
           queue.invalidate(event.workspace, data.id);
           return;
         }
@@ -362,6 +432,11 @@ export const covers: ServerModule = {
       // Fallback for minimal setups without TASKS bound.
       stopListening = events.listen((event) => {
         const data = event.data as CoverEventData;
+        const scene = moduleSave(event.type);
+        if (scene && event.subject) {
+          if (config.coversUrl) queue.schedule(event.workspace, event.subject, scene);
+          return;
+        }
         if (event.type === "files.file.created" && isRenderableEvent(data)) {
           if (config.coversUrl) queue.schedule(event.workspace, data.id!, "immediate");
           return;
@@ -370,15 +445,19 @@ export const covers: ServerModule = {
           if (config.coversUrl) queue.schedule(event.workspace, data.id!, "save");
           return;
         }
+        if (event.type === "forms.form.deleted" && event.subject) {
+          void queue.remove(event.workspace, event.subject).catch(() => undefined);
+          return;
+        }
         if (event.type === "files.file.deleted") {
           for (const id of data.ids ?? (data.id ? [data.id] : [])) {
-            void queue.remove(event.workspace, id).catch(() => undefined);
+            void removeCovers(event.workspace, id).catch(() => undefined);
           }
           return;
         }
-        if (event.type === "files.file.changed" && data.id && data.fields?.some((field) => field === "trashedAt" || field === "protected")) {
+        if (event.type === "files.file.changed" && data.id && data.fields?.some((field) => field === "parentId" || field === "trashedAt" || field === "protected")) {
           void documents.coverSource?.(event.workspace, data.id).then((source) => {
-            if (!source || source.inTrash || source.protected) return queue.remove(event.workspace, data.id!);
+            if (!source || source.inTrash || source.protected) return purgeTree(event.workspace, data.id!);
           }).catch(() => undefined);
           return;
         }
@@ -386,7 +465,7 @@ export const covers: ServerModule = {
           const targetId = data.fileId ?? data.id;
           if (!targetId) return;
           void documents.coverSource?.(event.workspace, targetId).then((source) => {
-            if (!source || source.inTrash || source.protected) return queue.remove(event.workspace, targetId);
+            if (!source || source.inTrash || source.protected) return removeCovers(event.workspace, targetId);
           }).catch(() => undefined);
           return;
         }
@@ -440,7 +519,7 @@ export const covers: ServerModule = {
         acts: [{ act: "preview", resource: "drive.file", reaches: ["outside"] }],
         channels: ["http", "mcp", "cli"], execution: "inline", requires: { scopes: ["read"] },
         leftOut: { automation: "Not a step of flows: a flow's steps hand nothing on to one another, so a picture drawn in one would go nowhere." },
-        description: "Reads or renders the persisted first-page cover image of a Drive file (native document, spreadsheet, presentation, whiteboard, smart table, PDF, or uploaded Office/PDF file). Respects file permissions and refuses protected or label-restricted files.",
+        description: "Reads or renders the persisted first-page cover image of a Drive file (native document, spreadsheet, presentation, whiteboard, smart table, PDF, Site home, Form, or uploaded Office/PDF file). Respects file permissions and refuses protected or label-restricted files.",
         input: {
           type: "object", required: ["id"],
           properties: {
@@ -449,7 +528,6 @@ export const covers: ServerModule = {
         },
         output: { type: "string", description: "A WebP or PNG picture of the file's first page." },
       },
-      availability,
       async run({ id }, context) {
         const image = await fileCoverFor(callerOf(context), id);
         return new Picture(image.bytes, image.contentType);

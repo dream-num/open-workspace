@@ -651,6 +651,19 @@ test("a meeting request keeps the tools to create, fill and verify every request
   }
 });
 
+test("a crowded catalog keeps ordinary sheet writes and offers bound-cell tools when a cell is requested", async () => {
+  const cells = [catalogTool("office.sheet.cell.get", "office"), catalogTool("office.sheet.cell.set", "office", "command")];
+  const entries = [catalogTool("office.sheet.write", "office", "command"), ...cells,
+    ...Array.from({ length: 127 }, (_, i) => catalogTool(`drive.item${i}.list`, "drive"))];
+  const [general, specific] = await offeredFor(entries, ["Add a task.", "Read the current value of the cell."]);
+  assert.equal(general.length, 128);
+  assert.ok(general.includes("office.sheet.write"));
+  for (const cell of cells) {
+    assert.ok(!general.includes(cell.id!));
+    assert.ok(specific.includes(cell.id!));
+  }
+});
+
 test("a mail request keeps the employee's mailbox, composition and delivery tools within the model limit", async () => {
   const mail = ["mail.mailbox.list", "mail.message.search", "mail.thread.get", "mail.message.send", "mail.draft.save", "mail.draft.send"];
   const entries = [...Array.from({ length: 150 }, (_, i) => catalogTool("app" + i + ".item.list", "app" + i)),

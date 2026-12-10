@@ -179,6 +179,18 @@ function sanitizeUploadMediaType(raw: string | undefined): string {
   return base;
 }
 
+function coverOf(form: StoredForm) {
+  const first = form.sections.reduce<FormSection | undefined>((current, section) =>
+    !current || section.order < current.order ? section : current, undefined);
+  return {
+    title: form.title.slice(0, 1024),
+    accentColor: form.theme.accentColor,
+    backgroundColor: form.theme.backgroundColor,
+    questions: form.questions.filter(q => q.sectionId === first?.id).sort((a, b) => a.order - b.order)
+      .slice(0, 2).map(({ title, type, required }) => ({ title: title.slice(0, 1024), type, required: Boolean(required) })),
+  };
+}
+
 function sanitizeFormForRespondent(
   form: StoredForm,
   extras?: { challengeRequired?: boolean; challenge?: PublicChallengePayload; aiDisclosure?: FileAiDisclosureSummary },
@@ -273,6 +285,14 @@ export function createFormsService(options: FormsServiceOptions) {
   const challengeRateLimiter = new FormsPublicRateLimiter();
   const publicLookupRateLimiter = new FormsPublicRateLimiter();
   const publicMissRateLimiter = new FormsPublicRateLimiter();
+
+  async function coverableForm(workspace: string, fileId: string) {
+    const form = await repository.getFormByFileId(workspace, fileId);
+    if (!form) return;
+    const base = await documents.entry(workspace, form.baseFileId);
+    if (!base || base.inTrash || base.protected || await documents.permitsCover?.(workspace, form.baseFileId) === false) return;
+    return form;
+  }
 
   function assertPreLookupAllowed(bucket: string, clientHash: string, ts: number, message: string): void {
     const missKey = `public-miss:ip:${clientHash}`;
@@ -439,6 +459,19 @@ export function createFormsService(options: FormsServiceOptions) {
     return `anon:${digest}`;
   }
 
+  async function saveUploadFolder(form: StoredForm, folderId: string, caller: ReturnType<typeof callerOf>) {
+    const updated = { ...form, uploadFolderId: folderId, version: form.version + 1, updatedAt: now() };
+    return repository.atomically(async store => {
+      const saved = await store.updateForm(updated, form.version);
+      if (saved && caller.context) {
+        await events?.publish(caller.context, formEvents.formChanged.type, {
+          formId: form.id, baseFileId: form.baseFileId, version: updated.version,
+        }, { subject: form.id });
+      }
+      return saved;
+    });
+  }
+
   async function ensureUploadFolder(form: StoredForm, ownerCaller: ReturnType<typeof callerOf>): Promise<string> {
     if (form.uploadFolderId) return form.uploadFolderId;
     const lockKey = `${form.workspaceId}:${form.id}`;
@@ -455,10 +488,7 @@ export function createFormsService(options: FormsServiceOptions) {
         name: `${latest.title} (File responses)`,
         parentId: formEntry?.parentId ?? null,
       });
-      const saved = await repository.updateForm(
-        { ...latest, uploadFolderId: createdFolder.id, version: latest.version + 1, updatedAt: now() },
-        latest.version,
-      );
+      const saved = await saveUploadFolder(latest, createdFolder.id, ownerCaller);
       if (saved) return createdFolder.id;
       // Concurrent form update or folder creation: re-read; if another folder won, trash the duplicate cleanly.
       const reread = await repository.getForm(form.workspaceId, form.id);
@@ -467,10 +497,7 @@ export function createFormsService(options: FormsServiceOptions) {
         return reread.uploadFolderId;
       }
       if (reread) {
-        const retried = await repository.updateForm(
-          { ...reread, uploadFolderId: createdFolder.id, version: reread.version + 1, updatedAt: now() },
-          reread.version,
-        );
+        const retried = await saveUploadFolder(reread, createdFolder.id, ownerCaller);
         if (retried) return createdFolder.id;
         const finalRead = await repository.getForm(form.workspaceId, form.id);
         if (finalRead?.uploadFolderId) {
@@ -642,6 +669,23 @@ export function createFormsService(options: FormsServiceOptions) {
   }
 
   return {
+    coverPages: {
+      async draftVersion(workspace: string, id: string) {
+        return (await coverableForm(workspace, id))?.version;
+      },
+      async versionFor(context: ExecutionContext, id: string) {
+        const form = await coverableForm(context.workspace, id);
+        if (!form) return;
+        if (await documents.allowed(callerOf(context), form.baseFileId, "read") || await isInPublishedAudience(context, form)) return form.version;
+      },
+      async snapshot(workspace: string, id: string, version: number) {
+        const form = await coverableForm(workspace, id);
+        if (form?.version === version) return coverOf(form);
+      },
+      async relatedFiles(workspace: string, baseId: string) {
+        return (await repository.listFormsByBaseFile(workspace, baseId)).map(form => form.fileId);
+      },
+    },
     effectivePolicy,
     async policyForCaller(context: ExecutionContext): Promise<EffectiveFormsPolicy> {
       requireMemberOrAdminService(context, "read Forms governance policy");

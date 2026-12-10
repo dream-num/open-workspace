@@ -2,7 +2,7 @@ import { attribute } from "./html";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Role, Subject } from "@open-workspace/core/access";
 import {
-  addressProblem, analyticsIdProblem, customDomainProblem, directionOfTag, siteFileType, sitesAddresses,
+  addressProblem, analyticsIdProblem, customDomainProblem, directionOfTag, siteFileType, sitesAddresses, siteThemes,
   type LanguageRouting, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteLanguages, type SiteNavigationItem, type SiteVersion,
 } from "@open-workspace/sites-contracts";
 import { interfaceLanguages } from "@open-workspace/core/localization";
@@ -371,7 +371,11 @@ export function NewPageDialog({ taken, onClose, onCreate }: { taken: string[]; o
   return <Modal className="ss-small-dialog" labelledBy={title} onClose={onClose} focus={field}>
     <h2 id={title}>{t("sites.newPage")}</h2>
     <input ref={field} className="ss-input" value={name} aria-label={t("sites.pageName")} placeholder={t("sites.pageName")} onChange={(event) => setName(event.target.value)}
-      onKeyDown={(event) => { if (event.key === "Enter" && name.trim()) onCreate(path, name.trim()); }}/>
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        if (name.trim()) onCreate(path, name.trim());
+      }}/>
     <small className="ss-note">{t("sites.pagePath", { path })}</small>
     <div className="dialog-actions">
       <button type="button" className="text-button" onClick={onClose}>{t("sites.cancel")}</button>
@@ -384,7 +388,7 @@ export function NewPageDialog({ taken, onClose, onCreate }: { taken: string[]; o
 export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
   project: Project;
   onClose: () => void;
-  onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null; languages: SiteLanguages | null }) => Promise<void>;
+  onSave: (settings: { navigation: SiteNavigationItem[]; logo: string | null; languages: SiteLanguages | null; theme?: { name: string; primary: string } }) => Promise<void>;
   onProjectChanged?: () => void;
 }) {
   const t = useT();
@@ -403,6 +407,7 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
   };
   const languages: SiteLanguages | null = supported.length ? { supported, default: fallback || supported[0], routing } : null;
   const [items, setItems] = useState(project.navigation);
+  const [theme, setTheme] = useState(project.theme);
   const [logo, setLogo] = useState(project.logo ?? "");
   const [customDomain, setCustomDomain] = useState(project.customDomain ?? "");
   const [analyticsId, setAnalyticsId] = useState(project.analyticsId ?? "");
@@ -455,7 +460,8 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
         });
         onProjectChanged?.();
       }
-      await onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null, languages });
+      await onSave({ navigation: items.filter((item) => item.label.trim()), logo: logo || null, languages,
+        ...((theme.name !== project.theme.name || theme.primary !== project.theme.primary) && { theme: { name: theme.name, primary: theme.primary } }) });
     } catch (error) {
       setProjectFailure(errorText(error));
     } finally {
@@ -547,6 +553,13 @@ export function SettingsDialog({ project, onClose, onSave, onProjectChanged }: {
         <input id={`${title}-banner-color`} type="color" value={bannerColor} disabled={!project.access.canManage}
           onChange={(event) => setBannerColor(event.target.value)}/>
       </div> : <div>
+        <label className="ss-label" htmlFor={`${title}-theme`}>{t("sites.tab.themes")}</label>
+        <select id={`${title}-theme`} value={theme.name} onChange={event => {
+          const selected = siteThemes.find(entry => entry.name === event.target.value);
+          if (selected) setTheme(selected);
+        }}>{siteThemes.map(entry => <option key={entry.name} value={entry.name}>{t(`sites.theme.${entry.name.toLowerCase()}`)}</option>)}</select>
+        <label className="ss-label" htmlFor={`${title}-primary`}>{t("sites.themeColor")}</label>
+        <input id={`${title}-primary`} type="color" value={theme.primary} onChange={event => setTheme({ ...theme, primary: event.target.value })}/>
         <label className="ss-label" htmlFor={`${title}-logo`}>{t("sites.logo")}</label>
         <select id={`${title}-logo`} value={logo} onChange={(event) => setLogo(event.target.value)}>
           <option value="">{t("sites.noLogo")}</option>

@@ -394,6 +394,7 @@ export function spaceManagement(deps: ManagementDeps) {
     } else {
       const { conversation, member, role } = await chat.within(context, conversationId);
       if (conversation.kind === "self") throw new WorkspaceError("forbidden", "Messages cannot be pinned in your conversation with yourself.");
+      if (conversation.kind === "ephemeral") throw new WorkspaceError("forbidden", "Messages cannot be pinned in an ephemeral conversation.");
       if (role === "guest") throw new WorkspaceError("forbidden", "Guests can't pin messages (CHAT-064).");
       if (stored.position < member.firstPosition) throw new WorkspaceError("not_found", "There is no such message to pin.");
     }

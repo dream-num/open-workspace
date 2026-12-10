@@ -988,6 +988,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
 
     // Finding #4: `rationaleRequired` enforcement & bitemporal rationale/condition persistence in
     // `decisions.agent.decide` (both `with_review` and `without_review`) AND `decisions.agent.review`!
+    // BP93: Enable `decisions.governance` (default OFF) before configuring decision-rights rules & `without_review`.
+    await okHttp("admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true }, ada);
     const agentRule = await okHttp<{ id: string; version: number }>("authorization.decisionRights.upsert", {
       decisionTypeId: "agent-rat-req",
       name: "Agent rationale-required test rule",

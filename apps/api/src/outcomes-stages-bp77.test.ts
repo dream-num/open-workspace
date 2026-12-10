@@ -144,6 +144,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const ada = await harness.person("ada", "owner", "default");
     await harness.database.accounts.addAdministrator("ada@example.com", Date.now());
     await harness.database.accounts.claimAdministrator("ada@example.com", "ada");
+    await okHttp("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
     const grace = await harness.person("grace", "member", "default");
     const alan = await harness.person("alan", "member", "default");
     const bob = await harness.person("bob", "member", "default");

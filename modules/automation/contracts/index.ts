@@ -253,7 +253,7 @@ export interface FlowRunStep {
  * What a step that calls through an outside connection waits for: an administrator's approval, the service to call back,
  * or, since X8, its person to sign in to the service again.
  */
-export interface FlowStepWait { for: "approval" | "callback" | "signIn"; connection: string; reason: string; until?: number; approval?: string }
+export interface FlowStepWait { for: "approval" | "callback" | "signIn" | "breaker"; connection: string; reason: string; until?: number; approval?: string }
 
 export interface FlowRunView extends FlowRunSummary {
   steps: FlowRunStep[];
@@ -345,7 +345,7 @@ const runStep = shape({
   durationMs: { type: "number", minimum: 0 }, input: resource, output: resource,
   inputValue: { description: "What went in, for whom the run ran as." }, outputValue: { description: "What came out, for whom the run ran as." },
   preview: { const: true }, confirm: { const: true }, path: text, error,
-  waiting: shape({ for: { enum: ["approval", "callback", "signIn"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
+  waiting: shape({ for: { enum: ["approval", "callback", "signIn", "breaker"] }, connection: id, reason: text, until: time, approval: id }, ["for", "connection", "reason"]),
   awaiting: shape({
     for: { enum: ["time", "event", "decision", "request"] }, reason: text, until: time, event: text, decision: id, approvers: list(shape({ id, name: text }, ["id"])),
     request: id, link: text,
@@ -577,7 +577,7 @@ export const flowEvents = {
   waiting: {
     type: "automation.run.waiting", version: 1, resource: "automation.run",
     description: "A run stopped at a step that calls through an outside connection: it waits for an administrator's approval, for the service to call back, or for its person to sign in to the service again.",
-    data: shape({ id, flow: id, revision, for: { enum: ["approval", "callback", "signIn"] }, connection: id }, ["id", "flow", "revision", "for", "connection"]),
+    data: shape({ id, flow: id, revision, for: { enum: ["approval", "callback", "signIn", "breaker"] }, connection: id }, ["id", "flow", "revision", "for", "connection"]),
   } satisfies EventDefinition,
   failing: {
     type: "automation.flow.failing", version: 1, resource: "automation.flow",

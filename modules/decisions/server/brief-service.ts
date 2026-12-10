@@ -179,6 +179,7 @@ export interface DecisionBriefServiceOptions {
     context: ExecutionContext,
     material: { sourceResourceType?: string; sourceResourceId?: string; pinned?: PinnedAnchor },
   ) => Promise<boolean>;
+  canReadPolicy?: (context: ExecutionContext, policyId: string) => Promise<boolean>;
   requireReadableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
   requireEditableDecision: (context: ExecutionContext, decisionId: string) => Promise<StoredDecision>;
   now?: () => number;
@@ -444,9 +445,13 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
     });
     const citedPrecedents = precedentRes.precedents;
 
-    // 4. Applicable policies in force (Z.16 hook via DECISIONS_PORT.listPoliciesInForce merged with pinned policies)
+    // 4. Applicable policies in force (Z.16 hook via DECISIONS_PORT.listPoliciesInForce merged with readable pinned policies)
     const policiesMap = new Map<string, DecisionPolicyPin>();
     for (const pin of stored.policiesApplied) {
+      if (options.canReadPolicy) {
+        const readable = await options.canReadPolicy(readerCtx, pin.policyId).catch(() => false);
+        if (!readable) continue;
+      }
       policiesMap.set(pin.policyId, pin);
     }
     const port = decisionsPort();
@@ -595,6 +600,7 @@ export function createDecisionBriefService(options: DecisionBriefServiceOptions)
       redactedEvidenceCount,
       conditionIds: conditions.map((c) => c.id).sort(),
       conflictIds: knowledgeConflicts.map((c) => c.conflictId).sort(),
+      applicablePolicyIds: applicablePoliciesInForce.map((p) => `${p.policyId}:${p.version}`).sort(),
     };
     const sourceAccessFingerprint = createHash("sha256").update(JSON.stringify(fingerprintInput)).digest("hex").slice(0, 32);
 

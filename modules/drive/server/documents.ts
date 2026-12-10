@@ -220,6 +220,43 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       await uploads.approvals?.onExternalEdit(caller, id, collabRevision, contentHash);
     },
     protect: (caller, id, use) => access.guard(caller, id, use),
+    async coverSource(workspace, id) {
+      const catalog = await repository.catalog(workspace, [id]);
+      const file = catalog.find((entry) => entry.id === id);
+      if (!file) return undefined;
+      const inTrash = isTrashed(catalog, file);
+      let isProtected = Boolean(file.protected) || await access.isProtected(workspace, id);
+      if (!isProtected && repository.labelDefinitions && repository.fileLabels) {
+        const [definitions, assigned] = await Promise.all([
+          repository.labelDefinitions(workspace, false),
+          repository.fileLabels(workspace, id),
+        ]);
+        if (assigned.length > 0) {
+          const forbidden = new Set(
+            definitions
+              .filter((def) => Boolean(def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview))
+              .map((def) => def.id),
+          );
+          if (assigned.some((row) => forbidden.has(row.labelId))) isProtected = true;
+        }
+      }
+      const revision = contentRevision(file);
+      if (inTrash || isProtected || file.source) {
+        return { id: file.id, kind: file.kind, name: file.name, revision, protected: isProtected, inTrash };
+      }
+      const stored = await repository.content(workspace, id);
+      if (stored?.kind === "snapshot") {
+        let snapshot: unknown;
+        try { snapshot = stored.body ? JSON.parse(stored.body) ?? undefined : undefined; } catch { snapshot = undefined; }
+        return { id: file.id, kind: file.kind, name: file.name, revision, protected: false, inTrash: false, ...(snapshot !== undefined ? { snapshot } : {}) };
+      }
+      if (stored?.kind === "bytes") {
+        const blobKey = blobOf(id, stored);
+        const mediaType = stored.mediaType ?? file.mediaType;
+        return { id: file.id, kind: file.kind, name: file.name, revision, protected: false, inTrash: false, ...(blobKey ? { blobKey } : {}), ...(mediaType ? { mediaType } : {}) };
+      }
+      return { id: file.id, kind: file.kind, name: file.name, revision, protected: false, inTrash: false, ...(file.mediaType ? { mediaType: file.mediaType } : {}) };
+    },
     async entry(workspace, id) {
       const catalog = await repository.catalog(workspace);
       const file = catalog.find((entry) => entry.id === id);

@@ -13,6 +13,9 @@ test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
 });
 test.afterAll(async () => {
+  if (accounts?.[0]) {
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  }
   await closeAccounts(accounts ?? []);
 });
 
@@ -23,6 +26,10 @@ test("BP76 E2E: Admin Decisions starters & edit, Reporting S.1 suppression, Deci
   await owner.setViewportSize({ width: 1440, height: 900 });
   await workIn(admin, "default");
   await workIn(owner, "default");
+  // BP93: Enable `decisions.governance` (default OFF) before testing BP76 Admin Decisions, Reporting & Context Completeness.
+  await call(admin, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  await admin.reload({ waitUntil: "networkidle" });
+  await owner.reload({ waitUntil: "networkidle" });
 
   const ownerSession = (await (await owner.request.get(api("session"))).json()) as {
     modelsConfigured?: boolean;

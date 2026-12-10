@@ -1,12 +1,14 @@
 import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { FileLabelSummary } from "@open-workspace/core/document-management";
 import { WorkspaceError } from "@open-workspace/core/errors";
+import { FILE_LOCATIONS, formatFileQuery, isPlainDate, matchesFileQuery, nameWordsOf, parseFileQuery, type FileLocation, type FileQuery } from "@open-workspace/core/file-query";
 import { fileEntrySchema, trashedIds, type FileView } from "@open-workspace/core/files";
 import { FALLBACK_LANGUAGE, type LocaleTag } from "@open-workspace/core/localization";
 import { canonicalize } from "@open-workspace/intl/negotiate";
 import { pageOf, sortContext, type CursorValue } from "@open-workspace/intl/paging";
 import { contentLanguage, indexText, searchQuery, type AliasProvider, type IndexedText } from "@open-workspace/intl/search";
 import { byCodeUnit, text as runtimeText, type ITextService } from "@open-workspace/intl/text";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { fileLabelSummarySchema, labelFieldFilterSchema, matchesLabelFilter, type LabelFieldFilter } from "./labels.ts";
 
 /*
@@ -23,6 +25,10 @@ import { fileLabelSummarySchema, labelFieldFilterSchema, matchesLabelFilter, typ
  *
  * Permission comes first. What is matched, counted, ordered and paged is what the caller may see, as
  * `drive.file.list` shows it: a file they cannot see shifts no page, lends no name to a hit and is in no count.
+ *
+ * Filters (DS1) are Drive's search query (platform/core/src/file-query.ts): written as one line in `q`, as the page
+ * puts it in its address, or as fields, which win over the same filter in `q`. Days are read in the caller's time
+ * zone unless they name one.
  */
 
 /**
@@ -35,6 +41,17 @@ const LONGEST_QUESTION = 200;
 
 export interface FileSearchInput {
   query?: string;
+  /** Drive's search query as one line: words and operators such as `type:`, `owner:me`, `after:` and `is:starred`. */
+  q?: string;
+  type?: string;
+  owner?: string;
+  notOwner?: boolean;
+  location?: FileLocation;
+  starred?: boolean;
+  trashed?: boolean;
+  modifiedAfter?: string;
+  modifiedBefore?: string;
+  timeZone?: string;
   folder?: string | null;
   labelId?: string;
   labelField?: LabelFieldFilter;
@@ -69,6 +86,8 @@ export interface FileSearchOptions {
   aliases?: AliasProvider;
   /** The text service to order by. The runtime's own unless a test or a deployment gives another. */
   text?: ITextService;
+  /** The caller's time zone, when their context has one; days in filters begin there. UTC unless given. */
+  timeZone?: string;
 }
 
 function tagOf(value: string | undefined, what: string): LocaleTag | undefined {
@@ -85,9 +104,50 @@ function textsOf(file: FileView, preferred: LocaleTag, aliases?: AliasProvider):
   return [indexText("name", file.name, language), ...others.map((alias) => indexText("alias", alias, contentLanguage(alias, preferred)))];
 }
 
+const time = createTimeService();
+
+/** The filters asked for: those written in `q`, with each field given beside it in its place. */
+export function filtersOf(input: FileSearchInput): FileQuery {
+  const query = parseFileQuery(input.q ?? "");
+  if (input.type !== undefined) query.type = input.type;
+  if (input.owner !== undefined) { query.owner = input.owner; query.notOwner = input.notOwner || undefined; }
+  else if (input.notOwner !== undefined) query.notOwner = input.notOwner || undefined;
+  if (input.location !== undefined) query.location = input.location;
+  if (input.starred !== undefined) query.starred = input.starred || undefined;
+  if (input.trashed !== undefined) query.trashed = input.trashed || undefined;
+  if (input.modifiedAfter !== undefined) {
+    if (!isPlainDate(input.modifiedAfter)) throw new WorkspaceError("invalid_input", `"${input.modifiedAfter}" is not a calendar day. Days are YYYY-MM-DD.`, { detail: { field: "modifiedAfter" } });
+    query.after = input.modifiedAfter;
+  }
+  if (input.modifiedBefore !== undefined) {
+    if (!isPlainDate(input.modifiedBefore)) throw new WorkspaceError("invalid_input", `"${input.modifiedBefore}" is not a calendar day. Days are YYYY-MM-DD.`, { detail: { field: "modifiedBefore" } });
+    query.before = input.modifiedBefore;
+  }
+  if (input.labelId !== undefined) query.label = input.labelId;
+  if (query.location && !(FILE_LOCATIONS as readonly string[]).includes(query.location)) throw new WorkspaceError("invalid_input", `location is one of ${FILE_LOCATIONS.join(", ")}.`, { detail: { field: "location" } });
+  if (!query.owner) delete query.notOwner;
+  return query;
+}
+
+/** When a day began in a zone, memoized per request. A zone that is not one is refused, never guessed. */
+function dayStarts(zone: string) {
+  const cache = new Map<string, number>();
+  return (date: string) => {
+    const cached = cache.get(date);
+    if (cached !== undefined) return cached;
+    try {
+      const start = epochMilliseconds(time.dayBounds(date, zone).start);
+      cache.set(date, start);
+      return start;
+    } catch {
+      throw new WorkspaceError("invalid_input", `"${zone}" is not a time zone. Zones are IANA ids such as UTC or Asia/Tokyo.`, { detail: { field: "timeZone" } });
+    }
+  };
+}
+
 /**
  * One page of the files in `views`, which are already the caller's own view of the catalog: nothing here can add a
- * file to it. Files in Trash are left out, as `drive.file.list` leaves them out.
+ * file to it. Files in Trash are left out unless `trashed` or `is:trashed` is asked.
  */
 export function searchFiles(views: readonly FileView[], input: FileSearchInput, options: FileSearchOptions = {}): FileSearchResult {
   const service = options.text ?? runtimeText;
@@ -96,22 +156,29 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   const order = input.order ?? (by === "name" ? "asc" : "desc");
   const collation = service.collation(tagOf(input.collation, "The collation") ?? reader, { numeric: true });
   const language = tagOf(input.language, "The language") ?? reader;
-  const asked = (input.query ?? "").trim();
+  const filters = filtersOf(input);
+  // The words of the line count as words of the name here; knowledge.search finds them inside files.
+  const asked = [(input.query ?? "").trim(), nameWordsOf(filters)].filter(Boolean).join(" ");
   if (service.count(asked) > LONGEST_QUESTION) throw new WorkspaceError("invalid_input", `A question is at most ${LONGEST_QUESTION} characters.`, { detail: { field: "query" } });
   const limit = input.limit ?? options.pageSize ?? DEFAULT_PAGE_SIZE;
   if (!Number.isInteger(limit) || limit < 1 || limit > LARGEST_PAGE_SIZE) throw new WorkspaceError("invalid_input", `A page holds between 1 and ${LARGEST_PAGE_SIZE} files.`, { detail: { field: "limit" } });
 
-  if (input.labelField && !input.labelId) {
+  if (input.labelField && !filters.label) {
     throw new WorkspaceError("invalid_input", "Filtering by labelField requires labelId.", { detail: { field: "labelField" } });
   }
   const query = searchQuery(asked);
   const everything = views as FileView[];
   const trashed = trashedIds(everything);
+  const zone = input.timeZone ?? options.timeZone ?? "UTC";
+  const startOfDay = dayStarts(zone);
+  if (input.timeZone !== undefined) startOfDay("2026-01-01");
+  if (filters.after) startOfDay(filters.after);
+  if (filters.before) startOfDay(filters.before);
   const found: { file: FileView; hit?: IndexedText }[] = [];
   for (const file of everything) {
-    if (trashed.has(file.id)) continue;
+    if (!matchesFileQuery(file, filters, { trashed: trashed.has(file.id), startOfDay })) continue;
     if (input.folder !== undefined && file.parentId !== input.folder) continue;
-    if (!matchesLabelFilter(file.labels, input.labelId, input.labelField)) continue;
+    if (!matchesLabelFilter(file.labels, filters.label, input.labelField)) continue;
     if (query.empty) { found.push({ file }); continue; }
     const hit = query.match(textsOf(file, language, options.aliases));
     if (hit) found.push({ file, hit });
@@ -128,8 +195,8 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
   // Everything the order and the answer depend on. A cursor made under one of these is no place under another.
   const context = sortContext({
     by, order, collation: collation.id, query: query.text, language: query.empty ? undefined : language, folder: input.folder,
-    ...(input.labelId ? { labelId: input.labelId } : {}),
     ...(input.labelField ? { labelField: JSON.stringify(input.labelField) } : {}),
+    filters: formatFileQuery({ ...filters, words: [], title: [] }), zone: filters.after || filters.before ? zone : undefined,
     aliases: options.aliases ? "provider" : undefined,
   });
   const page = pageOf(found, {
@@ -156,11 +223,25 @@ export function searchFiles(views: readonly FileView[], input: FileSearchInput, 
 export const fileSearchDefinition = {
   id: "drive.file.search",
   acts: [{ act: "reach", resource: "drive.file" }],
-  description: "Finds the caller's files by name and lists them in a stated order, page by page: their own and those shared with them, without Trash. Every piece of the question must begin a word of the name, as the name's own language cuts its words: Chinese, Japanese and Korean by their words, case and accents as each language compares them. Names are never changed; a hit by another spelling says so in matched. Without a question it lists everything, or one folder's content. The answer names the collation it sorted by. For the next page send nextCursor as cursor with the same question, sorting and collation; a cursor from another order, language or release of the sorting rules is refused with detail.reason cursor_expired, and the caller starts again without it.",
+  description: "Finds the caller's files by name and filters, and lists them in a stated order, page by page: their own and those shared with them, without Trash unless asked. Every piece of the question must begin a word of the name, as the name's own language cuts its words: Chinese, Japanese and Korean by their words, case and accents as each language compares them. Names are never changed; a hit by another spelling says so in matched. Filters narrow by type, owner, place, star, Trash, the days a file changed and label, written as Drive's search query in q (the line the Drive page shows in its address, such as `report type:spreadsheet owner:me after:2026-01-01 is:starred`) or as fields, which win over the same filter in q; days are read in timeZone, else the caller's zone, else UTC. The words of q are found in names here; knowledge.search finds them inside files. Without a question or a filter it lists everything, or one folder's content. The answer names the collation it sorted by. For the next page send nextCursor as cursor with the same question, filters, sorting and collation; a cursor from another order, language or release of the sorting rules is refused with detail.reason cursor_expired, and the caller starts again without it.",
   input: {
     type: "object", additionalProperties: false,
     properties: {
       query: { type: "string", maxLength: 2000, description: "What to find in the names. Left out or empty, every file is listed.", examples: ["quarterly report"] },
+      q: {
+        type: "string", maxLength: 2000,
+        description: "Drive's search query as one line: words to find in names and the operators type: (document, spreadsheet, presentation, pdf, image, video, audio, folder, archive or a kind such as smartdoc), owner:me, owner:<person id>, -owner:me, after:YYYY-MM-DD (changed on that day or later), before:YYYY-MM-DD (changed before that day), is:starred, is:trashed, in:my-files, in:shared-with-me, in:shared-drives, title:<word> and label:<label id>. Phrases go in double quotes. An operator that is not understood is searched for as a word.",
+        examples: ["budget type:spreadsheet owner:me after:2026-01-01"],
+      },
+      type: { type: "string", description: "Only this type of file: a kind such as doc, sheet, slide, smartdoc or pdf, or folder, image, video, audio, archive or file. An uploaded file counts as the kind of the editor that opens it: an .xlsx is a sheet.", examples: ["sheet"] },
+      owner: { type: "string", description: "Only files this person owns: me, or a person's id.", examples: ["me"] },
+      notOwner: { type: "boolean", description: "With owner: only files that person does not own." },
+      location: { enum: [...FILE_LOCATIONS], description: "Only files in this place: my-files (the caller's own, outside shared drives), shared-with-me (others', outside shared drives) or shared-drives." },
+      starred: { type: "boolean", description: "Only files the caller starred." },
+      trashed: { type: "boolean", description: "Only files in Trash, itself or through a folder. Left out, nothing in Trash is found." },
+      modifiedAfter: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Only files changed on this day or later, YYYY-MM-DD in timeZone.", examples: ["2026-01-01"] },
+      modifiedBefore: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: "Only files changed before this day began, YYYY-MM-DD in timeZone.", examples: ["2026-07-01"] },
+      timeZone: { type: "string", description: "The IANA time zone the days are read in. Left out, the caller's own, else UTC.", examples: ["Asia/Tokyo"] },
       folder: { type: ["string", "null"], description: "Only what is directly in this folder or shared drive, by its id; null for the top. Left out, everywhere." },
       labelId: { type: "string", minLength: 1, description: "Only files with this organization classification label attached." },
       labelField: labelFieldFilterSchema,
@@ -171,7 +252,7 @@ export const fileSearchDefinition = {
       limit: { type: "integer", minimum: 1, maximum: LARGEST_PAGE_SIZE, description: "How many files at most. Left out, 100." },
       cursor: { type: "string", description: "nextCursor of the page before, as it was given." },
     },
-    examples: [{ query: "report", limit: 20 }, { sort: "modifiedAt", folder: null }],
+    examples: [{ query: "report", limit: 20 }, { sort: "modifiedAt", folder: null }, { q: "budget type:spreadsheet owner:me after:2026-01-01" }, { type: "slide", location: "shared-drives", starred: true }],
   },
   output: {
     type: "object", required: ["files", "sort"],

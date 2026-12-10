@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { displayDate } from "@open-workspace/client-core/model";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -16,6 +17,7 @@ import {
   X,
 } from "@open-workspace/client-core/ui/icons";
 import { passageAnchorHref, type PinnedAnchor } from "@open-workspace/core/anchors";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import {
   DECISION_SCOPES,
   EVIDENCE_KINDS,
@@ -89,6 +91,7 @@ export function DecisionEvidencePanel({
   onDecisionRefresh,
 }: DecisionEvidencePanelProps) {
   const t = useT();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [data, setData] = useState<EvidenceListResult>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -336,16 +339,18 @@ export function DecisionEvidencePanel({
               <span className="dc-pill">{t(`decisions.evidence.kind.${item.kind}`)}</span>
               <span className="dc-pill">{t("decisions.evidence.restrictedSourceBadge")}</span>
             </div>
-            <button
-              type="button"
-              className="dc-btn-inline"
-              data-testid={`evidence-explain-${item.id}`}
-              disabled={explainLoading}
-              onClick={() => void handleExplain(item.id)}
-            >
-              <GitBranch size={14} aria-hidden />
-              <span>{t("decisions.evidence.explain")}</span>
-            </button>
+            {governanceEnabled && (
+              <button
+                type="button"
+                className="dc-btn-inline"
+                data-testid={`evidence-explain-${item.id}`}
+                disabled={explainLoading}
+                onClick={() => void handleExplain(item.id)}
+              >
+                <GitBranch size={14} aria-hidden />
+                <span>{t("decisions.evidence.explain")}</span>
+              </button>
+            )}
           </div>
           <p className="dc-muted" style={{ margin: 0 }}>
             {t("decisions.evidence.restrictedNotice", { kind: item.anchor.anchor.kind })}
@@ -402,16 +407,18 @@ export function DecisionEvidencePanel({
                 <span>{t("decisions.evidence.openAnchor")}</span>
               </a>
             )}
-            <button
-              type="button"
-              className="dc-btn-inline"
-              data-testid={`evidence-explain-${item.id}`}
-              disabled={explainLoading}
-              onClick={() => void handleExplain(item.id)}
-            >
-              <GitBranch size={14} aria-hidden />
-              <span>{t("decisions.evidence.explain")}</span>
-            </button>
+            {governanceEnabled && (
+              <button
+                type="button"
+                className="dc-btn-inline"
+                data-testid={`evidence-explain-${item.id}`}
+                disabled={explainLoading}
+                onClick={() => void handleExplain(item.id)}
+              >
+                <GitBranch size={14} aria-hidden />
+                <span>{t("decisions.evidence.explain")}</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -498,7 +505,7 @@ export function DecisionEvidencePanel({
         data-testid={`evidence-group-${group.rootOriginId}`}
       >
         {renderEvidenceCard(group.primaryItem, group.redacted, false)}
-        {group.sameSource && group.restatements.length > 0 && (
+        {governanceEnabled && group.sameSource && group.restatements.length > 0 && (
           <div className="dc-same-source-bar">
             <button
               type="button"
@@ -546,7 +553,7 @@ export function DecisionEvidencePanel({
       <div className="dc-row" style={{ justifyContent: "space-between" }}>
         <div className="dc-chip-row">
           <h2 style={{ margin: 0 }}>{t("decisions.evidence.heading")}</h2>
-          {data && (
+          {governanceEnabled && data && (
             <>
               <span
                 className="dc-pill dc-independent-pill"
@@ -682,7 +689,7 @@ export function DecisionEvidencePanel({
             />
           </label>
 
-          {allLinkableItems.length > 0 && (
+          {governanceEnabled && allLinkableItems.length > 0 && (
             <label className="dc-field">
               {t("decisions.evidence.derivedFromLabel")}
               <select

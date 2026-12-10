@@ -22,6 +22,8 @@ export interface PersonAction {
   allowDeparted?: boolean;
   /** Whether it applies to this entry: a person, a group, an agent. A person only, when absent. */
   applies?(entry: DirectoryCard): boolean;
+  /** Optional async visibility check (for example, checking whether a historical 1v1 DM exists; OFF2). */
+  available?(entry: DirectoryCard): Promise<boolean>;
   run(entry: DirectoryCard): void | Promise<void>;
 }
 
@@ -68,9 +70,14 @@ export function registerPersonSection(section: PersonCardSection): void {
   sections.set(section.id, section);
 }
 
-/** Custom sections applicable to `entry`, hiding disabled services and ordered by `order` (default 50). */
+/** Custom sections applicable to `entry`, hiding disabled services and active-only sections for departed members, ordered by `order` (default 50). */
 export function personSections(entry: DirectoryCard, servicesOff?: readonly string[]): PersonCardSection[] {
+  const departed = entry.memberState === "departed" || entry.memberState === "erased";
   return [...sections.values()]
-    .filter((section) => isServiceEnabled(section.service, servicesOff) && (section.applies?.(entry) ?? entry.kind === "person"))
+    .filter((section) =>
+      isServiceEnabled(section.service, servicesOff)
+      && (!departed || section.allowDeparted === true)
+      && (section.applies?.(entry) ?? entry.kind === "person"),
+    )
     .sort((a, b) => (a.order ?? DEFAULT_ORDER) - (b.order ?? DEFAULT_ORDER));
 }

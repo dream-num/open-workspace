@@ -96,6 +96,7 @@ export interface DecisionsServiceOptions {
   isOn?: (workspace: string) => Promise<boolean>;
   now?: () => number;
   hasEvidence?: (workspaceId: string, decisionId: string, evidenceId: string) => Promise<boolean>;
+  canReadPolicy?: () => ((context: ExecutionContext, policyId: string) => Promise<boolean>) | undefined;
   validateBeforeDecide?: (workspaceId: string, decision: StoredDecision, rationale: string | null | undefined) => Promise<void>;
   assertNotUnderLegalHold?: (context: ExecutionContext, decision: StoredDecision, action: string) => Promise<void>;
   onProjectDecisionOrMaterialAdded?: (
@@ -122,6 +123,21 @@ export interface DecisionsServiceOptions {
     versions: readonly StoredDecisionOptionVersion[],
   ) => Promise<void>;
   onReopened?: (workspaceId: string, decisionId: string) => Promise<void>;
+  onWithdrawn?: (workspaceId: string, decisionId: string) => Promise<void>;
+  validateTimeFields?: (
+    context: ExecutionContext,
+    decisionId: string,
+    time: DecisionTimeFields,
+    existing?: StoredDecision,
+  ) => Promise<void>;
+  validateSupersessionBeforeDecide?: (context: ExecutionContext, decision: StoredDecision) => Promise<void>;
+  onTimeFieldsChanged?: (
+    context: ExecutionContext,
+    decision: StoredDecision,
+    previous?: StoredDecision,
+  ) => Promise<void>;
+  onOptionsChanged?: (context: ExecutionContext, decision: StoredDecision) => Promise<void>;
+  afterSupersessionChanged?: (workspaceId: string, decision: StoredDecision) => Promise<void>;
   onRationaleRequiredCheck?: (context: ExecutionContext, decision: StoredDecision) => Promise<boolean>;
   onRecordDecidedRationale?: () =>
     | ((
@@ -840,7 +856,37 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     }
 
-    const actions: DecisionAction[] = rawActions.map(materializeAction);
+    const actions: DecisionAction[] = [];
+    for (const a of rawActions) {
+      if (
+        a.kind === "task" &&
+        (a.resource?.type === "todos.todo" || a.resource?.type === "todos.item") &&
+        context.actor.kind !== "system"
+      ) {
+        const readable = await canReadMaterialResource(
+          context,
+          a.resource.type,
+          a.resource.id,
+          a.resource.workspace,
+        );
+        if (!readable) {
+          actions.push({
+            id: a.id,
+            decisionId: a.decisionId,
+            kind: a.kind,
+            title: "Restricted task",
+            driver: a.driver,
+            ...(a.driverName ? { driverName: a.driverName } : {}),
+            status: "unknown",
+            gradedOutcome: "unknown",
+            linkedBy: a.linkedBy,
+            linkedAt: new Date(a.linkedAt).toISOString(),
+          });
+          continue;
+        }
+      }
+      actions.push(materializeAction(a));
+    }
     const choice: DecisionChoice | undefined = stored.chosenOptionId && stored.decidedBy && stored.decidedAt
       ? {
         optionId: stored.chosenOptionId,
@@ -857,6 +903,26 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       : undefined;
 
     const completeness = computeContextCompleteness(stored, sanitizedForCompleteness, viewerGaps);
+
+    let policiesApplied = stored.policiesApplied;
+    let exceptions = stored.exceptions;
+    const policyReadable = options.canReadPolicy?.();
+    if (policyReadable && (stored.policiesApplied.length > 0 || stored.exceptions.length > 0)) {
+      const ids = new Set<string>([
+        ...stored.policiesApplied.map((p) => p.policyId),
+        ...stored.exceptions.map((e) => e.policyId),
+      ]);
+      const allowed = new Map<string, boolean>();
+      for (const pid of ids) {
+        try {
+          allowed.set(pid, await policyReadable(context, pid));
+        } catch {
+          allowed.set(pid, false);
+        }
+      }
+      policiesApplied = stored.policiesApplied.filter((p) => allowed.get(p.policyId) === true);
+      exceptions = stored.exceptions.filter((e) => allowed.get(e.policyId) === true);
+    }
 
     return {
       id: stored.id,
@@ -884,8 +950,8 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         ...stored.time,
         ...(stored.deadlineAt ? { deadlineAt: stored.deadlineAt } : {}),
       },
-      policiesApplied: stored.policiesApplied,
-      exceptions: stored.exceptions,
+      policiesApplied,
+      exceptions,
       assumptions: stored.assumptions,
       dependsOnIds: stored.dependsOnIds,
       contextCompleteness: completeness,
@@ -1049,6 +1115,17 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       ...(input.time ?? {}),
       ...(deadlineAt ? { deadlineAt } : {}),
     };
+    if (context.actor.kind !== "system") {
+      delete timeFields.supersededByDecisionId;
+    }
+    if (
+      options.validateTimeFields &&
+      (timeFields.supersedesDecisionId !== undefined ||
+        timeFields.effectiveFrom !== undefined ||
+        timeFields.effectiveUntil !== undefined)
+    ) {
+      await options.validateTimeFields(context, id, timeFields);
+    }
 
     const storedMaterials: StoredDecisionMaterial[] = (input.materials ?? []).map((m, idx) => {
       const resolved = checkedMaterialRefs[idx] ?? {};
@@ -1188,6 +1265,15 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         );
       }
     });
+
+    if (
+      options.onTimeFieldsChanged &&
+      (deadlineAt !== null ||
+        Boolean(input.time) ||
+        (input.options ?? []).some((o) => Boolean(o.closesAt)))
+    ) {
+      await options.onTimeFieldsChanged(context, stored);
+    }
 
     if (options.onProjectDecisionOrMaterialAdded && (stored.projectId || storedMaterials.length > 0)) {
       await options.onProjectDecisionOrMaterialAdded(
@@ -1387,6 +1473,14 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (input.deciderIds !== undefined) { next.deciderIds = uniqueStrings(input.deciderIds); changedFields.push("deciderIds"); }
     if (input.consultedIds !== undefined) { next.consultedIds = uniqueStrings(input.consultedIds); changedFields.push("consultedIds"); }
     if (input.informedIds !== undefined) { next.informedIds = uniqueStrings(input.informedIds); changedFields.push("informedIds"); }
+    if (input.deadlineAt !== undefined || input.time !== undefined) {
+      if (options.assertNotUnderLegalHold) {
+        await options.assertNotUnderLegalHold(context, stored, "edit decision time metadata");
+      }
+      if (!PRE_DECISION_STATES.has(stored.state)) {
+        await requireGovernanceDecision(context, stored.id, "edit post-decision validity or supersession");
+      }
+    }
     if (input.deadlineAt !== undefined) {
       next.deadlineAt = input.deadlineAt;
       next.time = { ...next.time, ...(input.deadlineAt ? { deadlineAt: input.deadlineAt } : {}) };
@@ -1394,9 +1488,27 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       changedFields.push("deadlineAt");
     }
     if (input.time !== undefined) {
-      next.time = { ...next.time, ...input.time };
-      if (input.time.deadlineAt !== undefined) next.deadlineAt = input.time.deadlineAt;
+      const sanitizedTime: DecisionTimeFields = { ...input.time };
+      if (context.actor.kind !== "system") {
+        // supersededByDecisionId is server-owned and may never be forged directly via updateDecision.
+        delete sanitizedTime.supersededByDecisionId;
+      }
+      next.time = { ...next.time, ...sanitizedTime };
+      if (context.actor.kind !== "system") {
+        if (stored.time.supersededByDecisionId !== undefined) {
+          next.time.supersededByDecisionId = stored.time.supersededByDecisionId;
+        } else {
+          delete next.time.supersededByDecisionId;
+        }
+      }
+      if (sanitizedTime.deadlineAt !== undefined) next.deadlineAt = sanitizedTime.deadlineAt;
       changedFields.push("time");
+    }
+    if (
+      options.validateTimeFields &&
+      (input.deadlineAt !== undefined || input.time !== undefined)
+    ) {
+      await options.validateTimeFields(context, stored.id, next.time, stored);
     }
     if (input.scope !== undefined) { next.scope = input.scope; changedFields.push("scope"); }
     if (input.reversibility !== undefined) { next.reversibility = input.reversibility; changedFields.push("reversibility"); }
@@ -1444,6 +1556,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
       }
     });
 
+    if (
+      options.onTimeFieldsChanged &&
+      (input.deadlineAt !== undefined || input.time !== undefined)
+    ) {
+      await options.onTimeFieldsChanged(context, next, stored);
+    }
+
     const record = await hydrateDecision(context, next);
     if (becameReady) await notifyWaitingDeciders(context, next, record.options);
     return record;
@@ -1466,6 +1585,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     };
     await repository.atomically(async (store) => {
       await store.putDecision(next);
+      await options.onWithdrawn?.(context.workspace, next.id);
       await events.publish(
         context,
         DECISION_EVENTS.decisionWithdrawn,
@@ -1473,6 +1593,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: next.id },
       );
     });
+    await options.afterSupersessionChanged?.(context.workspace, next);
     return hydrateDecision(context, next);
   }
 
@@ -1539,6 +1660,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: next.id },
       );
     });
+    await options.afterSupersessionChanged?.(context.workspace, next);
     return hydrateDecision(context, next);
   }
 
@@ -1610,6 +1732,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: stored.id },
       );
     });
+    await options.onOptionsChanged?.(context, updatedDecision);
     const decision = await hydrateDecision(context, updatedDecision);
     const option = decision.options.find((o) => o.id === optionId)!;
     return { decision, option };
@@ -1696,6 +1819,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: stored.id },
       );
     });
+    await options.onOptionsChanged?.(context, updatedDecision);
     const decision = await hydrateDecision(context, updatedDecision);
     const option = decision.options.find((o) => o.id === existingOpt.id)!;
     return { decision, option };
@@ -1730,6 +1854,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
         { subject: stored.id },
       );
     });
+    await options.onOptionsChanged?.(context, updatedDecision);
     return { removed, decision: await hydrateDecision(context, updatedDecision) };
   }
 
@@ -2001,6 +2126,9 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (options.validateBeforeDecide) {
       await options.validateBeforeDecide(context.workspace, stored, effectiveRationale);
     }
+    if (options.validateSupersessionBeforeDecide) {
+      await options.validateSupersessionBeforeDecide(context, stored);
+    }
 
     // Z.5 (DEC-BP-031): Enforce rationaleRequired when configured on the decision or its type.
     const rationaleRequired =
@@ -2096,6 +2224,7 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     if (next.conditions.length > 0 && recordConditionsHook) {
       await recordConditionsHook(context, next, input.optionId, chosenOptionVersion, next.conditions, next.scope);
     }
+    await options.afterSupersessionChanged?.(context.workspace, next);
 
     return hydrateDecision(context, next);
   }
@@ -3176,6 +3305,26 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     hydrateDecision,
     requireReadableDecision,
     requireEditableDecision,
+    requireGovernanceDecision,
+    canEditDecisionAsync: async (context: ExecutionContext, d: StoredDecision) => {
+      if (d.workspaceId !== context.workspace) return false;
+      if (context.actor.kind === "system") return true;
+      const dynamicRole = canEditDecision(context, d) ? null : await resolveRightsRole(context, d);
+      const dynamicCanEdit = dynamicRole === "decider" || dynamicRole === "driver" || dynamicRole === "consulted";
+      if (!canEditDecision(context, d) && !dynamicCanEdit) return false;
+      if (authorization) {
+        try {
+          await authorization.check(
+            context,
+            { workspace: context.workspace, type: DECISION_RESOURCE, id: d.id },
+            "edit",
+          );
+        } catch {
+          return false;
+        }
+      }
+      return true;
+    },
     canReadDecisionAsync: async (context: ExecutionContext, d: StoredDecision) => {
       if (d.workspaceId !== context.workspace) return false;
       if (context.actor.kind === "system") return true;

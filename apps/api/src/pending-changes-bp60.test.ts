@@ -540,6 +540,7 @@ dualDb("PND-BP-AT-05: preference_pair (highest), multi_turn (high), negative (hi
   assert.match(JSON.stringify((await ok<{ values: unknown }>("office.sheet.read", { id: sheet }, ada)).values), /250/);
 
   // Verify BP54 learning capture received the preference pair signal!
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
   const captures = await ok<{ captures: { app: string; outcome: string; kind: string; objectTypes?: string[] }[] }>("models.learning.capture.list", {}, ada);
   assert.ok(
     captures.captures.some((c) => c.outcome === "edited" && c.objectTypes?.includes("decision_label:preference_pair") && c.objectTypes?.includes("decision_weight:highest")),
@@ -1199,6 +1200,7 @@ dualDb("F1 regressions: Owner Decision A1 outside-agent pending lock, Attention 
     connection: "stub-conn", model: "stub-chat", name: "Stub Chat",
     capabilities: ["chat", "tools", "structured-output"], corrected: true, enabled: true,
   });
+  await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
   await ok("models.learning.policy.set", {
     scopeType: "organization",
     app: "*",

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { callCapability as capability } from "@open-workspace/client-core/capabilities";
@@ -13,6 +13,13 @@ import {
   type StageTimeClass,
 } from "@open-workspace/core/outcomes-stages";
 import type { ModelCallTraceRecord, ProcessCatalogEntry, ProcessOutcomeMetrics } from "@open-workspace/core/process-ops";
+import {
+  PROCESS_STANDARDS_FORMATS,
+  type ProcessStandardsExportResult,
+  type ProcessStandardsFormat,
+  type ProcessStandardsImportRecord,
+  type ProcessStandardsImportResult,
+} from "@open-workspace/core/process-standards";
 import "./models.css";
 
 interface DeptSummary { id: string; name: string; displayPath?: string }
@@ -69,6 +76,19 @@ export default function ProcessesPage(_props: AdminPageProps) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState("");
   const [statusNote, setStatusNote] = useState("");
+  // BP80 Process Standards (Y.8): Export for process analysis tools & Import process log or diagram
+  const [exportFormat, setExportFormat] = useState<ProcessStandardsFormat>("ocel2_json");
+  const [exportScope, setExportScope] = useState<"all" | "selected">("all");
+  const [exportFlowId, setExportFlowId] = useState("");
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportResult, setExportResult] = useState<ProcessStandardsExportResult | null>(null);
+  const [importFormat, setImportFormat] = useState<ProcessStandardsFormat>("ocel2_json");
+  const [importSourceName, setImportSourceName] = useState("external-process-log.json");
+  const [importProcessName, setImportProcessName] = useState("");
+  const [importPayload, setImportPayload] = useState("");
+  const [importBusy, setImportBusy] = useState(false);
+  const [importResult, setImportResult] = useState<ProcessStandardsImportResult | null>(null);
+  const [recentImports, setRecentImports] = useState<ProcessStandardsImportRecord[]>([]);
 
   useEffect(() => {
     let active = true;
@@ -85,13 +105,15 @@ export default function ProcessesPage(_props: AdminPageProps) {
 
   const loadList = useCallback(async () => {
     try {
-      const [procRes, deptRes] = await Promise.all([
+      const [procRes, deptRes, impRes] = await Promise.all([
         capability<{ processes: ProcessCatalogEntry[] }>("models.process.list", {}),
         capability<{ departments: DeptSummary[] }>("organization.department.list", {}).catch(() => ({ departments: [] as DeptSummary[] })),
+        capability<{ imports: ProcessStandardsImportRecord[] }>("models.process.standards.listImports", { limit: 20 }).catch(() => ({ imports: [] as ProcessStandardsImportRecord[] })),
       ]);
       const list = procRes.processes ?? [];
       setProcesses(list);
       setDepartments(deptRes.departments ?? []);
+      setRecentImports(impRes.imports ?? []);
       if (!selectedSlug && list[0]) setSelectedSlug(list[0].slug);
       setFailure("");
     } catch (err) {
@@ -184,6 +206,106 @@ export default function ProcessesPage(_props: AdminPageProps) {
       await loadMap();
     } catch (err) { setFailure(errorText(err)); }
     finally { setBusy(false); }
+  }
+
+  async function runStandardsExport(event: FormEvent) {
+    event.preventDefault();
+    setExportBusy(true); setFailure(""); setStatusNote("");
+    try {
+      const res = await capability<ProcessStandardsExportResult>("models.process.standards.export", {
+        format: exportFormat,
+        ...(exportFormat === "bpmn2" && exportFlowId.trim()
+          ? { flowId: exportFlowId.trim() }
+          : (exportFormat === "bpmn2" || exportScope === "selected") && selectedSlug
+            ? { processId: selectedSlug }
+            : {}),
+      });
+      setExportResult(res);
+      setStatusNote(t("models.processes.standards.exportReady", { fileName: res.fileName, bytes: res.byteLength }));
+    } catch (err) {
+      setFailure(errorText(err));
+    } finally {
+      setExportBusy(false);
+    }
+  }
+
+  function downloadExportedFile() {
+    if (!exportResult) return;
+    let blob: Blob;
+    if (exportResult.encoding === "base64") {
+      const bin = atob(exportResult.content);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      blob = new Blob([bytes], { type: exportResult.contentType });
+    } else {
+      blob = new Blob([exportResult.content], { type: exportResult.contentType });
+    }
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = exportResult.fileName;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function onImportFileSelected(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+    if (file.size > MAX_IMPORT_BYTES) {
+      setFailure(t("models.processes.standards.fileTooLarge"));
+      event.target.value = "";
+      return;
+    }
+    setFailure("");
+    setImportSourceName(file.name);
+    if (file.name.toLowerCase().endsWith(".sqlite") || file.name.toLowerCase().endsWith(".db")) {
+      setImportFormat("ocel2_sqlite");
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === "string" ? reader.result : "";
+        const comma = result.indexOf(",");
+        setImportPayload(comma >= 0 ? result.slice(comma + 1) : result);
+      };
+      reader.onerror = () => {
+        setFailure(t("models.processes.standards.fileReadFailed"));
+      };
+      reader.readAsDataURL(file);
+    } else {
+      if (file.name.toLowerCase().endsWith(".xes")) setImportFormat("xes");
+      else if (file.name.toLowerCase().endsWith(".bpmn") || file.name.toLowerCase().endsWith(".xml")) setImportFormat("bpmn2");
+      else setImportFormat("ocel2_json");
+      void file.text()
+        .then((text) => setImportPayload(text))
+        .catch(() => setFailure(t("models.processes.standards.fileReadFailed")));
+    }
+  }
+
+  async function runStandardsImport(event: FormEvent) {
+    event.preventDefault();
+    if (!importPayload.trim() || !importSourceName.trim()) return;
+    setImportBusy(true); setFailure(""); setStatusNote("");
+    try {
+      const res = await capability<ProcessStandardsImportResult>("models.process.standards.import", {
+        format: importFormat,
+        sourceName: importSourceName.trim(),
+        payload: importPayload,
+        ...(importProcessName.trim() ? { processName: importProcessName.trim() } : {}),
+      });
+      setImportResult(res);
+      setStatusNote(t("models.processes.standards.importDone", {
+        process: res.process.name,
+        cases: res.importRecord.caseCount,
+        events: res.importRecord.eventCount,
+        objects: res.importRecord.objectCount,
+      }));
+      setSelectedSlug(res.process.slug);
+      await loadList();
+    } catch (err) {
+      setFailure(errorText(err));
+    } finally {
+      setImportBusy(false);
+    }
   }
 
   const formatUsd = (amount: number) =>
@@ -411,6 +533,184 @@ export default function ProcessesPage(_props: AdminPageProps) {
         )}
       </section>
     )}
+
+    {/* BP80: Export for process analysis tools (plain wording per XSY-BP-008) */}
+    <section className="ad-card md-learning-card" aria-label={t("models.processes.standards.exportTitle")} data-testid="process-standards-export-section">
+      <h2>{t("models.processes.standards.exportTitle")}</h2>
+      <p className="md-hint">{t("models.processes.standards.exportHint")}</p>
+      <form className="md-learning-form" onSubmit={(e) => void runStandardsExport(e)}>
+        <div className="md-fields">
+          <label className="md-field">
+            <span>{t("models.processes.standards.formatLabel")}</span>
+            <select
+              data-testid="process-standards-export-format"
+              value={exportFormat}
+              onChange={(e) => setExportFormat(e.target.value as ProcessStandardsFormat)}
+            >
+              {PROCESS_STANDARDS_FORMATS.map((fmt) => (
+                <option key={fmt} value={fmt}>{t(`models.processes.standards.format.${fmt}`)}</option>
+              ))}
+            </select>
+          </label>
+          {exportFormat !== "bpmn2" && (
+            <label className="md-field">
+              <span>{t("models.processes.standards.exportScopeLabel")}</span>
+              <select
+                data-testid="process-standards-export-scope"
+                value={exportScope}
+                onChange={(e) => setExportScope(e.target.value as "all" | "selected")}
+              >
+                <option value="all">{t("models.processes.standards.exportScopeAll")}</option>
+                <option value="selected" disabled={!selectedSlug}>{t("models.processes.standards.exportScopeSelected")}</option>
+              </select>
+            </label>
+          )}
+          {exportFormat === "bpmn2" && (
+            <label className="md-field">
+              <span>{t("models.processes.standards.flowIdLabel")}</span>
+              <input
+                type="text"
+                data-testid="process-standards-export-flow-id"
+                value={exportFlowId}
+                placeholder={t("models.processes.standards.flowIdPlaceholder")}
+                onChange={(e) => setExportFlowId(e.target.value)}
+              />
+            </label>
+          )}
+        </div>
+        <div className="ad-actions">
+          <button type="submit" className="ad-button primary" disabled={exportBusy} data-testid="process-standards-export-btn">
+            {t("models.processes.standards.exportButton")}
+          </button>
+          {exportResult && (
+            <button type="button" className="ad-button" onClick={downloadExportedFile} data-testid="process-standards-download-btn">
+              {t("models.processes.standards.downloadFile")}
+            </button>
+          )}
+        </div>
+      </form>
+      {exportResult && (
+        <div className="md-impact" data-testid="process-standards-export-result">
+          <p><strong>{t("models.processes.standards.exportReady", { fileName: exportResult.fileName, bytes: exportResult.byteLength })}</strong></p>
+          <p className="md-sub">{t("models.processes.standards.exportCounts", {
+            events: exportResult.eventCount,
+            objects: exportResult.objectCount,
+            cases: exportResult.caseCount,
+            decisions: exportResult.decisionCount,
+            evidence: exportResult.evidenceCount,
+          })}</p>
+          {exportResult.partial && (
+            <div className="md-regional-box" data-testid="process-standards-partial-notice">
+              <strong>{t("models.processes.standards.partialNotice")}</strong>
+              <ul>
+                {exportResult.omittedFeatures.map((feat, idx) => <li key={idx}>{feat}</li>)}
+              </ul>
+            </div>
+          )}
+          {exportResult.encoding === "utf8" && (
+            <pre className="md-sample-pre">{exportResult.content.slice(0, 1200)}</pre>
+          )}
+        </div>
+      )}
+    </section>
+
+    {/* BP80: Import process log or diagram */}
+    <section className="ad-card md-learning-card" aria-label={t("models.processes.standards.importTitle")} data-testid="process-standards-import-section">
+      <h2>{t("models.processes.standards.importTitle")}</h2>
+      <p className="md-hint">{t("models.processes.standards.importHint")}</p>
+      <form className="md-learning-form" onSubmit={(e) => void runStandardsImport(e)}>
+        <div className="md-fields">
+          <label className="md-field">
+            <span>{t("models.processes.standards.formatLabel")}</span>
+            <select
+              data-testid="process-standards-import-format"
+              value={importFormat}
+              onChange={(e) => setImportFormat(e.target.value as ProcessStandardsFormat)}
+            >
+              {PROCESS_STANDARDS_FORMATS.map((fmt) => (
+                <option key={fmt} value={fmt}>{t(`models.processes.standards.format.${fmt}`)}</option>
+              ))}
+            </select>
+          </label>
+          <label className="md-field">
+            <span>{t("models.processes.standards.sourceNameLabel")}</span>
+            <input
+              type="text"
+              data-testid="process-standards-import-source"
+              value={importSourceName}
+              onChange={(e) => setImportSourceName(e.target.value)}
+            />
+          </label>
+          <label className="md-field">
+            <span>{t("models.processes.standards.processNameLabel")}</span>
+            <input
+              type="text"
+              data-testid="process-standards-import-process-name"
+              value={importProcessName}
+              onChange={(e) => setImportProcessName(e.target.value)}
+            />
+          </label>
+        </div>
+        <label className="md-field">
+          <span>{t("models.processes.standards.fileUploadLabel")}</span>
+          <input type="file" accept=".json,.sqlite,.db,.xes,.bpmn,.xml" onChange={onImportFileSelected} data-testid="process-standards-import-file" />
+        </label>
+        <label className="md-field">
+          <span>{t("models.processes.standards.payloadLabel")}</span>
+          <textarea
+            className="md-standards-textarea"
+            rows={5}
+            data-testid="process-standards-import-payload"
+            value={importPayload}
+            onChange={(e) => setImportPayload(e.target.value)}
+          />
+        </label>
+        <div className="ad-actions">
+          <button type="submit" className="ad-button primary" disabled={importBusy || !importPayload.trim()} data-testid="process-standards-import-btn">
+            {t("models.processes.standards.importButton")}
+          </button>
+        </div>
+      </form>
+      {importResult && (
+        <div className="md-impact" data-testid="process-standards-import-result">
+          <p><strong>{t("models.processes.standards.importDone", {
+            process: importResult.process.name,
+            cases: importResult.importRecord.caseCount,
+            events: importResult.importRecord.eventCount,
+            objects: importResult.importRecord.objectCount,
+          })}</strong></p>
+          {importResult.warnings.length > 0 && (
+            <div>
+              <p className="md-sub"><strong>{t("models.processes.standards.warningsTitle")}</strong></p>
+              <ul>
+                {importResult.warnings.map((w, idx) => <li key={idx}>{w}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+      {recentImports.length > 0 && (
+        <div>
+          <h3>{t("models.processes.standards.recentImports")}</h3>
+          <table className="ad-table md-table" data-testid="process-standards-imports-table">
+            <thead><tr>
+              <th>{t("models.processes.standards.colSource")}</th>
+              <th>{t("models.processes.standards.colFormat")}</th>
+              <th>{t("models.processes.standards.colSummary")}</th>
+              <th>{t("models.processes.standards.colImportedAt")}</th>
+            </tr></thead>
+            <tbody>{recentImports.map((imp) => (
+              <tr key={imp.id} data-import-id={imp.id}>
+                <td><strong>{imp.sourceName}</strong></td>
+                <td><span className="ad-status">{t(`models.processes.standards.format.${imp.format}`)}</span></td>
+                <td>{imp.caseCount} / {imp.eventCount} / {imp.objectCount}</td>
+                <td>{new Date(imp.importedAt).toLocaleString(locale)}</td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
 
     {/* M.6 Redacted Call Trace Viewer (strictly gated on models.trace.read; no per-person filters) */}
     {canReadTraces && tracesOpen && (

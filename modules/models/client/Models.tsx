@@ -1,11 +1,12 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { refreshSession, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
+import { refreshSession, useFeatureSuite, useModelsConfigured, useSession } from "@open-workspace/client-core/account";
 import type { AdminPageProps } from "@open-workspace/client-core/admin";
 import { CapabilityRefusal, callCapability as capability } from "@open-workspace/client-core/capabilities";
 import { pickLocalized, useLocale, useT } from "@open-workspace/client-core/i18n";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Pencil, Plus, RotateCw, Trash2, X } from "@open-workspace/client-core/ui/icons";
 import { adminPrivilegeIds, type AdminMeResult } from "@open-workspace/core/admin-roles";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { administers } from "@open-workspace/core/organization";
 import LearningDataTab from "./LearningData";
 import { modelSupportsReasoningEffort, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "./Setup";
@@ -92,6 +93,7 @@ const MODELS_PRIVILEGES = [
 const tabs = ["roles", "connections", "models", "features", "policies", "usage", "learning", "releases"] as const;
 type Tab = (typeof tabs)[number];
 const modelRequiredTabs: ReadonlySet<Tab> = new Set(["roles", "learning", "releases"]);
+const aiOperationsTabs: ReadonlySet<Tab> = new Set(["learning", "releases"]);
 const FOLLOW_ROLE = "__role__";
 const capabilities = ["chat", "tools", "structured-output", "images-in", "reasoning", "embedding", "transcription", "speech", "translation", "image"];
 const kindNeeds: Record<string, string[]> = { chat: ["chat"], fast: ["chat"], vision: ["chat", "images-in"], embedding: ["embedding"], speech: ["speech"], transcription: ["transcription"], translation: ["translation"], image: ["image"] };
@@ -213,14 +215,19 @@ export default function AiModels({ route }: AdminPageProps) {
   const t = useT();
   const reader = useReader();
   const modelsConfigured = useModelsConfigured();
+  const aiOperationsEnabled = useFeatureSuite(FEATURE_SUITES.aiOperations);
   useEffect(() => { void refreshSession(); }, []);
   const [first, second] = route.split("/");
-  const visibleTabs = modelsConfigured ? tabs : tabs.filter((each) => !modelRequiredTabs.has(each));
+  const visibleTabs = tabs.filter((each) =>
+    (modelsConfigured || !modelRequiredTabs.has(each))
+    && (aiOperationsEnabled || !aiOperationsTabs.has(each)),
+  );
   // The Uses tab became Features (decision 0054), Roles is default when a model is configured (Connections otherwise; BP70 / Part P.3),
   // and feedback spike links route into Learning (BP69).
   const defaultTab: Tab = modelsConfigured ? "roles" : "connections";
   const tab: Tab = first === "uses" ? "features" : first === "feedback" ? "learning" : (tabs as readonly string[]).includes(first) ? first as Tab : defaultTab;
   const blockedByNoModel = !modelsConfigured && modelRequiredTabs.has(tab);
+  const blockedBySuite = !blockedByNoModel && !aiOperationsEnabled && aiOperationsTabs.has(tab);
   const setUp = modelsConfigured && (tab === "roles" || tab === "features") && second === "setup";
   const openSetUp = (open: boolean) => { location.hash = `#/admin/p/models.ai/${tab}${open ? "/setup" : ""}`; };
   return <>
@@ -236,14 +243,18 @@ export default function AiModels({ route }: AdminPageProps) {
       <p className="ad-message" role="status">{t("models.noModelTab.body")}</p>
       <p><a className="ad-button primary" href="#/admin/p/models.ai/connections">{t("models.noModelTab.action")}</a></p>
     </section>}
-    {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases}/>}
+    {reader.administers && blockedBySuite && <section className="ad-section" data-testid="models-tab-suite-disabled">
+      <p className="ad-message" role="status">{t("models.suiteDisabledTab.body")}</p>
+      <p><a className="ad-button primary" href="#/admin/p/workspace.featureSuites">{t("models.suiteDisabledTab.action")}</a></p>
+    </section>}
+    {reader.administers && !blockedByNoModel && tab === "roles" && <RolesTab setUp={setUp} onSetUp={openSetUp} canEdit={reader.canManageBudget} canReplay={reader.canManageReleases && aiOperationsEnabled}/>}
     {reader.administers && tab === "connections" && <ConnectionsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "models" && <ModelsTab deployment={reader.deployment || reader.canManageConnections}/>}
     {reader.administers && tab === "features" && <FeaturesTab setUp={setUp} onSetUp={openSetUp} modelsConfigured={modelsConfigured}/>}
     {reader.administers && tab === "policies" && <PoliciesTab canEdit={reader.canManageBudget}/>}
     {reader.administers && tab === "usage" && <UsageTab/>}
-    {reader.administers && !blockedByNoModel && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
-    {reader.administers && !blockedByNoModel && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
+    {reader.administers && !blockedByNoModel && !blockedBySuite && tab === "learning" && <LearningDataTab canManageLearning={reader.canManageLearning}/>}
+    {reader.administers && !blockedByNoModel && !blockedBySuite && tab === "releases" && <Suspense fallback={<p className="ad-message" role="status">{t("models.loading")}</p>}><ReleasesTab canManageLearning={reader.canManageLearning}/></Suspense>}
   </>;
 }
 

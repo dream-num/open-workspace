@@ -27,6 +27,8 @@ export interface Config {
   renderPage: string;
   /** Deployment-selected optional service that draws file covers. */
   coversUrl?: string;
+  /** Seconds to wait for continuous edits to settle before redrawing an existing file cover in the background (DS2). */
+  coversDebounceSeconds: number;
   /**
    * The built page (`pnpm build`, the `dist` folder) for the server to hand to browsers at `/`, so that one process
    * serves the whole workspace, as in the container image. Without it the server answers its API alone and the page
@@ -165,6 +167,13 @@ export interface Config {
    * serves `/metrics`; none by default. With WORKSPACE_METRICS_TOKEN, a scrape brings that token as a bearer.
    */
   metrics?: MetricsSettings;
+  /**
+   * Optional webhook or issue-tracker endpoint to mirror submitted product feedback (BP82; RD.3),
+   * from WORKSPACE_FEEDBACK_ISSUE_URL. Always persisted locally in `product_feedback_issues` even when unset.
+   */
+  feedbackIssueUrl?: string;
+  /** Optional Bearer token for WORKSPACE_FEEDBACK_ISSUE_URL, from WORKSPACE_FEEDBACK_ISSUE_TOKEN. Never printed. */
+  feedbackIssueToken?: string;
 }
 
 export interface LogSettings { format: "text" | "json"; level: "error" | "warn" | "info" | "debug" }
@@ -390,6 +399,11 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
     data: resolve(env.WORKSPACE_DATA ?? ".data"),
     renderPage: env.WORKSPACE_RENDER_PAGE ?? resolve(import.meta.dirname, "../../../dist-render"),
     coversUrl: env.WORKSPACE_COVERS_URL?.trim() || (typeof deploymentFile?.["workspace.coversUrl"] === "string" ? deploymentFile["workspace.coversUrl"].trim() : undefined),
+    coversDebounceSeconds: (() => {
+      const raw = env.WORKSPACE_COVERS_DEBOUNCE_SECONDS ?? deploymentFile?.["workspace.coversDebounceSeconds"];
+      const parsed = raw !== undefined && String(raw).trim() !== "" ? Number(raw) : 30;
+      return Number.isFinite(parsed) ? Math.max(0, Math.min(300, Math.trunc(parsed))) : 30;
+    })(),
     webRoot: env.WORKSPACE_WEB_ROOT?.trim() ? resolve(env.WORKSPACE_WEB_ROOT.trim()) : undefined,
     browserLicense: env.VITE_UNIVER_LICENSE?.trim() || (!server.development ? server.license : BROWSER_LICENSE),
     auth: env.WORKSPACE_AUTH?.trim() || "local",
@@ -425,6 +439,8 @@ export function readConfig(given: NodeJS.ProcessEnv = process.env): Config {
       : {}),
     log: logOf(env.WORKSPACE_LOG, env.WORKSPACE_LOG_LEVEL),
     ...(metrics ? { metrics } : {}),
+    ...(env.WORKSPACE_FEEDBACK_ISSUE_URL?.trim() ? { feedbackIssueUrl: env.WORKSPACE_FEEDBACK_ISSUE_URL.trim() } : {}),
+    ...(env.WORKSPACE_FEEDBACK_ISSUE_TOKEN?.trim() ? { feedbackIssueToken: env.WORKSPACE_FEEDBACK_ISSUE_TOKEN.trim() } : {}),
     serverLicense: server,
     ...(node ? { node } : {}),
   };

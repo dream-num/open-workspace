@@ -10,7 +10,7 @@ import type { StoredConversation } from "./repository.ts";
 
 export const personWriting = (context: ExecutionContext) => context.actor.kind === "person" && !context.actor.agent;
 export const offersApps = (context: ExecutionContext, conversation: StoredConversation) =>
-  personWriting(context) && context.role !== "guest" && !conversation.encrypted;
+  personWriting(context) && context.role !== "guest" && !conversation.encrypted && conversation.kind !== "ephemeral";
 
 export const offersGoals = (context: ExecutionContext, conversation: StoredConversation) => offersApps(context, conversation)
   && conversation.kind === "space" && !context.delegation && !context.taskId && (context.channel === "page" || context.channel === "http");

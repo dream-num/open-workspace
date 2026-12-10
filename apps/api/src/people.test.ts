@@ -76,7 +76,7 @@ for (const engine of engines) test(`${engine}: the directory answers each caller
 
   // A member's agent is offered, marked with its person (decision 0032).
   await ok("directoryfixture.agent.add", { id: "agent-bob", name: "Bob's agent", of: "bob" }, ada);
-  assert.deepEqual((await ok<PeopleSearchResult>(search.id, { query: "bob", kinds: ["agent"] }, ada)).results, [{ kind: "agent", id: "agent-bob", name: "Bob's agent", of: "bob", ofName: "Bob Grant", rank: "directory" }]);
+  assert.deepEqual((await ok<PeopleSearchResult>(search.id, { query: "bob", kinds: ["agent"] }, ada)).results, [{ kind: "agent", id: "agent-bob", name: "Bob's agent", of: "bob", ofName: "Bob Grant", ofState: "active", rank: "directory" }]);
 
   // PAT-02 and PAT-08: a guest finds only the people of the places they share, themselves included; no group, no agent.
   const verasApp = await app("Vera's assistant", vera);

@@ -17,6 +17,9 @@ test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
 });
 test.afterAll(async () => {
+  if (accounts?.[0]) {
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  }
   await closeAccounts(accounts ?? []);
 });
 
@@ -54,6 +57,9 @@ test("BP74: Admin Decision rights matrix CRUD, CSV export/import, Who decides te
   const stamp = Date.now();
   await hedy.setViewportSize({ width: 1440, height: 900 });
   await workIn(hedy, "default");
+  // BP93: Enable `decisions.governance` (default OFF) before testing BP74 decision rights matrix & without_review.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  await hedy.reload({ waitUntil: "networkidle" });
 
   const hedySession = (await (await hedy.request.get(api("session"))).json()) as {
     principal: { user: { id: string; name: string } };

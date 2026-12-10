@@ -387,6 +387,15 @@ export function aiopsService(options: AiopsServiceOptions): {
       batchSeverity = higherSeverity(batchSeverity, sigSev);
     }
 
+    const stewardUserIds = [...new Set(
+      signals.flatMap((s) => {
+        const list = s.details?.stewardUserIds;
+        return Array.isArray(list) ? list.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
+      }),
+    )];
+    const routedIds = [...new Set([...routing.holderIds, ...stewardUserIds])];
+    const effectiveOwner = routing.ownerUserId ?? stewardUserIds[0];
+
     const result = await repo.atomically(async (store) => {
       const existing = await store.findCorrelatableIncident(context.workspace, unified.correlationKey, sinceMs);
       if (existing) {
@@ -417,12 +426,12 @@ export function aiopsService(options: AiopsServiceOptions): {
           summary: `Correlated ${addedCount || signals.length} additional signal(s) into incident (${signals.map((s) => s.title).join("; ")}).`,
           detail: { signalKinds: signals.map((s) => s.kind), addedCount },
         };
-        const mergedRouted = [...new Set([...(existing.routedUserIds ?? []), ...routing.holderIds])];
+        const mergedRouted = [...new Set([...(existing.routedUserIds ?? []), ...routedIds])];
         const updated: Incident = {
           ...existing,
           severity: nextSeverity,
           routedUserIds: mergedRouted,
-          ...(!existing.ownerUserId && routing.ownerUserId ? { ownerUserId: routing.ownerUserId } : {}),
+          ...(!existing.ownerUserId && effectiveOwner ? { ownerUserId: effectiveOwner } : {}),
           evidence: mergedEvidence,
           linkedAlertIds: mergedAlerts,
           timeline: [...existing.timeline, timelineEntry],
@@ -452,8 +461,8 @@ export function aiopsService(options: AiopsServiceOptions): {
         at,
         kind: "opened",
         actorId: context.actor.id,
-        summary: `Opened ${batchSeverity.toUpperCase()} incident from ${signals.length} correlated signal(s), routed to holders of ${routing.privilege}.`,
-        detail: { signalKinds: signals.map((s) => s.kind), routedUserIds: routing.holderIds },
+        summary: `Opened ${batchSeverity.toUpperCase()} incident from ${signals.length} correlated signal(s), routed to holders of ${routing.privilege}${stewardUserIds.length ? ` and ${stewardUserIds.length} steward(s)` : ""}.`,
+        detail: { signalKinds: signals.map((s) => s.kind), routedUserIds: routedIds },
       };
       const createdIncident: Incident = {
         id,
@@ -463,8 +472,8 @@ export function aiopsService(options: AiopsServiceOptions): {
         state: "open",
         component: unified.component,
         requiredPrivilege: routing.privilege,
-        ...(routing.ownerUserId ? { ownerUserId: routing.ownerUserId } : {}),
-        routedUserIds: routing.holderIds,
+        ...(effectiveOwner ? { ownerUserId: effectiveOwner } : {}),
+        routedUserIds: routedIds,
         runbookSkill: unified.runbookSkill,
         correlationKey: unified.correlationKey,
         timeline: [timelineEntry],
@@ -489,9 +498,9 @@ export function aiopsService(options: AiopsServiceOptions): {
       return { incident: saved, created: true, correlatedCount: saved.evidence.length };
     });
 
-    // Notify ONLY holders of the required privilege via Notifications port (Part O.6).
+    // Notify ONLY holders of the required privilege (plus declared stewards for outside connections) via Notifications port (Part O.6, Y.6).
     let notifiedUserIds: string[] = [];
-    if (result.created && routing.holderIds.length > 0 && notifications) {
+    if (result.created && routedIds.length > 0 && notifications) {
       const incidentLink = `/#/admin/p/console.alerts?incident=${encodeURIComponent(result.incident.id)}`;
       const firstPlanStep = runbookRegistry[result.incident.runbookSkill]?.diagnose(result.incident).proposedPlan[0];
       const incidentActions = [
@@ -522,7 +531,7 @@ export function aiopsService(options: AiopsServiceOptions): {
         },
       ];
       const delivered = await notifications.notify(context, {
-        recipients: routing.holderIds,
+        recipients: routedIds,
         includeActor: true,
         app: "admin",
         category: "alert",
@@ -570,7 +579,7 @@ export function aiopsService(options: AiopsServiceOptions): {
       incident: result.incident,
       created: result.created,
       correlatedCount: result.correlatedCount,
-      routedUserIds: routing.holderIds,
+      routedUserIds: routedIds,
       notifiedUserIds,
     };
   }
@@ -1671,6 +1680,38 @@ export function aiopsService(options: AiopsServiceOptions): {
                 }
                 break;
               }
+              case "outside-connections.probe-and-recover": {
+                let incidentConnectionId: string | undefined;
+                for (let i = existing.evidence.length - 1; i >= 0; i -= 1) {
+                  const candidate = existing.evidence[i]?.details?.connectionId;
+                  if (typeof candidate === "string" && candidate.trim()) {
+                    incidentConnectionId = candidate.trim();
+                    break;
+                  }
+                }
+                const providedConnectionId = typeof stepInput.connectionId === "string" && stepInput.connectionId.trim()
+                  ? stepInput.connectionId.trim()
+                  : undefined;
+                if (incidentConnectionId && providedConnectionId && providedConnectionId !== incidentConnectionId) {
+                  throw new WorkspaceError(
+                    "forbidden",
+                    `Runbook step "${step.stepId}" may only probe connection "${incidentConnectionId}" for this incident, not "${providedConnectionId}".`,
+                  );
+                }
+                const targetConnectionId = incidentConnectionId ?? providedConnectionId;
+                if (!targetConnectionId) {
+                  executionError = "Incident evidence does not specify a connectionId to probe.";
+                } else {
+                  executionResult = await runInner("automation.health.probe", {
+                    connectionId: targetConnectionId,
+                    force: true,
+                    ...(testing === true && (stepInput.simulatedOutcome === "ok" || stepInput.simulatedOutcome === "error")
+                      ? { simulatedOutcome: stepInput.simulatedOutcome }
+                      : {}),
+                  });
+                }
+                break;
+              }
               case "models.switch-fallback": {
                 if (typeof stepInput.id === "string" && stepInput.id.trim()) {
                   executionResult = await runInner("models.connection.test", { id: stepInput.id.trim() });
@@ -1839,6 +1880,14 @@ export function aiopsService(options: AiopsServiceOptions): {
               verificationSummary = verified
                 ? `Live data-sync probe verified recovery (${afterAuto!.failedFlows} failed flows, ${afterAuto!.syncErrors} sync errors).`
                 : `Live data-sync probe did not confirm recovery (${afterAuto ? `${afterAuto.failedFlows} failed flows, ${afterAuto.syncErrors} sync errors` : "automation health port unavailable"}).`;
+              break;
+            }
+            case "ops-outside-connections": {
+              const probeRes = executionResult as { ok?: boolean; health?: { breakerState?: string }; resumedRunsCount?: number } | undefined;
+              verified = Boolean(probeRes && probeRes.ok === true && probeRes.health?.breakerState === "closed");
+              verificationSummary = verified
+                ? `Live outside-connection probe verified recovery (breaker closed, ${probeRes?.resumedRunsCount ?? 0} held run(s) resumed).`
+                : "Live outside-connection probe did not confirm recovery; circuit breaker remains open to protect flows.";
               break;
             }
             case "ops-model-providers": {
@@ -2460,6 +2509,51 @@ export function aiopsService(options: AiopsServiceOptions): {
         { systemBypass: true },
       );
       return { incidentId: correlated.incident.id, created: correlated.created };
+    },
+    async appendSystemNote(workspaceId, incidentId, summary, opts) {
+      if (!repository) return;
+      const at = now();
+      const ctx = systemContext(workspaceId);
+      await repository.atomically(async (store) => {
+        const current = await store.getIncident(workspaceId, incidentId);
+        if (!current) return;
+        const shouldResolve = Boolean(opts?.resolve) && current.state !== "resolved";
+        const nextState: IncidentState = shouldResolve ? "resolved" : current.state;
+        const entry: IncidentTimelineEntry = {
+          id: randomUUID(),
+          at,
+          kind: shouldResolve ? "resolved" : "note",
+          actorId: SYSTEM_ACTOR.id,
+          summary,
+        };
+        const saved = await store.saveIncident({
+          ...current,
+          state: nextState,
+          timeline: [...current.timeline, entry],
+          updatedAt: at,
+          ...(shouldResolve ? { resolvedAt: at, resolvedBy: SYSTEM_ACTOR.id } : {}),
+        });
+        if (shouldResolve) {
+          await events?.publish(ctx, aiopsEvents.resolved.type, {
+            id: saved.id,
+            component: saved.component,
+            runbookSkill: saved.runbookSkill,
+            resolvedBy: SYSTEM_ACTOR.id,
+            resolvedAt: at,
+            summary,
+          }, { subject: saved.id });
+        } else {
+          await events?.publish(ctx, aiopsEvents.changed.type, {
+            id: saved.id,
+            change: "mitigated",
+            state: saved.state,
+            severity: saved.severity,
+            ...(saved.ownerUserId ? { ownerUserId: saved.ownerUserId } : {}),
+            actorId: SYSTEM_ACTOR.id,
+            summary,
+          }, { subject: saved.id });
+        }
+      });
     },
   };
 

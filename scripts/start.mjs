@@ -13,6 +13,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import { complete, loadFeatures, without as withoutFeature } from "./features.mjs";
+import { shouldStartCoversCompanion, startLocalCoversCompanion } from "./covers.mjs";
 import { writeModuleLists } from "./modules.mjs";
 
 const DEFAULT_PORT_START = 3010;
@@ -190,6 +191,7 @@ export function parseStartArgs(argv = []) {
     without: undefined,
     minimal: false,
     noMedia: false,
+    noCovers: false,
     devArgs: [],
   };
 
@@ -246,6 +248,8 @@ export function parseStartArgs(argv = []) {
       result.minimal = true;
     } else if (arg === "--no-media") {
       result.noMedia = true;
+    } else if (arg === "--no-covers") {
+      result.noCovers = true;
     } else if (arg === "--open") {
       result.open = true;
     } else if (arg === "--build") {
@@ -495,8 +499,9 @@ export function formatHelp() {
     "  --trust            Trust the local HTTPS root CA on this device once (implies --https)",
     "  --only <list>      Start core plus only the named features (comma-separated)",
     "  --without <list>   Start all features except the named ones (comma-separated)",
-    "  --minimal          Skip local Meet media and call-voice companion services",
+    "  --minimal          Skip local Meet media, call-voice, and file covers companion services",
     "  --no-media         Alias to skip local Meet media and call-voice companion services",
+    "  --no-covers        Skip starting the local file covers companion service",
     "  --fresh            Use a clean temporary data directory under .data/fresh-*",
     "  --local            Start in single-user local mode without accounts",
     "  --accounts         Force multi-user accounts mode (WORKSPACE_AUTH=accounts)",
@@ -781,7 +786,7 @@ async function startLocalCompanions({ root, dataDir, plan, env, envFile, apiPort
 }
 
 /** Summarizes active workspace capabilities for the startup banner. */
-export function formatServicesSummary({ chatIncluded = true, matrixConfigured = false, meetIncluded = true, mediaReady = false, callVoiceReady = false, externalMedia = false, minimal = false }) {
+export function formatServicesSummary({ chatIncluded = true, matrixConfigured = false, meetIncluded = true, mediaReady = false, callVoiceReady = false, externalMedia = false, minimal = false, coversStatus }) {
   const parts = [];
   if (chatIncluded) parts.push(matrixConfigured ? "Chat (Matrix)" : "Chat (built-in)");
   if (meetIncluded) {
@@ -791,6 +796,7 @@ export function formatServicesSummary({ chatIncluded = true, matrixConfigured = 
     else if (minimal) parts.push("Meet media (skipped)");
     else parts.push("Meet signaling only");
   }
+  if (coversStatus) parts.push(`Covers (${coversStatus})`);
   return parts.length ? parts.join(" · ") : undefined;
 }
 
@@ -964,6 +970,22 @@ async function main() {
     lanIp: lanInfo?.ip,
   });
 
+  const externalCovers = Boolean(process.env.WORKSPACE_COVERS_URL?.trim() || envFile.WORKSPACE_COVERS_URL?.trim());
+  const startCovers = shouldStartCoversCompanion({
+    args,
+    env: process.env,
+    envFile,
+    selectedFeatures,
+  });
+  const coversCompanion = startCovers
+    ? await startLocalCoversCompanion({
+      root,
+      env: process.env,
+      envFile,
+      excludePorts: [apiPort].filter((p) => typeof p === "number"),
+    })
+    : { managed: false, ready: false, env: {}, children: [], stop() {} };
+
   const { env: childEnv, summary } = resolveStartEnv({
     args,
     env: process.env,
@@ -973,8 +995,18 @@ async function main() {
     freshDir,
     lanIp: lanInfo?.ip,
     modules: selectedModules,
-    companionEnv: companions.env,
+    companionEnv: { ...companions.env, ...coversCompanion.env },
   });
+
+  const coversStatus = externalCovers
+    ? "configured"
+    : coversCompanion.ready
+      ? "ready"
+      : coversCompanion.installing
+        ? "installing browser"
+        : (args.minimal || args.noCovers)
+          ? "skipped"
+          : undefined;
 
   const servicesSummary = formatServicesSummary({
     chatIncluded: !selectedFeatures || selectedFeatures.has("chat"),
@@ -984,6 +1016,7 @@ async function main() {
     callVoiceReady: companions.callVoiceReady,
     externalMedia: Boolean(process.env.WORKSPACE_RTC_MEDIA_URL?.trim() || envFile.WORKSPACE_RTC_MEDIA_URL?.trim()),
     minimal: Boolean(args.minimal || args.noMedia),
+    coversStatus,
   });
 
   const displayData = summary.data.startsWith(root)
@@ -1056,6 +1089,7 @@ async function main() {
   });
 
   const stopCompanions = (signal = "SIGTERM") => {
+    coversCompanion.stop();
     for (const child of companions.children) {
       if (child.exitCode === null && !child.killed) {
         try { child.kill(signal); } catch {}

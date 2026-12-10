@@ -194,15 +194,19 @@ test("MW1 Drive searches, creates and opens a folder with one tap, and renames i
   await expect(page.getByRole("heading", { name: "Phone folder" })).toBeVisible();
   await expect(page.getByText("No files here yet", { exact: true })).toBeVisible();
   await search.fill("Phone folder");
+  await search.press("Enter");
   await actions(page, "Phone folder").tap();
   await measure(page, { menu: page.getByRole("menu", { name: "Actions", exact: true }) });
   await menuItem(page, "Rename").tap();
   await page.getByLabel("Name", { exact: true }).fill("Renamed by phone");
   await page.getByRole("button", { name: "OK", exact: true }).tap();
   await search.fill("Renamed by phone");
+  await search.press("Enter");
   await expect(row(page, "Renamed by phone")).toBeVisible();
+  // The search is kept in the address (DS1): after a reload the renamed folder is found again by its new name.
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Renamed by phone" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Search results" })).toBeVisible();
+  await expect(row(page, "Renamed by phone")).toBeVisible();
 });
 
 for (const [kind, sample, noun] of [["doc", "Project brief", "document"], ["sheet", "Roadmap", "spreadsheet"], ["slide", "Studio portfolio", "presentation"]]) {

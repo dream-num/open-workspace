@@ -114,6 +114,29 @@ export function classifySignal(
     };
   }
 
+  // 5b. Outside connections health, circuit breakers & stewards (`ops-outside-connections`, Y.6, BP79)
+  if (
+    kind.startsWith("outside_connection.")
+    || kind.startsWith("outside.breaker")
+    || kind.startsWith("outside.connection.")
+    || kind.startsWith("connection.breaker")
+    || kind.startsWith("connection.health.")
+    || comp === "outside.connection"
+    || comp.startsWith("outside.connection:")
+  ) {
+    const connId = typeof signal.details?.connectionId === "string" && signal.details.connectionId.trim()
+      ? signal.details.connectionId.trim()
+      : undefined;
+    return {
+      component: "outside.connection",
+      runbookSkill: "ops-outside-connections",
+      requiredPrivilege: signal.requiredPrivilege ?? "automation.connections.manage",
+      fallbackPrivileges: ["automation.flows.manage", "admin.incidents.manage"],
+      defaultSeverity: "p1",
+      correlationKey: signal.correlationKey ?? (connId ? `outside.connection:${connId}` : "outside.connection"),
+    };
+  }
+
   // 6. Data sync, outside connections & imports (`ops-data-sync`)
   if (
     kind.startsWith("data_sync.") || kind.startsWith("datasync.") || kind.startsWith("sync.")
@@ -446,6 +469,70 @@ export const runbookRegistry: Record<OpsRunbookSkillId, RunbookDescriptor> = {
           },
         ],
       };
+    },
+  },
+
+  "ops-outside-connections": {
+    skillId: "ops-outside-connections",
+    component: "outside.connection",
+    requiredPrivilege: "automation.connections.manage",
+    fallbackPrivileges: ["automation.flows.manage", "admin.incidents.manage"],
+    diagnose(incident) {
+      const latestDetails = incident.evidence.at(-1)?.details ?? {};
+      const connectionId = typeof latestDetails.connectionId === "string" ? latestDetails.connectionId : undefined;
+      const connectionName = typeof latestDetails.connectionName === "string" ? latestDetails.connectionName : connectionId ?? "outside connection";
+      const credentialIssue = typeof latestDetails.credentialIssueKind === "string" && latestDetails.credentialIssueKind !== "none"
+        ? latestDetails.credentialIssueKind
+        : undefined;
+      const outsideContact = latestDetails.outsideContact as { name?: string; email?: string; note?: string } | undefined;
+      const heldRunsCount = typeof latestDetails.heldRunsCount === "number" ? latestDetails.heldRunsCount : undefined;
+
+      const readOnlyChecks: DiagnosisCheckResult[] = [
+        {
+          id: "outside.check.breaker",
+          title: `Inspect circuit breaker and rolling health for ${connectionName}`,
+          status: hasEvidence(incident, /breaker|open|5\d\d|timeout|unreachable|error/i) ? "fail" : "warn",
+          summary: `Circuit breaker isolated ${connectionName} to protect workspace flows${heldRunsCount !== undefined ? ` (${heldRunsCount} run(s) held)` : ""}.`,
+          detail: {
+            ...(connectionId ? { connectionId } : {}),
+            ...(heldRunsCount !== undefined ? { heldRunsCount } : {}),
+            ...(outsideContact ? { outsideContact, autoEmailDisabled: true } : {}),
+          },
+        },
+        {
+          id: "outside.check.credentials",
+          title: "Check credential, callback, and sync-lag indicators",
+          status: credentialIssue || hasEvidence(incident, /credential|refused_signin|oauth_refresh_error|aging_key|overdue|lag/i) ? "fail" : "pass",
+          summary: credentialIssue
+            ? `Credential issue detected (${credentialIssue}); steward must refresh credentials in Admin (never request outside admin credentials).`
+            : "No active credential rejection recorded; issue appears transport or upstream-service related.",
+        },
+      ];
+
+      const likelyCauses: string[] = [];
+      if (credentialIssue) {
+        likelyCauses.push(`Outside connection credential issue (${credentialIssue}) is causing repeated failures.`);
+      } else {
+        likelyCauses.push(`Outside endpoint for ${connectionName} returned consecutive errors exceeding the circuit breaker threshold.`);
+      }
+      if (outsideContact?.name || outsideContact?.email) {
+        likelyCauses.push(
+          `Display-only outside contact on file: ${[outsideContact.name, outsideContact.email].filter(Boolean).join(" · ")} (manual steward outreach only; never auto-emailed).`,
+        );
+      }
+
+      const proposedPlan: RemediationStepProposal[] = [
+        {
+          stepId: "outside-connections.probe-and-recover",
+          title: `Probe ${connectionName} and resume held runs if recovered`,
+          effectPreview: "Transitions the connection breaker to half-open, sends a single read-only probe, and if healthy closes the breaker and resumes held flow runs. Never repairs outside systems or emails outside contacts.",
+          capability: "automation.health.probe",
+          requiresConfirmation: true,
+          verifyCheck: "Confirm automation.health.get reports breakerState === 'closed' and held runs have resumed.",
+          fallbackNextStep: "Keep the circuit breaker open to isolate failing calls and notify the declared steward to coordinate manually with the outside contact (never auto-email or request outside admin credentials).",
+        },
+      ];
+      return { readOnlyChecks, likelyCauses, proposedPlan };
     },
   },
 

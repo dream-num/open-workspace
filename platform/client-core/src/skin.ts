@@ -17,7 +17,7 @@ export const skinClasses: readonly string[] = [
   "account-footer", "account-footer-action", "account-group", "account-invitation", "account-note",
   "account-organization", "account-panel", "account-person", "account-person-head", "account-person-meta",
   "account-pill", "account-quick", "account-quick-tile", "account-row", "account-row-label", "account-section",
-  "account-section-label", "account-text", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card",
+  "account-section-label", "account-text", "active", "agent", "app-dialog", "app-dialog-backdrop", "apps", "apps-card",
   "apps-count", "apps-group", "apps-group-grid", "apps-group-title", "apps-link-mark", "apps-links",
   "apps-panel-actions", "apps-panel-full", "apps-panel-open", "apps-panel-pin", "apps-panel-row", "apps-panels",
   "at-actions", "at-badge", "at-badge-p0", "at-badge-p1", "at-badge-p2", "at-badge-p3", "at-btn", "at-btn-primary", "at-drawer", "at-drawer-body", "at-drawer-close", "at-drawer-head", "at-facts", "at-history", "at-links", "at-note", "at-section", "at-snackbar", "at-snackbar-undo", "at-warn",
@@ -27,7 +27,7 @@ export const skinClasses: readonly string[] = [
   "atmo-hairline-frameless", "atmo-hairline-layer", "atmo-hairline-node", "atmo-hairline-pulse", "atmo-hairline-svg", "atmo-spotlight",
   "atmo-spotlight-active", "atmo-spotlight-flush", "avatar", "bare", "branded", "consent",
   "consent-actions", "consent-code", "consent-duration", "consent-everything", "consent-grants", "consent-items", "consent-note", "consent-notice", "consent-organization", "consent-other", "consent-scopes", "consent-wide",
-  "current", "destructive", "dialog-actions", "disabled", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",
+  "current", "destructive", "dialog-actions", "disabled", "done", "dr-card-thumb", "dr-details", "draft-actions", "draft-compare", "draft-dialog", "draft-error", "draft-note", "editor-caret",
   "editor-draft", "editor-error", "editor-freshness", "editor-header", "editor-header-actions", "editor-home", "editor-lost", "editor-message",
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
@@ -39,10 +39,12 @@ export const skinClasses: readonly string[] = [
   "ob-welcome-shell", "open",
   "ow-agent-avatar", "ow-agent-avatar-badge", "ow-agent-avatar-departed", "ow-agent-avatar-img", "ow-agent-avatar-org", "ow-agent-avatar-owner",
   "ow-checkbox", "ow-colors", "ow-estop-banner", "ow-estop-link", "ow-estop-reason", "ow-estop-text",
-  "ow-fb-ack", "ow-fb-active", "ow-fb-btn", "ow-fb-chip", "ow-fb-chips", "ow-fb-controls", "ow-fb-dismiss", "ow-fb-error",
-  "ow-fb-more", "ow-fb-more-btn", "ow-fb-more-menu", "ow-fb-more-menu-above", "ow-fb-note", "ow-fb-note-row", "ow-fb-panel", "ow-fb-panel-title",
+  "ow-fb-ack", "ow-fb-active", "ow-fb-backdrop", "ow-fb-badge", "ow-fb-body", "ow-fb-btn", "ow-fb-canvas", "ow-fb-canvas-hint", "ow-fb-canvas-wrap", "ow-fb-checkbox", "ow-fb-chip", "ow-fb-chips", "ow-fb-close", "ow-fb-confirm", "ow-fb-confirm-head", "ow-fb-controls", "ow-fb-dialog", "ow-fb-dismiss", "ow-fb-error", "ow-fb-field", "ow-fb-footer", "ow-fb-header", "ow-fb-input", "ow-fb-labels", "ow-fb-lead",
+  "ow-fb-more", "ow-fb-more-btn", "ow-fb-more-menu", "ow-fb-more-menu-above", "ow-fb-note", "ow-fb-note-row", "ow-fb-panel", "ow-fb-panel-title", "ow-fb-privacy", "ow-fb-privacy-list",
   "ow-fb-report-item", "ow-fb-req-actions", "ow-fb-req-bar", "ow-fb-req-btn", "ow-fb-req-close", "ow-fb-req-line",
-  "ow-fb-req-text", "ow-fb-row", "ow-fb-submit", "ow-iw", "ow-iw-actions", "ow-iw-alert", "ow-iw-badges",
+  "ow-fb-req-text", "ow-fb-row", "ow-fb-screenshot-card", "ow-fb-screenshot-head", "ow-fb-select", "ow-fb-submit", "ow-fb-textarea", "ow-fb-title-icon", "ow-fb-title-wrap", "ow-fb-tool", "ow-fb-tools",
+  "ow-help-action-btn", "ow-help-audience-badge", "ow-help-back", "ow-help-brand", "ow-help-bullets", "ow-help-card", "ow-help-card-head", "ow-help-card-icon", "ow-help-card-link", "ow-help-cards", "ow-help-checklist", "ow-help-chip", "ow-help-controls", "ow-help-empty", "ow-help-filters", "ow-help-guide-card", "ow-help-guide-head", "ow-help-guides-grid", "ow-help-hero", "ow-help-main", "ow-help-page", "ow-help-progress", "ow-help-search", "ow-help-section", "ow-help-section-head", "ow-help-step", "ow-help-step-action", "ow-help-step-check", "ow-help-step-text", "ow-help-topbar", "ow-help-topbar-actions", "ow-help-topbar-left", "ow-help-trigger",
+  "ow-iw", "ow-iw-actions", "ow-iw-alert", "ow-iw-badges",
   "ow-iw-btn", "ow-iw-card", "ow-iw-check", "ow-iw-code", "ow-iw-dialog", "ow-iw-err", "ow-iw-field", "ow-iw-grid",
   "ow-iw-hint", "ow-iw-info", "ow-iw-job-head", "ow-iw-job-title", "ow-iw-lead", "ow-iw-ok", "ow-iw-pill",
   "ow-iw-section-head", "ow-iw-stat", "ow-iw-stats", "ow-iw-tab", "ow-iw-table", "ow-iw-table-wrap", "ow-iw-tabs",
@@ -59,8 +61,8 @@ export const skinClasses: readonly string[] = [
   "ow-tool", "ow-tool-arrow", "ow-tool-caret", "ow-tool-select", "ow-tool-value", "ow-toolbar", "ow-toolbar-bar",
   "ow-toolbar-separator", "ow-toolbar-side", "ow-tooltip", "ow-voice", "ow-voice-install", "ow-voice-meter", "ow-voice-mic",
   "ow-voice-send", "ow-voice-settings", "ow-voice-status", "ow-voice-time", "ow-voice-words", "own", "panel-button",
-  "panel-expanded", "panel-open", "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
-  "pc-mention", "pc-name", "pc-names", "pc-popup", "pc-sections", "pc-trigger", "pc-unavailable", "ph", "ph-bar", "ph-bar-end",
+  "panel-expanded", "panel-open", "pc-action", "pc-actions", "pc-bio", "pc-card", "pc-chip", "pc-chip-name", "pc-departed", "pc-facts", "pc-head", "pc-holder", "pc-line", "pc-mark",
+  "pc-mention", "pc-name", "pc-names", "pc-owner-link", "pc-owner-row", "pc-popup", "pc-sections", "pc-trigger", "pc-unavailable", "ph", "ph-bar", "ph-bar-end",
   "ph-bar-navigation", "ph-bar-start", "ph-brand-logo", "ph-card", "ph-card-meta", "ph-card-row", "ph-card-thumb",
   "ph-card-title", "ph-check", "ph-drawer", "ph-drawer-foot", "ph-drawer-head", "ph-empty", "ph-fab", "ph-file-home",
   "ph-file-menu", "ph-frame-sheet", "ph-frame-slide", "ph-gallery-button", "ph-grid", "ph-help", "ph-icon-button",
@@ -70,7 +72,7 @@ export const skinClasses: readonly string[] = [
   "ph-settings", "ph-sort-label", "ph-switch", "ph-template", "ph-template-badge", "ph-template-blank", "ph-template-caption",
   "ph-template-empty", "ph-template-preview", "ph-template-row", "ph-template-tab", "ph-template-tabs", "ph-templates", "ph-templates-head", "ph-templates-inner", "ph-thumb",
   "ph-thumb-doc", "ph-thumb-plain", "ph-thumb-sheet", "ph-thumb-slide", "ph-thumb-tabs", "ph-width", "phone-drawer",
-  "phone-drawer-head", "pinned", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar", "pp-badge",
+  "phone-drawer-head", "pinned", "placed", "planned", "popover", "popover-items", "popover-positioner", "popover-trigger", "pp-avatar", "pp-avatar-departed", "pp-badge",
   "pp-detail", "pp-end", "pp-field", "pp-heading", "pp-list", "pp-mentions", "pp-name", "pp-name-row", "pp-option", "pp-popup",
   "pp-who", "primary", "product-icon", "rp-box", "rp-chip", "rp-disabled", "rp-field", "rp-space", "save-status", "secondary", "setup", "setup-actions", "setup-alive",
   "setup-capabilities", "setup-content", "setup-done", "setup-error", "setup-facts", "setup-field", "setup-fold", "setup-frame",
@@ -97,7 +99,7 @@ export const skinClasses: readonly string[] = [
  * The data attributes a skin may select on: the form factor and the print restriction the frames set, and the states
  * the behavior kit (Base UI) sets on its parts.
  */
-export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-panel-expanded", "data-popup-open", "data-print-restricted", "data-theme"];
+export const skinAttributes: readonly string[] = ["data-disabled", "data-form-factor", "data-highlighted", "data-initial", "data-panel-expanded", "data-popup-open", "data-print-restricted", "data-theme"];
 
 /** The rule preludes of a stylesheet: what stands before each block, without comments and quoted text. */
 function preludes(css: string): string[] {

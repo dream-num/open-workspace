@@ -48,6 +48,7 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("oidc.name", "WORKSPACE_OIDC_NAME", "string", "Provider name", "What the sign-in button calls the provider."),
   deployment("oidc.domains", "WORKSPACE_OIDC_DOMAINS", "list", "Allowed domains", "Only people with a verified address at one of these domains are let in."),
   deployment("coversUrl", "WORKSPACE_COVERS_URL", "url", "Cover service address", "The optional service that draws file covers from saved content."),
+  deployment("coversDebounceSeconds", "WORKSPACE_COVERS_DEBOUNCE_SECONDS", "integer", "Cover redraw settle seconds", "Seconds to wait for continuous edits to pause before redrawing an existing file cover in the background (0 to 300).", { default: 30, minimum: 0, maximum: 300 }),
   deployment("renderPage", "WORKSPACE_RENDER_PAGE", "string", "Render page", "The built page that draws file covers."),
   deployment("webRoot", "WORKSPACE_WEB_ROOT", "string", "Page", "The built page the server hands to browsers. Without it the server answers its API alone."),
   deployment("appleApps", "WORKSPACE_APPLE_APPS", "list", "iOS apps", "The iOS apps that open the workspace's links, each as its team id and bundle id: ABCDE12345.com.example.workspace.", { default: [] }),
@@ -67,6 +68,8 @@ export const platformSettings: ConfigDefinition[] = translateSettings([
   deployment("logLevel", "WORKSPACE_LOG_LEVEL", "enum", "Log level", "The least important lines the log keeps: error, warn, info or debug.", { options: ["error", "warn", "info", "debug"], default: "info" }),
   deployment("metrics", "WORKSPACE_METRICS", "string", "Metrics for Prometheus", "Where this process answers Prometheus at /metrics, host:port of a listener of its own such as 127.0.0.1:9464, which the way in never reaches. Off by default."),
   deployment("metricsToken", "WORKSPACE_METRICS_TOKEN", "secret", "Metrics token", "A token Prometheus brings as a bearer to read the metrics. Without it, anyone who reaches the listener reads them."),
+  deployment("feedbackIssueUrl", "WORKSPACE_FEEDBACK_ISSUE_URL", "url", "Feedback issue webhook", "Optional HTTP or HTTPS webhook endpoint that receives sanitized product feedback summaries. Submissions are always stored locally even when unset."),
+  deployment("feedbackIssueToken", "WORKSPACE_FEEDBACK_ISSUE_TOKEN", "secret", "Feedback issue token", "Optional bearer token sent to WORKSPACE_FEEDBACK_ISSUE_URL when mirroring submitted product feedback. Never logged or returned to clients."),
   deployment("testing", "WORKSPACE_TESTING", "boolean", "Testing", "Adds what the end-to-end tests need. Never set otherwise.", { default: false }),
 ], { "zh-CN": settingsZhCN });
 

@@ -1,7 +1,7 @@
 import type {
-  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView,
-  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, InactiveMemberView, MessageTakeBackMode, PinView,
-  RemoveMessageResult, RetentionSweepResult, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
+  CatchUp, ChatInvitationView, ChatPolicyView, ConversationSummary, DigestDelivery, DigestFrequency, DigestView, EphemeralPolicy,
+  ExternalPolicy, FaqEntry, FileSharingPolicy, FlagView, HistoryDefault, HistoryToggleRole, InactiveMemberView, MessageTakeBackMode, PinView,
+  RemoveMessageResult, RetentionSweepResult, SearchMessageType, SharedRole, SpaceTodoBoardItem, SpaceTodoBoardView, ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import type { SpaceAgentActRule, SpaceAgentContact, SpaceAgentDuty, SpaceAgentMode, SpaceAgentOffers, SpaceAgentView, SpaceAgentWelcome } from "@open-workspace/core/space-agent";
 import type { RoleSkillSummary } from "@open-workspace/core/skills";
@@ -92,11 +92,21 @@ export const chatApi = {
     callCapability<TranslatedMessages>("translation.message.translate", { conversation, messages, to }),
   setAutomatic: (value: boolean | null, expectedVersion: number) =>
     callCapability<AutomaticTranslation>("translation.automatic.set", { value, expectedVersion }),
-  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
+  status: () => callCapability<{ configured: boolean; ready: boolean; reason?: string; ephemeral?: EphemeralPolicy; hasMailbox?: boolean; hasTasks?: boolean; quickReactions?: string[] }>("chat.status.get"),
   conversations: (filter: { kind?: ConversationKind; unread?: boolean; starred?: boolean } = {}) => callCapability<ConversationView[]>("chat.conversation.list", filter),
   conversation: (conversation: string) => callCapability<ConversationView>("chat.conversation.get", { conversation }),
+  findDirect: (user: string) => callCapability<{ conversation?: string }>("chat.direct.find", { user }),
   /** The caller's conversation with themselves, made the first time it is opened (BRG-012). */
   self: () => callCapability<ConversationView>("chat.conversation.self"),
+  /** Distinct 1:1 ephemeral plain-text conversations (CHAT-158 to CHAT-160). */
+  createEphemeral: (input: { person: string; readSeconds?: number; unreadSeconds?: number }) =>
+    callCapability<ConversationView>("chat.ephemeral.create", input),
+  setEphemeralTimer: (conversation: string, readSeconds: number, unreadSeconds: number) =>
+    callCapability<ConversationView>("chat.ephemeral.timer.set", { conversation, readSeconds, unreadSeconds }),
+  displayEphemeral: (conversation: string, messages: string[]) =>
+    callCapability<{ updated: { id: string; expiresAt: number; readTriggeredAt: number }[] }>("chat.ephemeral.display", { conversation, messages }),
+  endEphemeral: (conversation: string) =>
+    callCapability<{ conversation: string; endedAt: number; endedBy: string }>("chat.ephemeral.end", { conversation }),
   create: (input: { kind: ConversationKind; people: string[]; name?: string; description?: string; allowsGuests?: boolean; allowExternal?: boolean; discoverable?: boolean; historyEnabled?: boolean }) =>
     callCapability<ConversationView>("chat.conversation.create", input),
   setHistory: (conversation: string, historyEnabled: boolean) =>
@@ -108,6 +118,8 @@ export const chatApi = {
   updatePolicy: (input: Partial<{
     historyDefault: HistoryDefault;
     historyDefaultLocked: boolean;
+    historyToggleAllowedBy: HistoryToggleRole;
+    historyOffExpiryHours: number;
     messageExpiryDays: number;
     autoAcceptInvitations: boolean;
     externalMessaging: ExternalPolicy;
@@ -120,6 +132,11 @@ export const chatApi = {
     recallWindowMinutes: number;
     recallReedit: boolean;
     recallReeditMinutes: number;
+    messageEditEnabled: boolean;
+    messageEditWindowMinutes: number;
+    messageDeleteEnabled: boolean;
+    messageDeleteWindowMinutes: number;
+    ephemeral: Partial<EphemeralPolicy>;
     linkCardsWorkspace: boolean;
     outsideLinkPreviews: boolean;
     outsideLinkPreviewsWithGuests: boolean;
@@ -148,20 +165,21 @@ export const chatApi = {
   pendingRequests: () => callCapability<WorkspaceRequest[]>("workspace.request.list", { role: "decider", states: ["waiting"], limit: 50 }),
   decideRequest: (id: string, decision: "approve" | "decline", reason?: string) => callCapability<WorkspaceRequest>("workspace.request.decide", { id, decision, ...(reason ? { reason } : {}) }),
   leave: (conversation: string) => callCapability("chat.conversation.leave", { conversation }),
+  clearHistory: (conversation: string) => callCapability<{ conversation: string; clearedBeforePosition: number }>("chat.conversation.clear", { conversation }),
   members: (conversation: string) => callCapability<Member[]>("chat.member.list", { conversation }),
   addMembers: (conversation: string, people: string[], history?: HistoryGrant) => callCapability("chat.member.add", { conversation, people, ...(history ? { history } : {}) }),
   removeMember: (conversation: string, user: string) => callCapability("chat.member.remove", { conversation, user }),
   setRole: (conversation: string, user: string, role: ConversationRole) => callCapability("chat.member.update", { conversation, user, role }),
   /** Starts a call from the conversation, or answers the one that runs there; the card is posted by the server. */
   startCall: (conversation: string) => callCapability<{ call: { id: string }; message: string }>("chat.call.start", { conversation }),
-  preference: (input: { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
+  preference: (input: { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }) =>
     callCapability<{ pausedUntil: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] }>("chat.preference.update", input),
   previewLink: (url: string, conversation?: string) =>
     callCapability<{ preview: OutsideLinkPreview | null }>("chat.link.preview", { url, ...(conversation ? { conversation } : {}) }),
   messages: (input: { conversation: string; thread?: string; before?: number; after?: number; around?: string; limit?: number }) => callCapability<Page>("chat.message.list", input),
   message: (conversation: string, message: string) => callCapability<ChatMessage>("chat.message.get", { conversation, message }),
   locate: (input: { conversation: string; thread?: string; message?: string }) => callCapability<Located>("chat.message.locate", input),
-  search: (input: { query: string; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
+  search: (input: { query?: string; type?: SearchMessageType; conversation?: string; sender?: string; after?: number; before?: number; cursor?: string }) =>
     callCapability<{ results: ChatMessage[]; cursor?: string }>("chat.message.search", input),
   send: (conversation: string, draft: Draft, expectedWorkspace: string, expectedUser: string) =>
     callCapability<ChatMessage>("chat.message.send", { conversation, ...draft, expectedWorkspace, expectedUser }),

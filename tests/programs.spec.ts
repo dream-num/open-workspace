@@ -103,6 +103,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "admin_brand_color_check", "admin_brand_get",
     // Member self-service Takeout exports (BP37; gated by admin.memberTakeoutAllowed).
     "admin_export_personal_cancel", "admin_export_personal_create", "admin_export_personal_get", "admin_export_personal_list", "admin_export_personal_sources",
+    // BP82 RD.3: member-accessible product feedback capabilities across HTTP, MCP, CLI & Flows.
+    "admin_feedback_get", "admin_feedback_list", "admin_feedback_submit",
     // File-based export importers (BP53): dry-run preview and queued import execution across Drive, Calendar and Contacts.
     "admin_import_cancel", "admin_import_get", "admin_import_list", "admin_import_preview", "admin_import_start",
     // Caller's own effective administrative standing (SR-I.2 / Part O.1).
@@ -136,6 +138,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "automation_driver_declare", "automation_driver_get", "automation_driver_list", "automation_driver_reportHandover",
     "automation_externalRef_get", "automation_externalRef_list", "automation_externalRef_refreshStatus", "automation_externalRef_resolveAnchor", "automation_externalRef_upsert",
     "automation_trace_list", "automation_trace_timeline",
+    // BP79: Outside connection health & circuit breakers + optional OTel GenAI telemetry for outside agents (model-free ready).
+    "automation_health_get", "automation_health_list", "automation_health_probe", "automation_health_recordObservation",
+    "automation_outsideAgents_telemetry_record", "automation_outsideAgents_telemetry_summary",
     // BP52 Step C: incoming-webhook flow starters with HMAC signature verification and secret rotation.
     "automation_webhook_create", "automation_webhook_get", "automation_webhook_list", "automation_webhook_update", "automation_webhook_rotatesecret", "automation_webhook_delete",
     // The calendar's tools: time for programs and business calendars (G4), saving the organization's calendars being administration;
@@ -176,9 +181,10 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Built-in Chat works out of the box on SQLite and PostgreSQL without Matrix/Tuwunel, exposing its full MCP toolset.
     "chat_agent_appoint", "chat_agent_ask", "chat_agent_feedback", "chat_agent_get", "chat_agent_home",
     "chat_agent_mode_set", "chat_agent_sources", "chat_agent_stop", "chat_agent_update", "chat_call_start",
-    "chat_conversation_browse", "chat_conversation_create", "chat_conversation_delete", "chat_conversation_get",
+    "chat_conversation_browse", "chat_conversation_clear", "chat_conversation_create", "chat_conversation_delete", "chat_conversation_get",
     "chat_conversation_history_set", "chat_conversation_join", "chat_conversation_leave", "chat_conversation_list",
-    "chat_conversation_self", "chat_conversation_update", "chat_digest_get", "chat_digest_subscribe",
+    "chat_conversation_self", "chat_conversation_update", "chat_digest_get", "chat_digest_subscribe", "chat_direct_find",
+    "chat_ephemeral_create", "chat_ephemeral_display", "chat_ephemeral_end", "chat_ephemeral_timer_set",
     "chat_faq_list", "chat_faq_update", "chat_file_check", "chat_file_grant", "chat_file_list",
     "chat_flag_list", "chat_flag_resolve", "chat_flowmessage_preview", "chat_forward_preview",
     "chat_forwardrule_create", "chat_forwardrule_customize", "chat_forwardrule_list", "chat_forwardrule_members",
@@ -226,8 +232,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "knowledge_expertise_search", "knowledge_expertise_mine", "knowledge_expertise_correct", "knowledge_searchbackend_status", "knowledge_searchbackend_test",
     "knowledge_ontology_suggestions", "knowledge_ontology_propose",
     "knowledge_fact_record", "knowledge_facts_list", "knowledge_fact_history", "knowledge_conflict_list", "knowledge_conflict_resolve",
-    // BP92: Forward-only decision evidence extraction controls and status (zero retroactive mining; skips cleanly with zero failed tasks without a model).
-    "knowledge_extraction_evidence_configure", "knowledge_extraction_evidence_run", "knowledge_extraction_evidence_status",
+    // BP92: Forward-only decision evidence extraction (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
     "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
@@ -295,6 +300,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "copilot_meeting_reviewdistribution", "copilot_meeting_distribute",
     "copilot_run_cancel", "copilot_run_read", "copilot_run_steer",
     "copilot_session_list", "copilot_session_read", "copilot_session_remove",
+    // BP80: Model-free deterministic process context & completed-case examples for the secretary (`automation.flows`).
+    "copilot_process_context",
     // Times in natural language read under an explicit frame (G8).
     "copilot_time_resolve",
     // Drive-backed temporary upload folder for Copilot attachments.
@@ -344,31 +351,29 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "decisions_material_attach", "decisions_material_detach",
     "decisions_recommend", "decisions_decide", "decisions_action_link",
     "decisions_proposal_list", "decisions_proposal_confirm", "decisions_proposal_decline",
-    // BP74: Unified decision rights delegations, "who decides this?", guidance routing, and delegated agent decisions (model-free ready).
-    "authorization_decisionRights_delegation_grant", "authorization_decisionRights_delegation_list", "authorization_decisionRights_delegation_revoke",
+    // BP74: "who decides this?", guidance routing, and delegated agent decisions (decisions.core; authorization_decisionRights_* is gated by decisions.governance under BP93).
     "copilot_decisions_route",
     "decisions_rights_whoDecides", "decisions_agent_decide", "decisions_agent_review", "decisions_agent_reopen", "decisions_agent_listUnreviewed",
     // BP77: Separated stage timings, graded outside outcomes, and bitemporal decision outcome ladder (model-free ready).
     "automation_stages_record", "automation_stages_summary",
     "automation_outcomes_record", "automation_outcomes_list", "automation_outcomes_summary",
     "decisions_outcome_recordStep", "decisions_outcome_withdrawStep", "decisions_outcome_list",
-    // BP89: Bitemporal decision evidence items, PROV-O lineage, independent-origin counting, and decision anchor resolution (model-free ready).
+    // BP89: Bitemporal decision evidence items and decision anchor resolution (`decisions_evidence_explain` & `decisions_evidence_mine` are gated by `decisions.governance`, default OFF under BP93).
     "decisions_anchor_resolve",
     "decisions_evidence_list", "decisions_evidence_add", "decisions_evidence_update", "decisions_evidence_withdraw",
-    "decisions_evidence_confirm", "decisions_evidence_explain", "decisions_evidence_mine",
-    // BP90: Non-voting one-action stances, proposals, and S.1 stance measures (model-free ready).
-    "decisions_stance_propose", "decisions_stance_set", "decisions_stance_withdraw", "decisions_stance_list", "decisions_stance_measures",
+    "decisions_evidence_confirm",
+    // BP90: Non-voting one-action stances (`decisions.governance`, default OFF under BP93) are omitted until enabled.
     // BP75: Decision briefs (read/list/share), bitemporal rationale history/record, rights-filtered precedents, and explicit conditions (model-free ready; brief.generate & rationale.draft require a model for humans).
     "decisions_brief_get", "decisions_brief_list", "decisions_brief_share",
     "decisions_condition_add", "decisions_condition_list",
     "decisions_precedent_exceptionCount", "decisions_precedent_search",
     "decisions_rationale_history", "decisions_rationale_record",
-    // BP76: Decision types (read), context completeness, and post-decision reviews (model-free ready; admin type CRUD, holds, measures, and datasets are admin/model-gated).
-    "decisions_context_completeness",
+    // BP76: Lightweight post-decision reviews (decisions.core); types, completeness, holds, measures, and datasets are gated by decisions.governance / ai.operations under BP93.
     "decisions_review_complete", "decisions_review_get", "decisions_review_list", "decisions_review_schedule", "decisions_review_triggerDue",
-    "decisions_type_get", "decisions_type_list",
-    // BP92: Batched inferred evidence extraction inbox for decision owners (model-free ready).
-    "decisions_extraction_inbox",
+    // BP83-Lite: Lightweight decision time controls (deadline, option closing, validity windows, supersession, task links; decisions.core).
+    "decisions_time_checkDue", "decisions_time_get", "decisions_time_linkTask", "decisions_time_set",
+    // BP84-Lite: decisions_policy_* (`policies`, default OFF under BP93) is omitted until enabled.
+    // BP92: decisions_extraction_inbox (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     // Outside subscriptions are the host's, as tasks are (X1).
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),

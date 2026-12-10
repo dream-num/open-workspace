@@ -125,6 +125,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
     });
     expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
     const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
+    await page.request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, {
+      data: { suiteId: "ai.operations", enabled: true },
+    });
 
     try {
       // 1. Drive shell chrome: App Launcher, Notification Bell filter chips, New menu, Tasks side panel
@@ -406,6 +409,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       errors.assertClean("end-user apps");
     } finally {
+      await page.request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
       if (stubConnId) {
         await page.request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
       }
@@ -424,6 +428,9 @@ test.describe("UI polish, layout & interactive health audit", () => {
     });
     expect(stubConnRes.ok(), await stubConnRes.text()).toBe(true);
     const stubConnId = ((await stubConnRes.json()) as { id: string }).id;
+    await hedy.request.post(`${ACCOUNTS_PAGE}/workspace-api/capabilities/admin.featureSuites.set`, {
+      data: { suiteId: "ai.operations", enabled: true },
+    });
     await hedy.reload();
 
     try {
@@ -568,6 +575,7 @@ test.describe("UI polish, layout & interactive health audit", () => {
 
       errors.assertClean("Admin Console");
     } finally {
+      await hedy.request.post(`${ACCOUNTS_PAGE}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
       if (stubConnId) {
         await hedy.request.post(`${ACCOUNTS_PAGE}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConnId } }).catch(() => undefined);
       }

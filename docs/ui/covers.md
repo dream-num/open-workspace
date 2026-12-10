@@ -80,7 +80,9 @@ The page's queue handles one file at a time, and the server draws one picture at
 | Slides | Slide 1 | Shown whole, with space above and below |
 | Whiteboard | Everything on the current page, with a margin of 80 | Shown whole; the board's own background continues around it |
 | Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover keeps the grid only | Full width from the top |
-| PDF, uploads | Not supported: the screenshot package has no PDF type. Pictures and videos get their thumbnail at upload | A sketch or the type icon |
+| PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
+| Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | Imported in memory via `@univerjs-pro/exchange-node` without modifying the original file, then rendered by `services/covers` | Same framing as the matching native kind (`slide` shown whole) |
+| Other uploads | Pictures and videos get their thumbnail at upload; other binaries show their glyph and type label | Icon and type label |
 
 A template file that was never opened has no snapshot and keeps its drawn sketch until it has been opened and closed once. An empty whiteboard has nothing to draw.
 
@@ -88,23 +90,25 @@ A template file that was never opened has no snapshot and keeps its drawn sketch
 
 | Place | Holds |
 | --- | --- |
-| The browser's IndexedDB, store `covers` | Keyed by file id: a WebP picture, its size, the content version it was drawn from, and the color at its edge (the background for covers shown whole) |
-| `savedAt` on the file | When the content was last saved. It is the cover's version; a file never saved uses its creation time |
+| Server `BLOB_STORAGE.area("covers")` | Authoritative server-side persisted PNGs (`c-<hash>-<revision>.png` and optional `.crop` sidecar) shared across every device, user, Drive grid, Search results, Product Home, Mail card, and Chat `ResourceCard` (both local disk and S3) |
+| The browser's IndexedDB, store `covers` | Lightweight local WebP cache (640px wide, 2 to 8 KB) keyed by file id and revision for instant zero-flicker rendering |
+| `savedAt` / `modifiedAt` on the file | The file's content revision (`contentRevision`). Updating a file writes a new revision key and removes the previous revision's blobs |
 
-A cover is stored 640px wide, more than twice a card's width, so it stays sharp on a dense screen. One takes 2 to 8 KB. Copying a file copies its cover; deleting it for good deletes the cover. Covers are a cache in each browser even when the files are on the server.
+Protected (EN2) and `noDownload` / `noPreview` label-restricted files never have covers generated or served. All cover responses carry `Cache-Control: private, no-store` so access revocation takes effect immediately (ENT-012).
 
 ## Server interface
 
 | Interface | Note |
 | --- | --- |
 | `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `unconfigured` without a provider, `unavailable` when the provider cannot be reached, `page` for a missing render page or `browser` for a missing browser |
-| `POST /workspace-api/cover/:unit` | `unit` is `sheet`, `doc`, `slide`, `board` or `base`. The body is the snapshot as JSON, up to 64 MB. The answer is `image/png`, with the header `X-Cover-Crop: left,top,width,height` when only part of it is the cover. Content that cannot be drawn (an empty board, a size beyond the limit) answers 422, and the page does not ask again until the content changes. A failure of the renderer itself (a timeout, a lost browser) answers 503, and the page tries once more after 5 seconds. An unknown unit answers 404 |
+| `GET /workspace-api/files/:id/cover` | Authorized persisted file cover endpoint (DS2). Checks Drive read access and EN2 protection, returns cached PNG from `BLOB_STORAGE` in O(1) when the revision matches, or renders and persists once (single-flight) for native Univer files, native PDFs, and uploaded Office/PDF originals. Reports `X-Cover-Revision` and optional `X-Cover-Crop` |
+| `POST /workspace-api/cover/:unit` | Direct snapshot rendering for `sheet`, `doc`, `slide`, `board`, or `base` (kept for browser-only local mode and direct snapshot tools). Answers `image/png` with optional `X-Cover-Crop` |
 
-The [workspace adapter](../../modules/office/server/covers) forwards authorized calls to the [optional service](../../services/covers), which has one shared render runtime, a serial queue, 15 seconds per picture, at most 12 million pixels per picture. A file that cannot be drawn does not affect the next; after a lost browser or a timeout the next picture starts the browser again. Covers do not go through the exchange service and use none of the export allowance. The MCP capability is `office.page.render`.
+The [workspace adapter](../../modules/office/server/covers) listens to committed Drive events (`files.file.created`, `files.file.saved`, `files.file.deleted`, `files.file.changed`, `authorization.protection.changed`): new or uncovered files pre-render immediately (`0s`), while continuous edits to files that already have a cover debounce by `WORKSPACE_COVERS_DEBOUNCE_SECONDS` (default `30s`, max-wait `300s`). The MCP and CLI capabilities are `office.file.cover` (by Drive file id) and `office.page.render` (by raw snapshot).
 
 ## What it needs
 
-Follow the [service setup](../../services/covers/README.md) to start the optional compose profile or connect a separate provider. **Settings › File covers** shows its readiness. The development browser license is the default. The service can use a deployment's own browser license through `VITE_UNIVER_LICENSE`.
+On bare metal, `pnpm start` and `pnpm dev` auto-manage `services/covers` locally — reusing an installed Chrome/Chromium/Edge binary or downloading `chrome-headless-shell` into `.data/render-browser` in the background without Docker. Run `pnpm covers` (`status`, `install`, or `--download`) at any time to check or set up covers manually, or follow [services/covers/README.md](../../services/covers/README.md) for Docker Compose (`--profile covers`) or an external provider via `WORKSPACE_COVERS_URL`. **Settings › File covers** shows live readiness.
 
 ## Time and resources
 
@@ -122,9 +126,7 @@ Measured on 2026-11-19 on Linux with 8 GB of memory:
 
 ## Limits
 
-- The compose renderer runs on a private internal network. Linked external images are unavailable there.
-- **Covers are kept in the browser.** Another device draws them again. The server should draw them itself when a snapshot is saved and keep them next to the file, with the page only fetching the picture, which is what Google Drive does.
+- The compose renderer runs on a private internal network, and the PDF renderer blocks non-loopback requests. Linked external images are unavailable there.
 - **The crop for Smart Tables was measured on the render page of SDK 1.5.2** (table list 251px, toolbar 82px) and has to be measured again when the SDK changes that layout.
 - **A long Smart Doc turned into a paged copy shows page corner marks**, a small difference from its pageless look in the editor.
-- **PDF has no cover.** The PDF renderer the page already loads could draw the first page; this is not done.
-- **There is no manual refresh.** A visible file card retries a temporary failure after 5 seconds. The interval doubles up to one minute. Removing the card cancels its scheduled retry. An undrawable revision waits for a content change.
+- **There is no manual refresh button.** A visible file card retries a temporary failure after 5 seconds (backing off up to one minute). An undrawable revision waits for a content change.

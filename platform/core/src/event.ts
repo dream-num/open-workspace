@@ -34,8 +34,8 @@ export interface EventDefinition {
   data: JsonSchema & { type: "object" };
 }
 
-/** The form of an event's type: the same as a capability's id (plus spec-defined copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, automation.trace.spanRecorded, automation.externalRef.observed, automation.driver.handoverCompleted, and decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
-export const EVENT_TYPE = /^(?:copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|automation\.(?:trace\.spanRecorded|externalRef\.observed|driver\.handoverCompleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
+/** The form of an event's type: the same as a capability's id (plus spec-defined admin.featureSuites.updated, copilot.feedbackRequest.started/ended, calendar.externalAccount.synced, authorization.decisionRights.updated/deleted, automation.trace.spanRecorded, automation.externalRef.observed, automation.driver.handoverCompleted, and decisions.policy.inForce, decisions.agentDecision.*, and decisions.outcome.stepRecorded/stepWithdrawn). */
+export const EVENT_TYPE = /^(?:admin\.featureSuites\.updated|copilot\.feedbackRequest\.(?:started|ended)|calendar\.externalAccount\.synced|authorization\.decisionRights\.(?:updated|deleted)|automation\.(?:trace\.spanRecorded|externalRef\.observed|driver\.handoverCompleted)|decisions\.(?:policy\.inForce|agentDecision\.(?:proposed|decided|reopened)|outcome\.(?:stepRecorded|stepWithdrawn))|[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){2,})$/;
 
 /**
  * An event as it is published: the attributes of CloudEvents 1.0 and, as CloudEvents extensions (lower-case

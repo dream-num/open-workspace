@@ -107,7 +107,7 @@ export function chatRecipients(deps: RecipientDeps) {
       for (const place of places) {
         // Enough to say there are more: what is not read is not needed.
         if (insideCount > limit) break;
-        if (place.kind === "self") continue;
+        if (place.kind === "self" || place.kind === "ephemeral") continue;
         const others = (members.get(place.id) ?? []).filter((user) => user !== context.actor.id).map((user) => people.get(user)).filter((person) => person !== undefined);
         if (place.kind === "direct") {
           const other = others[0];

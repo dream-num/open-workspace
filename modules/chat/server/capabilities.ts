@@ -4,8 +4,8 @@ import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
   CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
-  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, thirdPartyAppsPolicies, threadTaskSchema,
-  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
+  externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
+  transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
 import { mentionSchema } from "@open-workspace/chat-contracts/text";
 import { callViewSchema } from "@open-workspace/core/call";
@@ -13,7 +13,8 @@ import { recipientCapabilities, type RuleRecipient, type RecipientSearchInput, t
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
-import { agentFaceSchema } from "@open-workspace/core/agent-face";
+import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
+import { directoryMemberStates } from "@open-workspace/core/people";
 import { spaceAgentModes } from "@open-workspace/core/space-agent";
 import { administers } from "@open-workspace/core/organization";
 import { departmentSettingIdSchema } from "@open-workspace/core/configuration";
@@ -68,7 +69,7 @@ const conversation: JsonSchema = {
     mentionableConnectors: { type: "array", items: chatConnectorSchema },
     mentionableOrganizationAgents: { type: "array", items: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" }, face: agentFaceSchema } } },
     agent: { type: "object", required: ["kind", "id", "name", "mode"], description: "The space's agent while one is appointed: which agent, whose it is and its mode. Read its duties and sources with chat.agent.get.",
-      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
+      properties: { kind: { enum: ["personal", "organization"] }, id: { type: "string", description: "The agent's account: what a mention of it names." }, name: { type: "string" }, of: person, owner: agentOwnerBadgeSchema, face: agentFaceSchema, mode: { enum: [...spaceAgentModes] },
         summaries: { const: true, description: "Its duty of summaries is on: each reader may ask chat.agent.catchup for a private catch-up on their unread messages." },
         todos: { const: true, description: "Its duty of to-dos is on: the space's agent tracks commitments, reminders and weekly task lists." },
         meetings: { const: true, description: "Its duty of arranging meetings is on: members may ask it to find a time and schedule meetings for the space." },
@@ -76,7 +77,10 @@ const conversation: JsonSchema = {
         standups: { const: true, description: "Its duty of daily stand-ups is on: the agent asks participants on working days and posts the compiled digest." } } },
     role: { type: "string", enum: ["member", "manager"] }, external: { type: "boolean", description: "Whether a guest is a member." },
     allowsGuests: { type: "boolean" }, discoverable: { type: "boolean" }, settings: { type: "object", properties: { membersMayAdd: { type: "boolean" }, everyone: { type: "string" }, agentMessageAnswers: { type: "boolean" }, knowledgeTopics: { type: "boolean" }, joinApproval: { type: "boolean" } } },
-    starred: { type: "boolean" }, muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
+    starred: { type: "boolean" }, pinned: { type: "boolean", description: "Whether the caller pinned this conversation, independent of starring." },
+    pinnedAt: { type: "integer", description: "When the caller pinned this conversation, in milliseconds since 1970." },
+    clearedBeforePosition: { type: "integer", description: "Monotonic personal clear floor: messages at or before this position are hidden for this reader." },
+    muted: { type: "boolean" }, notify: { type: "string", enum: [...notifyLevels] },
     unread: { type: "integer", description: "Unread messages of the main timeline." }, threadUnread: { type: "integer", description: "Followed threads with unread replies." },
     mentions: { type: "integer", description: "Unread messages that mention the caller." }, readPosition: { type: "integer" }, createdAt: { type: "integer" }, lastActivityAt: { type: "integer" },
     last: {
@@ -101,6 +105,7 @@ const conversation: JsonSchema = {
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
     historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },
+    historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before new ordinary messages sent with history off expire." },
     takeBack: {
       type: "object",
       required: ["mode", "windowMinutes", "reedit", "reeditMinutes"],
@@ -112,14 +117,55 @@ const conversation: JsonSchema = {
         reeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
       },
     },
+    messageWindows: {
+      type: "object",
+      required: ["editEnabled", "editWindowMinutes", "deleteEnabled", "deleteWindowMinutes"],
+      description: "Independent organization switches and age windows for authors editing and deleting ordinary messages.",
+      properties: {
+        editEnabled: { type: "boolean" },
+        editWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+        deleteEnabled: { type: "boolean" },
+        deleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+      },
+    },
+    ephemeral: {
+      type: "object",
+      required: ["initiator", "readSeconds", "unreadSeconds", "canEnd"],
+      description: "Active timer and session metadata for a 1:1 ephemeral plain-text conversation (CHAT-158 to CHAT-160).",
+      properties: {
+        initiator: { type: "string" },
+        readSeconds: { type: "integer", minimum: 1 },
+        unreadSeconds: { type: "integer", minimum: 1 },
+        canEnd: { const: "both" },
+        endedAt: { type: "integer" },
+        endedBy: { type: "string" },
+      },
+    },
+    peerState: { type: "string", enum: [...directoryMemberStates], description: "For a direct conversation: lifecycle standing of the other participant when not active." },
+    peerDeparted: { type: "boolean", description: "For a direct conversation: true when the other participant has departed or been erased." },
+  },
+};
+const ephemeralPolicySchema: JsonSchema = {
+  type: "object",
+  required: ["enabled", "minReadSeconds", "maxReadSeconds", "defaultReadSeconds", "minUnreadSeconds", "maxUnreadSeconds", "defaultUnreadSeconds"],
+  properties: {
+    enabled: { type: "boolean" },
+    minReadSeconds: { type: "integer", minimum: 5, maximum: 604_800 },
+    maxReadSeconds: { type: "integer", minimum: 5, maximum: 2_592_000 },
+    defaultReadSeconds: { type: "integer", minimum: 5, maximum: 2_592_000 },
+    minUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
+    maxUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
+    defaultUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
   },
 };
 const chatPolicySchema: JsonSchema = {
   type: "object",
-  required: ["historyDefault", "historyDefaultLocked", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "linkCardsWorkspace", "outsideLinkPreviews", "outsideLinkPreviewsWithGuests", "linkPreviewBlockedDomains", "linkPreviewAllowedDomains", "linkPreviewCacheMinutes"],
+  required: ["historyDefault", "historyDefaultLocked", "historyToggleAllowedBy", "historyOffExpiryHours", "messageExpiryDays", "autoAcceptInvitations", "externalMessaging", "externalSpaces", "fileSharing", "externalFileSharing", "thirdPartyApps", "thirdPartyAppsAllowlist", "trustedDomainsOnly", "identityAppAccess", "messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes", "messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes", "linkCardsWorkspace", "outsideLinkPreviews", "outsideLinkPreviewsWithGuests", "linkPreviewBlockedDomains", "linkPreviewAllowedDomains", "linkPreviewCacheMinutes"],
   properties: {
     historyDefault: { type: "string", enum: [...historyDefaults] },
     historyDefaultLocked: { type: "boolean" },
+    historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles] },
+    historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168 },
     messageExpiryDays: { type: "integer", minimum: 0 },
     autoAcceptInvitations: { type: "boolean" },
     externalMessaging: { type: "string", enum: [...externalPolicies] },
@@ -134,6 +180,11 @@ const chatPolicySchema: JsonSchema = {
     recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080 },
     recallReedit: { type: "boolean" },
     recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60 },
+    messageEditEnabled: { type: "boolean" },
+    messageEditWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+    messageDeleteEnabled: { type: "boolean" },
+    messageDeleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080 },
+    ephemeral: ephemeralPolicySchema,
     linkCardsWorkspace: { type: "boolean" },
     outsideLinkPreviews: { type: "boolean" },
     outsideLinkPreviewsWithGuests: { type: "boolean" },
@@ -162,6 +213,7 @@ const fileCard: JsonSchema = {
   type: "object", required: ["id", "state"], description: "A Drive file as Drive resolves it for the reader; a restricted card says nothing of the file.",
   properties: { id: { type: "string" }, state: { type: "string", enum: ["ok", "restricted", "trashed", "deleted"] }, name: { type: "string" }, kind: { type: "string" }, mediaType: { type: "string" }, size: { type: "number" }, canShare: { type: "boolean" },
     shared: { type: "string", enum: ["viewer", "editor"], description: "Its posting shared it with the conversation: its members can view, or edit, it." },
+    preview: { type: "string", description: "Optional thumbnail data URL generated at upload time, exposed only to authorized readers." },
     card: resolvedCardSchema },
 };
 const waveform: JsonSchema = {
@@ -191,6 +243,19 @@ const message = {
     links: { type: "array", items: resolvedCardSchema, description: "Workspace resource links recognized in this message, resolved per reader." },
     meeting, linkPreview: outsideLinkPreviewSchema, meetingProposal: spaceMeetingViewSchema, poll: chatPollViewSchema, survey: chatSurveyViewSchema, voice, task: threadTaskSchema,
     edited: { type: "integer" }, removed: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" }, kind: { type: "string", enum: [...removalKinds] }, mode: { type: "string", enum: [...messageTakeBackModes] } } },
+    expiresAt: { type: "integer", description: "Effective server expiry timestamp in epoch milliseconds when the message has a history-off or ephemeral deadline." },
+    readTriggeredAt: { type: "integer", description: "Server timestamp when recipient first displayed an ephemeral message." },
+    ephemeral: {
+      type: "object",
+      required: ["readSeconds", "unreadSeconds", "unreadExpiresAt", "expiresAt"],
+      properties: {
+        readSeconds: { type: "integer" },
+        unreadSeconds: { type: "integer" },
+        unreadExpiresAt: { type: "integer" },
+        readTriggeredAt: { type: "integer" },
+        expiresAt: { type: "integer" },
+      },
+    },
     reactions: { type: "array", items: { type: "object", properties: { emoji: { type: "string" }, count: { type: "integer" }, mine: { type: "boolean" }, people: { type: "array", items: { type: "string" } } } } },
     replies: { type: "object", description: "For a message of the main timeline, its thread as this reader sees it, and whether it was resolved.", properties: { resolved: { type: "object", properties: { at: { type: "integer" }, by: { type: "string" } } }, replies: { type: "integer" }, unread: { type: "integer" }, mentions: { type: "integer" }, repliers: { type: "array", items: person }, lastAt: { type: "integer" }, following: { type: "boolean" } } },
     notice: { type: "object", description: "Something that happened to the conversation, such as people added with the history they were given, or its agent appointed, its mode changed or its appointment ended.", properties: { kind: { type: "string" } } },
@@ -278,7 +343,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       };
     },
   });
-  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"]; openWorld?: boolean }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
+  const command = (definition: Omit<CapabilityDefinition, keyof typeof base | "kind" | "requires" | "effect"> & { version?: number; effect?: CapabilityDefinition["effect"]; openWorld?: boolean; channels?: CapabilityDefinition["channels"] }, run: (input: Input, context: ExecutionContext) => unknown): Capability<Input> => ({
     definition: { ...base, kind: "command", effect: "write", requires: { scopes: ["write"] }, ...definition }, availability, run,
   });
   /**
@@ -322,13 +387,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       definition: {
         ...base, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] }, id: "chat.status.get",
         acts: [{ act: "read", resource: "workspace.module" }],
-        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, what to do when not, and whether the caller can forward to inbox or add to Tasks along with their recent quick reactions.",
+        description: "Says whether Chat works in the caller's organization: whether a message server is set, whether it answers now, what to do when not, the organization's ephemeral conversation policy bounds, and whether the caller can forward to inbox or add to Tasks along with their recent quick reactions.",
         input: object({}), output: {
           type: "object", required: ["configured", "ready"],
           properties: {
             configured: { type: "boolean" },
             ready: { type: "boolean" },
             reason: { type: "string" },
+            ephemeral: ephemeralPolicySchema,
             hasMailbox: { type: "boolean", description: "Whether the caller has a workspace mailbox for Forward to inbox." },
             hasTasks: { type: "boolean", description: "Whether Tasks is installed and enabled for Add to Tasks." },
             quickReactions: { type: "array", items: { type: "string" }, description: "The caller's three recent quick-reaction emoji." },
@@ -336,13 +402,14 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         },
       },
       run: async (_input: Input, context: ExecutionContext) => {
-        const [state, hasMailbox, hasTasks, quickReactions] = await Promise.all([
+        const [state, ephemeral, hasMailbox, hasTasks, quickReactions] = await Promise.all([
           deps.provider.state(context.workspace),
+          deps.settings.ephemeral(context.workspace),
           chat.hasMailbox(context),
           chat.hasTasks(context),
           chat.quickReactions(context),
         ]);
-        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), hasMailbox, hasTasks, quickReactions };
+        return { configured: state.configured, ready: state.ready, ...(state.reason ? { reason: state.reason } : {}), ephemeral, hasMailbox, hasTasks, quickReactions };
       },
     },
     query({
@@ -358,6 +425,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({ conversation: conversationId }, ["conversation"]), output: conversation,
     }, (input, context) => chat.conversation(context, id(input))),
     query({
+      id: "chat.direct.find",
+      acts: [{ act: "read", resource: "chat.conversation" }],
+      description: "Finds the existing 1-on-1 direct message conversation between the caller and another user without creating one. Works when the other user is active, departed, or erased. Answers with the conversation id if one exists and the caller is an active member, or an empty object otherwise.",
+      input: object({ user: string("The other user's id.") }, ["user"]),
+      output: object({ conversation: string("The existing direct message conversation id, when one exists.") }),
+    }, (input, context) => chat.findDirect(context, String(input.user))),
+    query({
       id: "chat.conversation.browse",
       acts: [{ act: "read", resource: "chat.conversation" }],
       description: "Lists the spaces of the organization a member may find and join, with whether the caller is in each. Guests cannot browse. Join one with chat.conversation.join.",
@@ -369,7 +443,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }, { act: "add_member", resource: "chat.conversation", reaches: ["people"], when: "people" }],
       description: "Starts a conversation: a direct message with one person (the existing one if there is one), a group conversation with two or more, or a named space whose maker manages it. A space may allow the organization's guests, chosen now. People are user ids from organization.member.list.",
       input: object({
-        kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
+        kind: { type: "string", enum: conversationKinds.filter((kind) => kind !== "self" && kind !== "ephemeral") }, people: { type: "array", items: { type: "string" }, description: "The others in it, by user id." },
         name: { type: "string", description: "A space's name." }, description: { type: "string", description: "What a space is for." },
         allowsGuests: { type: "boolean", description: "Whether a space or external group admits the organization's guests. Only chosen when it is made." },
         allowExternal: { type: "boolean", description: "Alias of allowsGuests: whether external members (guests) may join this space or group." },
@@ -446,6 +520,78 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       input: object({}), output: conversation,
     }, (_input, context) => chat.self(context)),
     command({
+      id: "chat.ephemeral.create", idempotent: false,
+      channels: ["http", "mcp", "cli"],
+      leftOut: { automation: "Ephemeral conversations never expose bodies or trigger automated flows." },
+      acts: [{ act: "create", resource: "chat.conversation", reaches: ["people"] }],
+      description: "Starts a distinct one-to-one ephemeral plain-text conversation alongside the caller's ordinary direct message with another person, without altering the ordinary direct message. Requires ephemeral conversations to be enabled by the organization and respects external messaging and legal-hold preservation policies.",
+      input: object({
+        person: string("The other participant's user id."),
+        readSeconds: { type: "integer", minimum: 5, maximum: 2_592_000, description: "Optional read-triggered self-destruct duration in seconds within organization limits." },
+        unreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000, description: "Optional unread message lifetime in seconds within organization limits." },
+      }, ["person"]),
+      output: conversation,
+    }, (input, context) => chat.createEphemeral(context, input as { person: string; readSeconds?: number; unreadSeconds?: number })),
+    command({
+      id: "chat.ephemeral.timer.set", idempotent: true,
+      channels: ["http", "mcp", "cli"],
+      leftOut: { automation: "Ephemeral conversations never expose bodies or trigger automated flows." },
+      acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
+      description: "Updates the read timer and unread lifetime of an active ephemeral conversation for future messages only. Initiator only; existing messages keep their already-assigned deadlines.",
+      input: object({
+        conversation: conversationId,
+        readSeconds: { type: "integer", minimum: 5, maximum: 2_592_000, description: "New read-triggered self-destruct duration in seconds within organization limits." },
+        unreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000, description: "New unread message lifetime in seconds within organization limits." },
+      }, ["conversation", "readSeconds", "unreadSeconds"]),
+      output: conversation,
+    }, (input, context) => chat.setEphemeralTimer(context, input as { conversation: string; readSeconds: number; unreadSeconds: number })),
+    command({
+      id: "chat.ephemeral.display", idempotent: true,
+      channels: ["http", "mcp", "cli"],
+      leftOut: { automation: "Ephemeral conversations never expose bodies or trigger automated flows." },
+      acts: [{ act: "mark_read", resource: "chat.conversation", target: "conversation" }],
+      description: "Batched confirmation that a focused, visible recipient timeline displayed specific incoming ephemeral message ids. Atomically starts each message's read countdown once; sender views and repeat recipient displays never start or extend the countdown.",
+      input: object({
+        conversation: conversationId,
+        messages: { type: "array", items: { type: "string", minLength: 1 }, minItems: 1, maxItems: 200, description: "Displayed incoming ephemeral message ids." },
+      }, ["conversation", "messages"]),
+      output: {
+        type: "object",
+        required: ["updated"],
+        properties: {
+          updated: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["id", "expiresAt", "readTriggeredAt"],
+              properties: {
+                id: { type: "string" },
+                expiresAt: { type: "integer" },
+                readTriggeredAt: { type: "integer" },
+              },
+            },
+          },
+        },
+      },
+    }, (input, context) => chat.displayEphemeral(context, input as { conversation: string; messages: string[] })),
+    command({
+      id: "chat.ephemeral.end", idempotent: true, effect: "destructive",
+      channels: ["http", "mcp", "cli"],
+      leftOut: { automation: "Ephemeral conversations never expose bodies or trigger automated flows." },
+      acts: [{ act: "delete", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
+      description: "Explicitly ends an ephemeral conversation for both participants, immediately stopping further sends and terminating participant access to all session messages while honoring active legal holds.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: {
+        type: "object",
+        required: ["conversation", "endedAt", "endedBy"],
+        properties: {
+          conversation: { type: "string" },
+          endedAt: { type: "integer" },
+          endedBy: { type: "string" },
+        },
+      },
+    }, (input, context) => chat.endEphemeral(context, { conversation: id(input) })),
+    command({
       id: "chat.conversation.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
       description: "Changes a space's name, description or settings (who may add people, who may mention everyone), whether it can be found, or turns guests off once none remain; or makes a group conversation a space with a name. Managers only, never guests.",
@@ -460,7 +606,7 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.conversation.history.set", idempotent: true,
       acts: [{ act: "edit", resource: "chat.conversation", target: "conversation", reaches: ["people"] }],
-      description: "Turns history on or off for an individual Chat conversation, honoring the organization's lock on conversation history. Space managers set it for spaces; participants set it for direct and group conversations.",
+      description: "Turns history on or off for an individual Chat conversation, honoring the organization's history lock and chat.historyToggleAllowedBy policy. Messages accepted while history is off receive a send-based expiry deadline (chat.historyOffExpiryHours, default 24 hours); toggling history never mutates earlier messages' deadlines.",
       input: object({
         conversation: conversationId,
         historyEnabled: { type: "boolean", description: "Whether conversation history should be on (true) or off (false)." },
@@ -502,6 +648,13 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       description: "Leaves a group conversation or a space: its messages and notifications stop reaching the caller. A space left without a manager gets its earliest member who is not a guest.",
       input: object({ conversation: conversationId }, ["conversation"]), output: { type: "object", required: ["conversation", "member"], properties: { conversation: { type: "string" }, member: { type: "boolean" } } },
     }, (input, context) => chat.leave(context, id(input))),
+    command({
+      id: "chat.conversation.clear", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Clears the caller's own visible history in a conversation up to its latest message position across all of their devices, without affecting other members. Subsequent new messages appear normally.",
+      input: object({ conversation: conversationId }, ["conversation"]),
+      output: { type: "object", required: ["conversation", "clearedBeforePosition"], properties: { conversation: { type: "string" }, clearedBeforePosition: { type: "integer", minimum: 0 } } },
+    }, (input, context) => chat.clearHistory(context, id(input))),
     query({
       id: "chat.member.list",
       acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }],
@@ -533,15 +686,19 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
     command({
       id: "chat.preference.update", idempotent: true,
       acts: [{ act: "edit", resource: "chat.preference" }],
-      description: "Sets the caller's own preferences: a conversation starred, muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); whether outside https links they send generate preview cards; or the caller's three quick-reaction emoji.",
+      description: "Sets the caller's own preferences: a conversation starred, pinned (independently of starring), muted, or notifying All, the default (mentions and followed threads) or None; a pause of every Chat notification until a time (null ends it); whether outside https links they send generate preview cards; or the caller's three quick-reaction emoji.",
       input: object({
-        conversation: conversationId, starred: { type: "boolean", description: "Star or unstar the conversation." }, muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." }, notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
+        conversation: conversationId,
+        starred: { type: "boolean", description: "Star or unstar the conversation." },
+        pinned: { type: "boolean", description: "Pin or unpin this conversation at the top of your list, independently of starring." },
+        muted: { type: "boolean", description: "Mute or unmute notifications for the conversation." },
+        notify: { type: "string", enum: [...notifyLevels], description: "Notification level for the conversation." },
         pausedUntil: { type: ["integer", "null"], description: "Milliseconds since 1970 until which nothing notifies; null resumes." },
         outsideLinkPreviews: { type: "boolean", description: "Personal toggle for generating outside https link previews on messages you send." },
         quickReactions: { type: "array", items: { type: "string", minLength: 1 }, maxItems: 3, description: "Up to three recent quick-reaction emoji stored per person across devices." },
       }),
       output: { type: "object", required: ["pausedUntil"], properties: { pausedUntil: { type: ["integer", "null"] }, outsideLinkPreviews: { type: "boolean" }, quickReactions: { type: "array", items: { type: "string" } } } },
-    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
+    }, (input, context) => chat.preference(context, input as { conversation?: string; starred?: boolean; pinned?: boolean; muted?: boolean; notify?: NotifyLevel; pausedUntil?: number | null; outsideLinkPreviews?: boolean; quickReactions?: string[] })),
     query({
       id: "chat.message.list", version: 2, description: "Reads a page of a conversation's main timeline, or of one thread, oldest first: before or after a position, or around a message. Each message has its text, mentions, files as the reader may open them, reactions and, in the timeline, its thread's replies and unread count.",
       // A thread is a resource of its own: reading one asks for it alone, so a task held to its thread can read it (AGP-085).
@@ -571,13 +728,15 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       output: { type: "object", required: ["conversation", "thread", "message"], properties: { conversation: { type: "string" }, thread: { type: "string" }, message: { type: "string" }, reason: { type: "string" } } },
     }, (input, context) => chat.locate(context, input as { conversation: string; thread?: string; message?: string })),
     query({
-      id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words, and optionally one conversation, a sender, and dates. Only what the caller may read now is returned; `cursor` reads on.",
+      id: "chat.message.search", version: 2, description: "Searches the messages of the conversations the caller reads, by words and/or content type (text, image, video, link, file), and optionally one conversation, a sender, and dates. Supply a non-empty query, a type, or both. Only what the caller may read now is returned; `cursor` reads on.",
       acts: [{ act: "read", resource: "chat.message" }],
       input: object({
-        query: { type: "string", minLength: 1 }, conversation: conversationId, sender: string("Only messages by this user id."),
+        query: { type: "string", description: "Words to search for. May be omitted when `type` is provided for type-only browsing." },
+        type: { type: "string", enum: [...searchMessageTypes], description: "Content type filter: text, image, video, link, or file." },
+        conversation: conversationId, sender: string("Only messages by this user id."),
         after: { type: "integer", description: "Sent at or after this time, in milliseconds since 1970." }, before: { type: "integer", description: "Sent before this time." },
         cursor: string("Where the previous answer said to go on."), limit: { type: "integer", minimum: 1, maximum: 50 },
-      }, ["query"]),
+      }),
       output: { type: "object", required: ["results"], properties: { results: { type: "array", items: message }, cursor: { type: "string" } } },
     }, (input, context) => deps.search(context, input as unknown as SearchInput)),
     query({
@@ -1020,6 +1179,8 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         departmentId: departmentSettingIdSchema,
         historyDefault: { type: "string", enum: [...historyDefaults], description: "Default conversation history for new spaces and conversations (on or off)." },
         historyDefaultLocked: { type: "boolean", description: "Lock conversation history so individual conversations cannot override it." },
+        historyToggleAllowedBy: { type: "string", enum: [...historyToggleRoles], description: "Who may toggle per-conversation history when not locked: participants, managers, or admins." },
+        historyOffExpiryHours: { type: "integer", minimum: 1, maximum: 168, description: "Hours after sending before ordinary messages sent with history off expire (1 to 168, default 24)." },
         messageExpiryDays: { type: "integer", minimum: 0, description: "Automatic organization message expiry in days (0 disables expiry)." },
         autoAcceptInvitations: { type: "boolean", description: "Whether internal Chat invitations are accepted automatically." },
         externalMessaging: { type: "string", enum: [...externalPolicies], description: "Policy for direct and group messages with external people." },
@@ -1032,6 +1193,24 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         recallWindowMinutes: { type: "integer", minimum: 2, maximum: 10080, description: "Minutes after sending within which an author may recall a message (2 to 10080, default 1440). Organization-wide only." },
         recallReedit: { type: "boolean", description: "Whether authors may re-edit recalled text messages in the client composer. Organization-wide only." },
         recallReeditMinutes: { type: "integer", minimum: 1, maximum: 60, description: "Minutes after recalling during which re-edit is offered (1 to 60, default 5). Organization-wide only." },
+        messageEditEnabled: { type: "boolean", description: "Whether authors may edit their own ordinary messages (default true). Organization-wide only." },
+        messageEditWindowMinutes: { type: "integer", minimum: 0, maximum: 10080, description: "Minutes after sending within which an author may edit their own ordinary message; 0 = unlimited (default 0). Organization-wide only." },
+        messageDeleteEnabled: { type: "boolean", description: "Whether authors may delete/remove their own ordinary messages (default true). Organization-wide only." },
+        messageDeleteWindowMinutes: { type: "integer", minimum: 0, maximum: 10080, description: "Minutes after sending within which an author may delete/remove their own ordinary message; 0 = unlimited (default 0). Organization-wide only." },
+        ephemeral: {
+          type: "object",
+          additionalProperties: false,
+          description: "Organization-wide ephemeral 1:1 plain-text conversation policy (ships default-off; min <= default <= max for read and unread durations).",
+          properties: {
+            enabled: { type: "boolean" },
+            minReadSeconds: { type: "integer", minimum: 5, maximum: 604_800 },
+            maxReadSeconds: { type: "integer", minimum: 5, maximum: 2_592_000 },
+            defaultReadSeconds: { type: "integer", minimum: 5, maximum: 2_592_000 },
+            minUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
+            maxUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
+            defaultUnreadSeconds: { type: "integer", minimum: 60, maximum: 2_592_000 },
+          },
+        },
         linkCardsWorkspace: { type: "boolean", description: "Whether recognized workspace resource links render as permission-checked cards in Chat." },
         outsideLinkPreviews: { type: "boolean", description: "Whether outside https links fetch server-side preview cards in Chat." },
         outsideLinkPreviewsWithGuests: { type: "boolean", description: "Whether outside link previews are permitted in conversations with guests or external members." },
@@ -1046,12 +1225,20 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
       if (departmentId && ["messageTakeBack", "recallWindowMinutes", "recallReedit", "recallReeditMinutes"].some((field) => input[field] !== undefined)) {
         throw new WorkspaceError("invalid_input", "Message take-back policy is set for the whole organization, not per department.");
       }
+      if (departmentId && ["messageEditEnabled", "messageEditWindowMinutes", "messageDeleteEnabled", "messageDeleteWindowMinutes"].some((field) => input[field] !== undefined)) {
+        throw new WorkspaceError("invalid_input", "Message edit and delete policies are set for the whole organization, not per department.");
+      }
+      if (departmentId && input.ephemeral !== undefined) {
+        throw new WorkspaceError("invalid_input", "Ephemeral conversation policy is set for the whole organization, not per department.");
+      }
       if (departmentId && deps.memberships?.departmentExists && !(await deps.memberships.departmentExists(context.workspace, departmentId))) {
         throw new WorkspaceError("not_found", "This department is unavailable.");
       }
       const fieldMap: readonly [string, string][] = [
         ["historyDefault", "chat.historyDefault"],
         ["historyDefaultLocked", "chat.historyDefaultLocked"],
+        ["historyToggleAllowedBy", "chat.historyToggleAllowedBy"],
+        ["historyOffExpiryHours", "chat.historyOffExpiryHours"],
         ["messageExpiryDays", "chat.messageExpiryDays"],
         ["autoAcceptInvitations", "chat.autoAcceptInvitations"],
         ["externalMessaging", "chat.externalMessaging"],
@@ -1064,6 +1251,10 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         ["recallWindowMinutes", "chat.recallWindowMinutes"],
         ["recallReedit", "chat.recallReedit"],
         ["recallReeditMinutes", "chat.recallReeditMinutes"],
+        ["messageEditEnabled", "chat.messageEditEnabled"],
+        ["messageEditWindowMinutes", "chat.messageEditWindowMinutes"],
+        ["messageDeleteEnabled", "chat.messageDeleteEnabled"],
+        ["messageDeleteWindowMinutes", "chat.messageDeleteWindowMinutes"],
         ["linkCardsWorkspace", "chat.linkCards.workspace"],
         ["outsideLinkPreviews", "chat.linkPreviews.outside"],
         ["outsideLinkPreviewsWithGuests", "chat.linkPreviews.withGuests"],
@@ -1078,6 +1269,45 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         if (input[field] === undefined) continue;
         const current = await deps.configuration.stored(key, scope, place);
         requests.push({ key, value: input[field], expectedVersion: current.version, actor: context.actor.id });
+      }
+      const ephemeralPatch = input.ephemeral as Partial<EphemeralPolicy> | undefined;
+      if (ephemeralPatch && typeof ephemeralPatch === "object") {
+        const currentPolicy = await deps.settings.ephemeral(context.workspace);
+        const merged: EphemeralPolicy = {
+          enabled: ephemeralPatch.enabled ?? currentPolicy.enabled,
+          minReadSeconds: ephemeralPatch.minReadSeconds ?? currentPolicy.minReadSeconds,
+          maxReadSeconds: ephemeralPatch.maxReadSeconds ?? currentPolicy.maxReadSeconds,
+          defaultReadSeconds: ephemeralPatch.defaultReadSeconds ?? currentPolicy.defaultReadSeconds,
+          minUnreadSeconds: ephemeralPatch.minUnreadSeconds ?? currentPolicy.minUnreadSeconds,
+          maxUnreadSeconds: ephemeralPatch.maxUnreadSeconds ?? currentPolicy.maxUnreadSeconds,
+          defaultUnreadSeconds: ephemeralPatch.defaultUnreadSeconds ?? currentPolicy.defaultUnreadSeconds,
+        };
+        if (merged.minReadSeconds > merged.maxReadSeconds) {
+          throw new WorkspaceError("invalid_input", "Minimum ephemeral read timer cannot exceed maximum read timer.");
+        }
+        if (merged.defaultReadSeconds < merged.minReadSeconds || merged.defaultReadSeconds > merged.maxReadSeconds) {
+          throw new WorkspaceError("invalid_input", "Default ephemeral read timer must be between the minimum and maximum read timers.");
+        }
+        if (merged.minUnreadSeconds > merged.maxUnreadSeconds) {
+          throw new WorkspaceError("invalid_input", "Minimum ephemeral unread lifetime cannot exceed maximum unread lifetime.");
+        }
+        if (merged.defaultUnreadSeconds < merged.minUnreadSeconds || merged.defaultUnreadSeconds > merged.maxUnreadSeconds) {
+          throw new WorkspaceError("invalid_input", "Default ephemeral unread lifetime must be between the minimum and maximum unread lifetimes.");
+        }
+        const ephemeralFields: readonly [keyof EphemeralPolicy, string][] = [
+          ["enabled", "chat.ephemeral.enabled"],
+          ["minReadSeconds", "chat.ephemeral.minReadSeconds"],
+          ["maxReadSeconds", "chat.ephemeral.maxReadSeconds"],
+          ["defaultReadSeconds", "chat.ephemeral.defaultReadSeconds"],
+          ["minUnreadSeconds", "chat.ephemeral.minUnreadSeconds"],
+          ["maxUnreadSeconds", "chat.ephemeral.maxUnreadSeconds"],
+          ["defaultUnreadSeconds", "chat.ephemeral.defaultUnreadSeconds"],
+        ];
+        for (const [field, key] of ephemeralFields) {
+          if (ephemeralPatch[field] === undefined) continue;
+          const current = await deps.configuration.stored(key, scope, place);
+          requests.push({ key, value: ephemeralPatch[field], expectedVersion: current.version, actor: context.actor.id });
+        }
       }
       if (requests.length) {
         await deps.configuration.changeMany(scope, place, requests, context);

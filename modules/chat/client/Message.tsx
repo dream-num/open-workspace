@@ -5,19 +5,22 @@ import { routes } from "@open-workspace/core/api";
 import type { ResolvedCard, ResolvedCardKind, ResolvedCardOk, ResourceLinkTarget } from "@open-workspace/core/resource-links";
 import { displayDate } from "@open-workspace/client-core/model";
 import { withReturn } from "@open-workspace/core/navigation";
-import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
-import { appById } from "@open-workspace/client-core/apps";
+import type { AgentFace, AgentOwnerBadge, FaceState } from "@open-workspace/core/agent-face";
+import type { DirectoryCard } from "@open-workspace/core/people";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { DecisionStanceSlot, type DecisionStanceProposalTarget } from "@open-workspace/client-core/decision-stance-slot";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
+import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { ResourceCard } from "@open-workspace/client-core/ResourceCard";
 import { DRIVE_FILE_TYPE, DRIVE_FOLDER_TYPE, isDriveFileCardType } from "@open-workspace/client-core/resource-links";
 import { errorText, ProductIcon } from "@open-workspace/client-core/shell";
-import { Bookmark, Check, CircleCheck, CirclePause, EllipsisVertical, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Video } from "@open-workspace/client-core/ui/icons";
-import { viewerFor } from "@open-workspace/client-core/uploads";
+import { Bookmark, Check, CircleCheck, CirclePause, Clock3, EllipsisVertical, File, Globe, Link as LinkIcon, ListChecks, Mail, MessageCircleReply, MoveToInbox, Pencil, Pin, Play, Reply, SmilePlus, Star, StarFilled, Trash2, Undo2, Users, Video } from "@open-workspace/client-core/ui/icons";
+import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { chatApi } from "./api";
 import { EmojiPicker } from "./Emoji";
 import { FileCardAccess } from "./FileCardAccess";
+import { ImageLightbox, InlineVideoCard } from "./MediaViewer";
 import { clock } from "./recording";
 import { MessageText } from "./Text";
 import { ThreadTaskStatus } from "./Task";
@@ -32,11 +35,29 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
  * by this reader (CHAT-021). A removed message leaves "Message removed" so that its thread stays readable (CHAT-012).
  */
 
-export function Avatar({ person, size = 32, state }: { person: ChatPerson & { kind?: string; face?: AgentFace }; size?: number; state?: FaceState }) {
-  const Face = person.face && appById("copilot")?.AgentFace;
-  if (Face && person.face) return <Face face={person.face} seed={person.id} label={person.name} size={size} state={state}/>;
-  return person.kind !== "app" && person.picture ? <img className="ch-avatar" src={person.picture} alt="" width={size} height={size}/>
-    : <span className="ch-avatar" style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden>{[...(person.name.trim() || "?")][0].toUpperCase()}</span>;
+export function Avatar({ person, size = 32, state }: {
+  person: ChatPerson & { kind?: string; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean; of?: string };
+  size?: number;
+  state?: FaceState;
+}) {
+  const isAgentKind = person.kind === "app" || person.kind === "agent" || person.kind === "organizationAgent";
+  if (isAgentKind && (person.face || person.personalAgent || person.organizationAgent || person.owner)) {
+    const resolvedOwner: AgentOwnerBadge | undefined = person.owner
+      ?? (person.organizationAgent || person.kind === "organizationAgent"
+        ? { kind: "organization" }
+        : person.personalAgent && person.of
+          ? { kind: "person", name: person.of }
+          : undefined);
+    return <AgentAvatar agentId={person.id} agentName={person.name} face={person.face} state={state} size={size} owner={resolvedOwner}/>;
+  }
+  const departed = person.state === "departed" || person.state === "erased";
+  const erased = person.state === "erased";
+  if (!erased && person.kind !== "app" && person.picture) {
+    return <img className={`ch-avatar${departed ? " departed" : ""}`} src={person.picture} alt="" width={size} height={size} data-member-state={person.state}/>;
+  }
+  return <span className={`ch-avatar${departed ? " departed" : ""}`} style={{ width: size, height: size, fontSize: Math.round(size * .45) }} aria-hidden data-member-state={person.state}>
+    {erased ? <Users size={Math.max(12, Math.round(size * 0.55))}/> : [...(person.name.trim() || "?")][0].toUpperCase()}
+  </span>;
 }
 
 export function AuthorName({ author }: { author: ChatAuthor }) {
@@ -47,7 +68,39 @@ export function AuthorName({ author }: { author: ChatAuthor }) {
     return <>{author.name}<span className="ch-app-label ch-agent-mark" data-testid="chat-ai-badge" title={t("chat.spaceAgent.markMeans")}>{t("chat.spaceAgent.mark")}</span>
       {author.of && <span className="ch-agent-of">{t("chat.spaceAgent.of", { person: author.of })}</span>}</>;
   }
+  if (author.kind === "person" && author.state === "erased") {
+    return <>{t("chat.deletedUser")}</>;
+  }
   return <>{author.name}{author.kind === "app" && !author.platform && !author.personalAgent && <span className="ch-app-label" data-testid={author.organizationAgent ? "chat-ai-badge" : undefined}>{t(author.organizationAgent ? "chat.organizationAgent" : "chat.appLabel")}</span>}</>;
+}
+
+/** Builds a DirectoryCard fallback for a Chat message sender so PersonCard opens cleanly even without Copilot directory indexing (OFF2). */
+function senderCardOf(sender: ChatAuthor): DirectoryCard | undefined {
+  if (sender.kind === "person") {
+    return {
+      kind: "person",
+      id: sender.id,
+      name: sender.name,
+      ...(sender.email ? { email: sender.email } : {}),
+      ...(sender.picture ? { picture: sender.picture } : {}),
+      ...(sender.external ? { guest: true as const } : {}),
+      ...(sender.state ? { memberState: sender.state } : {}),
+    };
+  }
+  if (sender.personalAgent || sender.organizationAgent) {
+    return {
+      kind: "agent",
+      id: sender.id,
+      name: sender.name,
+      ...(sender.organizationAgent ? { organizationAgent: true as const } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.id ? { of: sender.owner.id } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.name ? { ofName: sender.owner.name } : sender.of ? { ofName: sender.of } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.picture ? { ofPicture: sender.owner.picture } : {}),
+      ...(sender.owner?.kind === "person" && sender.owner.state ? { ofState: sender.owner.state } : {}),
+      ...(sender.face ? { face: sender.face } : {}),
+    };
+  }
+  return undefined;
 }
 
 export function External() {
@@ -131,7 +184,58 @@ export function MessageResourceCard({
   );
 }
 
+/**
+ * Renders an uploaded media attachment (image with in-chat lightbox or video with click-to-play 206 Range streaming;
+ * CHAT-043, CHAT-152), or falls back to the unified LK3 ResourceCard for documents, non-media uploads, and restricted/
+ * trashed/deleted states so unauthorized readers never learn the filename or fetch media bytes.
+ */
+function MediaAttachmentCard({ card, message, conversation, me, viewer }: { card: FileCard; message: ChatMessage; conversation?: ConversationView; me?: string; viewer: "image" | "video" }) {
+  const t = useT();
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [live, setLive] = useState<ResolvedCard>(() => cardFromFile(card));
+  useEffect(() => setLive(cardFromFile(card)), [card]);
+  const imageTriggerRef = useRef<HTMLButtonElement>(null);
+  const Icon = uploadIcon({ name: card.name ?? "", mediaType: card.mediaType }) ?? File;
+  const image = viewer === "image";
+  const video = viewer === "video";
+  const driveHref = fileLink(message, card.id);
+  const name = card.name ?? "";
+  return <div className={`ch-card ${card.shared ? "shared" : ""} ${image ? "ch-card-image" : ""} ${video ? "ch-card-video" : ""}`} role="group" aria-label={t("chat.fileCard", { name })}>
+    {image && (
+      <button
+        ref={imageTriggerRef}
+        type="button"
+        className="ch-preview ch-preview-button"
+        aria-label={t("chat.media.viewImage", { name })}
+        onClick={() => setLightboxOpen(true)}
+      >
+        <img src={card.preview ?? routes.fileContent(card.id)} alt={name} loading="lazy" draggable={false}/>
+      </button>
+    )}
+    {video && <InlineVideoCard card={card} driveHref={driveHref}/>}
+    <a className="ch-card-row" href={driveHref}>
+      <Icon size={20} className="ch-card-icon"/>
+      <span className="ch-card-name">{name}</span>
+      {card.aiDisclosure?.containsAiGenerated && <span className="ch-chip ch-ai-disclosure" data-testid="chat-attachment-ai-badge" title={t("chat.aiDisclosure.fileMeans")}>{t("chat.aiDisclosure.containsAi")}</span>}
+      {card.shared && <span className="ch-chip ch-card-shared">{t(`chat.shared.${card.shared}`)}</span>}
+      <span className="ch-card-open">{t("chat.open")}</span>
+    </a>
+    {live.state === "ok" && conversation && me !== undefined && (
+      <div className="ch-media-access" onClick={(event) => event.stopPropagation()}>
+        <FileCardAccess card={live as ResolvedCardOk} conversation={conversation} me={me} onCardUpdated={setLive}/>
+      </div>
+    )}
+    {lightboxOpen && image && <ImageLightbox card={card} driveHref={driveHref} triggerRef={imageTriggerRef} onClose={() => setLightboxOpen(false)}/>}
+  </div>;
+}
+
 export function Card({ card, message, conversation, me }: { card: FileCard; message: ChatMessage; conversation?: ConversationView; me?: string }) {
+  if (card.state === "ok" && card.kind === "upload") {
+    const viewer = viewerFor({ name: card.name ?? "", mediaType: card.mediaType });
+    if (viewer === "image" || viewer === "video") {
+      return <MediaAttachmentCard card={card} message={message} conversation={conversation} me={me} viewer={viewer}/>;
+    }
+  }
   return <MessageResourceCard card={cardFromFile(card)} message={message} conversation={conversation} me={me} aiDisclosure={card.aiDisclosure}/>;
 }
 
@@ -353,6 +457,14 @@ export function noticeText(notice: Notice, names: (ids: string[]) => string, t: 
     case "space": return t("chat.notice.space", { by: names([notice.by]), name: notice.name });
     case "guests_off": return t("chat.notice.guestsOff", { by: names([notice.by]) });
     case "history": return t(notice.enabled ? "chat.notice.historyOn" : "chat.notice.historyOff", { by: names([notice.by]) });
+    case "ephemeral_timer": {
+      const fmt = (seconds: number) => seconds >= 86_400 && seconds % 86_400 === 0 ? t("chat.ephemeral.unitDays", { count: seconds / 86_400 })
+        : seconds >= 3600 && seconds % 3600 === 0 ? t("chat.ephemeral.unitHours", { count: seconds / 3600 })
+        : seconds >= 60 && seconds % 60 === 0 ? t("chat.ephemeral.unitMinutes", { count: seconds / 60 })
+        : t("chat.ephemeral.unitSeconds", { count: seconds });
+      return t("chat.notice.ephemeralTimer", { by: names([notice.by]), read: fmt(notice.readSeconds), unread: fmt(notice.unreadSeconds) });
+    }
+    case "ephemeral_ended": return t("chat.notice.ephemeralEnded", { by: names([notice.by]) });
     case "call": return t("chat.notice.call", { name: names([notice.by]) });
   }
 }
@@ -383,7 +495,7 @@ export interface MessageActions {
   makeDecision?(message: ChatMessage): void;
   proposeForDecision?(message: ChatMessage): void;
   useAsEvidence?(message: ChatMessage): void;
-  copyLink(message: ChatMessage): void;
+  copyLink?(message: ChatMessage): void;
 }
 
 export function isOwnMessageSender(sender: ChatAuthor, me: string): boolean {
@@ -411,10 +523,47 @@ function formatRecallReason(windowMinutes: number, t: ReturnType<typeof useT>): 
   return t("chat.recall.expiredMinutes", { count: windowMinutes });
 }
 
+function formatMessageWindowReason(action: "edit" | "delete", windowMinutes: number, t: ReturnType<typeof useT>): string {
+  if (windowMinutes >= 2880 && windowMinutes % 1440 === 0) {
+    return t(`chat.${action}.expiredDays`, { count: windowMinutes / 1440 });
+  }
+  if (windowMinutes >= 60 && windowMinutes < 2880 && windowMinutes % 60 === 0) {
+    return t(`chat.${action}.expiredHours`, { count: windowMinutes / 60 });
+  }
+  return t(`chat.${action}.expiredMinutes`, { count: windowMinutes });
+}
+
 interface MessageProps {
   message: ChatMessage; time: string; conversation: ConversationView; me: string; people: Map<string, ChatPerson>; actions: MessageActions;
   compact?: boolean; highlighted?: boolean; meetReady: boolean; takeBack?: TakeBackPolicy; canReedit?: boolean; onReedit?: (message: ChatMessage) => void;
   stanceTarget?: DecisionStanceProposalTarget; children?: ReactNode;
+}
+
+/** Live per-message countdown badge shown on messages inside an ephemeral conversation (CHAT-158, CHAT-159). */
+function EphemeralCountdown({ expiresAt, readTriggeredAt }: { expiresAt: number; readTriggeredAt?: number }) {
+  const t = useT();
+  const [tick, setTick] = useState(() => Date.now());
+  useEffect(() => {
+    const remainingMs = expiresAt - Date.now();
+    if (remainingMs <= 0) return;
+    const stepMs = remainingMs <= 120_000 ? 1000 : 15_000;
+    const timer = window.setInterval(() => setTick(Date.now()), stepMs);
+    return () => window.clearInterval(timer);
+  }, [expiresAt]);
+  const seconds = Math.max(0, Math.ceil((expiresAt - tick) / 1000));
+  const remaining = seconds >= 86_400 ? t("chat.ephemeral.unitDays", { count: Math.ceil(seconds / 86_400) })
+    : seconds >= 3600 ? t("chat.ephemeral.unitHours", { count: Math.ceil(seconds / 3600) })
+    : seconds >= 60 ? t("chat.ephemeral.unitMinutes", { count: Math.ceil(seconds / 60) })
+    : t("chat.ephemeral.unitSeconds", { count: seconds });
+  return <span
+    className={`ch-chip ch-ephemeral-countdown ${readTriggeredAt !== undefined ? "triggered" : "unread"}`}
+    data-testid="ephemeral-countdown"
+    data-read-triggered={readTriggeredAt !== undefined ? "true" : "false"}
+    data-expires-at={String(expiresAt)}
+  >
+    <Clock3 size={12} aria-hidden/>
+    {t(readTriggeredAt !== undefined ? "chat.ephemeral.countdownRead" : "chat.ephemeral.countdownUnread", { remaining })}
+  </span>;
 }
 
 export function MessageView(props: MessageProps) {
@@ -484,20 +633,28 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const longPressTimer = useRef<number | undefined>(undefined);
   const longPressOrigin = useRef<{ x: number; y: number } | undefined>(undefined);
   const effectiveTakeBack = takeBack ?? conversation.takeBack;
+  const messageWindows = conversation.messageWindows;
   const nonMessageCard = Boolean(message.notice || message.approvalCard || message.meetingProposal);
   const recallDeadline = effectiveTakeBack?.mode === "recall" ? message.sentAt + effectiveTakeBack.windowMinutes * 60_000 : undefined;
+  const editDeadline = messageWindows && messageWindows.editEnabled && messageWindows.editWindowMinutes > 0
+    ? message.sentAt + messageWindows.editWindowMinutes * 60_000 : undefined;
+  const deleteDeadline = messageWindows && messageWindows.deleteEnabled && messageWindows.deleteWindowMinutes > 0
+    ? message.sentAt + messageWindows.deleteWindowMinutes * 60_000 : undefined;
   const [now, setNow] = useState(() => Date.now());
+  const nextDeadline = [recallDeadline, editDeadline, deleteDeadline]
+    .filter((deadline): deadline is number => deadline !== undefined && deadline >= now)
+    .sort((left, right) => left - right)[0];
   useEffect(() => {
-    if (recallDeadline === undefined || !mine || Boolean(message.removed) || nonMessageCard) return;
+    if (nextDeadline === undefined || !mine || Boolean(message.removed) || nonMessageCard) return;
     const current = Date.now();
-    const remaining = recallDeadline - current;
+    const remaining = nextDeadline - current;
     if (remaining <= 0) {
-      if (now <= recallDeadline) setNow(current);
+      setNow(current);
       return;
     }
     const timer = window.setTimeout(() => setNow(Date.now()), Math.min(remaining + 250, 2_147_000_000));
     return () => window.clearTimeout(timer);
-  }, [recallDeadline, mine, message.removed, nonMessageCard, now]);
+  }, [nextDeadline, mine, message.removed, nonMessageCard]);
   useEffect(() => () => { if (longPressTimer.current !== undefined) window.clearTimeout(longPressTimer.current); }, []);
   useEffect(() => {
     if (!moreOpen) return;
@@ -537,7 +694,7 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [sheetOpen]);
   const refreshClock = () => {
-    if (recallDeadline !== undefined && now <= recallDeadline) setNow(Date.now());
+    if (nextDeadline !== undefined) setNow(Date.now());
   };
   const names = (ids: string[]) => ids.map((id) => people.get(id)?.name ?? t("chat.someone")).join(", ");
   if (!app && message.notice?.kind === "call") return <CallCardView id={`message-${message.id}`} notice={message.notice} me={me} caller={message.notice.by === me ? t("chat.you") : names([message.notice.by])} time={time} ready={meetReady}/>;
@@ -550,6 +707,18 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   const isOwnRecall = message.removed?.kind === "recall" && isOwnMessageSender(message.sender, me);
   const recallExpired = recallDeadline !== undefined && now > recallDeadline;
   const recallReason = effectiveTakeBack?.mode === "recall" ? formatRecallReason(effectiveTakeBack.windowMinutes, t) : undefined;
+  const editDisabledReason = messageWindows && !messageWindows.editEnabled
+    ? t("chat.edit.disabled")
+    : editDeadline !== undefined && now > editDeadline && messageWindows
+      ? formatMessageWindowReason("edit", messageWindows.editWindowMinutes, t)
+      : undefined;
+  const deleteDisabledReason = conversation.kind === "ephemeral"
+    ? undefined
+    : messageWindows && !messageWindows.deleteEnabled
+      ? t("chat.delete.disabled")
+      : deleteDeadline !== undefined && now > deleteDeadline && messageWindows
+        ? formatMessageWindowReason("delete", messageWindows.deleteWindowMinutes, t)
+        : undefined;
   const quickEmojis = actions.quickReactions?.length ? actions.quickReactions.slice(0, 3) : [...DEFAULT_QUICK_REACTIONS];
   const canEdit = Boolean(mine && actions.edit && !message.voice && !message.unavailable);
   const threadInline = Boolean(actions.reply);
@@ -596,7 +765,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
   if (actions.toTask && !message.unavailable) {
     group2.push({ key: "toTask", label: t("chat.addToTasks"), icon: <CircleCheck size={18}/>, onSelect: () => actions.toTask!(message) });
   }
-  group2.push({ key: "copyLink", label: t("chat.copyLink"), icon: <LinkIcon size={18}/>, onSelect: () => actions.copyLink(message) });
+  if (actions.copyLink) {
+    group2.push({ key: "copyLink", label: t("chat.copyLink"), icon: <LinkIcon size={18}/>, onSelect: () => actions.copyLink!(message) });
+  }
   if (canTranslate) {
     group2.push({ key: "translate", label: t("chat.translateMessage"), icon: <Globe size={18}/>, disabled: asking === "loading", onSelect: () => void translate() });
   }
@@ -612,19 +783,27 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
 
   const group3: MoreItem[] = [];
   if (!nonMessageCard && actions.remove) {
-    if (effectiveTakeBack?.mode === "recall") {
+    if (conversation.kind !== "ephemeral" && effectiveTakeBack?.mode === "recall") {
       if (mine) {
-        if (!recallExpired) {
+        if (!deleteDisabledReason && !recallExpired) {
           group3.push({ key: "recall", label: t("chat.recall"), icon: <Undo2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
         } else if (manager) {
           group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
         } else {
-          group3.push({ key: "recallDisabled", label: t("chat.recall"), icon: <Undo2 size={18}/>, disabled: true, reason: recallReason });
+          group3.push({ key: "recallDisabled", label: t("chat.recall"), icon: <Undo2 size={18}/>, disabled: true, reason: deleteDisabledReason ?? recallReason });
         }
       } else if (manager) {
         group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
       }
-    } else if (mine || manager) {
+    } else if (mine) {
+      if (!deleteDisabledReason) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      } else if (manager) {
+        group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
+      } else {
+        group3.push({ key: "deleteDisabled", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, disabled: true, reason: deleteDisabledReason });
+      }
+    } else if (manager) {
       group3.push({ key: "delete", label: t("chat.deleteMessage"), icon: <Trash2 size={18}/>, danger: true, onSelect: () => actions.remove!(message) });
     }
   }
@@ -678,9 +857,13 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
     const dy = event.clientY - longPressOrigin.current.y;
     if (dx * dx + dy * dy > 100) clearLongPress();
   }
-
+  const senderDisplayName = message.sender.kind === "person" && message.sender.state === "erased"
+    ? t("chat.deletedUser")
+    : message.sender.name;
+  const senderCard = senderCardOf(message.sender);
+  const clickableSender = Boolean(senderCard);
   return <article className={`ch-message ${mine ? "own" : ""} ${compact ? "compact" : ""} ${highlighted ? "highlighted" : ""} ${removed ? "removed" : ""}`} id={`message-${message.id}`}
-    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: message.sender.name, time })}
+    tabIndex={removed ? undefined : 0} data-message={message.id} data-starred={message.starred ? "true" : undefined} aria-label={t("chat.messageFrom", { name: senderDisplayName, time })}
     onMouseEnter={refreshClock} onFocus={refreshClock}
     onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={clearLongPress} onPointerCancel={clearLongPress}
     onContextMenu={(event) => {
@@ -690,14 +873,27 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       refreshClock();
       setSheetOpen(true);
     }}>
-    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : <Avatar person={message.sender}/>}</div>
+    <div className="ch-gutter">{compact ? <span className="ch-hover-time">{time}</span> : clickableSender
+      ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><Avatar person={message.sender}/></PersonName>
+      : <Avatar person={message.sender}/>}</div>
     <div className="ch-body">
       {!compact && <div className="ch-head">
-        <span className="ch-name"><AuthorName author={message.sender}/></span>
+        <span className="ch-name">{clickableSender
+          ? <PersonName id={message.sender.id} entry={{ name: senderDisplayName }} fallbackCard={senderCard}><AuthorName author={message.sender}/></PersonName>
+          : <AuthorName author={message.sender}/>}</span>
+        {message.sender.kind === "person" && message.sender.state === "departed" && <span className="ch-chip ch-former-badge">{t("chat.formerMember")}</span>}
         {message.sender.kind === "person" && message.sender.external && <External/>}
         <time dateTime={new Date(message.sentAt).toISOString()}>{time}</time>
+        {conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
+          <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
+        )}
         {message.starred && !removed && <span className="ch-starred-mark" title={t("chat.message.starred")} aria-label={t("chat.message.starred")}><StarFilled size={12} aria-hidden/></span>}
       </div>}
+      {compact && conversation.kind === "ephemeral" && message.expiresAt !== undefined && !removed && (
+        <div className="ch-head ch-head-ephemeral">
+          <EphemeralCountdown expiresAt={message.expiresAt} readTriggeredAt={message.readTriggeredAt}/>
+        </div>
+      )}
       {removed ? (isRecallNotice ? <p className="ch-removed ch-recalled">
         <span>{removedNoticeText(message, me, t)}</span>
         {isOwnRecall && canReedit && onReedit && <button type="button" className="ch-reedit" onClick={() => onReedit(message)}>{t("chat.reedit")}</button>}
@@ -767,7 +963,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
       <div className="ch-actions-pill ch-actions-tools" role="group" aria-label={t("chat.moreMessageActions")}>
         <button type="button" aria-label={t("chat.addReaction")} title={t("chat.addReaction")} onClick={() => { setMoreOpen(false); setReacting(!reacting); }}><SmilePlus size={18}/></button>
         {mine ? <>
-          {canEdit && <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>}
+          {canEdit && (editDisabledReason
+            ? <button type="button" disabled aria-label={t("chat.edit")} title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={18}/></button>
+            : <button type="button" aria-label={t("chat.edit")} title={t("chat.edit")} onClick={() => actions.edit!(message)}><Pencil size={18}/></button>)}
           {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
         </> : <>
           {actions.reply && <button type="button" aria-label={t("chat.replyInThread")} title={t("chat.replyInThread")} onClick={() => actions.reply!(message)}><MessageCircleReply size={18}/></button>}
@@ -816,7 +1014,9 @@ function MessageRow({ message, time, conversation, me, people, actions, compact,
         </div>
         <div className="ch-sheet-items">
           {(canEdit || actions.reply) && <div className="ch-sheet-group">
-            {canEdit && <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>}
+            {canEdit && (editDisabledReason
+              ? <button type="button" disabled title={editDisabledReason} aria-description={editDisabledReason}><Pencil size={20}/><span className="ch-more-label"><span>{t("chat.edit")}</span><small className="ch-more-reason">{editDisabledReason}</small></span></button>
+              : <button type="button" onClick={() => { setSheetOpen(false); actions.edit!(message); }}><Pencil size={20}/><span>{t("chat.edit")}</span></button>)}
             {actions.reply && <button type="button" onClick={() => { setSheetOpen(false); actions.reply!(message); }}><MessageCircleReply size={20}/><span>{t("chat.replyInThread")}</span></button>}
           </div>}
           {moreGroups.map((group, groupIndex) => <div key={groupIndex} className="ch-sheet-group">

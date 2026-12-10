@@ -30,12 +30,13 @@ export interface Languages { from?: string; to: string; glossary?: string; terms
 interface Prepared { view: ChatView; source: string; terms: { source: string; target: string }[]; prose: string }
 
 const ENCRYPTED = "This conversation is end-to-end encrypted: its messages are never sent to a translator.";
+const EPHEMERAL = "This conversation is ephemeral: its messages are never sent to a translator.";
 
 export interface MessageTranslator {
   one(input: { conversation: string; message: string }, languages: Languages, context: ExecutionContext, signal?: AbortSignal): Promise<TranslatedMessage>;
   many(input: { conversation: string; messages: string[] }, languages: Languages, context: ExecutionContext, signal?: AbortSignal): Promise<TranslatedMessages>;
   /** Refuses where the conversation's messages may not be sent to a translator. */
-  conversation(conversation: string, context: ExecutionContext): Promise<{ encrypted: boolean }>;
+  conversation(conversation: string, context: ExecutionContext): Promise<{ encrypted: boolean; ephemeral?: boolean }>;
 }
 
 export function messageTranslator(deps: {
@@ -62,11 +63,13 @@ export function messageTranslator(deps: {
     if (again.source !== prepared.source) throw new WorkspaceError("conflict", "The message changed during translation. Request the current version.");
   }
   async function conversation(id: string, context: ExecutionContext) {
-    const view = await registry.execute("chat.conversation.get", { conversation: id }, context) as { id: string; encrypted?: boolean };
-    return { encrypted: Boolean(view.encrypted) };
+    const view = await registry.execute("chat.conversation.get", { conversation: id }, context) as { id: string; encrypted?: boolean; kind?: string };
+    return { encrypted: Boolean(view.encrypted), ...(view.kind === "ephemeral" ? { ephemeral: true } : {}) };
   }
   async function plain(id: string, context: ExecutionContext) {
-    if ((await conversation(id, context)).encrypted) throw new WorkspaceError("unsupported", ENCRYPTED);
+    const state = await conversation(id, context);
+    if (state.encrypted) throw new WorkspaceError("unsupported", ENCRYPTED);
+    if (state.ephemeral) throw new WorkspaceError("unsupported", EPHEMERAL);
   }
   const kept = async (context: ExecutionContext, conversationId: string, prepared: Prepared[], languages: Languages) => {
     if (!repository || !prepared.length) return new Map<string, KeptTranslation>();

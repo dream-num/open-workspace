@@ -197,6 +197,46 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
   });
 
+  test(`${engine}: DS1: Drive's search query filters the same over HTTP and MCP, within what the caller may see`, async (t) => {
+    const { app, hedy, grace, http, mcp, make } = await start(t);
+    const plan = await make("Quarterly plan");
+    await make("Quarterly numbers", grace, "sheet");
+    await make("Quarterly deck", grace, "slide");
+    const old = await make("Quarterly archive");
+    await make("Quarterly folder", grace, "folder");
+    const theirs = await make("Quarterly review", hedy, "sheet");
+    await make("Quarterly secret", hedy, "sheet");
+    await http("drive.access.grant", { id: theirs, subject: { kind: "user", id: "grace" }, role: "viewer" }, hedy);
+    assert.equal((await app.call("PATCH", routes.file(plan), { starred: true }, grace)).status, 200);
+    assert.equal((await app.call("PATCH", routes.file(old), { trashedAt: Date.now() }, grace)).status, 200);
+
+    const both = async (input: object) => {
+      const overHttp = await http("drive.file.search", { sort: "name", collation: "en-US", ...input });
+      const asTool = await mcp({ sort: "name", collation: "en-US", ...input });
+      assert.deepEqual(asTool, overHttp, JSON.stringify(input));
+      return overHttp.files.map((file) => file.name);
+    };
+    assert.deepEqual(await both({ q: "quarterly" }), ["Quarterly deck", "Quarterly folder", "Quarterly numbers", "Quarterly plan", "Quarterly review"]);
+    assert.deepEqual(await both({ q: "quarterly type:spreadsheet" }), ["Quarterly numbers", "Quarterly review"]);
+    assert.deepEqual(await both({ q: "type:spreadsheet -owner:me" }), ["Quarterly review"]);
+    assert.deepEqual(await both({ q: "in:shared-with-me" }), ["Quarterly review"]);
+    assert.deepEqual(await both({ q: "owner:me type:folder" }), ["Quarterly folder"]);
+    assert.deepEqual(await both({ q: "is:starred" }), ["Quarterly plan"]);
+    assert.deepEqual(await both({ q: "is:trashed" }), ["Quarterly archive"]);
+    assert.deepEqual(await both({ type: "slide", owner: "me" }), ["Quarterly deck"]);
+    const today = new Date().toISOString().slice(0, 10);
+    assert.deepEqual(await both({ q: `quarterly after:${today} title:plan`, timeZone: "UTC" }), ["Quarterly plan"]);
+    assert.deepEqual(await both({ q: `before:${today}`, timeZone: "UTC" }), []);
+    // Hedy's file that was not shared is in no answer of Grace's, whatever the filters say.
+    assert.deepEqual(await both({ q: "secret" }), []);
+    assert.deepEqual(await both({ owner: "hedy" }), ["Quarterly review"]);
+    // A filter written wrong is refused with its field, over HTTP and as a tool.
+    const wrong = await app.capability("drive.file.search", { location: "nowhere" }, grace);
+    assert.equal(wrong.status, 400, JSON.stringify(wrong.body));
+    const wrongZone = await app.capability("drive.file.search", { modifiedAfter: today, timeZone: "Mars/Olympus" }, grace);
+    assert.equal(wrongZone.status, 400, JSON.stringify(wrongZone.body));
+  });
+
   test(`${engine}: a page of drive.file.search holds 100 files unless the caller names a limit, of at most 1000`, async (t) => {
     const { app, grace, http, make } = await start(t);
     for (const name of ["a", "b", "c", "d"]) await make(name);

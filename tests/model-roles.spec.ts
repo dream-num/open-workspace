@@ -30,6 +30,7 @@ async function capability(request: APIRequestContext, id: string, input: object 
 }
 
 async function clean(request: APIRequestContext) {
+  await capability(request, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: false });
   await capability(request, "models.personal.set", { model: null });
   for (const connection of (await capability(request, "models.connection.list")).body as { id: string }[]) {
     await capability(request, "models.connection.remove", { id: connection.id });
@@ -66,6 +67,8 @@ async function addStubConnection(request: APIRequestContext) {
 const tab = (page: Page, name: string) => page.getByRole("tab", { name, exact: true });
 
 test("Roles is the first tab, hides Images in when Main model supports vision, previews 30-day cost impact, updates following features in one act, and supports one-click Follow/Override", async ({ page, request }) => {
+  // BP93: Enable `ai.operations` (default OFF) so Part R.3 "Replay first" and Releases tab are active.
+  await capability(request, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
   const connection = await addStubConnection(request);
   // Give gpt-4.1 vision + higher price ($2/$8), and gpt-4.1-mini text-only + cheaper price ($0.40/$1.60).
   expect((await capability(request, "models.model.update", {

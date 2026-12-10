@@ -50,6 +50,7 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     without: undefined,
     minimal: false,
     noMedia: false,
+    noCovers: false,
     devArgs: [],
   });
 
@@ -69,6 +70,7 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
     without: undefined,
     minimal: true,
     noMedia: false,
+    noCovers: false,
     devArgs: [],
   });
 
@@ -77,6 +79,7 @@ test("parseStartArgs parses defaults, flags, port forms, and ignores standalone 
   assert.deepEqual(parseStartArgs(["--without", "meet,mail"]).without, ["meet", "mail"]);
   assert.deepEqual(parseStartArgs(["--without=chat"]).without, ["chat"]);
   assert.equal(parseStartArgs(["--no-media"]).noMedia, true);
+  assert.equal(parseStartArgs(["--no-covers"]).noCovers, true);
 
   assert.equal(parseStartArgs(["--port=4040"]).port, 4040);
   assert.equal(parseStartArgs(["-p", "4041"]).port, 4041);
@@ -370,9 +373,11 @@ test("parseDevArgs and resolveDevEnv stay backwards compatible and support --acc
     local: false,
     fresh: false,
     open: false,
+    noCovers: false,
     vitePort: 5173,
     viteArgs: ["--host", "--strictPort"],
   });
+  assert.equal(parseDevArgs(["--no-covers"]).noCovers, true);
   const plainEnv = resolveDevEnv({ args: plain, env: { FOO: "bar" }, envFile: {} });
   assert.deepEqual(plainEnv, { env: { FOO: "bar" }, auth: "local" });
 
@@ -616,6 +621,7 @@ test("shouldStartCompanions, ensureLocalServiceSecrets, resolveStartFeatures, an
 
   // Banner services summary formats cleanly.
   assert.equal(formatServicesSummary({ chatIncluded: true, meetIncluded: true, mediaReady: true, callVoiceReady: true }), "Chat (built-in) · Meet media & voice (ready)");
+  assert.equal(formatServicesSummary({ chatIncluded: true, meetIncluded: true, mediaReady: true, callVoiceReady: true, coversStatus: "ready" }), "Chat (built-in) · Meet media & voice (ready) · Covers (ready)");
   assert.equal(formatServicesSummary({ chatIncluded: true, matrixConfigured: true, meetIncluded: true, minimal: true }), "Chat (Matrix) · Meet media (skipped)");
   const bannerWithServices = formatBanner({
     url: "http://127.0.0.1:3010",

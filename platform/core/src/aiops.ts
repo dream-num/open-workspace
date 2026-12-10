@@ -29,7 +29,7 @@ export type IncidentSeverity = (typeof incidentSeverities)[number];
 export const incidentStates = ["open", "investigating", "mitigated", "resolved"] as const;
 export type IncidentState = (typeof incidentStates)[number];
 
-/** The 10 operations runbook skills authored under `modules/admin/skills/` (Part O.4). */
+/** The operations runbook skills authored under `modules/admin/skills/` (Part O.4, Y.6). */
 export const opsRunbookSkills = [
   "ops-certificates",
   "ops-backups",
@@ -37,6 +37,7 @@ export const opsRunbookSkills = [
   "ops-mail-delivery",
   "ops-queues-and-workers",
   "ops-data-sync",
+  "ops-outside-connections",
   "ops-model-providers",
   "ops-sign-in-anomalies",
   "ops-collaboration",

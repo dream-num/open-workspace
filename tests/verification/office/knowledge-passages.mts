@@ -83,6 +83,7 @@ for (const engine of ["sqlite", "postgres"] as const) test(engine + ": citations
     const input = page.getByRole("searchbox", { name: "Search in Drive" });
     await input.fill(query);
     await input.press("Enter");
+    await page.getByRole("button", { name: "Search inside files across the workspace" }).click();
     const results = page.getByRole("dialog", { name: "Search workspace content" });
     const href = "#" + documentRoute(p.resource.id) + "?" + new URLSearchParams({ passage: p.id, revision: p.revision });
     const citation = results.locator('a[href="' + href + '"]');

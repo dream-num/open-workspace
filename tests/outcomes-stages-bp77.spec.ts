@@ -27,6 +27,9 @@ test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
 });
 test.afterAll(async () => {
+  if (accounts?.[0]) {
+    await call(accounts[0], "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: false }).catch(() => {});
+  }
   await closeAccounts(accounts ?? []);
 });
 
@@ -40,12 +43,19 @@ test("BP77: Bitemporal Outcome Ladder progression, withdrawal & As-known-at time
   await workIn(ada, "default");
   await workIn(grace, "default");
   await workIn(katherine, "default");
+  // BP93: Enable `decisions.governance` (default OFF) before testing full Outcome Ladder editor & As-known-at time travel UI.
+  await call(hedy, "admin.featureSuites.set", { suiteId: "decisions.governance", enabled: true });
+  await ada.reload({ waitUntil: "networkidle" });
+  await grace.reload({ waitUntil: "networkidle" });
 
   // Ensure the organization has >= 5 active members so org-wide Admin › Apps › Flows passes Part S.1 (min 5).
+  const deptList = await call<{ departments?: Array<{ id: string }> } | Array<{ id: string }>>(hedy, "organization.department.list", {});
+  const existingDepts = Array.isArray(deptList) ? deptList : (deptList.departments ?? []);
   const invited = await call<{ link: string }>(hedy, "organization.invitation.create", {
     email: `bp77.m5.${stamp}@example.com`,
     role: "member",
     link: true,
+    ...(existingDepts[0] ? { primaryDepartmentId: existingDepts[0].id } : {}),
   });
   const joinToken = invited.link.split("#/join/")[1];
   expect(joinToken).toBeTruthy();

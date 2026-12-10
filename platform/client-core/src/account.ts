@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FILE_RESOURCE_TYPE } from "@open-workspace/core/files";
+import { defaultEnabledSuites, type FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import { conversationRoute, documentRoute } from "@open-workspace/core/navigation";
 import { enterInvitation, type InvitationAnswer, type InvitationDestination, type PendingInvitation } from "@open-workspace/core/organization";
 import { routes, SIGN_IN_ERROR, type Session, type SignInError, type SignInMethod } from "@open-workspace/core/api";
@@ -14,7 +15,7 @@ const at = (path: string) => window.location.origin + path;
 const understood = (answer: unknown) => Array.isArray((answer as Session | null)?.methods) ? answer as Session : undefined;
 
 /** A temporary transport error leaves the last confirmed identity in place. An explicit denial replaces it. */
-export function createSessionReader(fetchSession: () => Promise<Response>) {
+export function createSessionReader(fetchSession: () => Promise<Response>, onChanged?: () => void) {
   let confirmed: Session | undefined;
   let confirmedKey: string | undefined;
   let pending: Promise<Session | undefined> | undefined;
@@ -38,6 +39,7 @@ export function createSessionReader(fetchSession: () => Promise<Response>) {
       if (confirmed !== undefined && confirmedKey === nextKey) return confirmed;
       confirmed = answer;
       confirmedKey = nextKey;
+      onChanged?.();
       return confirmed;
     }, () => {
       if (pending !== request) return pending ?? confirmed;
@@ -49,6 +51,7 @@ export function createSessionReader(fetchSession: () => Promise<Response>) {
   }
   return {
     read,
+    current: () => confirmed,
     refresh() {
       pending = undefined;
       const request = read();
@@ -64,7 +67,11 @@ export function createSessionReader(fetchSession: () => Promise<Response>) {
   };
 }
 
-const sessions = createSessionReader(() => fetch(at(routes.session), { cache: "no-store" }));
+const listeners = new Set<() => void>();
+const sessions = createSessionReader(
+  () => fetch(at(routes.session), { cache: "no-store" }),
+  () => { listeners.forEach((listener) => listener()); },
+);
 
 /** Asks the server once who this browser is. `undefined` when there is no server to ask. */
 export const session = sessions.read;
@@ -75,7 +82,6 @@ export function sessionScope(who: Session | null | undefined) {
   return principal?.workspace ? JSON.stringify([principal.workspace.id, principal.user.id]) : undefined;
 }
 
-const listeners = new Set<() => void>();
 /** Said by whoever finds that the server no longer knows this browser, as when the session ran out. */
 export function sessionEnded() {
   const fresh = sessions.refresh();
@@ -119,6 +125,28 @@ export function useSession() {
 /** Whether the active organization has at least one configured AI model (false while loading or absent). */
 export function useModelsConfigured(): boolean {
   return Boolean(useSession()?.modelsConfigured);
+}
+
+/** Whether `suiteId` is effectively enabled and visible for `session` (falls back to canonical defaults before session loads). */
+export function isSuiteEnabled(who: Session | null | undefined, suiteId: FeatureSuiteId): boolean {
+  if (who?.enabledSuites) return who.enabledSuites.includes(suiteId);
+  return defaultEnabledSuites(Boolean(who?.modelsConfigured)).includes(suiteId);
+}
+
+/** Reactive check for whether a workspace Feature Suite is currently enabled and visible (BP93). */
+export function useFeatureSuite(suiteId: FeatureSuiteId): boolean {
+  return isSuiteEnabled(useSession(), suiteId);
+}
+
+/** Synchronous snapshot of whether `suiteId` is enabled in the latest cached session (for non-React menu builders). */
+export function isCurrentSuiteEnabled(suiteId: FeatureSuiteId): boolean {
+  return isSuiteEnabled(sessions.current(), suiteId);
+}
+
+/** Subscribes to cached session refreshes (e.g. after toggling a Feature Suite in Admin). */
+export function subscribeSession(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
 }
 
 /** The token of a link the page was opened at (K7): `#/join/<token>` for an account or an invitation, `#/recover/<token>` to get back in. */

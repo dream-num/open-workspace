@@ -362,6 +362,8 @@ for (const engine of engines) {
         assert.equal(res.status, 200, `${id} failed (${res.status}): ${JSON.stringify(res.body)}`);
         return res.body as T;
       };
+      // BP93: Enable `ai.operations` (default OFF) before exercising learning datasets, erasure & release guardrails.
+      await ok("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
 
       // Enable MCP administration & set S.1 minimum group size to hard floor 5.
       await ok("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: 0 }, ada);

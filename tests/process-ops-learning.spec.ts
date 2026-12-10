@@ -36,6 +36,8 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
   }) as { id: string };
 
   try {
+  // BP93: Enable `ai.operations` (default OFF) before exercising Learning, Releases & My Learning UI.
+  await api("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
   // Reset personal opt-out and org learning policy so assertions start cleanly.
   await api("models.learning.optout.set", { structureOptOut: false, contentOptOut: false });
   await api("models.learning.policy.set", {
@@ -154,6 +156,7 @@ test("Admin manages Learning Loop dashboard, AI Releases sandbox replay, trained
     contentCapture: false,
   });
   } finally {
+    await request.post(`${SERVER}/workspace-api/capabilities/admin.featureSuites.set`, { data: { suiteId: "ai.operations", enabled: false } }).catch(() => undefined);
     await request.post(`${SERVER}/workspace-api/capabilities/models.connection.remove`, { data: { id: stubConn.id } }).catch(() => undefined);
   }
 });
@@ -165,6 +168,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
   let smallDeptId: string | undefined;
   let stubConnId: string | undefined;
   try {
+    await accountsCall(hedy, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: true });
     const stubConn = await accountsCall<{ id: string }>(hedy, "models.connection.create", {
       preset: "self-hosted",
       name: "ProcessOps Accounts Stub",
@@ -304,6 +308,7 @@ test("Admin inspects Process Map bottlenecks, AI task participation, 6 measures,
     if (stubConnId) {
       await accountsCall(hedy, "models.connection.remove", { id: stubConnId }).catch(() => undefined);
     }
+    await accountsCall(hedy, "admin.featureSuites.set", { suiteId: "ai.operations", enabled: false }).catch(() => undefined);
     await closeAccounts(pages);
   }
 });

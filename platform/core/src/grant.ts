@@ -117,6 +117,7 @@ const resourceKindFlags = {
   "decisions.review": true, // A scheduled or completed post-decision expected-vs-actual review record (Z.7).
   "decisions.hold": true, // A decision or project legal hold preserving decisions, rationale, evidence, and pinned material versions past retention (Z.9).
   "decisions.measures": true, // Aggregate S.1-protected decision value measures by type, department, and process (Z.11).
+  "decisions.policy": true, // Approved locked organization or department policy in force with effective dates (BP84-Lite).
   "drive.storage": true, // A person's own pooled storage usage and effective quota summary.
   "office.input": false, // Content supplied by the caller without a stored Office file.
   "office.worktree": true, // A branch of an Office document that can be edited and submitted for merge.
@@ -230,6 +231,7 @@ const resourceKindFlags = {
   "admin.incident": true, // Correlated operational incidents, secretary diagnosis, remediation actions, and runbook effectiveness tracking (Part O).
   "admin.patrol": true, // Daily operational patrol runs, health checks, and predictive resource warnings (Part O).
   "admin.emergencystop": true, // Organization-wide emergency stop state pausing proactive agent wakes and automatic remediations (Part O).
+  "admin.feedback": true, // Member-submitted product feedback issue with optional edited screenshot (BP82, RD.3).
   "identity.account": true, // A workspace sign-in account and its recovery options.
   "identity.credential": true, // An account's password, passkey or second factor.
   "identity.session": true, // A sign-in or embedded session and its permitted resources.

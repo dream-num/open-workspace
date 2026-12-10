@@ -1,9 +1,9 @@
 import { documentRoute } from "@open-workspace/core/navigation";
 import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
-import { ArrowLeft, ChevronRight, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
+import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
 import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
-import { sessionScope, useSession } from "./account";
+import { isSuiteEnabled, sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
 import { administers } from "@open-workspace/core/organization";
 import { appFor, appIdentityName, appName, apps, panelLabel, turnedOff, type AppManifest } from "./apps";
@@ -127,7 +127,7 @@ export function AppsLauncher({ current }: { current: string }) {
   const t = useT();
   const session = useSession();
   const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
-  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button"><CircleHelp size={22}/></a><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <LauncherApps current={current}/>
   </Popover></>;
 }
@@ -165,7 +165,7 @@ function LauncherApps({ current }: { current: string }) {
     }
     return () => { live = false; };
   }, []);
-  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured)) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
+  const shown = apps().filter((app) => !app.account && !turnedOff(app, who?.servicesOff) && (!app.requiresModel || Boolean(who?.modelsConfigured)) && (!app.requiresSuite || isSuiteEnabled(who, app.requiresSuite)) && (!app.offered || offered.has(app.id)) && (!app.scope || principal?.scopes.includes(app.scope)
     || (app.scope === "admin" && (fullAdmin || (app.id === "admin" && Boolean(delegated?.scopes.length || delegated?.roleAssignments.length))))));
   // The organization's links are offered beside the apps; the pack decides where they stand.
   const brand = useBrand();

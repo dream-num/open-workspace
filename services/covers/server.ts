@@ -5,6 +5,9 @@ import { createCoverRenderer, isContentError } from "./renderer.ts";
 export function serveCovers(options: { pageRoot: string; license?: string }) {
   const renderer = createCoverRenderer(options);
   const app = fastify({ bodyLimit: 64 * 1024 * 1024 });
+  app.addContentTypeParser(["application/pdf", "application/octet-stream"], { parseAs: "buffer" }, (_request, body, done) => {
+    done(null, body);
+  });
   let pending = 0;
   app.get("/" + coverServiceRoutes.ready, async (_request, reply) => {
     const state = await renderer.status();
@@ -28,6 +31,19 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
       } finally { pending--; }
     });
   }
+  app.post<{ Body: Buffer }>("/" + coverServiceRoutes.renderPdf, async (request, reply) => {
+    if (!Buffer.isBuffer(request.body) || !request.body.byteLength) {
+      return reply.code(422).send({ message: "Expected PDF bytes." });
+    }
+    if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
+    pending++;
+    try {
+      const image = await renderer.renderPdf(request.body);
+      return reply.type("image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
+    } catch (error) {
+      return reply.code(isContentError(error) ? 422 : 503).send({ message: "The PDF cover could not be drawn." });
+    } finally { pending--; }
+  });
   app.addHook("onClose", () => renderer.close());
   return app;
 }

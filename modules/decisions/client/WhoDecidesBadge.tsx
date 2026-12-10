@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
+import { useFeatureSuite } from "@open-workspace/client-core/account";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { Check, RotateCw, X } from "@open-workspace/client-core/ui/icons";
 import type { DecisionRecord } from "@open-workspace/core/decisions";
+import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import { decisionsApi, type ResolvedDecisionRightsView } from "./api";
 
 /*
@@ -33,6 +35,7 @@ export function WhoDecidesBadge({
   onUpdated: (next: DecisionRecord) => void;
 }) {
   const t = useT();
+  const governanceEnabled = useFeatureSuite(FEATURE_SUITES.decisionsGovernance);
   const [rights, setRights] = useState<ResolvedDecisionRightsView | undefined>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,6 +82,7 @@ export function WhoDecidesBadge({
     pendingAgent?.status === "pending" &&
     (decision.state === "open" || decision.state === "preparing" || decision.state === "ready");
   const isWithoutReviewDecided =
+    governanceEnabled &&
     decision.state === "decided" &&
     decision.choice?.decidedByKind === "agent" &&
     decision.choice?.agentDecision?.mode === "without_review";
@@ -163,9 +167,11 @@ export function WhoDecidesBadge({
                 ? t("decisions.rights.needsDecider", { deciders: deciderNames })
                 : t("decisions.rights.noRule")}
           </span>
-          <span className="dc-pill" data-testid="who-decides-agent-mode">
-            {t(`decisions.rights.agentMode.${rights.agentDecision}`)}
-          </span>
+          {(governanceEnabled || rights.agentDecision !== "without_review") && (
+            <span className="dc-pill" data-testid="who-decides-agent-mode">
+              {t(`decisions.rights.agentMode.${rights.agentDecision}`)}
+            </span>
+          )}
           <span className="dc-muted" data-testid="who-decides-explanation">
             {rights.explanation}
           </span>

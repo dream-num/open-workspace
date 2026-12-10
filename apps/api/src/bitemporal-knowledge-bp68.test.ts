@@ -642,6 +642,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await call<FactHistoryResult>("knowledge.fact.history", { factKey: daveFactKey }, ada)).versions.length, 2);
 
     // Trigger models.learning.erasure.request for Dave -> cascades via KNOWLEDGE_ERASURE_PORT to delete EVERY version!
+    await call("admin.featureSuites.set", { suiteId: "ai.operations", enabled: true }, ada);
     await call("models.learning.erasure.request", { userId: "dave", reason: "Right to erasure (GDPR Art. 17)" }, ada);
 
     // EVERY bitemporal version of Dave's facts is physically gone!

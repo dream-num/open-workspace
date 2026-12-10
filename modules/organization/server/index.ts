@@ -5,7 +5,7 @@ import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } fro
 import { DEFAULT_WORKSPACE, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  administers, createInvitationInput, DOMAIN, domainOf, enterInvitation, groupMembersVisibilities, invitationArrival, invitationEntered, memberWelcome, joinPolicies, verificationRecord, workspaceRoles,
+  administers, createInvitationInput, DOMAIN, domainOf, enterInvitation, groupMembersVisibilities, invitationArrival, invitationEntered, memberWelcome, membershipStates, joinPolicies, verificationRecord, workspaceRoles,
   type CreateInvitationInput, type GroupMembersVisibility, type Invitation, type InvitationDestination, type JoinPolicy, type MembershipState, type PendingInvitation, type WorkspaceRole, type WorkspaceSummary,
 } from "@open-workspace/core/organization";
 import { CAPABILITIES, type Capability } from "@open-workspace/server-core/capabilities";
@@ -44,6 +44,7 @@ import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { ACCOUNT_PROVISIONING, SCIM_DIRECTORY } from "@open-workspace/server-core/scim";
 import { POSTURE_SIGNALS } from "@open-workspace/server-core/security-posture";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
+import { RETENTION_PORT } from "@open-workspace/server-core/retention";
 import { TRUSTED_DOMAINS, type TrustedDomains } from "@open-workspace/server-core/trusted-domains";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { createAddressBookDirectory } from "./address-book.ts";
@@ -54,6 +55,7 @@ import {
 } from "./admin-scopes.ts";
 import { memberCsvImportCapabilities } from "./csv-import.ts";
 import { createDepartments, departmentSettings, syncDepartmentGroups, syncLinkedChatSpaces, visibleDepartmentIdsFor } from "./departments.ts";
+import { createDepartedMembers, departedEvents, departedSettings } from "./departed.ts";
 import { createDirectoryAdmin, directoryAdminSettings } from "./directory-admin.ts";
 import {
   assertNoGroupNestingDynamicCycle, createDynamicGroups, dynamicGroupReferencedAttributes,
@@ -107,7 +109,11 @@ const memberSchema: JsonSchema = {
   properties: {
     userId: { type: "string" }, name: { type: "string" }, email: { type: "string" }, picture: { type: "string" },
     reading: { type: "string", description: "How the name is read: pinyin, kana or a romanization." }, role,
-    state: { enum: ["active", "suspended"] }, source: { type: "string" }, joinedAt: { type: "number" },
+    state: { enum: [...membershipStates] }, source: { type: "string" }, joinedAt: { type: "number" },
+    departedAt: { type: "number", description: "When the member was marked as departed." },
+    departedBy: { type: "string", description: "Who marked the member as departed." },
+    erasedAt: { type: "number", description: "When the departed member's personal snapshot was erased." },
+    erased: { type: "boolean", description: "True when the departed member's personal data has been erased." },
     title: { type: "string", description: "Job title on the member's organization profile." },
     managerId: { type: "string", description: "User id of the member's manager in this organization." },
     employeeId: { type: "string", description: "Organization employee identifier." },
@@ -269,9 +275,15 @@ export function membershipsOf(repository: OrganizationRepository, news: MemberNe
       return new Map((await repository.activeRoles(workspace, userIds)).map(({ userId, role }) => [userId, role]));
     },
     async membership(workspace, userId) {
-      // Whatever the state: an administrator acting on a suspended member must still know their place (BP18).
-      const member = (await repository.membershipsOf(userId)).find((entry) => entry.workspace === workspace);
-      return member && (member.state === "active" || member.state === "suspended") ? { role: member.role, state: member.state } : undefined;
+      // Whatever the state: an administrator acting on a suspended or departed member must still know their place (BP18, OFF1).
+      const found = await repository.member(workspace, userId);
+      if (!found) return undefined;
+      return {
+        role: found.role,
+        state: found.state,
+        ...(found.departedAt !== undefined ? { departedAt: found.departedAt } : {}),
+        ...(found.erasedAt !== undefined ? { erasedAt: found.erasedAt } : {}),
+      };
     },
     async membersByAddress(workspace, given) {
       const found = new Map<string, WorkspaceRole>();
@@ -660,7 +672,7 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
         repository.departments(context.workspace, { includeArchived: true }),
       ]);
       const visible = await visibleDepartmentIdsFor(repository, options.configuration, context, allDepartments);
-      return list.map((member) => {
+      return list.filter((member) => member.state !== "departed").map((member) => {
         const assigned = departmentsByMember.get(member.userId);
         const primary = assigned?.primaryDepartmentId && (!visible || visible.has(assigned.primaryDepartmentId)) ? assigned.primaryDepartmentId : undefined;
         const secondary = (assigned?.secondaryDepartmentIds ?? []).filter((id) => !visible || visible.has(id));
@@ -691,6 +703,9 @@ export function organizationCapabilities(repository: OrganizationRepository, opt
           );
         }
         const current = await check.change(store, context, target, { role: nextRole, state });
+        if (current.state === "departed") {
+          throw new WorkspaceError("conflict", "This member is departed. Use organization.member.rehire to restore them.");
+        }
         const resolvedRole = nextRole ?? current.role;
         const resolvedState = state ?? current.state;
         if (!consumesSeat(current.role, current.state) && consumesSeat(resolvedRole, resolvedState) && options.seats) {
@@ -1125,14 +1140,14 @@ export const organization: ServerModule = {
   manifest: {
     id: "organization", version: "0.1.0", platform: PLATFORM_API, essential: true, requires: [ORGANIZATION_REPOSITORY], provides: [MEMBERSHIPS, SCIM_DIRECTORY, DIRECTORY, ADDRESS_BOOK_DIRECTORY, TRUSTED_DOMAINS, ORGANIZATION_ROLES, MINIMUM_GROUP_SIZE],
     setup: [starterPackStep],
-    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings, ...privacySettings],
+    configuration: [...welcomeSettings, ...trustedDomainSettings, ...departmentSettings, ...groupBusinessSettings, ...seatSettings, ...directoryAdminSettings, ...privacySettings, ...departedSettings],
     privileges: [
       // BP51's nine department-scopable privileges join the privilege catalog under organization (ROL-BP-001).
       {
         id: "people.manage",
         name: "People & member management",
-        description: "Updates member profiles, manages member roles/suspension/removal, imports members by CSV, and manages invitations (org-wide or scoped to departments).",
-        acts: ["edit", "change_role", "remove_member", "import", "send_invitation", "read", "revoke"],
+        description: "Updates member profiles, manages member roles/suspension/removal/offboarding/rehire/erasure, imports members by CSV, and manages invitations (org-wide or scoped to departments).",
+        acts: ["edit", "change_role", "remove_member", "restore", "delete", "import", "send_invitation", "read", "revoke"],
         resourceKinds: ["organization.member", "organization.invitation"],
         departmentScopable: true,
       },
@@ -1228,7 +1243,7 @@ export const organization: ServerModule = {
         description: "Manages organization settings, workspace starter packs, seat limits, verified domains, custom directory attributes, and directory configuration.",
         acts: ["read", "preview", "create", "edit", "delete", "set_policy", "verify_domain"],
         resourceKinds: ["organization.directory", "organization.domain", "organization.organization"],
-        settingPrefixes: ["organization.directory", "organization.department", "organization.seat", "organization.welcome", "organization.groups.", "organization.trusted"],
+        settingPrefixes: ["organization.directory", "organization.department", "organization.seat", "organization.welcome", "organization.groups.", "organization.trusted", "organization.departed."],
         departmentScopable: false,
       },
       {
@@ -1279,9 +1294,9 @@ export const organization: ServerModule = {
       { resourceKind: "organization.directory", label: "Employee directory", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "editor", coreRole: "editor" }, { role: "manager", coreRole: "manager" }] },
       { resourceKind: "organization.privacy", label: "Organization privacy threshold", roles: [{ role: "viewer", coreRole: "viewer" }, { role: "manager", coreRole: "manager" }] },
     ],
-    optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, SETUP, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
+    optional: [CAPABILITIES, CONFIGURATION, ADMIN_PRIVILEGES, { ...AUTHORIZATION, lookup: "on-use" }, { ...SKILLS, lookup: "on-use" }, { ...DOCUMENTS, lookup: "on-use" }, { ...IDENTITY, lookup: "on-use" }, { ...ACCOUNT_PROVISIONING, lookup: "on-use" }, { ...DEPARTMENT_CHAT_SPACES, lookup: "on-use" }, { ...RETENTION_PORT, lookup: "on-use" }, SETUP, POSTURE_SIGNALS, REGION_POLICY, EVENTS, AUDIT_LOG, OUTBOUND_MAIL, LOCALIZATION, TASKS, ACCOUNT_ADDRESSES, SERVER_SKILLS, DATA_EXPORTERS],
     events: [
-      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...Object.values(orgRoleEvents), ...Object.values(dynamicGroupEvents), ...Object.values(privacyEvents), ...Object.values(starterPackEvents), ...seatEvents, ...directoryAdminEvents, memberCsvImportedEvent, invitationEntered,
+      ...Object.values(trustedDomainEvents), ...Object.values(departmentEvents), ...Object.values(groupBusinessEvents), ...Object.values(orgRoleEvents), ...Object.values(dynamicGroupEvents), ...Object.values(privacyEvents), ...Object.values(starterPackEvents), ...seatEvents, ...directoryAdminEvents, ...departedEvents, memberCsvImportedEvent, invitationEntered,
       {
         type: "organization.organization.changed", version: 1, resource: "organization.organization",
         description: "The organization was renamed, who may join it changed, or who sees a group's members changed. `fields` names what changed, each with its new value.",
@@ -1304,7 +1319,7 @@ export const organization: ServerModule = {
         data: {
           type: "object", required: ["userId"],
           properties: {
-            userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: ["active", "suspended"] }, removed: { type: "boolean" },
+            userId: { type: "string" }, role: { enum: [...workspaceRoles] }, state: { enum: [...membershipStates] }, removed: { type: "boolean" },
             reading: { type: "string", description: "The member's reading after the change, empty when it was removed." },
             primaryDepartmentId: { type: ["string", "null"], description: "The member's primary department id after the change, or null when unassigned." },
             previousPrimaryDepartmentId: { type: ["string", "null"], description: "The member's previous primary department id, or null." },
@@ -1340,6 +1355,17 @@ export const organization: ServerModule = {
     const memberships = membershipsOf(repository, news, () => services.find(ACCOUNT_ADDRESSES), mayOpen, stillReads, () => trusted?.port, () => seatManagement);
     trusted = createTrustedDomains({ repository, configuration, memberships, events });
     const adminPrivileges = services.find(ADMIN_PRIVILEGES);
+    const departed = createDepartedMembers({
+      repository,
+      configuration,
+      events,
+      seats: seatManagement,
+      provisioning: () => services.find(ACCOUNT_PROVISIONING),
+      retention: () => services.find(RETENTION_PORT),
+      chatSpaces,
+      adminPrivileges,
+      log,
+    });
     const groupsBusiness = createGroupsBusiness({ repository, configuration, events, mail, adminPrivileges });
     const region = services.find(REGION_POLICY);
     region?.declareProviders("organization", async () => [{
@@ -1353,6 +1379,7 @@ export const organization: ServerModule = {
     }]);
     services.provide(MEMBERSHIPS, {
       ...memberships,
+      memberDisplay: departed.memberDisplay,
       memberIds: async (workspace) => (await repository.members(workspace)).map((entry) => entry.userId),
       managerOf: async (workspace, userId) => {
         const member = await repository.member(workspace, userId);
@@ -1423,8 +1450,8 @@ export const organization: ServerModule = {
         await repository.atomically(async (store) => {
           const existing = await store.member(workspace, userId);
           if (existing) {
-            if (existing.state === "suspended") {
-              throw new WorkspaceError("forbidden", "That person is suspended in this organization.");
+            if (existing.state === "suspended" || existing.state === "departed") {
+              throw new WorkspaceError("forbidden", "That person is not active in this organization.");
             }
             return;
           }
@@ -1629,9 +1656,14 @@ export const organization: ServerModule = {
     // the rest of their tasks in this organization are cancelled, not left to be refused one by one at their turn.
     const tasks = services.find(TASKS);
     if (tasks) events?.listen((event) => {
+      if (event.type === "organization.member.departed") {
+        const data = event.data as { userId?: string };
+        if (data.userId) void cancelWaiting(tasks, event.workspace, data.userId).catch(() => undefined);
+        return;
+      }
       if (event.type !== "organization.member.changed") return;
       const data = event.data as { userId?: string; removed?: boolean; state?: string };
-      if (data.userId && (data.removed === true || data.state === "suspended")) void cancelWaiting(tasks, event.workspace, data.userId).catch(() => undefined);
+      if (data.userId && (data.removed === true || data.state === "suspended" || data.state === "departed")) void cancelWaiting(tasks, event.workspace, data.userId).catch(() => undefined);
     });
     // The places guests share and the members' agents are other modules'; they register here while they start.
     const places = new Map<string, SharedPlaces>();
@@ -1655,6 +1687,7 @@ export const organization: ServerModule = {
         return visibleDepartmentIdsFor(repository, configuration, caller, allDepts);
       },
       directorySettings: (workspace: string) => directoryAdmin.effectiveSettings(workspace),
+      showDepartedAvatar: (workspace: string) => departed.showAvatar(workspace),
       log,
     };
     const directory = directoryCapabilities(repository, directorySources);
@@ -1715,6 +1748,6 @@ export const organization: ServerModule = {
       seats: seatManagement,
       chatSpaces, adminPrivileges, log,
     });
-    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
+    return { capabilities: [...organizationCapabilities(repository, { news, organizationNews, configuration, page, mail, mayOpen, hasAccounts, entered, welcome, trustedDomains: trusted.port, seats: seatManagement, chatSpaces, adminPrivileges, log }), ...departed.capabilities, ...groupsBusiness.capabilities, ...dynamicGroups.capabilities, ...privacy.capabilities, ...trusted.capabilities, ...departments.capabilities, ...adminScopes.capabilities, ...orgRoles.capabilities, ...seatManagement.capabilities, ...directoryAdmin.capabilities, ...starterPacks.capabilities, ...csvImport, ...directory] };
   },
 };

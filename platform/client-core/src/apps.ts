@@ -3,6 +3,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { FileCapabilities } from "@open-workspace/core/access";
 import type { AgentFace, FaceState } from "@open-workspace/core/agent-face";
 import type { CoverUnit, Scope } from "@open-workspace/core/api";
+import type { FeatureSuiteId } from "@open-workspace/core/feature-suites";
 import type { ReturnTarget } from "@open-workspace/core/navigation";
 import type { WorkspaceRequest } from "@open-workspace/core/request";
 import type { ResourceLinkDeclaration } from "@open-workspace/core/resource-links";
@@ -209,6 +210,8 @@ export interface AppManifest {
   account?: (workspace?: { role?: string }) => boolean;
   /** Hidden from the account menu and launcher when the organization has no configured AI model (BP70 / Part P.3). */
   requiresModel?: boolean;
+  /** Hidden from the launcher and direct routes when this workspace Feature Suite is disabled (BP93). */
+  requiresSuite?: FeatureSuiteId;
   /**
    * A control the app keeps in every product's header, before the launcher, as the bell of notifications is. It is
    * shown with the first page, so the app wraps it in `lazy` and it draws nothing until it knows it has something.

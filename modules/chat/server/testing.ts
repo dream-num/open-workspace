@@ -16,7 +16,7 @@ const conversation = (id: string, change: Partial<StoredConversation> = {}): Sto
 });
 const member = (conversationId: string, user: string, change: Partial<StoredMember> = {}): StoredMember => ({
   workspace: "default", conversation: conversationId, user, role: "member", state: "active", firstPosition: 0, history: { mode: "all" },
-  addedAt: 1, notify: "default", muted: false, starred: false, changedAt: 1, ...change,
+  addedAt: 1, notify: "default", muted: false, starred: false, clearedBeforePosition: 0, changedAt: 1, ...change,
 });
 const message = (id: string, position: number, change: Partial<StoredMessage> = {}): StoredMessage => ({
   workspace: "default", conversation: "c1", id, eventId: `$${id}`, position, thread: "", sender: "ada", sentAt: position * 10,
@@ -637,5 +637,142 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     });
     assert.equal((await store.standupPrompt("default", "rnd-1", "ada"))?.submittedAt, 645);
     assert.equal(await store.swapStandupRound({ ...round, state: "compiled", compiledAt: 660, version: 2 }, 1), true);
+  });
+
+  test(`${name}: lifecycle pin, monotonic clearHistory, expiry due scan, ephemeral timers/read trigger and classified search hold the contract`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putConversation(conversation("c2"));
+    await store.putConversation(conversation("eph1", {
+      kind: "ephemeral",
+      name: "",
+      ephemeralConfig: { initiator: "ada", readSeconds: 30, unreadSeconds: 3600 },
+    }));
+    await store.putConversation(conversation("other-c", { workspace: "other" }));
+    await store.putMember(member("c1", "ada", { role: "manager" }));
+    await store.putMember(member("c1", "grace", { firstPosition: 2 }));
+    await store.putMember(member("c2", "grace", { firstPosition: 0 }));
+    await store.putMember(member("eph1", "ada"));
+    await store.putMember(member("eph1", "grace"));
+
+    // Personal pin: set and unset independently of starring.
+    await store.setPin("default", "c1", "grace", 500, 500);
+    assert.equal((await store.member("default", "c1", "grace"))?.pinnedAt, 500);
+    assert.equal((await store.conversationMembership("default", "c1", "grace"))?.member.pinnedAt, 500);
+    await store.setPin("default", "c1", "grace", null, 510);
+    assert.equal((await store.member("default", "c1", "grace"))?.pinnedAt, undefined);
+
+    // Personal clearHistory: monotonic floor; lower values never regress it.
+    assert.equal(await store.clearHistory("default", "c1", "grace", 4, 600), 4);
+    assert.equal(await store.clearHistory("default", "c1", "grace", 2, 610), 4);
+    assert.equal(await store.clearHistory("default", "c1", "grace", 6, 620), 6);
+    assert.equal((await store.member("default", "c1", "grace"))?.clearedBeforePosition, 6);
+    assert.equal((await store.conversationMembership("default", "c1", "grace"))?.member.clearedBeforePosition, 6);
+    assert.equal(await store.clearHistory("default", "c1", "missing", 10, 625), 0);
+
+    // Messages with historyEnabled, expiry deadlines, mentions, files, and thread replies.
+    await store.putMessage(message("m1", 5, { sender: "ada", mentions: ["grace"], files: ["f1"] }));
+    await store.putMessage(message("m2", 6, { sender: "ada", mentions: ["grace"], files: ["f2"] }));
+    await store.putMessage(message("m3", 7, { sender: "ada", mentions: ["grace"], files: ["f3"], historyEnabled: false, expiresAt: 1_000 }));
+    await store.putMessage(message("m4", 8, { sender: "ada", mentions: ["grace"], files: ["f4"], historyEnabled: false, expiresAt: 2_000 }));
+    await store.putMessage(message("m5", 9, { sender: "ada", historyEnabled: true }));
+    await store.putMessage(message("r-exp", 10, { thread: "m5", sender: "ada", mentions: ["grace"], expiresAt: 1_000 }));
+    await store.putMessage(message("r-live", 11, { thread: "m5", sender: "ada", mentions: ["grace"], expiresAt: 2_000 }));
+    await store.putMessage(message("other-m", 1, { workspace: "other", conversation: "other-c", expiresAt: 500 }));
+    await store.putFollow({ workspace: "default", conversation: "c1", thread: "m5", user: "grace", following: true, at: 1 });
+
+    // Round-trip of historyEnabled (three states: undefined, false, true) and expiresAt.
+    assert.equal((await store.message("default", "m1"))?.historyEnabled, undefined);
+    assert.equal((await store.message("default", "m3"))?.historyEnabled, false);
+    assert.equal((await store.message("default", "m5"))?.historyEnabled, true);
+
+    // Timeline, threads, unread, unreadMessages, threadUnread, mentioning, withFiles honor clearedBeforePosition and now.
+    assert.deepEqual((await store.timeline("default", "c1", { thread: "", from: 7, limit: 2, order: "desc", now: 1_500 })).map((m) => m.id), ["m5", "m4"]);
+    assert.deepEqual((await store.timeline("default", "c1", { thread: "", from: 7, limit: 5, order: "asc", now: 1_500 })).map((m) => m.id), ["m4", "m5"]);
+    assert.deepEqual((await store.threads("default", "c1", ["m5"], 7, 1_500)).map((t) => [t.root, t.replies]), [["m5", 1]]);
+    assert.deepEqual(await store.unread("default", "grace", 1_500), [
+      { conversation: "c1", unread: 2, mentions: 2, threadUnread: 1 },
+      { conversation: "c2", unread: 0, mentions: 0, threadUnread: 0 },
+      { conversation: "eph1", unread: 0, mentions: 0, threadUnread: 0 },
+    ]);
+    assert.deepEqual((await store.unreadMessages("default", "grace", "c1", 7, 10, 1_500)).map((m) => m.id), ["m4", "m5", "r-live"]);
+    assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m5"], 7, 1_500), [{ root: "m5", unread: 1, mentions: 1 }]);
+    assert.deepEqual((await store.mentioning("default", "grace", { limit: 10, now: 1_500 })).map((m) => m.id), ["r-live", "m4"]);
+    assert.deepEqual((await store.withFiles("default", "c1", { from: 7, limit: 10, now: 1_500 })).map((m) => m.id), ["m4"]);
+
+    // dueForExpiry returns only non-removed due rows in the workspace ordered by expiresAt ASC.
+    await store.putMessage(message("m-removed-due", 12, { expiresAt: 500, removedAt: 600, removedBy: "expiry" }));
+    assert.deepEqual((await store.dueForExpiry("default", 1_500, 10)).map((m) => m.id), ["m3", "r-exp"]);
+    assert.deepEqual((await store.dueForExpiry("default", 2_000, 2)).map((m) => m.id), ["m3", "r-exp"]);
+    assert.deepEqual((await store.dueForExpiry("other", 1_500, 10)).map((m) => m.id), ["other-m"]);
+
+    // Ephemeral config, timer update, atomic read-trigger (never extending expiresAt), and idempotent end.
+    assert.deepEqual((await store.conversation("default", "eph1"))?.ephemeralConfig, { initiator: "ada", readSeconds: 30, unreadSeconds: 3600 });
+    await store.updateEphemeralTimer("default", "eph1", { initiator: "ada", readSeconds: 10, unreadSeconds: 1800 }, 1_000);
+    assert.deepEqual((await store.conversation("default", "eph1"))?.ephemeralConfig, { initiator: "ada", readSeconds: 10, unreadSeconds: 1800 });
+
+    await store.putMessage(message("e1", 20, { conversation: "eph1", unreadExpiresAt: 50_000, expiresAt: 50_000 }));
+    await store.putMessage(message("e2", 21, { conversation: "eph1", unreadExpiresAt: 15_000, expiresAt: 15_000 }));
+    await store.putMessage(message("e3", 22, { conversation: "eph1", unreadExpiresAt: 10_000, expiresAt: 10_000 }));
+    await store.putMessage(message("e4", 23, { conversation: "eph1", unreadExpiresAt: 50_000, expiresAt: 50_000, removedAt: 9_000, removedBy: "author" }));
+    // At now = 10_000 with readSeconds = 10 (readDeadline = 20_000):
+    // - e1 tightens from 50_000 to 20_000
+    // - e2 stays at 15_000 (never extends!)
+    // - e3 is already expired (10_000 <= 10_000), skipped
+    // - e4 is removed, skipped
+    const triggered = await store.triggerEphemeralRead("default", "eph1", ["e1", "e2", "e3", "e4", "e1"], 10_000, 10);
+    assert.deepEqual(triggered, [
+      { id: "e1", expiresAt: 20_000, readTriggeredAt: 10_000 },
+      { id: "e2", expiresAt: 15_000, readTriggeredAt: 10_000 },
+    ]);
+    // Second trigger is a no-op because readTriggeredAt is already set.
+    assert.deepEqual(await store.triggerEphemeralRead("default", "eph1", ["e1", "e2"], 11_000, 5), []);
+    assert.equal((await store.message("default", "e1"))?.readTriggeredAt, 10_000);
+    assert.equal((await store.message("default", "e1"))?.expiresAt, 20_000);
+    assert.equal((await store.message("default", "e2"))?.expiresAt, 15_000);
+
+    await store.endEphemeral("default", "eph1", "grace", 12_000);
+    await store.endEphemeral("default", "eph1", "ada", 13_000);
+    const ended = await store.conversation("default", "eph1");
+    assert.equal(ended?.ephemeralEndedAt, 12_000);
+    assert.equal(ended?.ephemeralEndedBy, "grace");
+
+    // Unclassified messages queue + setMessageClassifications + searchByType.
+    await store.putMessage(message("c2-img", 30, { conversation: "c2", sender: "ada", sentAt: 3_000, hasImage: true, hasFile: true, classifiedAt: 3_000 }));
+    await store.putMessage(message("c2-vid", 31, { conversation: "c2", sender: "grace", sentAt: 3_100, hasVideo: true, hasFile: true, classifiedAt: 3_100 }));
+    await store.putMessage(message("c2-lnk", 32, { conversation: "c2", sender: "ada", sentAt: 3_200, hasLink: true, classifiedAt: 3_200 }));
+    await store.putMessage(message("c2-txt", 33, { conversation: "c2", sender: "ada", sentAt: 3_300, classifiedAt: 3_300 }));
+    await store.putMessage(message("c2-exp", 34, { conversation: "c2", sender: "ada", sentAt: 3_400, hasImage: true, expiresAt: 1_500, classifiedAt: 3_400 }));
+    await store.putMessage(message("c2-uncls", 35, { conversation: "c2", sender: "ada", sentAt: 3_500 }));
+    await store.putMessage(message("c2-notice", 36, { conversation: "c2", eventId: "notice:c2-notice", notice: { kind: "created", by: "ada" } }));
+
+    const unclassified = await store.unclassifiedMessages("default", 3);
+    assert.equal(unclassified[0]?.id, "c2-uncls");
+    assert.ok(!unclassified.some((m) => m.id === "c2-notice" || m.id === "c2-txt" || m.id === "m-removed-due"));
+    await store.setMessageClassifications("default", [
+      { id: "c2-uncls", hasImage: false, hasVideo: false, hasLink: true, hasFile: true, classifiedAt: 4_000 },
+    ]);
+    const classified = await store.message("default", "c2-uncls");
+    assert.equal(classified?.hasLink, true);
+    assert.equal(classified?.hasFile, true);
+    assert.equal(classified?.hasImage, undefined);
+    assert.equal(classified?.classifiedAt, 4_000);
+    assert.ok(!(await store.unclassifiedMessages("default", 50)).some((m) => m.id === "c2-uncls"));
+
+    assert.deepEqual((await store.searchByType("default", {
+      conversations: ["c1", "c2"], floors: { c1: 7, c2: 0 }, type: "image", now: 1_500, limit: 10,
+    })).map((m) => m.id), ["c2-img"]);
+    assert.deepEqual((await store.searchByType("default", {
+      conversations: ["c2"], floors: { c2: 0 }, type: "video", sender: "grace", now: 1_500, limit: 10,
+    })).map((m) => m.id), ["c2-vid"]);
+    assert.deepEqual((await store.searchByType("default", {
+      conversations: ["c2"], floors: { c2: 0 }, type: "link", after: 3_150, before: 3_600, now: 1_500, limit: 10,
+    })).map((m) => m.id), ["c2-uncls", "c2-lnk"]);
+    assert.deepEqual((await store.searchByType("default", {
+      conversations: ["c2"], floors: { c2: 0 }, type: "file", beforePosition: 35, now: 1_500, limit: 10,
+    })).map((m) => m.id), ["c2-vid", "c2-img"]);
+    assert.deepEqual((await store.searchByType("default", {
+      conversations: ["c2"], floors: { c2: 33 }, type: "text", now: 1_500, limit: 10,
+    })).map((m) => m.id), ["c2-txt"]);
   });
 }

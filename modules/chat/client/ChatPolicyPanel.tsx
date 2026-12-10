@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type {
-  ChatPolicyView, ExternalPolicy, FileSharingPolicy, HistoryDefault, MessageTakeBackMode, RetentionSweepResult, ThirdPartyAppsPolicy,
+import {
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, defaultEphemeralPolicy,
+  type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryToggleRole, type MessageTakeBackMode, type RetentionSweepResult, type ThirdPartyAppsPolicy,
 } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
@@ -34,6 +35,8 @@ export function ChatPolicyPanel() {
   const [policy, setPolicy] = useState<ChatPolicyView>();
   const [historyDefault, setHistoryDefault] = useState<HistoryDefault>("on");
   const [historyDefaultLocked, setHistoryDefaultLocked] = useState(false);
+  const [historyToggleAllowedBy, setHistoryToggleAllowedBy] = useState<HistoryToggleRole>("participants");
+  const [historyOffExpiryHours, setHistoryOffExpiryHours] = useState(DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
   const [messageExpiryDays, setMessageExpiryDays] = useState(0);
   const [autoAcceptInvitations, setAutoAcceptInvitations] = useState(true);
   const [externalMessaging, setExternalMessaging] = useState<ExternalPolicy>("anyone");
@@ -47,6 +50,11 @@ export function ChatPolicyPanel() {
   const [recallWindowUnit, setRecallWindowUnit] = useState<RecallWindowUnit>("hours");
   const [recallReedit, setRecallReedit] = useState(true);
   const [recallReeditMinutes, setRecallReeditMinutes] = useState(5);
+  const [messageEditEnabled, setMessageEditEnabled] = useState(true);
+  const [messageEditWindowMinutes, setMessageEditWindowMinutes] = useState(0);
+  const [messageDeleteEnabled, setMessageDeleteEnabled] = useState(true);
+  const [messageDeleteWindowMinutes, setMessageDeleteWindowMinutes] = useState(0);
+  const [ephemeral, setEphemeral] = useState<EphemeralPolicy>(() => ({ ...defaultEphemeralPolicy }));
   const [linkCardsWorkspace, setLinkCardsWorkspace] = useState(true);
   const [outsideLinkPreviews, setOutsideLinkPreviews] = useState(true);
   const [outsideLinkPreviewsWithGuests, setOutsideLinkPreviewsWithGuests] = useState(true);
@@ -64,6 +72,8 @@ export function ChatPolicyPanel() {
     setPolicy(loaded);
     setHistoryDefault(loaded.historyDefault);
     setHistoryDefaultLocked(loaded.historyDefaultLocked);
+    setHistoryToggleAllowedBy(loaded.historyToggleAllowedBy ?? "participants");
+    setHistoryOffExpiryHours(loaded.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS);
     setMessageExpiryDays(loaded.messageExpiryDays);
     setAutoAcceptInvitations(loaded.autoAcceptInvitations);
     setExternalMessaging(loaded.externalMessaging);
@@ -78,6 +88,11 @@ export function ChatPolicyPanel() {
     setRecallWindowUnit(split.unit);
     setRecallReedit(loaded.recallReedit);
     setRecallReeditMinutes(loaded.recallReeditMinutes);
+    setMessageEditEnabled(loaded.messageEditEnabled ?? true);
+    setMessageEditWindowMinutes(loaded.messageEditWindowMinutes ?? 0);
+    setMessageDeleteEnabled(loaded.messageDeleteEnabled ?? true);
+    setMessageDeleteWindowMinutes(loaded.messageDeleteWindowMinutes ?? 0);
+    setEphemeral(loaded.ephemeral ? { ...loaded.ephemeral } : { ...defaultEphemeralPolicy });
     setLinkCardsWorkspace(loaded.linkCardsWorkspace);
     setOutsideLinkPreviews(loaded.outsideLinkPreviews);
     setOutsideLinkPreviewsWithGuests(loaded.outsideLinkPreviewsWithGuests);
@@ -108,6 +123,8 @@ export function ChatPolicyPanel() {
       const updated = await chatApi.updatePolicy({
         historyDefault,
         historyDefaultLocked,
+        historyToggleAllowedBy,
+        historyOffExpiryHours: Math.min(168, Math.max(1, Math.floor(Number(historyOffExpiryHours) || DEFAULT_HISTORY_OFF_EXPIRY_HOURS))),
         messageExpiryDays: Math.max(0, Math.floor(Number(messageExpiryDays) || 0)),
         autoAcceptInvitations,
         externalMessaging,
@@ -120,6 +137,19 @@ export function ChatPolicyPanel() {
         recallWindowMinutes: clampRecallMinutes(recallWindowAmount, recallWindowUnit),
         recallReedit,
         recallReeditMinutes: Math.min(60, Math.max(1, Math.floor(Number(recallReeditMinutes) || 5))),
+        messageEditEnabled,
+        messageEditWindowMinutes: Math.min(10080, Math.max(0, Math.floor(Number(messageEditWindowMinutes) || 0))),
+        messageDeleteEnabled,
+        messageDeleteWindowMinutes: Math.min(10080, Math.max(0, Math.floor(Number(messageDeleteWindowMinutes) || 0))),
+        ephemeral: {
+          enabled: ephemeral.enabled,
+          minReadSeconds: Math.max(5, Math.floor(Number(ephemeral.minReadSeconds) || defaultEphemeralPolicy.minReadSeconds)),
+          maxReadSeconds: Math.max(5, Math.floor(Number(ephemeral.maxReadSeconds) || defaultEphemeralPolicy.maxReadSeconds)),
+          defaultReadSeconds: Math.max(5, Math.floor(Number(ephemeral.defaultReadSeconds) || defaultEphemeralPolicy.defaultReadSeconds)),
+          minUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.minUnreadSeconds) || defaultEphemeralPolicy.minUnreadSeconds)),
+          maxUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.maxUnreadSeconds) || defaultEphemeralPolicy.maxUnreadSeconds)),
+          defaultUnreadSeconds: Math.max(60, Math.floor(Number(ephemeral.defaultUnreadSeconds) || defaultEphemeralPolicy.defaultUnreadSeconds)),
+        },
         linkCardsWorkspace,
         outsideLinkPreviews,
         outsideLinkPreviewsWithGuests,
@@ -166,6 +196,18 @@ export function ChatPolicyPanel() {
         <label className="ch-policy-check">
           <input type="checkbox" checked={historyDefaultLocked} onChange={(event) => setHistoryDefaultLocked(event.target.checked)}/>
           <span>{t("chat.policy.historyLocked")}</span>
+        </label>
+        <label className="ch-policy-field">
+          <span>{t("chat.policy.historyToggleAllowedBy")}</span>
+          <select value={historyToggleAllowedBy} onChange={(event) => setHistoryToggleAllowedBy(event.target.value as HistoryToggleRole)}>
+            <option value="participants">{t("chat.policy.historyToggleParticipants")}</option>
+            <option value="managers">{t("chat.policy.historyToggleManagers")}</option>
+            <option value="admins">{t("chat.policy.historyToggleAdmins")}</option>
+          </select>
+        </label>
+        <label className="ch-policy-field">
+          <span>{t("chat.policy.historyOffExpiryHours")}</span>
+          <input type="number" min={1} max={168} step={1} value={historyOffExpiryHours} onChange={(event) => setHistoryOffExpiryHours(Number(event.target.value))}/>
         </label>
         <label className="ch-policy-field">
           <span>{t("chat.policy.messageExpiryDays")}</span>
@@ -286,6 +328,92 @@ export function ChatPolicyPanel() {
             <p>{t("chat.policy.takeBack.helpGuide")}</p>
           </div>
         </details>
+      </fieldset>
+      <fieldset className="ch-windows-group">
+        <legend>{t("chat.policy.windows.title")}</legend>
+        <div className="ch-policy-grid">
+          <div className="ch-takeback-controls">
+            <label className="ch-policy-check">
+              <input type="checkbox" checked={messageEditEnabled} onChange={(event) => setMessageEditEnabled(event.target.checked)}/>
+              <span>{t("chat.policy.windows.editEnabled")}</span>
+            </label>
+            <label className="ch-policy-field">
+              <span>{t("chat.policy.windows.editWindowMinutes")}</span>
+              <input
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                disabled={!messageEditEnabled}
+                value={messageEditWindowMinutes}
+                onChange={(event) => setMessageEditWindowMinutes(Number(event.target.value))}
+              />
+            </label>
+          </div>
+          <div className="ch-takeback-controls">
+            <label className="ch-policy-check">
+              <input type="checkbox" checked={messageDeleteEnabled} onChange={(event) => setMessageDeleteEnabled(event.target.checked)}/>
+              <span>{t("chat.policy.windows.deleteEnabled")}</span>
+            </label>
+            <label className="ch-policy-field">
+              <span>{t("chat.policy.windows.deleteWindowMinutes")}</span>
+              <input
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                disabled={!messageDeleteEnabled}
+                value={messageDeleteWindowMinutes}
+                onChange={(event) => setMessageDeleteWindowMinutes(Number(event.target.value))}
+              />
+            </label>
+          </div>
+        </div>
+        <p className="ch-policy-note">{t("chat.policy.windows.note")}</p>
+      </fieldset>
+      <fieldset className="ch-ephemeral-group">
+        <legend>{t("chat.policy.ephemeral.title")}</legend>
+        <label className="ch-policy-check">
+          <input
+            type="checkbox"
+            checked={ephemeral.enabled}
+            onChange={(event) => setEphemeral((current) => ({ ...current, enabled: event.target.checked }))}
+          />
+          <span>{t("chat.policy.ephemeral.enabled")}</span>
+        </label>
+        {ephemeral.enabled && <div className="ch-policy-grid">
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.minRead")}</span>
+            <input type="number" min={5} max={604800} step={1} value={ephemeral.minReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, minReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.defaultRead")}</span>
+            <input type="number" min={5} max={2592000} step={1} value={ephemeral.defaultReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, defaultReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.maxRead")}</span>
+            <input type="number" min={5} max={2592000} step={1} value={ephemeral.maxReadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, maxReadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.minUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.minUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, minUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.defaultUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.defaultUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, defaultUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+          <label className="ch-policy-field">
+            <span>{t("chat.policy.ephemeral.maxUnread")}</span>
+            <input type="number" min={60} max={2592000} step={1} value={ephemeral.maxUnreadSeconds}
+              onChange={(event) => setEphemeral((current) => ({ ...current, maxUnreadSeconds: Number(event.target.value) }))}/>
+          </label>
+        </div>}
+        <p className="ch-policy-note">{t("chat.policy.ephemeral.note")}</p>
       </fieldset>
       <fieldset className="ch-link-policy-group">
         <legend>{t("chat.policy.linkPreviews.title")}</legend>

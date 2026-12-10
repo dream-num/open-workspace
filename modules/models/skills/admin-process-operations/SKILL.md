@@ -22,6 +22,7 @@ Open Workspace {{version}}. Use this skill when an administrator asks which busi
 ## Check first
 
 - `capability:models.process.list` and `capability:models.process.get`: discovered and declared business processes in the catalog, their steps, AI task links, and SLO targets.
+- `capability:models.process.standards.listImports`: previous OCEL 2.0, XES, and BPMN 2.0 process imports recorded for the organization.
 - `capability:models.process.metrics` and `capability:models.process.map`: all six M.2 outcome measures (cycle time, first-pass yield, overdue share, cases per person per week, cost per case, satisfaction), SLO breaches, slowest bottleneck step, and AI task cost/quality participation (strictly respecting `setting:organization.privacy.minimumGroupSize`).
 - `capability:models.task.list`, `capability:models.task.get`, and `capability:models.task.resolve`: task cards under declared uses, input/output shapes, specialist overrides, constraints (`privateOnly`, `costCeilingUsd`, `latencyCeilingMs`), and 4-level binding precedence.
 - `capability:models.learning.readiness.list`: per-task confirmed samples, preference pairs, monthly spend, estimated specialist savings/quality, and `keep_fast_loop` vs `ready_to_train` recommendation.
@@ -34,6 +35,7 @@ Open Workspace {{version}}. Use this skill when an administrator asks which busi
 1. **Discover, register, and measure processes** (Admin › Reporting › Processes):
    - Mine outbox and audit correlation chains with `capability:models.process.discover`, or declare a workflow explicitly with `capability:models.process.register`.
    - Record execution instances with `capability:models.process.instance.record` when importing or tracking process runs, and configure SLO thresholds with `capability:models.process.slo.set`.
+   - Exchange process logs and diagrams at the workspace edges (zero model required): export de-identified OCEL 2.0 (JSON or SQLite), XES (IEEE 1849), or stated-partial BPMN 2.0 views with `capability:models.process.standards.export`, and import external OCEL 2.0, XES, or BPMN 2.0 files into the catalog with `capability:models.process.standards.import`.
    - Answer "which processes got slower, and why" by reading `capability:models.process.metrics` and `capability:models.process.map`, then (with `models.trace.read`) inspecting aggregate redacted call traces via `capability:models.trace.list` and `capability:models.trace.get`. Configure trace retention via `setting:models.traces.retentionDays`.
 2. **Manage task cards and specialist readiness**:
    - Create or update a task card and its specialist override or constraints with `capability:models.task.upsert`, or remove an obsolete card with `capability:models.task.delete`.

@@ -21,7 +21,7 @@ import {
   type WorktreeStorageSummary,
 } from "@open-workspace/core/pending-changes";
 import { formatStorageBytes } from "@open-workspace/core/storage-quota";
-import { AgentFaceView } from "./face";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { OrganizationAgents } from "./OrganizationAgents";
 import "./copilot.css";
 
@@ -715,7 +715,7 @@ export default function AdminAgents({ route = "" }: Partial<AdminPageProps>) {
       {agents && agents.length > 0 && <table className="cp-admin-agents" aria-label={t("copilot.adminAgents.title")}>
         <thead><tr><th scope="col">{t("copilot.adminAgents.agent")}</th><th scope="col">{t("copilot.agent.persona")}</th><th scope="col">{t("copilot.adminAgents.state")}</th></tr></thead>
         <tbody>{agents.map((agent) => <tr key={agent.id}>
-          <td><AgentFaceView face={agent.face} seed={agent.id} size={32} label={agent.label} still/> {agent.label}</td>
+          <td><AgentAvatar agentId={agent.id} agentName={agent.label} face={agent.face} size={32} still owner={agent.owner ?? { kind: "person", id: agent.person }}/> {agent.label}</td>
           <td>{t(`copilot.persona.${agent.persona}`)}</td>
           <td>{t(`copilot.adminAgents.${agent.state}`)}</td>
         </tr>)}</tbody>

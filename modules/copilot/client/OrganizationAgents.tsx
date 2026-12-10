@@ -4,7 +4,7 @@ import { useT } from "@open-workspace/client-core/i18n";
 import { errorText } from "@open-workspace/client-core/shell";
 import { agentPersonaIds, firstFace, type AgentPersona } from "@open-workspace/core/agent-face";
 import { serviceAccountCapabilities, type ServiceAccount } from "@open-workspace/core/service-account";
-import { AgentFaceView } from "./face";
+import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { FaceControls } from "./FaceControls";
 
 interface Space { id: string; name: string }
@@ -67,7 +67,7 @@ function Editor({ account, close }: { account: ServiceAccount; close(updated: bo
     } catch (failure) { setError(errorText(failure)); setBusy(false); }
   }
   return <form className="cp-organization-profile" onSubmit={save} aria-label={t("copilot.organizationAgents.title")}>
-    <AgentFaceView face={face} seed={account.id} label={name || account.name} size={64} still={account.state === "disabled"}/>
+    <AgentAvatar agentId={account.id} agentName={name || account.name} face={face} size={64} still={account.state === "disabled"} owner={{ kind: "organization" }}/>
     <label className="cp-field">{t("copilot.agent.name")}<input value={name} maxLength={100} required disabled={busy} onChange={event => setName(event.target.value)}/></label>
     <label className="cp-field">{t("copilot.agent.persona")}<select value={persona} disabled={busy} onChange={event => setPersona(event.target.value as AgentPersona)}>
       {agentPersonaIds.map(value => <option key={value} value={value}>{t(`copilot.persona.${value}`)}</option>)}

@@ -282,7 +282,7 @@ function WorkPage({ app }: AppPageProps) {
             : <p className="ag-empty">{t("copilot.work.noProposals")}</p>}
         </section>
 
-        <PendingChangesPanel/>
+        <PendingChangesPanel listedRequests={waiting.map((request) => request.id)}/>
 
         {status.failures.length > 0 && <section className="ag-section" aria-labelledby="ag-failures">
           <h2 id="ag-failures">{t("copilot.work.failures")}</h2>

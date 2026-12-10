@@ -981,7 +981,7 @@ export const files: ServerModule = {
         await approvals.assertUnlocked(workspace, id);
         await heldForReview(caller, id);
         const given = request.body[FILE_PARTS_USED_FIELD];
-        const declared = given === undefined ? undefined : await unused.read(caller, { names: given });
+        const declared = given === undefined ? undefined : await unused.read(caller, { names: given }, id);
         const serialized = JSON.stringify(request.body.content);
         const contentHash = createHash("sha256").update(serialized).digest("hex");
         const serializedBytes = Buffer.byteLength(serialized, "utf8");

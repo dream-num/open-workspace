@@ -334,7 +334,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const hash = createHash("sha256").update(serialized).digest("hex");
       const size = Buffer.byteLength(serialized, "utf8");
       const skipVersionTracking = Boolean(opts?.skipVersionTracking);
-      const declared = await uploads.unused?.read(by, content.parts);
+      const declared = await uploads.unused?.read(by, content.parts, id);
       const mirrored = await repository.atomically(async (store) => {
         const { workspace } = by;
         const file = (await store.catalog(workspace)).find((entry) => entry.id === id);
@@ -376,7 +376,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const oldBytes = existing?.kind === "bytes" ? (existing.size ?? 0) : Buffer.byteLength(existing?.body ?? "", "utf8");
       const deltaBytes = Math.max(0, nextBytes - oldBytes);
       if (deltaBytes > 0) await uploads.checkQuota?.(caller, { fileId: id }, deltaBytes, "write");
-      const declared = await uploads.unused?.read(caller, content.parts);
+      const declared = await uploads.unused?.read(caller, content.parts, id);
       const saved = await repository.atomically(async (store) => {
         const { workspace, user } = caller;
         await uploads.approvals?.assertUnlocked(workspace, id, store);

@@ -65,7 +65,7 @@ async function setup() {
   /** A save of the file's content, as the page's or a module's: a new revision, and with `names` what it uses. */
   const save = async (id: string, names?: string[], more: { earlierVersions?: "kept"; fromPage?: boolean } = {}) => {
     state.clock += 1000;
-    const declared = names && await unused.read(ada, { names, ...(more.earlierVersions ? { earlierVersions: more.earlierVersions } : {}) });
+    const declared = names && await unused.read(ada, { names, ...(more.earlierVersions ? { earlierVersions: more.earlierVersions } : {}) }, id);
     return repository.atomically(async (store) => {
       const file = (await store.catalog("default", [id])).find((found) => found.id === id)!;
       const { owner, ownerName: _name, ...bare } = file;
@@ -96,6 +96,17 @@ test("OD2: what a save declares is read whole or refused whole", async () => {
   state.maxNames = 2;
   assert.deepEqual(await refused(unused.read(ada, { names: ["a", "b", "c"] })), { code: "invalid_input", detail: { reason: "too_many_parts", limit: 2 } });
   assert.deepEqual(await unused.read(ada, { names: ["a", "b", "a"] }), { names: ["a", "b"] });
+});
+
+test("OD2: the limit is for adding parts: a file that owns more than it now allows is saved naming all it owns", async () => {
+  const { unused, state, put } = await setup();
+  const owned = [(await put("doc")).name, (await put("doc")).name, (await put("doc")).name];
+  // An administrator lowered the most parts of one file to two since the three were added.
+  state.maxNames = 2;
+  assert.deepEqual((await unused.read(ada, { names: owned }, "doc"))?.names, owned);
+  assert.deepEqual(await refused(unused.read(ada, { names: [...owned, "a".repeat(64)] }, "doc")), { code: "invalid_input", detail: { reason: "too_many_parts", limit: 3 } });
+  // Without a file, as for one made with its content, the limit is the setting's.
+  assert.deepEqual(await refused(unused.read(ada, { names: owned })), { code: "invalid_input", detail: { reason: "too_many_parts", limit: 2 } });
 });
 
 test("OD2: a part a save stopped naming is marked from that save, removed once the period has passed since, and its bytes go with it", async () => {

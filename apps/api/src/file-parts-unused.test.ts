@@ -372,6 +372,32 @@ for (const engine of ["sqlite", "postgres"] as const) {
     }
   });
 
+  test(`OD2 on ${where}: a limit on parts lowered below what a document owns stops no save that names the parts it owns`, async (context) => {
+    const { add, call, capability, documents, file, list, person, save, share } = await on(context, engine);
+    const ada = await person("ada", "member");
+    const grace = await person("grace", "member");
+    const admin = await person("root", "admin");
+    const plan = await file(ada, "Plan");
+    const pictures = [randomBytes(300), randomBytes(400), randomBytes(500)];
+    const owned = pictures.map(sha256);
+    for (const bytes of pictures) await add(plan.id, ada, bytes);
+    await save(plan.id, ada, "three", owned);
+    await share(plan.id, "grace", "editor", ada);
+
+    // An administrator lowers the most parts of one file below the three the document owns.
+    const lowered = await capability("admin.setting.change", { key: "files.maxPartsPerFile", value: 2, expectedVersion: 0 }, admin);
+    assert.equal(lowered.status, 200, JSON.stringify(lowered.body));
+    // Saves that name the parts it owns go on: the owner's, an editor's, and a module's through the documents port.
+    await save(plan.id, ada, "three again", owned);
+    const saved = await save(plan.id, grace, "three, by Grace", owned);
+    await documents().save({ workspace: "default", user: "ada" }, plan.id, { snapshot: { text: "three, by a module" }, preview: "three", parts: { names: owned } }, saved.savedAt!);
+    assert.ok((await list(plan.id, ada)).every((part) => part.unusedSince === undefined));
+    // The limit still holds for more: a list longer than both the limit and what the file owns is refused whole.
+    const more = await call("PUT", routes.fileContent(plan.id), { content: { text: "four" }, preview: "four", parts: [...owned, "a".repeat(64)] }, ada);
+    assert.equal(more.status, 400, JSON.stringify(more.body));
+    assert.match(JSON.stringify(more.body), /too_many_parts/);
+  });
+
   test(`OD2-AT-07 on ${where}: the period of grace is the deployment's setting`, async (context) => {
     const { add, file, names, person, save, sweepIn } = await on(context, engine, { WORKSPACE_FILES_UNUSED_PART_DAYS: "7" });
     const ada = await person("ada", "member");

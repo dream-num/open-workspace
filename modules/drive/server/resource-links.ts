@@ -1,4 +1,4 @@
-import type { CoverUnit } from "@open-workspace/core/api";
+import { coverTargetFor } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { DRIVE_AI_USE } from "@open-workspace/core/drive-ai";
 import { contentRevision, isContainer, isTrashed } from "@open-workspace/core/files";
@@ -57,15 +57,6 @@ const DRIVE_CARD_KINDS: Readonly<Record<string, ResolvedCardKind>> = {
   project: "folder",
 };
 
-const COVER_SPECS: Readonly<Record<string, { unit: CoverUnit; whole?: boolean; ownBackground?: boolean }>> = {
-  doc: { unit: "doc" },
-  smartdoc: { unit: "doc" },
-  sheet: { unit: "sheet" },
-  slide: { unit: "slide", whole: true },
-  base: { unit: "base" },
-  board: { unit: "board", whole: true, ownBackground: true },
-};
-
 export interface DriveResourceLinkResolverOptions {
   repository: FilesRepository;
   access: FilesAccess;
@@ -80,7 +71,7 @@ function cardKindOf(kind: string): ResolvedCardKind {
 }
 
 function coverFor(file: OwnedFile): ResolvedCardCover | undefined {
-  const spec = COVER_SPECS[file.kind];
+  const spec = coverTargetFor(file);
   if (!spec) return undefined;
   return {
     unit: spec.unit,

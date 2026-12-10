@@ -6,6 +6,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { shouldStartCoversCompanion, startLocalCoversCompanion } from "./covers.mjs";
 import { writeModuleLists } from "./modules.mjs";
 import {
   extractSetupUrl,
@@ -26,6 +27,7 @@ export function parseDevArgs(argv = []) {
     local: false,
     fresh: false,
     open: false,
+    noCovers: false,
     vitePort: DEFAULT_VITE_PORT,
     viteArgs: [],
   };
@@ -41,6 +43,8 @@ export function parseDevArgs(argv = []) {
       result.fresh = true;
     } else if (arg === "--open") {
       result.open = true;
+    } else if (arg === "--no-covers") {
+      result.noCovers = true;
     } else if (arg === "--port" || arg === "-p") {
       const next = argv[++index];
       result.vitePort = parsePort(next, arg);
@@ -108,7 +112,7 @@ function uniqueFreshDir(root, baseData = ".data") {
   return candidate;
 }
 
-function main() {
+async function main() {
   const root = fileURLToPath(new URL("..", import.meta.url));
   let args;
   try {
@@ -124,7 +128,17 @@ function main() {
   const envFile = readEnvFile(join(root, ".env.local"));
   const freshDir = args.fresh ? uniqueFreshDir(root, ".data") : undefined;
   if (freshDir) mkdirSync(resolve(root, freshDir), { recursive: true });
-  const { env: serverEnv, auth } = resolveDevEnv({ args, env: process.env, envFile, freshDir });
+  const { env: baseServerEnv, auth } = resolveDevEnv({ args, env: process.env, envFile, freshDir });
+
+  const coversCompanion = shouldStartCoversCompanion({ args, env: process.env, envFile })
+    ? await startLocalCoversCompanion({
+      root,
+      env: process.env,
+      envFile,
+      excludePorts: [Number(process.env.PORT || envFile.PORT || 3010), args.vitePort],
+    })
+    : { managed: false, ready: false, env: {}, children: [], stop() {} };
+  const serverEnv = { ...coversCompanion.env, ...baseServerEnv };
 
   // The fourth channel is how the server says that it listens.
   const server = spawn(
@@ -189,6 +203,7 @@ function main() {
     closing = true;
     if (announceTimer) clearTimeout(announceTimer);
     serverStdout.close();
+    coversCompanion.stop();
     server.kill();
     web?.kill();
     process.exitCode = code;
@@ -243,5 +258,5 @@ function main() {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+  void main();
 }

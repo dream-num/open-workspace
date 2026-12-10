@@ -9,7 +9,12 @@ test("draws a file's cover on the server once the file is left, not when it is o
   const ready = status.modules.covers?.ready;
   if (process.env.WORKSPACE_TEST_EXPECT_COVERS === "ready") expect(ready).toBe(true);
   const drawn: string[] = [];
-  page.on("request", (sent) => { if (sent.url().includes("/workspace-api/cover/")) drawn.push(new URL(sent.url()).pathname); });
+  page.on("request", (sent) => {
+    const pathname = new URL(sent.url()).pathname;
+    if (pathname.includes("/workspace-api/cover/") || /^\/workspace-api\/files\/[^/]+\/cover$/.test(pathname)) {
+      drawn.push(pathname);
+    }
+  });
 
   await openProduct(page, "Sheets");
   await page.getByRole("button", { name: /^Budget tracker/ }).click();
@@ -33,7 +38,8 @@ test("draws a file's cover on the server once the file is left, not when it is o
   }
   // The first cover also starts the server's browser, which takes a few seconds; a busy server is asked once more.
   await expect(cover).toBeVisible({ timeout: 60_000 });
-  expect(new Set(drawn)).toEqual(new Set(["/workspace-api/cover/sheet"]));
+  expect(drawn.length).toBeGreaterThan(0);
+  expect(drawn.every((path) => /^\/workspace-api\/files\/[^/]+\/cover$/.test(path))).toBe(true);
   const requests = drawn.length;
   // The stored cover is the top-left block of the sheet at the width covers are kept at.
   expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(640);
@@ -60,6 +66,7 @@ test("a visible Drive card acquires its cover when the provider returns after tw
   });
   // A local PNG keeps the provider's timing deterministic. The enabled-service case above draws the real file.
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/workspace-api/files/*/cover", (route) => route.fulfill({ contentType: "image/png", body: png }));
   await page.route("**/workspace-api/cover/sheet", (route) => route.fulfill({ contentType: "image/png", body: png }));
   await page.goto("/");
   const card = cell(page, "Budget");
@@ -70,4 +77,47 @@ test("a visible Drive card acquires its cover when the provider returns after tw
   const image = card.locator("img.file-cover");
   await expect(image).toBeVisible({ timeout: 25_000 });
   expect(await image.evaluate((element: HTMLImageElement) => element.naturalWidth)).toBe(16);
+});
+
+test("uploaded Office originals and PDFs render persisted covers in Drive and Search results", async ({ page, request }) => {
+  // Upload a PDF and an XLSX original through the server API.
+  const pdf = await request.post("/workspace-api/files", {
+    data: { kind: "upload", name: "Handbook.pdf", parentId: null, mediaType: "application/pdf", size: 14 },
+  }).then((r) => r.json());
+  await request.put(`/workspace-api/files/${pdf.id}/bytes`, {
+    headers: { "content-type": "application/octet-stream" },
+    data: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  const xlsx = await request.post("/workspace-api/files", {
+    data: { kind: "upload", name: "Pricing.xlsx", parentId: null, mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", size: 8 },
+  }).then((r) => r.json());
+  await request.put(`/workspace-api/files/${xlsx.id}/bytes`, {
+    headers: { "content-type": "application/octet-stream" },
+    data: Buffer.from("PK\x03\x04test"),
+  });
+
+  const requested: string[] = [];
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+  await page.route("**/workspace-api/server", async (route) => {
+    const response = await route.fetch();
+    const status = await response.json();
+    status.modules.covers = { ready: true };
+    await route.fulfill({ response, json: status });
+  });
+  await page.route("**/workspace-api/files/*/cover", (route) => {
+    requested.push(new URL(route.request().url()).pathname);
+    return route.fulfill({ contentType: "image/png", body: png });
+  });
+
+  await page.goto("/");
+  await expect(cell(page, "Handbook.pdf").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
+  await expect(cell(page, "Pricing.xlsx").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
+  expect(requested).toContain(`/workspace-api/files/${pdf.id}/cover`);
+  expect(requested).toContain(`/workspace-api/files/${xlsx.id}/cover`);
+
+  // Search results grid shows the same covers without losing them.
+  const search = page.getByRole("searchbox", { name: "Search in Drive" });
+  await search.fill("Handbook");
+  await search.press("Enter");
+  await expect(cell(page, "Handbook.pdf").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
 });

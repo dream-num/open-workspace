@@ -8,6 +8,7 @@ import { createUnitScreenshot, isUnitScreenshotError, type UnitScreenshotInput }
 import { createUniverRenderRuntime, isUniverRenderError, resolveUniverRenderBrowser } from "@univer-cli/univer-render-runtime";
 // The Unit types the screenshot SDK draws are the cover units of platform/core/src/api.ts. PDF Units are not among them.
 import type { CoverUnit } from "@open-workspace/core/api";
+import { createPdfCoverRenderer, PdfContentError } from "./pdf.ts";
 
 
 type Runtime = Awaited<ReturnType<typeof createUniverRenderRuntime>>;
@@ -86,7 +87,8 @@ export interface CoverImage { bytes: Uint8Array; width: number; height: number; 
 
 /** Whether the browser and its page are still good after this error: the Unit could not be drawn as asked. */
 const recoverable = (error: unknown) =>
-  (isUnitScreenshotError(error) && error.code !== "SCREENSHOT_ABORTED")
+  error instanceof PdfContentError
+  || (isUnitScreenshotError(error) && error.code !== "SCREENSHOT_ABORTED")
   || (isUniverRenderError(error) && (error.code === "RENDER_FAILED" || error.code === "RENDER_TARGET_INVALID"));
 
 /** Whether a failed cover is the file's own doing (nothing to draw, too large) and not worth asking for again. */
@@ -94,6 +96,7 @@ export const isContentError = recoverable;
 
 export function createCoverRenderer(options: { pageRoot: string; license?: string }) {
   const pageRoot = resolve(options.pageRoot);
+  const pdf = createPdfCoverRenderer();
   let runtime: Promise<Runtime> | undefined;
   let idle: NodeJS.Timeout | undefined;
   // One cover at a time: the render page holds one Unit, and a queue keeps the browser's memory flat.
@@ -103,7 +106,10 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     clearTimeout(idle);
     const current = runtime;
     runtime = undefined;
-    await current?.then((instance) => instance.close()).catch(() => {});
+    await Promise.all([
+      current?.then((instance) => instance.close()).catch(() => {}),
+      pdf.close().catch(() => {}),
+    ]);
   }
 
   async function render(kind: CoverUnit, data: Snapshot): Promise<CoverImage> {
@@ -155,6 +161,11 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
     },
     render(kind: CoverUnit, data: Snapshot) {
       const next = queue.then(() => render(kind, data));
+      queue = next.catch(() => {});
+      return next;
+    },
+    renderPdf(bytes: Uint8Array): Promise<CoverImage> {
+      const next = queue.then(() => pdf.render(bytes));
       queue = next.catch(() => {});
       return next;
     },

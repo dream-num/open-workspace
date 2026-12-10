@@ -155,12 +155,16 @@ export function draftsOf(options: DraftsOptions) {
     if (entry.kind !== "project") await options.checkCreation?.(caller, entry.kind);
     const sourceParts = options.blobs ? await repository.parts(caller.workspace, id) : [];
     const partBytes = sourceParts.reduce((sum, part) => sum + part.size, 0);
-    if (parentId && options.checkQuota) {
-      const catalog = await repository.catalog(caller.workspace, [parentId]);
+    if (options.checkQuota) {
+      const catalog = parentId ? await repository.catalog(caller.workspace, [parentId]) : [];
       const targetEntry = catalog.find((item) => item.id === parentId);
       const targetDriveId = targetEntry ? (targetEntry.kind === "project" ? targetEntry.id : driveIdOf(catalog, targetEntry.id)) : undefined;
       if (targetDriveId) {
         await options.checkQuota(caller, { driveId: targetDriveId }, Buffer.byteLength(draft.body, "utf8") + partBytes, "move");
+      } else if (partBytes > 0) {
+        // In its person's own storage the draft's body counted already when it was kept. The parts did not: they are
+        // new bytes of the copy's, asked of the quota as a copy of the file asks them.
+        await options.checkQuota(caller, { parentId }, partBytes, "copy");
       }
     }
     // The draft is the original's content as its person changed it, so it names the original's parts: the copy owns

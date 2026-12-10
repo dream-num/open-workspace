@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
-import type { PendingMention } from "@open-workspace/core/mention";
+import type { PendingMention, PendingMentions } from "@open-workspace/core/mention";
 import type { NotificationPage } from "@open-workspace/core/notification";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
@@ -29,7 +29,7 @@ async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean,
 /** Longer than the delay and the worker's passes after it: what is not told by then is not told. */
 const pastTheDelay = () => new Promise((resolve) => setTimeout(resolve, DELAY_SECONDS * 1000 + 1500));
 
-interface Pending { mentions: PendingMention[]; delaySeconds: number }
+type Pending = PendingMentions;
 interface Held { type: string; subject?: string; data: Record<string, unknown> }
 
 async function workspace(context: TestContext, database: "sqlite" | "postgres") {
@@ -90,7 +90,9 @@ test(database + ": a mention is told only after the organization's delay, and on
   assert.deepEqual((await pending(bob)).mentions, []);
   // The program reads the same over MCP.
   const overMcp = await tool<Pending>("notifications.mention.pending", {}, program.headers);
-  assert.deepEqual([overMcp.isError, overMcp.value], [undefined, { mentions: [held], delaySeconds: DELAY_SECONDS }]);
+  assert.deepEqual([overMcp.isError, overMcp.value.mentions, overMcp.value.delaySeconds], [undefined, [held], DELAY_SECONDS]);
+  // The server's own time comes with it, so a page counts down by it whatever its clock says.
+  assert.ok(overMcp.value.at >= held.createdAt && overMcp.value.at < held.dueAt);
   const told = await until(() => list(bob), (page) => page.notifications.length === 1);
   assert.deepEqual([told.unread, told.notifications[0].title, told.notifications[0].category, told.notifications[0].link], [1, "ada mentioned you in a comment", "mention", `/d/${folder.id}`]);
   assert.ok(told.notifications[0].at >= held.dueAt, "told no earlier than when the delay ended");
@@ -139,7 +141,7 @@ test(database + ": a mention is told only after the organization's delay, and on
   await ok("drive.access.grant", { id: folder.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
   await mentionBob("c6");
   await until(() => list(bob), (page) => page.notifications.length === 2, 3_000);
-  assert.deepEqual(await pending(ada), { mentions: [], delaySeconds: 0 });
+  assert.deepEqual([(await pending(ada)).mentions, (await pending(ada)).delaySeconds], [[], 0]);
   assert.equal((await events("notifications.mention.held")).length, 5);
 });
 

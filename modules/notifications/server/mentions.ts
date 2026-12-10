@@ -3,6 +3,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   DEFAULT_MENTION_DELAY_SECONDS, MENTION_DELAY_SETTING, MOST_MENTION_DELAY_SECONDS, mentionHoldEventTypes, type MentionAnchor, type MentionDropReason, type PendingMention,
+  type PendingMentions,
 } from "@open-workspace/core/mention";
 import type { NotificationRequest } from "@open-workspace/core/notification";
 import type { Authorization } from "@open-workspace/server-core/authorization";
@@ -53,7 +54,7 @@ export interface MentionHolds {
   /** A mention is gone from its place, for one person or for everyone named there: what is still held tells nobody. */
   removed(context: ExecutionContext, key: string, person: string | undefined, reason: Extract<MentionDropReason, "removed" | "deleted">): Promise<string[]>;
   /** The mentions the caller made whose people are not told yet, the soonest due first. */
-  pending(context: ExecutionContext): Promise<{ mentions: PendingMention[]; delaySeconds: number }>;
+  pending(context: ExecutionContext): Promise<PendingMentions>;
   /** Takes one of the caller's held mentions back: its person is never told of it. */
   undo(context: ExecutionContext, id: string): Promise<{ mention: PendingMention }>;
   /** The organization's delay, in seconds. */
@@ -212,7 +213,7 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
     async pending(context) {
       const held = (await Promise.all(authorsOf(context).map((author) => repository.pendingMentions(context.workspace, author)))).flat()
         .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id));
-      return { mentions: await views(context.workspace, held), delaySeconds: await delay(context.workspace) };
+      return { mentions: await views(context.workspace, held), delaySeconds: await delay(context.workspace), at: now() };
     },
 
     async undo(context, id) {

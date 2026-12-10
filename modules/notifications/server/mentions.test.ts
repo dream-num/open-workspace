@@ -186,11 +186,11 @@ test("a mention removed from its text, or whose message is deleted, before the d
 });
 
 test("a delay of 0 tells at once and holds nothing", async () => {
-  const { holds, handle, work, published, titles } = await setUp({ delay: 0 });
+  const { holds, handle, work, published, titles, clock } = await setUp({ delay: 0 });
   await handle(mention("bob"));
   await work();
   assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in a comment"]);
-  assert.deepEqual(await holds.pending(as("ada")), { mentions: [], delaySeconds: 0 });
+  assert.deepEqual(await holds.pending(as("ada")), { mentions: [], delaySeconds: 0, at: clock.now });
   assert.deepEqual(await published("notifications.mention.held"), []);
 });
 

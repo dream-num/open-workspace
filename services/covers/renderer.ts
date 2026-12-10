@@ -29,11 +29,11 @@ interface Region { left: number; top: number; width: number; height: number }
 /** One way to draw a cover: what to render, and which part of the picture to keep when not all of it. */
 interface Plan { data: Snapshot; target: NonNullable<UnitScreenshotInput["target"]>; crop?: Region }
 
-/** A sheet's cover is about this much of it at full size: what the stored cover holds without scaling. */
+/** A sheet's logical capture frame: rendered at 1.5x HiDPI (~960x720) so cells stay razor sharp on Retina cards. */
 const FRAME = { width: 640, height: 480 };
-/** The base view is drawn with its table list and toolbar around the grid; the cover keeps the grid. These are
- *  their sizes on the SDK's render page, which lays the view out on a 1600 × 1000 stage. */
-const BASE_GRID: Region = { left: 251, top: 82, width: 960, height: 720 };
+/** The base view is drawn with its table list and toolbar around the grid; the cover keeps a tighter 4:3 slice of
+ *  the grid on the SDK's 1600 × 1000 stage so table columns and records remain legible on Drive cards. */
+const BASE_GRID: Region = { left: 251, top: 82, width: 720, height: 540 };
 /** A pageless document that is too long to draw whole is drawn as a page of this height instead. */
 const LONG_PAGE = 1280;
 
@@ -54,6 +54,24 @@ function span(tracks: Record<number, Track> | undefined, size: (track: Track | u
  * What a cover shows: the top-left block of the first sheet, the first page of a document, the first slide,
  * everything on a board, the grid of a base. Plans are tried in order until one draws.
  */
+/**
+ * Computes a HiDPI render scale for slides so narrow or portrait decks (such as exported whiteboard PPTX files)
+ * still render near 960px wide instead of upscaling into blurry thumbnails on Drive and Chat cards.
+ */
+function slideScale(data: Snapshot): number {
+  const order = Array.isArray(data.slideOrder) ? data.slideOrder : [];
+  const slides = (data.slides as Record<string, Record<string, unknown>> | undefined) ?? {};
+  const first = typeof order[0] === "string" ? slides[order[0]] : undefined;
+  const pageSize = (first?.pageSize ?? data.pageSize ?? data.defaultPageSize) as { width?: unknown; height?: unknown } | undefined;
+  const width = typeof pageSize?.width === "number" && pageSize.width > 0 ? pageSize.width : 0;
+  const height = typeof pageSize?.height === "number" && pageSize.height > 0 ? pageSize.height : 0;
+  if (!width || !height) return 1;
+  const needed = 960 / width;
+  if (needed <= 1.05) return 1;
+  const maxByPixels = Math.sqrt(8_000_000 / (width * height));
+  return Math.max(1, Math.min(4, Number(Math.min(needed, maxByPixels).toFixed(2))));
+}
+
 function plans(kind: CoverUnit, data: Snapshot): Plan[] {
   if (kind === "sheet") {
     interface Sheet {
@@ -65,25 +83,27 @@ function plans(kind: CoverUnit, data: Snapshot): Plan[] {
     const sheet = order.map((id) => sheets[id]).find((entry) => entry && !entry.hidden) ?? {};
     const columns = span(sheet.columnData, (track) => track?.w ?? sheet.defaultColumnWidth ?? 88, FRAME.width, Math.min(sheet.columnCount ?? 26, 26));
     const rows = span(sheet.rowData, (track) => track?.ah ?? track?.h ?? sheet.defaultRowHeight ?? 24, FRAME.height, Math.min(sheet.rowCount ?? 100, 100));
-    return [{ data, target: { kind: "sheet-range", range: `A1:${columnName(columns - 1)}${rows}`, scale: 1, ...(sheet.name ? { sheetName: sheet.name } : {}) } }];
+    return [{ data, target: { kind: "sheet-range", range: `A1:${columnName(columns - 1)}${rows}`, scale: 1.5, ...(sheet.name ? { sheetName: sheet.name } : {}) } }];
   }
   if (kind === "doc") {
-    const page: Plan = { data, target: { kind: "doc-pages", pages: [1], scale: 1 } };
     const style = (data.documentStyle ?? {}) as { documentFlavor?: number; pageSize?: { width?: number } };
-    // A pageless document is one page as tall as its text, and the renderer stops at 8192 px. A longer one is
-    // drawn again with page breaks, which makes its first page the cover.
-    if (style.documentFlavor !== 2) return [page];
+    // Paged docs render at 1.25x (~992px wide) so body typography stays sharp on Retina Drive and Chat cards;
+    // pageless Smart Docs already lay out at 960px wide.
+    if (style.documentFlavor !== 2) {
+      return [{ data, target: { kind: "doc-pages", pages: [1], scale: 1.25 } }];
+    }
+    const page: Plan = { data, target: { kind: "doc-pages", pages: [1], scale: 1 } };
     const paged = { ...style, documentFlavor: 1, pageSize: { width: style.pageSize?.width ?? 960, height: LONG_PAGE } };
     return [page, { ...page, data: { ...data, documentStyle: paged } }];
   }
-  if (kind === "slide") return [{ data, target: { kind: "slide-pages", pages: [1], scale: 1 } }];
+  if (kind === "slide") return [{ data, target: { kind: "slide-pages", pages: [1], scale: slideScale(data) } }];
   // Padding keeps the outermost shapes off the edge of the picture.
   if (kind === "board") return [{ data, target: { kind: "board-content", padding: 80 } }];
   return [{ data, target: { kind: "base-view", scale: 1 }, crop: BASE_GRID }];
 }
 
-/** A PNG, and the part of it that is the cover when that is not the whole picture. */
-export interface CoverImage { bytes: Uint8Array; width: number; height: number; crop?: Region }
+/** A rendered cover image, and the part of it that is the cover when that is not the whole picture. */
+export interface CoverImage { bytes: Uint8Array; width: number; height: number; contentType?: "image/png" | "image/webp"; crop?: Region }
 
 /** Whether the browser and its page are still good after this error: the Unit could not be drawn as asked. */
 const recoverable = (error: unknown) =>
@@ -164,8 +184,8 @@ export function createCoverRenderer(options: { pageRoot: string; license?: strin
       queue = next.catch(() => {});
       return next;
     },
-    renderPdf(bytes: Uint8Array): Promise<CoverImage> {
-      const next = queue.then(() => pdf.render(bytes));
+    renderPdf(bytes: Uint8Array, format: "png" | "webp" = "png"): Promise<CoverImage> {
+      const next = queue.then(() => pdf.render(bytes, format));
       queue = next.catch(() => {});
       return next;
     },

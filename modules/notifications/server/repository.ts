@@ -1,5 +1,5 @@
 import type { AttentionDecidedVia, AttentionLevel, AttentionState } from "@open-workspace/core/attention";
-import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -34,6 +34,53 @@ export interface StoredNotification {
    * not in its person's list and not counted. Absent, it is listed.
    */
   listed?: false;
+}
+
+/**
+ * A mention held before its person is told (MN1, decision 0094): what would have been told at once is kept with when
+ * it is due, so that a restart loses nothing and its author can take it back until then. One row is kept per
+ * organization, person and key, as one notification is kept: holding and telling rest on the same key.
+ *
+ * The row outlives the mention: once told or dropped it stays for a while as what became of it, with the order of
+ * the newest event applied to it. Events are handed on at least once and in no order, so a mention's event that is
+ * not newer than what the row has seen changes nothing: a removal that arrives before its mention wins, and an event
+ * handed on again reopens nothing. A row for no person (`user` empty) says the same of everyone named at the place.
+ */
+export interface StoredPendingMention {
+  id: string;
+  workspace: string;
+  /** Whom it names, who is told when it is due. Empty for what is known of everyone at the place. */
+  user: string;
+  /** Who made it and may undo it: the person, also where their agent made it. Empty when nobody may. */
+  author: string;
+  /** The business key the notification will be kept under. */
+  key: string;
+  app: string;
+  /** Where it was made: asked about again when it is due, since a mention grants nothing (PEO-005). */
+  resource?: { type: string; id: string };
+  anchor?: { kind: string; id: string };
+  /** Whether the person could read the place when the mention was made. */
+  readable: boolean;
+  /** What is told when the delay ends, as it would have been told at once. Absent in a row that only records a removal. */
+  request?: NotificationRequest;
+  /**
+   * Who caused it and the ids its event carried, for the notification's own events when it is told. `replaces`: what
+   * the person was told under the same key before is taken back when this is told, as Chat's plain notification of a
+   * message is when its mention is told. `quiet`: nothing is told when it is due; only `notifications.mention.told`
+   * is published, for an app that raises its own marks then (Chat, for a member whose rules give no alert).
+   */
+  origin: { actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string; replaces?: boolean; quiet?: boolean };
+  /** `held` until the delay ends; then `told`, or `dropped` with why. */
+  state: "held" | "told" | "dropped";
+  reason?: "undone" | "removed" | "deleted" | "access";
+  /** The order of the newest event applied to the row: an event's place in the outbox. */
+  order: number;
+  createdAt: number;
+  dueAt: number;
+  /** When telling began. From then on it cannot be taken back, and another attempt goes on where the first stopped. */
+  claimedAt?: number;
+  /** When it was told or dropped. */
+  settledAt?: number;
 }
 
 /** A notice an administrator sent (K3): written once, in one language, and told to each person in theirs. */
@@ -226,8 +273,11 @@ export interface NotificationsRepository {
   mark(workspace: string, user: string, ids: string[] | undefined, readAt: number | null): Promise<string[]>;
   /** Removes a person's notifications; answers the ids that were there. */
   remove(workspace: string, user: string, ids: string[]): Promise<string[]>;
-  /** Removes unread entries under the key by default. Stopping a call also removes read ringing entries. */
-  withdraw(workspace: string, key: string, users?: string[], selection?: "unread" | "all"): Promise<StoredNotification[]>;
+  /**
+   * Removes unread entries under the key by default. Stopping a call also removes read ringing entries. An entry of
+   * the `except` category stays: a held mention's telling takes what was told of the place before, not itself (MN1).
+   */
+  withdraw(workspace: string, key: string, users?: string[], selection?: "unread" | "all", except?: string): Promise<StoredNotification[]>;
   /** Removes an organization's notifications from before `before`, with their deliveries; answers how many. */
   sweep(workspace: string, before: number): Promise<number>;
 
@@ -247,6 +297,30 @@ export interface NotificationsRepository {
   deliveries(notification: string): Promise<StoredDelivery[]>;
   /** Records one, replacing an earlier one of the same notification and device. */
   putDelivery(delivery: StoredDelivery): Promise<void>;
+
+  /** Whether this person was told under this key before, read or not, of this category when one is given: then a mention there tells them nothing more. */
+  told(workspace: string, user: string, key: string, category?: string): Promise<boolean>;
+  /** What is kept of a person's mention under a key, in whatever state; with an empty `user`, what is known of everyone there. */
+  mentionOf(workspace: string, user: string, key: string): Promise<StoredPendingMention | undefined>;
+  /** Every row kept under a key, people's and the one for everyone, by id. */
+  mentionsAt(workspace: string, key: string): Promise<StoredPendingMention[]>;
+  /** Keeps a row, in place of what was kept for its person under its key. */
+  putMention(mention: StoredPendingMention): Promise<void>;
+  pendingMention(workspace: string, id: string): Promise<StoredPendingMention | undefined>;
+  /** The mentions an author made that are still held and not being told, the soonest due first. */
+  pendingMentions(workspace: string, author: string): Promise<StoredPendingMention[]>;
+  /**
+   * Marks a held mention as being told, at `at` unless it was marked before, and answers it; nothing when it is not
+   * held any more. A mention marked so can no longer be taken back.
+   */
+  claimMention(workspace: string, id: string, at: number): Promise<StoredPendingMention | undefined>;
+  /**
+   * Ends a held mention as told or dropped; with `unclaimed`, only while telling has not begun. Answers whether it
+   * did: a mention that is not held, or is being told when `unclaimed` is asked, stays as it is.
+   */
+  settleMention(workspace: string, id: string, end: { state: "told" | "dropped"; reason?: StoredPendingMention["reason"]; at: number; order?: number; unclaimed?: boolean }): Promise<boolean>;
+  /** Forgets what ended before `settledBefore`, and what is still held though it was due before `dueBefore`; answers how many. */
+  sweepMentions(settledBefore: number, dueBefore: number): Promise<number>;
 
   /** Keeps a notice, or its new state. */
   putNotice(notice: StoredNotice): Promise<void>;

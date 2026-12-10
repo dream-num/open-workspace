@@ -39,6 +39,19 @@ A mention still grants nothing (decision 0030, PEO-005), and is told once (PEO-0
 - Asked of Univer: a `comment-mention` scene for the user-info component, the default comment panel passing a custom editor component through, and the Pro comment data source reading mentions in the comment's own format.
 - The Univer SDK stays in `modules/office`; the panel and the card reach the editors as components of the client core.
 
+## Amendment, 2026-12-10: in Chat only the mention's own alert is held
+
+The owner, 2026-12-10, on the question of what Undo takes back in Chat (pull request #1302):
+
+- **In Chat the message is delivered at once; only the mention's alert is held.** The message appears in the conversation and counts as an ordinary unread for everyone, the person named included. A notification of it as a plain message follows the conversation's own notification rules at once.
+- **What marks it as a mention for that person waits for the delay** and is dropped on Undo or when the mention is edited out: the browser's notification raised for a mention, the mention count as distinct from the unread count, the Mentions view, the entry in the person's agent's inbox, and the bell and the card. Whoever hears of mentions only therefore hears nothing until the delay ends.
+- **A mention of everyone, and of a group, follows the same rule.**
+- **The notice says what is true there:** after an Undo in Chat, that the person will not be notified of the mention and can still see the message, not that nobody was notified.
+
+Point 2 stands for every app: the delay and the undo are one mechanism in the notifications module. A module that has marks of its own for a mention holds them back and raises them when that module says the person was told.
+
+Chat does not expand a group into its members: a mention of a group marks and tells nobody there, before MN1 and since, so the rule for a group applies where a module expands one.
+
 ## Open
 
 - **Whether a mention is also delivered as a message in Chat.** First it is told by the bell and, where the person chose it, an attention card. Not decided; asked of the owner.

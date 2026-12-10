@@ -80,6 +80,9 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   // The organization's own credentials for every service, and the providers pointed at the stand-in.
   for (const [key, value] of [...Object.entries(standIn.setup.values), ...Object.entries(standIn.setup.secrets)]) await ok("admin.setting.change", { key, value, expectedVersion: 0 }, hedy);
   await ok("notificationsfixture.push.point", { endpoints: standIn.setup.endpoints }, hedy);
+  // These scenarios are about what is told and to which phone, not when: the organization tells a mention at once.
+  // The delay before a mention is told, its undo and its cancellation are in mention-delay.test.ts (MN1).
+  await ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: 0, expectedVersion: 0 }, hedy);
   return { ...server, tool, ok, hedy };
 }
 
@@ -153,7 +156,10 @@ test(database + ": a person's notifications over HTTP and MCP: read, unread, rem
     "notifications_attention_dismiss", "notifications_attention_get", "notifications_attention_kinds", "notifications_attention_list", "notifications_attention_mutekind",
     "notifications_attention_nextcard", "notifications_attention_open", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
     "notifications_attention_present", "notifications_attention_snooze",
-    "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister", "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
+    "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
+    // A person's own held mentions, listed and undone by programs as by the page (MN1).
+    "notifications_mention_pending", "notifications_mention_undo",
+    "notifications_notice_list", "notifications_notice_send", "notifications_notification_count", "notifications_notification_list",
     "notifications_notification_read", "notifications_notification_remove", "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
   ]);
   // Nobody reads notifications without signing in.

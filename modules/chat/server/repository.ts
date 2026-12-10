@@ -834,6 +834,15 @@ export interface ChatRepository {
   putReaction(entry: StoredReaction): Promise<void>;
   removeReaction(workspace: string, eventId: string): Promise<void>;
 
+  /**
+   * Holds back what marks a message as a mention for these people, the mention count and the Mentions view, until the
+   * organization's delay has ended (MN1; the owner, 2026-12-10). The message itself is unread for them at once.
+   */
+  holdMentionMarks(workspace: string, conversation: string, message: string, users: string[], at: number): Promise<void>;
+  /** Shows the message as a mention for one person from now on; answers whether it was held back for them. */
+  liftMentionMark(workspace: string, message: string, user: string): Promise<boolean>;
+  /** Whether what marks the message as a mention for this person is still held back. */
+  mentionMarkHeld(workspace: string, message: string, user: string): Promise<boolean>;
   putNotification(entry: StoredNotification): Promise<void>;
   notification(workspace: string, id: string): Promise<StoredNotification | undefined>;
   notifications(workspace: string, user: string, query: { before?: number; limit: number }): Promise<StoredNotification[]>;

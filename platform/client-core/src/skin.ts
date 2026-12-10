@@ -33,7 +33,7 @@ export const skinClasses: readonly string[] = [
   "editor-mobile", "editor-name", "editor-people", "editor-return", "editor-round", "editor-share", "editor-shell", "editor-titleblock",
   "editor-titlerow", "editor-toast", "editor-tool", "editor-view-only", "emb-back", "emb-canvas", "emb-editor", "emb-file",
   "emb-files", "emb-message", "emb-picker", "emb-primary", "emb-search", "emb-tabs", "error", "expanded", "file-cover",
-  "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "label", "labeled", "list", "me", "menus-hidden", "message", "move-list",
+  "file-cover-icon", "gc-count", "gc-description", "gc-hidden", "gc-member", "gc-members", "gc-name", "group", "icon-button", "label", "labeled", "list", "me", "mention-notice", "mention-notice-text", "mention-notice-undo", "menus-hidden", "message", "move-list",
   "move-place", "nested", "ob-avatar-actions", "ob-avatar-panel", "ob-avatar-preview", "ob-badge", "ob-button",
   "ob-button-danger", "ob-email", "ob-field", "ob-guest-banner", "ob-header-meta", "ob-lock-badge", "ob-no-model",
   "ob-profile-grid", "ob-skills-card", "ob-skills-list", "ob-status", "ob-step-stack", "ob-welcome-line",

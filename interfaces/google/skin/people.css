@@ -112,3 +112,19 @@ a.pc-action { text-decoration: none; }
 .pp-option.rp-disabled .pp-name, .pp-option.rp-disabled .pp-detail { color: var(--ow-color-on-surface-disabled); }
 .pp-option.rp-disabled[aria-selected="true"] { background: none; }
 @media (max-width: 599px) { .rp-field .pp-popup { max-width: none; } }
+
+/* The notice after a mention (MN1, decision 0094): "Lina will be notified in 10 seconds · Undo". Google has no delayed
+   mention, so nothing was measured for it: it is the workspace's snackbar, with the measures of the shell's toast
+   (docs/ui/README.md, "People") and the action of a Material snackbar. At the start edge, since the attention card
+   holds the end edge. */
+.mention-notice { position: fixed; z-index: 60; inset-inline-start: 24px; bottom: 24px; display: flex; align-items: center; gap: 8px; box-sizing: border-box;
+  max-width: min(568px, calc(100vw - 48px)); min-height: var(--ow-control-height-48); padding-block: 0; padding-inline: 16px 8px; border-radius: var(--ow-radius-4);
+  background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface);
+  font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); box-shadow: var(--ow-elevation-menu); }
+.mention-notice-text { flex: 1; min-width: 0; padding-block: 14px; padding-inline-end: 8px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.mention-notice-undo { flex: none; height: var(--ow-control-height-32); padding: 0 10px; border: 0; border-radius: var(--ow-radius-4); background: transparent; color: var(--ow-color-inverse-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); cursor: pointer; }
+.mention-notice-undo:hover:not(:disabled) { background: var(--ow-color-state-hover); }
+.mention-notice-undo:focus-visible { outline: 2px solid var(--ow-color-inverse-primary); outline-offset: 2px; }
+.mention-notice-undo:disabled { opacity: 0.6; cursor: default; }
+@media (max-width: 670px) { .mention-notice { inset-inline: 16px; bottom: 16px; max-width: none; } }

@@ -14,6 +14,7 @@ import {
   attentionLevels,
   attentionSecondLevelLinkSchema,
   attentionStates,
+  ATTENTION_CARDS_SETTING,
   CARD_COLLAPSE_SECONDS_SETTING,
   compareBellOrder,
   compareCardQueueOrder,
@@ -941,6 +942,11 @@ export function createAttentionEngine(options: AttentionEngineOptions): Attentio
       const { start, end } = dayBoundsUtc(at);
       const p0Today = await repository.countP0ForDay(context.workspace, userId, start, end);
       const p0CapBreached = p0Today.count > p0DailyCap;
+
+      // The organization turned cards off: nothing is shown as one, and everything stays in the bell (MN1).
+      if (await configuration.value<boolean>(ATTENTION_CARDS_SETTING, placesOf(context.workspace)) === false) {
+        return { cardsOff: true, busy: false, waitingCount: 0, p0DailyUsed: p0Today.count, p0DailyCap, p0CapBreached, cardCollapseSeconds: prefs.cardCollapseSeconds };
+      }
 
       const avail = await availabilityOf(context.workspace, userId, at);
       const openItems = await repository.listAttentionItems(context.workspace, userId, {
@@ -2173,6 +2179,7 @@ export function attentionCapabilities(engine: AttentionEngine): Capability[] {
         required: ["busy", "waitingCount", "p0DailyUsed", "p0DailyCap", "p0CapBreached", "cardCollapseSeconds"],
         properties: {
           item: attentionItemViewSchema,
+          cardsOff: { type: "boolean", description: "True when the organization turned cards off: nothing is shown as one." },
           busy: { type: "boolean" },
           busyReason: { type: "string", enum: [...attentionBusyReasons] },
           waitingCount: { type: "integer" },

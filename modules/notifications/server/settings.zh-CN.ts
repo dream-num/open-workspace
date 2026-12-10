@@ -22,6 +22,10 @@ export default {
     label: "Apple 团队 ID",
     description: "iOS 应用所属 Apple 开发者团队的 ID。",
   },
+  "notifications.attention.cardsEnabled": {
+    label: "注意力卡片",
+    description: "与某人相关的事项是否也可在页面右下角以卡片显示。关闭后，组织内任何人都不会看到卡片；所有事项仍在铃铛的列表和计数中，并发送到手机。每个人还可在自己的设置中让某类通知不以卡片显示。",
+  },
   "notifications.attention.cardCollapseSeconds": {
     label: "注意力卡片自动收起时长（秒）",
     description: "未操作的 P1 或 P2 右下角卡片自动收起到铃铛（不标记已读）前的默认秒数。P0 卡片永不自动收起。默认 30 秒参考 Material/WCAG 非阻塞提示建议。",
@@ -105,6 +109,10 @@ export default {
   "notifications.push.ttlSeconds": {
     label: "推送有效期",
     description: "手机无法连接时，推送服务保留通知的秒数。四周是 Firebase Cloud Messaging 的默认值和上限。",
+  },
+  "notifications.mention.delaySeconds": {
+    label: "提及通知前的延迟（秒）",
+    description: "提及某人后，在通知对方之前等待的秒数。在此之前，提及者可以撤销，移除提及也会取消通知。0 表示立即通知。默认值 5 和上限 30 取自 Gmail 的“撤销发送”：默认 5 秒（blog.google，“How to undo send in Gmail for up to 30 seconds”），取消时限可选 5、10、20 或 30 秒（support.google.com/mail/answer/2645922）。",
   },
   "notifications.retentionDays": {
     label: "通知保留天数",

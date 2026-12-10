@@ -173,6 +173,8 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   review?: DocumentReview;
   /** The keeper tells of an end only after the call that made it answered, as another machine hears of it. */
   endsLater?: boolean;
+  /** How long the organization holds a mention before its person is told, as the notifications module answers it (MN1). */
+  mentionDelaySeconds?: number;
   /** Group memberships by user id, and group display names by group id (CA3). */
   groups?: Record<string, string[]>;
   groupNames?: Record<string, string>;
@@ -215,6 +217,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<BridgeRecallWarning[]>) | undefined;
   const chat = createChat({
     registry, repository, provider, settings, memberships, documents: drive.documents, authorization: drive.authorization, events,
+    ...(options.mentionDelaySeconds ? { mentionDelay: async () => options.mentionDelaySeconds! } : {}),
     ...(options.approvalCards ? { approvalCards: options.approvalCards } : {}),
     onRecallBridged: async (workspace, conversation, message) => await onRecallBridged?.(workspace, conversation, message) ?? [],
     ...(options.models ? { models: options.models } : {}), ...(options.now ? { now: options.now } : {}),
@@ -371,7 +374,7 @@ export function chatFor(url: string, values: Record<string, unknown> = {}, optio
   }
   const consumer = startConsumer({ repository, provider, events, roles: chat.rolesOf, run: false, log: () => {}, ...(options.now ? { now: options.now } : {}) });
   const call = <T = unknown>(id: string, input: object, context: ExecutionContext) => registry.execute(id, input, context) as Promise<T>;
-  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, drive, settings, settingsValues, roles, memberships, consumer, registry, requests,
+  return { chat, call, rules, ruleNotices, deliveries, repository, provider, published, of, events, drive, settings, settingsValues, roles, memberships, consumer, registry, requests,
     agents, delegations, runs, agentNotices, deliver, answerNotices, waiting, managed, management, audienceReads, queued, summaries,
     /** Runs the batched welcome tasks due by a time (CA3). */
     async welcomesDue(at: number) {

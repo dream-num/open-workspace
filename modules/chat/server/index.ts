@@ -58,7 +58,10 @@ import { INBOX_FORWARD } from "@open-workspace/server-core/inbox-forward";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { TIME } from "@open-workspace/server-core/time";
 import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
-import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
+import { mentionCreatedEvent, mentionHoldEventTypes, mentionRemovedEvent, type MentionCreated } from "@open-workspace/core/mention";
+import { MENTION_DELAY } from "@open-workspace/server-core/notifications";
+import { MENTION_ALERT_REQUESTED, raiseMentionAlert } from "./projection.ts";
+import type { EventDefinition } from "@open-workspace/core/event";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
@@ -125,13 +128,26 @@ const BACKFILL_MS = 60 * 1000;
 /** How often bounded due-time expiry cleanup runs for ephemeral and history-off messages (CL4, CL5). */
 const EXPIRY_SWEEP_MS = 30 * 1000;
 
+/** Asked of the notifications module when a message names someone and the organization holds mentions (MN1). */
+const mentionAlertRequested: EventDefinition = {
+  type: MENTION_ALERT_REQUESTED, version: 1, resource: CONVERSATION,
+  description: "A message names a member, or everyone, and the organization holds mentions for a delay: the mention's own alert for that person is asked for. The message itself was delivered at once. The person is told when the delay ends, unless the mention is undone or edited out first; until then the message is no mention for them in Chat (its count, the Mentions view, a thread followed because of it). A quiet alert is for a member who muted the conversation, chose to be told of nothing there or paused notifications: when the delay ends it raises Chat's marks and tells nothing.",
+  data: {
+    type: "object", required: ["conversation", "message", "person"],
+    properties: {
+      conversation: { type: "string" }, thread: { type: ["string", "null"] }, message: { type: "string" }, person: { type: "string", description: "The member the alert is for." },
+      quiet: { type: "boolean", description: "The conversation's rules give this member no alert: the delay ends with Chat's marks raised and nothing told." },
+    },
+  },
+};
+
 export const chat: ServerModule = {
   manifest: {
     id: "chat", version: "0.1.0", platform: PLATFORM_API,
     provides: [CHAT_ANNOUNCEMENTS, CHAT_POSTS, DEPARTMENT_CHAT_SPACES, PERSONAL_REPORT_CHAT, MEETING_CONVERSATION_POSTS, CHAT_FORWARD_DISPATCH, CHAT_PRIVATE_INBOX, SPACE_MEMORY_POLICY, APPROVAL_CHAT_CARDS], requires: [CHAT_REPOSITORY, CONFIGURATION, AUDIT_LOG], optional: [ORGANIZATION_GOALS, SERVICE_ACCOUNTS, { ...FORWARD_RULE_FLOWS, lookup: "on-use" }, BLOB_STORAGE, DATA_EXPORTERS, STORAGE_QUOTA_PORT, CAPABILITIES, TASKS, MENTION_TASKS, { ...MENTIONABLE, lookup: "on-use" }, MEMBERSHIPS, ADMIN_PRIVILEGES, TRUSTED_DOMAINS, DOCUMENTS, { ...EDITOR_SNAPSHOTS, lookup: "on-use" }, AUTHORIZATION, AUDIENCES, EVENTS, NOTIFICATIONS, CALLS, PASSAGE_SOURCES, SHARED_FILE_ANSWERS, MODELS, SERVER_SKILLS, CHAT_TARGETS, REGION_POLICY, RESOURCE_LINKS,
       // The agents of spaces (CA1): whoever keeps appointments, people's agents and their runs starts after Chat, so each is looked up when used.
-      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...INBOX_FORWARD, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, RESOURCE_LINKS, { ...LINK_PREVIEW_FETCHER, lookup: "on-use" }],
-    configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION)],
+      { ...AGENT_DELEGATIONS, lookup: "on-use" }, { ...DELEGATION_POLICY, lookup: "on-use" }, { ...HOST_ACTS, lookup: "on-use" }, { ...AGENT_ACCOUNTS, lookup: "on-use" }, INSIDE_AGENT_FEED, { ...MENTION_DELAY, lookup: "on-use" }, SPACE_AGENT_RUNS, { ...SKILLS, lookup: "on-use" }, { ...SPACE_MEETING_PLANNER, lookup: "on-use" }, { ...MEETING_MINUTES_SOURCE, lookup: "on-use" }, { ...LOCALIZATION, lookup: "on-use" }, TIME, { ...RETENTION_PORT, lookup: "on-use" }, { ...DOCUMENT_REVIEW, lookup: "on-use" }, SPACE_TODOS, { ...INBOX_FORWARD, lookup: "on-use" }, { ...REQUESTS, lookup: "on-use" }, PLACE_MEMORY, { ...APPROVAL_CARD_ACTIONS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }, RESOURCE_LINKS, { ...LINK_PREVIEW_FETCHER, lookup: "on-use" }],
+    configuration: translateSettings(chatSettings, { "zh-CN": settingsZhCN }), events: [...chatEvents, ...spaceAgentEvents, ...summaryEvents, ...decisionEvents, ...spaceTodoEvents, ...meetingEvents, ...managementEvents, ...pollEvents, ...surveyEvents, ...standupEvents, mentionCreatedEvent("chat", CONVERSATION), mentionRemovedEvent("chat", CONVERSATION), mentionAlertRequested],
     resourceLinks: [chatResourceLinks],
     privileges: [
       {
@@ -276,6 +292,8 @@ export const chat: ServerModule = {
     let onRecallBridged: ((workspace: string, conversation: string, message: string) => Promise<import("@open-workspace/chat-contracts").BridgeRecallWarning[]>) | undefined;
     let linkPreviewService: LinkPreviewService | undefined;
     const service = createChat({
+      // The notifications module keeps the delay before a mention is told; without it Chat's mentions alert at once.
+      mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0,
       spaceAgents: {
         shown: async (context, conversations) => await agents?.shown(context, conversations) ?? new Map(),
         availability: async (context) => await agents?.availability(context) ?? false,
@@ -344,6 +362,17 @@ export const chat: ServerModule = {
       await authorize();
     }) });
     services.provide(CHAT_POSTS, chatPosts({ repository, provider, audit: services.get(AUDIT_LOG), admit, projectSent: service.projectSent, outside: service.appOutside }));
+    // A mention's own alert is raised when the notifications module says its person was told: after the organization's
+    // delay, and not at all when the mention was undone or edited out first (MN1; the owner, 2026-12-10).
+    events?.subscribe({
+      name: "chat.mentionAlerts", types: [mentionHoldEventTypes.told],
+      async handle(event) {
+        const { person, resource, anchor } = event.data as { person?: string; resource?: { type?: string }; anchor?: { kind?: string; id?: string } };
+        if (!person || resource?.type !== CONVERSATION || anchor?.kind !== "message" || !anchor.id) return;
+        const context = systemContext(event.workspace, event.id);
+        await repository.atomically(event.workspace, (store) => raiseMentionAlert(store, { events, now: Date.now }, context, anchor.id!, person));
+      },
+    });
     events?.subscribe({
       name: "chat.mentionTasks", types: ["chat.mention.created"],
       async handle(event) {
@@ -849,7 +878,8 @@ export const chat: ServerModule = {
       workspace => isOn(workspace, { fresh: true }), () => Date.parse(time.now())));
     // The provider's stream and retention are the worker's work: a server that runs the API alone leaves them to it.
     const working = config.worker !== "off";
-    const consumer = startConsumer({ repository, provider, events, documents: services.find(DOCUMENTS), roles: service.rolesOf, historyOffExpiryHours: settings.historyOffExpiryHours, run: working, log });
+    const consumer = startConsumer({ repository, provider, events, documents: services.find(DOCUMENTS), roles: service.rolesOf, historyOffExpiryHours: settings.historyOffExpiryHours,
+      mentionDelay: async (workspace) => await services.find(MENTION_DELAY)?.seconds(workspace) ?? 0, run: working, log });
 
     // Someone who leaves the organization leaves its conversations; a suspended member's sessions end (CHAT-005).
     events?.subscribe({

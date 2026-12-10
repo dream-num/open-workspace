@@ -1,7 +1,7 @@
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { EventDefinition } from "@open-workspace/core/event";
 import { instantSchema, localDateTimeSchema, plainDateSchema, plainTimeSchema, timeZoneSchema, type Instant, type LocalDateTime, type PlainDate, type PlainTime, type TimeZoneId } from "@open-workspace/core/localization";
-import { mentionCreatedEvent } from "@open-workspace/core/mention";
+import { mentionCreatedEvent, mentionRemovedEvent } from "@open-workspace/core/mention";
 import { todoListSubjectSchema } from "@open-workspace/core/space-todos";
 import type { TodoAgentWork, TodoCreator, TodoState, TaskRule } from "./repository.ts";
 
@@ -408,4 +408,5 @@ export const todoEvents = {
     data: { type: "object", additionalProperties: false, required: ["list", "subject"], properties: { list: { type: "string" }, subject: { type: "object", description: "Whom: kind user or group, with its id." }, level: { type: "string", description: "The level now; absent when it is no longer shared with them." } } },
   } satisfies EventDefinition,
   mention: mentionCreatedEvent("todos", TODO, "Someone was added to a to-do as a related member with @: the person by id, the to-do, who added them, and whether they could read it."),
+  mentionRemoved: mentionRemovedEvent("todos", TODO, "Someone is no longer a related member of a to-do, or the to-do was deleted: the person by id and the to-do. Whoever was not told of being added yet is not told (MN1)."),
 } satisfies Record<string, EventDefinition>;

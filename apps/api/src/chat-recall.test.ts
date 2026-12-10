@@ -383,6 +383,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const initialSettings = await okHttp<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, ada);
     const mcpAdminVer = initialSettings.find((entry) => entry.key === "workspace.mcpAdministration")?.own?.version ?? 0;
     await okHttp("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: mcpAdminVer }, ada);
+    // Recall is about what is taken back once told: the organization tells a mention at once here, since this test's
+    // clock stands still and a held mention would never come due (the delay has its own tests, mention-delay.test.ts).
+    await okHttp("admin.setting.change", { key: "notifications.mention.delaySeconds", value: 0, expectedVersion: 0 }, ada);
 
     const adminCliApp = await server.app("Recall Admin CLI", ada, "read write administer", "default", undefined, { trust: "PT8H" });
     const aliceMcpApp = await server.app("Alice MCP Client", alice, "read write", "default", undefined, { trust: "PT8H" });

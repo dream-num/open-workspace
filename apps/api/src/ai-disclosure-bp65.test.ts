@@ -8,9 +8,9 @@ import { deflateSync } from "node:zlib";
 import {
   buildGb45438Payload,
   crc32,
-  embedHtmlAiDisclosure,
   embedPngAiMetadata,
   hasExplicitAiDisclosureText,
+  embedHtmlAiDisclosure,
   inspectHtmlAiDisclosure,
   resolveJurisdictionRegime,
   type EffectiveAiDisclosurePolicy,
@@ -449,26 +449,64 @@ for (const engine of engines) {
       .find((f) => f.id === uploadId);
     assert.equal(listedUpload?.aiDisclosure?.containsAiGenerated, true);
 
-    // Verify HTML disclosure injection for published Sites (meta tags + JSON-LD + visible banner).
-    const publishedHtml = embedHtmlAiDisclosure(
-      "<!doctype html><html><head><title>Promo</title></head><body><h1>Hello</h1></body></html>",
-      {
-        modelUse: "sites.agent.write",
-        generatedAt: "2026-12-07T06:00:00.000Z",
-        contentKind: "published",
-        humanEdited: false,
-        serviceProviderCode: "OW-TEST-CN",
-        explicitBanner: true,
-        explicitLabel: "Contains AI-generated content",
-      },
-    );
+    const site = await ws.capability("sites.project.create", {
+      name: "Promo", files: [
+        { path: "index.html", content: "<main><h1>Promo</h1><img src='art.png' alt='Illustration'></main>" },
+        { path: "art.png", driveFile: uploadId },
+      ],
+    }, ada);
+    assert.equal(site.status, 200);
+    const siteId = site.body.id;
+    const readFrameHtml = async (address: string, pick = false) => {
+      const url = new URL(address);
+      const result = await ws.server.app.inject({ method: "GET", url: url.pathname + (pick ? "?pick=1" : ""), headers: { host: url.host } });
+      assert.equal(result.statusCode, 200);
+      assert.doesNotMatch(result.body, /data-open-workspace-ai-banner/);
+      return result.body;
+    };
+    const siteFrame = async (id: string, version?: number) => {
+      const opened = await ws.call("POST", "/workspace-api/sites/frame", { site: id, version }, { ...ada, origin: ws.config.url! });
+      assert.equal(opened.status, 200);
+      return { notice: opened.body.aiNotice, html: await readFrameHtml(opened.body.url, version !== undefined) };
+    };
+    const draftFrame = await siteFrame(siteId, site.body.version);
+    assert.equal(draftFrame.notice, undefined);
+    assert.equal(inspectHtmlAiDisclosure(draftFrame.html).containsAiGenerated, true);
+    const localized = await ws.capability("localization.preferences.update", { changes: { uiLocale: { value: "zh-CN", expectedVersion: 0 } } }, ada);
+    assert.equal(localized.status, 200);
+    const review = await ws.capability("sites.preview.create", { site: siteId, publication: true }, ada);
+    assert.equal(review.status, 200);
+    const published = await ws.capability("sites.release.publish", { site: siteId, address: "promo", review: review.body.publication.token }, ada);
+    assert.equal(published.status, 200);
+    const { html: publishedHtml, notice } = await siteFrame(siteId);
+    assert.equal(notice, "包含 AI 生成内容");
+    assert.equal((await ws.capability("admin.setting.change", { key: "sites.publicPublishing", value: true, expectedVersion: 0 }, ada)).status, 200);
+    assert.equal((await ws.capability("sites.project.update", { site: siteId, publicAccess: true }, ada)).status, 200);
+    const anonymous = await ws.call("POST", "/workspace-api/sites/public-frame", { site: "promo" }, { "accept-language": "en-US" });
+    assert.equal(anonymous.status, 200);
+    assert.equal(anonymous.body.aiNotice, "Contains AI-generated content");
+    assert.equal(inspectHtmlAiDisclosure(await readFrameHtml(anonymous.body.url)).containsAiGenerated, true);
     assert.match(publishedHtml, /<meta name="ai-generated-content"/);
     assert.match(publishedHtml, /<meta name="aigc"/);
-    assert.match(publishedHtml, /data-testid="published-ai-disclosure-banner"/);
     const htmlInspected = inspectHtmlAiDisclosure(publishedHtml);
     assert.equal(htmlInspected.containsAiGenerated, true);
     assert.ok(htmlInspected.standards.includes("c2pa"));
     assert.ok(htmlInspected.standards.includes("gb45438"));
+
+    // Imported HTML may carry attribution without displaying a label of its own.
+    const manual = '<html><body><h1>Guide</h1><div role="note">Written by the editor</div></body></html>';
+    const marked = embedHtmlAiDisclosure(manual, { explicitBanner: true, modelUse: "sites.agent.write", contentKind: "published", generatedAt: "2026-12-07T06:00:00Z", humanEdited: false });
+    for (const [content, expected] of [[marked, true], [manual, false]] as const) {
+      const created = await ws.capability("sites.project.create", { name: "Imported guide", files: [{ path: "index.html", content }] }, ada);
+      assert.equal(created.status, 200);
+      const audit = await ws.capability("models.disclosure.audit.list", { resourceType: "sites.site", resourceId: created.body.id }, ada);
+      assert.equal(audit.status, 200);
+      assert.equal(audit.body.total, expected ? 1 : 0);
+      const firstVersion = await siteFrame(created.body.id, created.body.version);
+      assert.equal(firstVersion.notice, undefined);
+      assert.match(firstVersion.html, /Written by the editor/);
+      assert.equal(inspectHtmlAiDisclosure(firstVersion.html).containsAiGenerated, expected);
+    }
 
     // ---- Privacy-safe audit & Own-view preference boundary ----
     const auditRes = await ws.capability("models.disclosure.audit.list", {}, ada);

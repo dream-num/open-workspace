@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 const ALICE = "alice@openworkspace.test", BOB = "bob@openworkspace.test", SUPPORT = "support@openworkspace.test";
 
@@ -25,7 +25,7 @@ interface Delivery {
 
 export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "postgres", url: string, secret: string, deferred = "defer@openworkspace.test", web?: TracePage) {
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
-  const { call, capability, config, mcp, person, server } = await accountsServer(t, {
+  const { app, call, capability, config, mcp, organization, person, server } = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,files,drive,mail" + (web ? ",localization" : ""),
     ...(web && { WORKSPACE_WEB_ROOT: web.root, WORKSPACE_URL: "http://127.0.0.1:" + web.port }),
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
@@ -271,6 +271,55 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     assert.equal((await ok<{ state: string }>("mail.outbox.get", { mailbox: BOB, send: queued.send }, grace)).state, "waiting");
     assert.equal((await tool<{ cancelled: boolean }>("mail_outbox_undo", { mailbox: BOB, send: queued.send }, grace)).cancelled, true);
     assert.equal((await tool<{ state: string }>("mail_outbox_get", { mailbox: BOB, send: queued.send }, grace)).state, "cancelled");
+  });
+
+  await t.test("a member inherits the admin period, can override it, and each send keeps its original deadline", async () => {
+    type Preference = { organizationSeconds: number; personalSeconds: number | null; effectiveSeconds: number; version: number; lockedReason?: string };
+    const key = "mail.undoSendSeconds";
+    const identity = { workspace: "default", member: "grace" };
+    const guard = { expectedWorkspace: identity.workspace, expectedMember: identity.member };
+    const read = () => ok<Preference>("mail.undo.preference.get", {}, grace);
+    const update = (seconds: number | null, expectedVersion: number) => tool<Preference>("mail_undo_preference_update", { ...guard, seconds, expectedVersion }, grace);
+    assert.deepEqual(await read(), { ...identity, organizationSeconds: 15, personalSeconds: null, effectiveSeconds: 15, version: 0 });
+    assert.equal((await capability("admin.setting.change", { key, value: "30", expectedVersion: 0 }, grace)).status, 403);
+    await ok("admin.setting.change", { key, value: "30", expectedVersion: 0 });
+    assert.equal((await read()).effectiveSeconds, 30);
+    await organization("undo-other", "Another workspace");
+    await person("grace", "member", "undo-other");
+    assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: "undo-other" }, grace)).status, 200);
+    assert.equal((await read()).effectiveSeconds, 15);
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 5, expectedVersion: 0 }, grace)).status, 409);
+    assert.equal((await read()).version, 0);
+    assert.equal((await call("PUT", "/workspace-api/session/workspace", { workspace: "default" }, grace)).status, 200);
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 5, expectedVersion: 0 }, ada)).status, 409);
+    const grant = kindGrant("workspace.setting", "read", "change");
+    const scoped = await app("Mail preference", grace, { items: [{ ...grant, resource: { ...grant.resource, id: key } }] });
+    const unrelated = await app("Unrelated preference", grace, { items: [{ ...grant, resource: { ...grant.resource, id: "another.setting" } }] });
+    assert.equal((await capability("mail.undo.preference.get", {}, scoped.headers)).status, 200);
+    assert.equal((await capability("mail.undo.preference.get", {}, unrelated.headers)).status, 403);
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 5, expectedVersion: 0 }, unrelated.headers)).status, 403);
+    const before = Date.now();
+    const input = { mailbox: BOB, send: "fixed-undo-deadline", to: [ALICE], subject: "Original cancellation period", undo: true };
+    const first = await ok<{ undoUntil: number }>("mail.message.send", input, grace);
+    assert.ok(first.undoUntil >= before + 30_000 && first.undoUntil <= Date.now() + 30_000);
+    const custom = await update(10, 0);
+    assert.deepEqual(custom, { ...identity, organizationSeconds: 30, personalSeconds: 10, effectiveSeconds: 10, version: 1 });
+    assert.equal((await ok<Preference>("mail.undo.preference.get", {}, ada)).effectiveSeconds, 30);
+    await ok("admin.setting.change", { key, value: "5", expectedVersion: 1 });
+    const replay = await ok<{ undoUntil: number }>("mail.message.send", input, grace);
+    assert.equal(replay.undoUntil, first.undoUntil);
+    assert.equal((await read()).effectiveSeconds, 10);
+    const nextTime = Date.now(), second = { ...input, send: "personal-undo-deadline" };
+    const next = await ok<{ undoUntil: number }>("mail.message.send", second, grace);
+    assert.ok(next.undoUntil >= nextTime + 10_000 && next.undoUntil <= Date.now() + 10_000);
+    for (const send of [input.send, second.send]) await ok("mail.outbox.undo", { mailbox: BOB, send }, grace);
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 20, expectedVersion: 0 }, grace)).status, 409);
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 7, expectedVersion: 1 }, grace)).status, 400);
+    const reset = await update(null, custom.version);
+    assert.deepEqual(reset, { ...identity, organizationSeconds: 5, personalSeconds: null, effectiveSeconds: 5, version: 2 });
+    await ok("admin.setting.change", { key, value: "20", lock: "Organization policy", expectedVersion: 2 });
+    assert.equal((await read()).lockedReason, "Organization policy");
+    assert.equal((await capability("mail.undo.preference.update", { ...guard, seconds: 5, expectedVersion: reset.version }, grace)).status, 403);
   });
 
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.

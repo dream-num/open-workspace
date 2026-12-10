@@ -56,6 +56,8 @@ Open Workspace {{version}}. Use this when an administrator wants Web Mail to wor
 
 ### Bring an existing IMAP mailbox into Stalwart
 
+**Admin › Apps › Mail › Undo Send period** controls the default wait for individual sends (`setting:mail.undoSendSeconds`). Choose 5, 10, 15, 20 or 30 seconds. Members can use **Mail settings › Undo Send** to pick a personal period or follow the organization. Changes apply when a message is queued.
+
 To allow members to use **Mail settings › Import old mail** for their own assigned Stalwart mailbox, enable `setting:mail.import.personal`. Personal enrollment starts disabled.
 
 1. The deployment operator configures the optional private import worker with `setting:mail.import.url` and `setting:mail.import.secret`. The shared secret is set directly on the deployment and its worker. Do not request or pass a password through an agent.

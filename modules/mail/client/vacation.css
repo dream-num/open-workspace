@@ -1,4 +1,5 @@
 .ml-dialog.ml-vacation { display: flex; flex-direction: column; gap: 0; overflow: clip; width: min(640px, calc(100% - 24px)); padding: 0; border: 0; color: var(--ow-color-on-surface); }
+.ml-dialog.ml-undo-preference { width: min(440px, calc(100% - 24px)); }
 .ml-vacation::backdrop { background: var(--ow-color-scrim); }
 .ml-vacation header { flex: none; }
 .ml-vacation form { display: flex; flex-direction: column; min-height: 0; }
@@ -9,7 +10,7 @@
 .ml-vacation-mode label { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .ml-vacation-fields { display: grid; gap: 10px; }
 .ml-vacation-fields label { display: grid; gap: 4px; min-width: 0; }
-.ml-vacation-fields input:not([type="checkbox"]):not([type="radio"]), .ml-vacation-fields textarea { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); padding: 8px 12px; background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
+.ml-vacation-fields input:not([type="checkbox"]):not([type="radio"]), .ml-vacation-fields textarea, .ml-vacation-fields select { box-sizing: border-box; width: 100%; min-width: 0; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-4); padding: 8px 12px; background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: inherit; }
 .ml-vacation-fields textarea { min-height: 92px; resize: vertical; }
 .ml-vacation-dates { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .ml-vacation-dates input { min-width: 138px; }

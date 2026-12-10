@@ -158,7 +158,22 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     // Grace opens support@ from her menu and finds Ada's reply in its sent mail; she may not reply as it.
     await visit(grace, "#/mail");
     await switchTo(grace, BOB, SUPPORT);
-    await grace.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent" }).click();
+    const inbox = grace.getByRole("list", { name: "Messages" });
+    await expect(inbox).toContainText("Help please");
+    const searchUrl = api("capabilities/mail.message.search");
+    const loadSent = Promise.withResolvers<void>();
+    await grace.route(searchUrl, async route => {
+      if (route.request().postDataJSON()?.folder === "sent") await loadSent.promise;
+      await route.continue();
+    });
+    try {
+      await grace.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent" }).click();
+      await expect(grace.getByRole("main").getByText("Loading…", { exact: true })).toBeVisible();
+      await expect(inbox).toHaveCount(0);
+    } finally {
+      loadSent.resolve();
+      await grace.unrouteAll({ behavior: "wait" });
+    }
     await grace.getByRole("list", { name: "Messages" }).getByRole("link", { name: /Re: Help please/ }).click();
     await expect(grace.getByText("Try reloading it.")).toBeVisible();
     await expect(grace.getByRole("button", { name: "Reply", exact: true })).toBeDisabled();

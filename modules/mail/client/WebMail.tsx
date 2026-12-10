@@ -576,7 +576,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [status, setStatus] = useState<MailStatus>();
   const [mailboxes, setMailboxes] = useState<Mailbox[]>();
   const [problem, setProblem] = useState("");
-  const [list, setList] = useState<Omit<MailPageAnswer, "messages"> & { messages: ListedMessage[] }>();
+  const [listAnswer, setList] = useState<Omit<MailPageAnswer, "messages"> & { query: SearchQuery; messages: ListedMessage[] }>();
   const [listProblem, setListProblem] = useState("");
   const [syncing, setSyncing] = useState(false);
   const [position, setPosition] = useState(0);
@@ -655,18 +655,18 @@ export default function WebMail({ app, route }: AppPageProps) {
     setListProblem("");
     if (address === ALL_INBOXES) {
       const readable = mailboxes.filter((mailbox) => mailbox.rights.read && mailbox.state !== "reconnect");
-      if (!readable.length) { setList({ mailbox: ALL_INBOXES, messages: [], total: 0, position: 0 }); return; }
+      if (!readable.length) { setList({ mailbox: ALL_INBOXES, query, messages: [], total: 0, position }); return; }
       void answers.ask("list", ALL_INBOXES, async () => {
         const pages = await Promise.all(readable.map((mailbox) =>
           mailApi.search(mailbox.address, { folder: "inbox" }, 0).then((page) => page.messages.map((message): ListedMessage => ({ ...message, mailbox: mailbox.address })), () => [] as ListedMessage[])));
         const merged = pages.flat().sort((left, right) => right.receivedAt - left.receivedAt);
         return { mailbox: ALL_INBOXES, messages: merged.slice(position, position + PAGE_SIZE), total: merged.length, position };
-      }).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
+      }).then((answer) => { if (answer) setList({ ...answer.value, query, position }); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
       return;
     }
     // A mailbox waiting to be reconnected says so once, above the list, rather than failing each call.
-    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, messages: [], total: 0, position: 0 }); return; }
-    void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList(answer.value); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
+    if (mailboxes.find((mailbox) => mailbox.address === address)?.state === "reconnect") { setList({ mailbox: address, query, messages: [], total: 0, position }); return; }
+    void answers.ask("list", address, () => mailApi.search(address, query, position)).then((answer) => { if (answer) setList({ ...answer.value, query, position }); }, (failure) => { setList(undefined); setListProblem(errorText(failure)); });
   }, [address, mailboxes, query, position]);
   // Returning from a conversation reads the current folder even when its live update was missed.
   useEffect(() => { if (!place.message) loadList(); }, [loadList, place.message, folderVersion]);
@@ -1071,6 +1071,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     </section>{dialog}</div>;
   }
 
+  const list = listAnswer && listAnswer.mailbox === address && listAnswer.query === query && listAnswer.position === position ? listAnswer : undefined;
   const listed = list?.messages ?? [];
   const total = list?.total ?? 0;
   const back = routeOf({ ...place, mailbox: address, message: undefined });

@@ -10,7 +10,7 @@ import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/clie
 import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
+import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
 import { draftText, type Draft } from "./drafts";
@@ -178,7 +178,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [csvText, setCsvText] = useState("");
   const effectiveLimit = outboundLimit && outboundLimit > 0 ? outboundLimit : MAIL_ATTACHMENTS_LIMIT;
   const cards = draft.cards ?? [];
-  const everyone = [...recipients(draft.to), ...recipients(draft.cc), ...recipients(draft.bcc)];
+  const everyone = mergeMode ? mergeRows.map(row => row.address.trim()).filter(Boolean) : [...recipients(draft.to), ...recipients(draft.cc), ...recipients(draft.bcc)];
   const asked = `${cards.map((card) => card.file).join(",")}|${everyone.join(",")}`;
   // Who may open each card, asked again a moment after the recipients or the cards change (MAIL-050).
   useEffect(() => {
@@ -261,6 +261,11 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
 
   async function send() {
     if (finishing.current || sending || done.current) return;
+    const invalid = everyone.find(address => !MAIL_ADDRESS.test(address));
+    if (invalid) {
+      setProblem(t("mail.compose.invalidRecipient", { address: invalid }));
+      return;
+    }
     setSending(true);
     setProblem("");
     if (mergeMode) {

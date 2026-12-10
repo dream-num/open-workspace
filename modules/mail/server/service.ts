@@ -15,7 +15,7 @@ import { administers } from "@open-workspace/core/organization";
 import { grantedAdminPrivilege, stripAdminPrivilege, type AdminPrivilegeService } from "@open-workspace/server-core/admin-roles";
 import type { ConfirmedAct } from "@open-workspace/core/request";
 import {
-  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
+  appendLegalSignatureHtml, appendLegalSignatureText, cardLinksOf, finalDeliveryStatuses, isTestAddress, MAIL_ADDRESS as ADDRESS, MAILBOX_RESOURCE, MAIL_WRITING_USE, MAIL_TEST_COMMAND, MAIL_TEST_DOMAIN, MAIL_TEST_PEOPLE, mailAbilities, mailConditions, mailConnectKinds,
   renderMailMergeTemplate,
   type DeliverabilityRecordsAnswer, type DeliverabilityReport, type DeliverabilityTestSendOutcome,
   type DeliveryRecord, type MailAbility, type MailAbilityState, type MailAccessPolicy, type MailAlias, type MailAttachment, type MailBlockedAction, type MailBlockedSender, type MailBulkRecipient, type MailBulkResultItem, type MailBulkSendOutcome, type MailboxAccess, type MailCard, type MailCardCheck, type MailCheck, type MailConnectKind, type MailConnectionTest, type MailDelivery, type MailDraft, type MailExternalPolicy, type MailExternalSync, type MailExternalSyncResult, type MailFolderList, type MailGatewayConfig, type MailLabel, type MailMessage, type MailMove, type MailOrgRule, type MailOrgRuleAction, type MailOrgRuleConditions, type MailOverview, type MailPreview, type MailProvider, type MailProviderKind, type MailRuleDirection, type MailSearch, type MailSecurityPolicy, type MailSpamAction, type MailStatus, type MailWritingInput, type Mailbox, type OutgoingMessage, type ReportedDelivery, type SendOutcome, type SharedMailbox,
@@ -68,7 +68,6 @@ export const OUTSIDE_ADDRESS = "check@outside.invalid";
 /** How long a message from Alice may take to reach Bob: MAIL-091's five seconds. */
 const ARRIVAL_MS = 5_000;
 /** An address as Web Mail takes it: one @, something on both sides, no spaces or angle brackets. */
-const ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 const HOSTNAME = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
 function isLoopbackIp(address: string): boolean {

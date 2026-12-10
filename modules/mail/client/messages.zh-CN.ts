@@ -301,6 +301,7 @@ export default {
   "mail.compose.restore": "还原",
   "mail.compose.saveClose": "保存并关闭",
   "mail.compose.from": "发件人",
+  "mail.compose.invalidRecipient": "请补全或更正邮箱地址 {address}。",
   "mail.compose.to": "收件人",
   "mail.compose.ccBcc": "抄送 密送",
   "mail.compose.cc": "抄送",

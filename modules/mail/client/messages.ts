@@ -298,6 +298,7 @@ export default {
   "mail.compose.restore": "Restore",
   "mail.compose.saveClose": "Save & close",
   "mail.compose.from": "From",
+  "mail.compose.invalidRecipient": "Enter a valid email address for {address}.",
   "mail.compose.to": "To",
   "mail.compose.ccBcc": "Cc Bcc",
   "mail.compose.cc": "Cc",

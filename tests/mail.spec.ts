@@ -567,6 +567,17 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
       const reopened = draftsTab.getByRole("dialog", { name: "The plan" });
       await expect(reopened.getByRole("list", { name: "Drive files in this message" })).toContainText(plan);
       await expect(reopened.getByText("agenda.txt", { exact: true })).toBeVisible();
+      await reopened.getByRole("button", { name: "Cc Bcc" }).click();
+      for (const field of ["To", "Cc", "Bcc"]) {
+        const input = reopened.getByRole("textbox", { name: field, exact: true });
+        await input.fill(field === "To" ? `${BOB}, incomplete@` : "incomplete@");
+        await reopened.getByRole("button", { name: "Send", exact: true }).click();
+        await expect(reopened.getByRole("alert")).toContainText("incomplete@");
+        await expect(input).toHaveValue(/incomplete@/);
+        const inbox = await call<{ messages: unknown[] }>(grace, "mail.message.search", { mailbox: BOB, folder: "inbox", subject: "The plan" });
+        expect(inbox.messages).toHaveLength(0);
+        await input.fill(field === "To" ? BOB : "");
+      }
       await reopened.getByRole("button", { name: "Send", exact: true }).press("Enter");
       await expect(draftsTab.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
 

@@ -130,13 +130,12 @@ const EXPIRY_SWEEP_MS = 30 * 1000;
 
 /** Asked of the notifications module when a message names someone and the organization holds mentions (MN1). */
 const mentionAlertRequested: EventDefinition = {
-  type: MENTION_ALERT_REQUESTED, version: 1, resource: CONVERSATION,
-  description: "A message names a member, or everyone, and the organization holds mentions for a delay: the mention's own alert for that person is asked for. The message itself was delivered at once. The person is told when the delay ends, unless the mention is undone or edited out first; until then the message is no mention for them in Chat (its count, the Mentions view, a thread followed because of it). A quiet alert is for a member who muted the conversation, chose to be told of nothing there or paused notifications: when the delay ends it raises Chat's marks and tells nothing.",
+  type: MENTION_ALERT_REQUESTED, version: 2, resource: CONVERSATION,
+  description: "A message names a member, or everyone, and the organization holds mentions for a delay: the mention's own alert for that person is asked for. The message itself was delivered at once. The person is told when the delay ends, unless the mention is undone or edited out first; until then the message is no mention for them in Chat (its count, the Mentions view, a thread followed because of it). It is asked for every member the message names, and says nothing of what that member chose to be told of: whether it tells them anything when the delay ends is answered on the server, and for one who muted the conversation, chose None there or paused notifications it raises Chat's marks and tells nothing.",
   data: {
-    type: "object", required: ["conversation", "message", "person"],
+    type: "object", required: ["conversation", "message", "person"], additionalProperties: false,
     properties: {
       conversation: { type: "string" }, thread: { type: ["string", "null"] }, message: { type: "string" }, person: { type: "string", description: "The member the alert is for." },
-      quiet: { type: "boolean", description: "The conversation's rules give this member no alert: the delay ends with Chat's marks raised and nothing told." },
     },
   },
 };

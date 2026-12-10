@@ -179,17 +179,16 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       // owner, 2026-12-10). The message is told of now by the conversation's own rules as if nobody were named, with the
       // follows as they were before it, so whoever hears of mentions only hears nothing until the delay ends.
       const reason = notificationReason({ ...told, mentioned: named && !held });
-      if (!held && !reason) continue;
-      const paused = ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now();
       if (held) {
-        // What marks it as a mention for this person is held back, and its alert asked of the notifications module. One
-        // who muted the conversation, chose to be told of nothing there or paused notifications is asked a quiet one:
-        // it raises the marks when the delay ends and tells nothing, and an Undo drops it like any other.
-        const quiet = paused || !notificationReason({ ...told, mentioned: true });
+        // What marks it as a mention for this person is held back, and its alert asked of the notifications module, for
+        // every member it names whatever they chose. The event reaches every member of the conversation and their
+        // programs, so it says nothing of what this one chose: whether the alert tells them anything is asked of Chat
+        // on the server when the delay ends (`alertTells`, MENTION_ALERTS). One who muted the conversation, chose to be
+        // told of nothing there or paused notifications then gets the marks alone, and an Undo drops it like any other.
         await store.holdMentionMarks(workspace, conversation.id, message.id, [member.user], deps.now());
-        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user, ...(quiet ? { quiet: true } : {}) }, conversation.id);
+        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user }, conversation.id);
       }
-      if (!reason || paused) continue;
+      if (!reason || ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
       const id = randomUUID();
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);

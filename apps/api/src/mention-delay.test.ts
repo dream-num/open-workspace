@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import { SYSTEM_ACTOR } from "@open-workspace/core/context";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { LIVE_PROTOCOL, LIVE_ROUTE, type LiveServerMessage } from "@open-workspace/core/live";
 import type { PendingMention, PendingMentions } from "@open-workspace/core/mention";
 import type { NotificationPage } from "@open-workspace/core/notification";
+import type { EventPage } from "@open-workspace/core/subscription";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer, type Headers } from "./testing.ts";
 
@@ -296,5 +300,63 @@ test(database + ": in Chat the follow a mention makes in a thread, and the marks
   assert.deepEqual([await chatTold(grace, kept.id), await following(grace), await marks(grace), await bell(grace)], [["mention"], [root.id], [1, [kept.id]], ["mention"]]);
   assert.deepEqual([await chatTold(carl, kept.id), await marks(carl), await bell(carl)], [[], [1, [kept.id]], ["mention"]]);
   assert.deepEqual([await chatTold(grace, undone.id), await chatTold(carl, undone.id)], [[], []]);
+});
+
+test(database + ": in Chat a member's own choice of what they are told of reaches nobody else: another member's live channel and program see Carl's held alert as anyone's", async (context) => {
+  const { server, person, app, ok, tool, ada, bob, pending, list, delay, events } = await workspace(context, database);
+  const grace = await person("grace", "member");
+  const carl = await person("carl", "member");
+  await delay(DELAY_SECONDS, 0);
+  const room = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Launch", people: ["bob", "grace", "carl"] }, ada);
+  const resource = { workspace: "default", type: "chat.conversation", id: room.id };
+  // Carl muted the space; Bob and Grace hear of mentions, as a space is by default.
+  await ok("chat.preference.update", { conversation: room.id, muted: true }, carl);
+
+  // Grace's page listens on the live channel as the page does; her program reads the organization's events over MCP.
+  await server.app.listen({ port: 0, host: "127.0.0.1" });
+  const { port } = server.app.server.address() as AddressInfo;
+  const socket = new WebSocket(`ws://127.0.0.1:${port}${LIVE_ROUTE}`, { protocols: [LIVE_PROTOCOL], headers: grace } as unknown as string[]);
+  const received: EventEnvelope[] = [];
+  socket.onmessage = (message) => { const parsed = JSON.parse(String(message.data)) as LiveServerMessage; if (parsed.type === "event") received.push(parsed.event); };
+  await new Promise<void>((resolve, reject) => { socket.onopen = () => resolve(); socket.onerror = () => reject(new Error("The live channel did not open.")); });
+  context.after(() => socket.close());
+  socket.send(JSON.stringify({ type: "subscribe", types: ["chat.*", "notifications.*"] }));
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  const program = await app("Grace's assistant", grace);
+  const read = async () => (await tool<EventPage>("workspace.event.list", { types: ["chat.alert.requested"], limit: 100 }, program.headers)).value.events;
+
+  // Ada names Carl and Bob by picking them, then everyone. Each named member's alert is held, Carl's as anyone's.
+  const named = await ok<{ id: string }>("chat.message.send", { conversation: room.id, text: "@carl @bob look", mentions: [
+    { ref: { kind: "person", id: "carl", resource }, start: 0, length: 5 }, { ref: { kind: "person", id: "bob", resource }, start: 6, length: 4 },
+  ] }, ada);
+  const everyone = await ok<{ id: string }>("chat.message.send", { conversation: room.id, text: "@all hello", everyone: true }, ada);
+  const held = (await until(() => pending(ada), (answer) => answer.mentions.length === 5)).mentions;
+  const alerts = (found: { subject?: string; data: unknown }[]) => found.map((event) => event.data as Record<string, unknown>)
+    .map((data) => [data.message === named.id ? "named" : "everyone", data.person, Object.keys(data).sort().join(",")]).sort();
+  const shape = "conversation,message,person,thread";
+  const expected = [["everyone", "bob", shape], ["everyone", "carl", shape], ["everyone", "grace", shape], ["named", "bob", shape], ["named", "carl", shape]];
+  // What every channel carries: the outbox itself, Grace's live channel and her program. An alert names the member
+  // and the message, which every member reads in the message itself, and nothing of what the member chose.
+  assert.deepEqual(alerts(await events("chat.alert.requested")), expected);
+  await until(() => received.filter((event) => event.type === "chat.alert.requested").length, (count) => count === 5);
+  assert.deepEqual(alerts(received.filter((event) => event.type === "chat.alert.requested")), expected);
+  assert.deepEqual(alerts(await read()), expected);
+
+  // Carl's own alerts behave as before: the one for his name, undone, is never raised; the one for everyone, left in
+  // place, raises his marks when the delay ends and tells him nothing, muted as he is. Bob's are told.
+  await ok("notifications.mention.undo", { mention: held.find((entry) => entry.person.id === "carl" && entry.anchor?.id === named.id)!.id }, ada);
+  interface ChatNotice { message: string; reason: string }
+  const chatTold = async (who: Headers) => (await ok<ChatNotice[]>("chat.notification.list", {}, who)).map((entry) => [entry.message === named.id ? "named" : "everyone", entry.reason]).sort();
+  const marks = async (who: Headers) => [(await ok<{ mentions: number }>("chat.unread.get", {}, who)).mentions, (await ok<{ id: string }[]>("chat.mention.list", {}, who)).map((entry) => entry.id)];
+  const bell = async (who: Headers) => (await list(who)).notifications.filter((entry) => entry.app === "chat").map((entry) => entry.category);
+  await until(() => chatTold(bob), (reasons) => reasons.length === 2);
+  await until(() => marks(carl), ([count]) => count === 1);
+  await pastTheDelay();
+  assert.deepEqual([await chatTold(bob), await bell(bob)], [[["everyone", "mention"], ["named", "mention"]], ["mention", "mention"]]);
+  assert.deepEqual([await chatTold(carl), await marks(carl), await bell(carl)], [[], [1, [everyone.id]], []]);
+  // Nothing Grace's page or program received is about Carl's inbox, his settings or what Ada did with his mention.
+  assert.deepEqual(received.filter((event) => event.subject === "carl" || event.subject === "ada" || event.type.startsWith("notifications.mention.")), []);
+  assert.ok(!received.some((event) => JSON.stringify(event.data).includes("quiet") || JSON.stringify(event.data).includes("muted")));
+  assert.deepEqual(alerts(await read()), expected);
 });
 }

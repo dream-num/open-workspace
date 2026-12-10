@@ -36,6 +36,7 @@ interface CapturedSmtp { from: string; to: string[]; data: string }
 /** Minimal loopback SMTP relay stand-in for testing mail.gateway.{set,test} and outgoing relay routing. */
 async function launchSmtpGateway(context: TestContext) {
   const received: CapturedSmtp[] = [];
+  let loseReply = false;
   const server = createServer((socket) => {
     let buffer = "";
     let inData = false;
@@ -50,6 +51,11 @@ async function launchSmtpGateway(context: TestContext) {
           current.data = buffer.slice(0, end);
           buffer = buffer.slice(end + 5);
           received.push(current);
+          if (loseReply) {
+            loseReply = false;
+            socket.destroy();
+            return;
+          }
           current = { from: "", to: [], data: "" };
           inData = false;
           socket.write("250 2.0.0 queued\r\n");
@@ -85,7 +91,7 @@ async function launchSmtpGateway(context: TestContext) {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   context.after(async () => { await new Promise<void>((resolve) => server.close(() => resolve())); });
   const { port } = server.address() as AddressInfo;
-  return { host: "127.0.0.1", port, received };
+  return { host: "127.0.0.1", port, received, loseNextReply() { loseReply = true; } };
 }
 
 interface ToolAnswer { isError?: boolean; content: { text: string }[] }
@@ -100,6 +106,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const smtp = await launchSmtpGateway(t);
     const { capability, mcp, person } = await accountsServer(t, {
       WORKSPACE_MODULES: "organization,admin,mail",
+      WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "100",
       ...(engine === "postgres" ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pgServer!.database() } : {}),
     });
     const ada = await person("ada", "owner");
@@ -554,5 +561,21 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(smtp.received.length, smtpBefore + 1);
     assert.deepEqual(smtp.received[smtp.received.length - 1].to, ["mixed-ext@outside.example"]);
     assert.ok(smtp.received[smtp.received.length - 1].data.includes("brief.txt"), "Gateway MIME must include downloaded blobId attachment");
+
+    await t.test("checking delivery after the gateway loses its final reply never submits the message twice", async () => {
+      const submission = { mailbox: "alice@openworkspace.test", send: "lost-gateway-reply" };
+      const recipient = "lost-reply@outside.example";
+      smtp.loseNextReply();
+      await ok("mail.message.send", { ...submission, to: [recipient], subject: "One submission", undo: true });
+      const uncertain = async () => {
+        const status = await ok<{ uncertain?: boolean }>("mail.outbox.get", submission);
+        assert.equal(status.uncertain, true);
+      };
+      await t.waitFor(uncertain, { timeout: 40_000, interval: 200 });
+      assert.equal(smtp.received.filter(message => message.to.includes(recipient)).length, 1);
+      await ok("mail.outbox.retry", submission);
+      await t.waitFor(uncertain, { timeout: 20_000, interval: 200 });
+      assert.equal(smtp.received.filter(message => message.to.includes(recipient)).length, 1);
+    });
   });
 }

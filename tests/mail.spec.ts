@@ -91,6 +91,73 @@ async function switchTo(page: Page, from: string, to: string) {
   await expect(page.getByRole("button", { name: `Mailbox: ${to}` })).toBeVisible();
 }
 
+test("Mail undo restores the original draft and the worker delivers only the later send after the tab closes", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [admin, alice, bob] = accounts;
+  const sender = await sessionUserId(alice), receiver = await sessionUserId(bob);
+  try {
+    await setting(admin, "mail.stalwart.mode", "test");
+    await setting(admin, "mail.stalwart.url", await startStandIn());
+    await setting(admin, "mail.stalwart.secret", SECRET);
+    for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: true });
+    const subject = "Undo delivery " + Date.now();
+    const delivered = async () => (await call<{ messages: { subject: string }[] }>(bob, "mail.message.search", { mailbox: BOB, folder: "inbox", subject })).messages.map(message => message.subject);
+    const [tab] = await Promise.all([alice.context().waitForEvent("page"), alice.evaluate(() => { window.open("about:blank", "_blank"); })]);
+    await visit(tab, `#/mail/${encodeURIComponent(ALICE)}/inbox`);
+    await tab.getByRole("button", { name: "Compose" }).click();
+    const composer = tab.locator(".ml-composer");
+    await composer.getByRole("textbox", { name: "To", exact: true }).fill(BOB);
+    await composer.getByPlaceholder("Subject").fill(subject);
+    await composer.getByRole("textbox", { name: "Message", exact: true }).fill("First version");
+    await composer.locator('input[type="file"]').setInputFiles({ name: "agenda.txt", mimeType: "text/plain", buffer: Buffer.from("Keep this attachment") });
+    const queued = tab.waitForResponse(response => response.url().includes("/capabilities/mail.message.send"));
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    const first = await (await queued).json() as { send: string; undoUntil: number };
+    const undo = tab.getByRole("button", { name: "Undo", exact: true });
+    await expect(undo).toBeVisible();
+    const bar = tab.locator(".ml-send-snackbar");
+    const bounds = await bar.boundingBox();
+    expect(bounds!.x).toBeLessThan(32);
+    expect(tab.viewportSize()!.height - bounds!.y - bounds!.height).toBeLessThan(32);
+    const viewport = tab.viewportSize()!;
+    const capture = async (name: string) => {
+      const path = test.info().outputPath(name + ".png");
+      await bar.screenshot({ path });
+      await test.info().attach(name, { path, contentType: "image/png" });
+    };
+    await capture("undo-send-desktop");
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await expect(undo).toBeVisible();
+    const phone = await bar.boundingBox();
+    expect(phone!.x).toBeGreaterThanOrEqual(0);
+    expect(phone!.x + phone!.width).toBeLessThanOrEqual(390);
+    expect(844 - phone!.y - phone!.height).toBeLessThan(32);
+    await capture("undo-send-phone");
+    await tab.setViewportSize(viewport);
+    await undo.click();
+    await expect(composer.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
+    await expect(composer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("First version");
+    await expect(composer.getByRole("textbox", { name: "To", exact: true })).toHaveValue(BOB);
+    await expect(composer.getByText("agenda.txt", { exact: true })).toBeVisible();
+    await expect.poll(() => Date.now(), { timeout: 25_000 }).toBeGreaterThan(first.undoUntil);
+    expect(await delivered()).toEqual([]);
+    expect(await call(alice, "mail.outbox.get", { mailbox: ALICE, send: first.send })).toMatchObject({ state: "cancelled" });
+    await composer.getByPlaceholder("Subject").fill(subject + " final");
+    await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Second version");
+    await composer.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(undo).toBeVisible();
+    await tab.getByRole("navigation", { name: "Mail folders" }).getByRole("link", { name: "Sent", exact: true }).click();
+    await expect(undo).toHaveCount(0);
+    await tab.close();
+    await expect.poll(delivered, { timeout: 35_000 }).toEqual([subject + " final"]);
+  } finally {
+    for (const [user, address] of [[sender, ALICE], [receiver, BOB]]) await call(admin, "mail.admin.binding.set", { user, address, bound: false }).catch(() => undefined);
+    await setting(admin, "mail.stalwart.mode", "off");
+    await closeAccounts(accounts);
+  }
+});
+
 test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, replied to as it, searched, and taken away", async ({ browser }) => {
   test.setTimeout(240_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
@@ -152,7 +219,7 @@ test("MAT-02, MAT-04, MAT-15: a shared mailbox opened from the avatar menu, repl
     await composer.getByRole("textbox", { name: "Message" }).fill("Try reloading it.");
     await composer.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
-    await expect(ada.getByRole("region", { name: `Message from ${SUPPORT}` })).toContainText("Try reloading it.");
+    await expect(ada.getByRole("region", { name: `Message from ${SUPPORT}` })).toContainText("Try reloading it.", { timeout: 35_000 });
 
     // Grace opens support@ from her menu and finds Ada's reply in its sent mail; she may not reply as it.
     await visit(grace, "#/mail");
@@ -352,7 +419,7 @@ test("MAT-03, MAT-04, MAT-09, MAT-10: a sheet card, a message forwarded whole, e
       const reopened = draftTab.getByRole("dialog", { name: "Fwd: Notes" });
       await expect(reopened.getByText("Notes.eml", { exact: true })).toHaveCount(1);
       await reopened.getByRole("button", { name: "Send", exact: true }).click();
-      await expect(draftTab.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test");
+      await expect(draftTab.getByRole("status").filter({ hasText: "Message sent, except to" })).toContainText("nobody@openworkspace.test", { timeout: 35_000 });
     } finally { await draftTab.close(); }
 
     // Ada sees each recipient's delivery under what she sent (MAT-03).
@@ -639,7 +706,9 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
         await expect(separate.getByText("brief.txt", { exact: true })).toBeVisible();
         await separate.getByRole("button", { name: "Send", exact: true }).click();
         await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
-        const inbox = await call<{ messages: { id: string }[] }>(grace, "mail.message.search", { mailbox: BOB, folder: "inbox", subject: "A separate message" });
+        const receivedMail = () => call<{ messages: { id: string }[] }>(grace, "mail.message.search", { mailbox: BOB, folder: "inbox", subject: "A separate message" });
+        await expect.poll(async () => (await receivedMail()).messages.length, { timeout: 35_000 }).toBe(1);
+        const inbox = await receivedMail();
         const thread = await call<{ messages: { id: string; attachments: { name: string; blobId: string }[] }[] }>(grace, "mail.thread.get", { mailbox: BOB, message: inbox.messages[0].id });
         const received = thread.messages.find(message => message.id === inbox.messages[0].id)!;
         expect(received.attachments.map(file => file.name)).toEqual(["brief.txt"]);
@@ -764,7 +833,7 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     await composer.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
     // Its delivery is not known at Gmail, and Web Mail says so.
-    await expect(ada.getByRole("region", { name: "Message from ada@gmail.test" })).toContainText("Delivery information unavailable");
+    await expect(ada.getByRole("region", { name: "Message from ada@gmail.test" })).toContainText("Delivery information unavailable", { timeout: 35_000 });
     // Switching back to the IMAP mailbox is one step in the menu.
     await switchTo(ada, "ada@gmail.test", "grace@imap.test");
 
@@ -798,7 +867,7 @@ test("MAT-06, MAT-07, MAT-08: a person adds an IMAP mailbox, Gmail and Microsoft
     await fresh.getByLabel("To").fill("someone@contoso.test");
     await fresh.getByPlaceholder("Subject").fill("Minutes");
     await fresh.getByRole("button", { name: "Send", exact: true }).click();
-    await expect(fresh.getByRole("alert")).toContainText("does not let you send as board@contoso.test");
+    await expect(fresh.getByRole("alert")).toContainText("does not let you send as board@contoso.test", { timeout: 35_000 });
     await fresh.getByRole("button", { name: "Discard draft" }).click();
 
     // On a phone's width the dialog stays inside it.

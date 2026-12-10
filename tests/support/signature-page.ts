@@ -82,7 +82,7 @@ export async function signaturePage(page: Page, origin: string, mailbox: string,
     const matching = rows.messages.filter((row: { subject: string }) => row.subject === subject);
     id = matching[0]?.id;
     return matching.length;
-  }).toBe(1);
+  }, { timeout: 35_000 }).toBe(1);
   const thread = await read("mail.thread.get", { mailbox, message: id });
   assert.equal(thread.messages.find((item: { id: string }) => item.id === id).text.replace(/\r\n/g, "\n").trimEnd(), message);
   await page.goto(origin + "/#/mail/" + encodeURIComponent(mailbox) + "/sent/" + encodeURIComponent(id));

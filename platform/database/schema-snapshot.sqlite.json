@@ -1,7 +1,7 @@
 {
   "engine": "sqlite",
-  "lastMigrationId": 826,
-  "migrationCount": 326,
+  "lastMigrationId": 827,
+  "migrationCount": 327,
   "migrations": {
     "1": {
       "name": "files",
@@ -1306,9 +1306,13 @@
     "826": {
       "name": "parts a file owns",
       "sha256": "890bdd5e2adce8685d6b506620a85f5f9694067db9c2bff2fe6a52cf13061334"
+    },
+    "827": {
+      "name": "hold outgoing mail during the undo window",
+      "sha256": "de3f359a8df8c0a6b1cda17c4faec13547433a474fd3253cb7e3e14511805d38"
     }
   },
-  "migrationsHash": "9f4689745b894f7ec306e8af960373f4d799ee7d63fd03b15250acefbd3075cd",
+  "migrationsHash": "8e0297df88973f20fab46e24e2e0594ba194d59ef24b8db6922c13f331b6ac6e",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -27843,6 +27847,94 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "mail_send_holds": {
+      "columns": {
+        "draft": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "TEXT"
+        },
+        "mailbox": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "record": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "task": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "TEXT"
+        },
+        "undo_until": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "BIGINT"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "TEXT"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "mail_send_holds_active_draft": {
+          "definition": "CREATE UNIQUE INDEX mail_send_holds_active_draft ON mail_send_holds(workspace_id, mailbox, draft) WHERE draft IS NOT NULL AND state IN ('waiting','sending')",
+          "unique": true
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "task"
+        ]
+      ]
     },
     "mail_sends": {
       "columns": {

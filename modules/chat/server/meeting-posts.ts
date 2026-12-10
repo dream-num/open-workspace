@@ -28,8 +28,10 @@ export function meetingConversationPosts(deps: {
   repository: ChatRepository;
   audiences(): Audiences | undefined;
   isOn(workspace: string): Promise<boolean>;
+  now?: () => number;
 }): MeetingConversationPosts {
   const { chat, repository, isOn } = deps;
+  const now = deps.now ?? (() => Date.now());
   const readingOf = audienceReading({ audiences: deps.audiences });
 
   return {
@@ -65,7 +67,7 @@ export function meetingConversationPosts(deps: {
           const existing = await store.spaceMeetingByMeet(workspace, meetId);
           if (!existing || existing.conversation !== conversation) return { kind: "none" as const };
           if (existing.minutesMessageId) return { kind: "done" as const, meeting: existing };
-          const at = Date.now();
+          const at = now();
           if (existing.minutesClaim && at - existing.minutesClaim.at < CLAIM_LEASE_MS) {
             throw new WorkspaceError("conflict", "Meeting minutes are already being posted. Try again in a moment.");
           }
@@ -99,7 +101,7 @@ export function meetingConversationPosts(deps: {
           const latest = await store.spaceMeeting(workspace, targetId);
           if (!latest || latest.minutesClaim?.token !== claimToken) return;
           const { minutesClaim: _drop, ...rest } = latest;
-          await store.swapSpaceMeeting({ ...rest, updatedAt: Date.now(), version: latest.version + 1 }, latest.version);
+          await store.swapSpaceMeeting({ ...rest, updatedAt: now(), version: latest.version + 1 }, latest.version);
         }).catch(() => undefined);
       };
 
@@ -194,7 +196,7 @@ export function meetingConversationPosts(deps: {
               minutesMessageId: posted.id,
               minutesFileId: file,
               minutesShare: share,
-              updatedAt: Date.now(),
+              updatedAt: now(),
               version: latest.version + 1,
             };
             await store.swapSpaceMeeting(completed, latest.version);

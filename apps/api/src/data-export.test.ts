@@ -173,6 +173,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
       payload: uploadBytes,
     });
     assert.equal(putBytes.statusCode, 200, putBytes.body);
+    // A part the file owns beside its content (OD1), which an export takes along.
+    const partBytes = randomBytes(64);
+    const putPart = await server.server.app.inject({
+      method: "POST",
+      url: `/workspace-api/files/${uploadedId}/parts?type=image/png`,
+      headers: { ...ada, "content-type": "application/octet-stream" },
+      payload: partBytes,
+    });
+    assert.equal(putPart.statusCode, 201, putPart.body);
 
     const graceFile = await capability("drive.folder.create", { name: "Grace Private Folder" }, grace);
     assert.equal(graceFile.status, 200, JSON.stringify(graceFile.body));
@@ -253,10 +262,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(createHash("sha256").update(raw).digest("hex"), entry.sha256);
     }
 
-    const driveCatalog = JSON.parse(extracted.get("drive/catalog.json")!.toString("utf8")) as { files: { id: string; name: string; contentPath?: string }[] };
+    const driveCatalog = JSON.parse(extracted.get("drive/catalog.json")!.toString("utf8")) as { files: { id: string; name: string; contentPath?: string; parts?: { name: string; sha256: string; size: number; mediaType: string; path?: string }[] }[] };
     const uploadedMeta = driveCatalog.files.find((file) => file.id === uploadedId);
     assert.ok(uploadedMeta?.contentPath, "uploaded file has contentPath");
     assert.deepEqual(extracted.get(uploadedMeta.contentPath!), uploadBytes);
+    // The part the file owns leaves with it (OD1): named in the catalog, its bytes under the file's id and its name.
+    const partHash = createHash("sha256").update(partBytes).digest("hex");
+    assert.deepEqual(uploadedMeta.parts?.map(({ name, sha256, size, mediaType, path }) => ({ name, sha256, size, mediaType, path })),
+      [{ name: partHash, sha256: partHash, size: partBytes.length, mediaType: "image/png", path: `drive/parts/${uploadedId}/${partHash}` }]);
+    assert.deepEqual(extracted.get(`drive/parts/${uploadedId}/${partHash}`), partBytes);
+    assert.ok(driveCatalog.files.filter((file) => file.id !== uploadedId).every((file) => file.parts === undefined), "a file without parts names none");
 
     const chatConversations = JSON.parse(extracted.get("chat/conversations.json")!.toString("utf8")) as { conversations: { id: string; name: string }[] };
     assert.ok(chatConversations.conversations.some((conv) => conv.id === spaceId && conv.name === "Engineering"));

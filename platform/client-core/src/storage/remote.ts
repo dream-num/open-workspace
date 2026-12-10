@@ -1,6 +1,7 @@
 import { sessionEnded } from "../account";
 import { isMine, type WorkspaceFile } from "../model";
 import { CONTENT_KIND, CONTENT_REVISION, routes } from "../server";
+import { filePartsThrough } from "./parts";
 import type { FileStore } from "./store";
 
 /*
@@ -84,6 +85,7 @@ export const remote: FileStore = {
   copy: async (id, name) => (await call(routes.fileCopy(id), json("POST", { name }))).json(),
   convert: async (id, kind) => (await call(routes.fileConversion(id), json("POST", { kind }))).json(),
   remove: async (id) => (await (await call(routes.file(id), { method: "DELETE" })).json()).removed,
+  parts: filePartsThrough(call),
 };
 
 /** The ids the server gave to files whose own were taken, kept by the caller in case the move is interrupted. */

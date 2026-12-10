@@ -24,6 +24,22 @@ import type { PendingState } from "@open-workspace/server-core/storage";
  */
 export interface StoredContent { kind: ContentKind; body?: string; mediaType?: string; blob?: string; size?: number; sha256?: string }
 
+/**
+ * A part of a file as it is stored (OD1, decision 0093): named bytes the file owns beside its content. The bytes are
+ * in the store of bytes under `blob`, a key of this part's alone; the name is one in its file and is written once.
+ */
+export interface StoredFilePart {
+  fileId: string;
+  name: string;
+  sha256: string;
+  size: number;
+  mediaType: string;
+  fileName?: string;
+  blob: string;
+  createdBy: string;
+  createdAt: number;
+}
+
 /** An entry of an organization's catalog with whose it is. */
 export type OwnedFile = WorkspaceFile & { owner: string; ownerName?: string };
 
@@ -239,10 +255,24 @@ export interface FilesRepository {
   content(workspace: string, id: string): Promise<StoredContent | undefined>;
   putContent(workspace: string, id: string, content: StoredContent): Promise<void>;
   /**
-   * Which of these keys of the store of bytes a file's content names, in any organization: the cleanup removes the
-   * others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by having no key.
+   * Which of these keys of the store of bytes a file's content or one of its parts names, in any organization: the
+   * cleanup removes the others (DRV-09). A key without a dot is a file's id, which content stored before N1 names by
+   * having no key.
    */
   referencedBlobs(keys: string[]): Promise<string[]>;
+  /** The parts a file of the organization owns, the oldest first, then by name (OD1). */
+  parts(workspace: string, fileId: string): Promise<StoredFilePart[]>;
+  /** One part of a file of the organization, by its name. */
+  part(workspace: string, fileId: string, name: string): Promise<StoredFilePart | undefined>;
+  /**
+   * Adds a part to a file of the organization, once: a name the file already has is left as it is. Answers whether
+   * the part was added; a file of another organization, or none, takes no part. Parts go with their file (`remove`).
+   */
+  putPart(workspace: string, part: StoredFilePart): Promise<boolean>;
+  /** How many parts a file owns and how many bytes they hold together. */
+  partTotals(workspace: string, fileId: string): Promise<{ count: number; bytes: number }>;
+  /** The bytes of each file's parts in the organization, by file, for the storage each file counts in (OD1, BP26). */
+  partSizes(workspace: string): Promise<Record<string, number>>;
   /** Records a new resumable upload (K4). */
   putUpload(upload: StoredUpload): Promise<void>;
   /** An upload of the organization, finished or not, expired or not. */

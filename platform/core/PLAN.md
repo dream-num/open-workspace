@@ -24,6 +24,17 @@ Proves: A round trip through every schema; the kit run against a fake implementa
 
 Can run beside: D1, and W2 of `platform/server-core`.
 
+## OD1: File parts
+
+Needs: nothing. The first step of OD1, merged before the sides that meet in it are built.
+
+1. `file-parts.ts`: `FilePart` with its JSON Schema, `FILE_PART_NAME`, the capability ids, the event's definition, the query parameters a part's bytes travel with, and how a media type and a file name are kept. Done
+2. `api.ts`: the routes `fileParts` and `filePart`. Done
+
+Proves: the schema takes a part and refuses what is not one, a name is one path segment, a media type and a file name are kept plain, in `src/file-parts.test.ts`.
+
+Used by: `modules/drive` (the server), `platform/client-core` (the page), `platform/server-core` (the documents port).
+
 ## X7.1: Errors a caller can act on
 
 The core step for [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md) adds optional structured details, next actions and retry advice to the error body, a JSON Schema, and a public projection from a thrown workspace refusal. `src/errors.test.ts` checks both the original two-field form and the enriched form.

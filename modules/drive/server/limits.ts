@@ -15,6 +15,7 @@ import type { RetentionPort } from "@open-workspace/server-core/retention";
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { driveIdOf } from "./access.ts";
 import type { FilesRepository, OwnedFile } from "./repository.ts";
+import { countedBytes } from "./storage-quota.ts";
 
 /*
  * Shared-drive governance limits, retention checks and quota status (BP32; DRV-BP-005, DRV-BP-006):
@@ -286,9 +287,10 @@ export function sharedDriveGovernanceCapabilities({ repository, configuration, s
           throw new WorkspaceError("not_found", "The requested item is unavailable.");
         }
 
-        const [catalog, contentSizes, members, limits, quotaLimits] = await Promise.all([
+        const [catalog, contentSizes, partSizes, members, limits, quotaLimits] = await Promise.all([
           repository.catalog(context.workspace),
           repository.contentSizes(context.workspace),
+          repository.partSizes(context.workspace),
           repository.teamDriveMembers(context.workspace, drive.id),
           readSharedDriveLimits(configuration, context.workspace),
           storageQuota ? storageQuota.getLimits(context.workspace) : Promise.resolve(undefined),
@@ -300,7 +302,8 @@ export function sharedDriveGovernanceCapabilities({ repository, configuration, s
         for (const entry of catalog) {
           if (entry.id === drive.id || entry.kind === "folder" || entry.kind === "project" || entry.source) continue;
           if (driveIdOf(catalog, entry.id) !== drive.id) continue;
-          const bytes = Math.max(0, Math.round(Math.max(entry.size ?? 0, contentSizes[entry.id] ?? 0)));
+          // As the quota counts the drive: content and the parts files own.
+          const bytes = countedBytes(entry, contentSizes, partSizes);
           usedBytes += bytes;
           fileCount += 1;
           if (isTrashed(catalog, entry)) trashedBytes += bytes;

@@ -507,8 +507,10 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     assert.deepEqual(await store.awaitingReply("default", "grace", undefined, 10), []);
     assert.deepEqual(await store.awaitingReply("default", "grace", "c1", 10), []);
     // Lifted one by one, each is a mention from then on; a mark lifted once is not lifted again.
+    assert.deepEqual([await store.mentionMarkHeld("default", "m1", "grace"), await store.mentionMarkHeld("default", "m1", "ada")], [true, false]);
     assert.equal(await store.liftMentionMark("default", "m1", "grace"), true);
     assert.equal(await store.liftMentionMark("default", "m1", "grace"), false);
+    assert.equal(await store.mentionMarkHeld("default", "m1", "grace"), false);
     assert.equal(await store.liftMentionMark("default", "m1", "ada"), false);
     assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 2, mentions: 1, threadUnread: 0 }]);
     assert.deepEqual((await store.mentioning("default", "grace", { limit: 10 })).map((entry) => entry.id), ["m1"]);

@@ -1876,6 +1876,9 @@ export const chatStatements: ChatStatements = {
   *liftMentionMark(workspace, message, user) {
     return (yield q("DELETE FROM chat_mention_holds WHERE workspace_id = ? AND message_id = ? AND user_id = ? RETURNING user_id", workspace, message, user)).length > 0;
   },
+  *mentionMarkHeld(workspace, message, user) {
+    return (yield q("SELECT 1 AS held FROM chat_mention_holds WHERE workspace_id = ? AND message_id = ? AND user_id = ?", workspace, message, user)).length > 0;
+  },
   *putNotification(entry) {
     yield q(`INSERT INTO chat_notifications (workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (workspace_id, id) DO UPDATE SET read_at = excluded.read_at`,

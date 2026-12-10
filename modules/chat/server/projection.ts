@@ -147,10 +147,19 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       await store.putRead({ workspace, conversation: conversation.id, user: sender, thread, position, at: deps.now() });
       await store.readNotifications(workspace, sender, conversation.id, thread, position, deps.now());
     }
+    // Where the organization holds mentions, what marks the message as a mention for a member it names waits for the
+    // delay (MN1; the owner, 2026-12-10): for every such member it reaches, whatever they chose to be told of.
+    const reaches = (user: string) => (Boolean(app) || user !== sender) && roles.has(user) && (roles.get(user) !== "guest" || admitsGuests(conversation));
+    const marksHeld = new Set((deps.mentionDelaySeconds ?? 0) > 0
+      ? members.map((member) => member.user).filter((user) => (mentions.includes(user) || message.everyone) && reaches(user)) : []);
     // Following (CHAT-022): the root's author, whoever replies and whoever is mentioned in a thread follow it, unless
-    // they chose not to.
+    // they chose not to. Following because one was mentioned is part of the mention: where its marks are held, the
+    // follow waits with them (`raiseMentionAlert`), and an Undo leaves it unmade.
     if (thread) {
-      for (const user of new Set([rootMessage?.app ? undefined : rootMessage?.sender, app ? undefined : sender, ...mentions].filter((user): user is string => Boolean(user) && memberIds.has(user!)))) {
+      const rootAuthor = rootMessage?.app ? undefined : rootMessage?.sender;
+      const writer = app ? undefined : sender;
+      for (const user of new Set([rootAuthor, writer, ...mentions].filter((user): user is string => Boolean(user) && memberIds.has(user!)))) {
+        if (user !== rootAuthor && user !== writer && marksHeld.has(user)) continue;
         if (!follows.some((follow) => follow.user === user)) {
           const follow = { workspace, conversation: conversation.id, thread, user, following: true, at: deps.now() };
           await store.putFollow(follow);
@@ -165,19 +174,22 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
       if (roles.get(member.user) === "guest" && !admitsGuests(conversation)) continue;
       const told = { kind: conversation.kind, notify: member.notify, muted: member.muted, reply: Boolean(thread), following: follows.some((follow) => follow.user === member.user && follow.following) };
       const named = mentions.includes(member.user) || message.everyone;
-      let reason = notificationReason({ ...told, mentioned: named });
-      if (!reason) continue;
-      if (((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now()) continue;
-      if (reason === "mention" && (deps.mentionDelaySeconds ?? 0) > 0) {
-        // The message is delivered at once; only the mention's own alert waits for the organization's delay (MN1; the
-        // owner, 2026-12-10). What marks it as a mention for this person is held back, the alert is asked of the
-        // notifications module, and the message is told of now by the conversation's own rules, as if nobody were named:
-        // whoever hears of mentions only hears nothing until the delay ends.
+      const held = marksHeld.has(member.user);
+      // The message is delivered at once; only the mention's own alert waits for the organization's delay (MN1; the
+      // owner, 2026-12-10). The message is told of now by the conversation's own rules as if nobody were named, with the
+      // follows as they were before it, so whoever hears of mentions only hears nothing until the delay ends.
+      const reason = notificationReason({ ...told, mentioned: named && !held });
+      if (!held && !reason) continue;
+      const paused = ((await store.pausedUntil(workspace, member.user)) ?? 0) > deps.now();
+      if (held) {
+        // What marks it as a mention for this person is held back, and its alert asked of the notifications module. One
+        // who muted the conversation, chose to be told of nothing there or paused notifications is asked a quiet one:
+        // it raises the marks when the delay ends and tells nothing, and an Undo drops it like any other.
+        const quiet = paused || !notificationReason({ ...told, mentioned: true });
         await store.holdMentionMarks(workspace, conversation.id, message.id, [member.user], deps.now());
-        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user }, conversation.id);
-        reason = notificationReason({ ...told, mentioned: false });
-        if (!reason) continue;
+        await publish(MENTION_ALERT_REQUESTED, { conversation: conversation.id, thread: thread || null, message: message.id, person: member.user, ...(quiet ? { quiet: true } : {}) }, conversation.id);
       }
+      if (!reason || paused) continue;
       const id = randomUUID();
       await store.putNotification({ workspace, id, user: member.user, conversation: conversation.id, thread, message: message.id, position, reason, at: deps.now() });
       await publish("chat.notification.created", { notification: id, conversation: conversation.id, thread: thread || null, message: message.id, reason }, member.user);
@@ -311,8 +323,10 @@ export async function project(store: ChatRepository, deps: ProjectionDeps, conve
 /**
  * Raises a mention's own alert for one person, once the notifications module says they were told (MN1; the owner,
  * 2026-12-10): from now on the message counts as a mention for them and shows in their Mentions view, and Chat's
- * notification of it, which their page, their phone and their agent hear of, says `mention`. Nothing where the mark
- * was not held back for them, the message is gone, or it no longer names them.
+ * notification of it, which their page, their phone and their agent hear of, says `mention`. A reply that names them
+ * makes them follow its thread now, unless they chose not to follow it. By the conversation's rules as they are now,
+ * one who muted it, chose to be told of nothing there or paused notifications gets the marks and no notification.
+ * Nothing where the mark was not held back for them, the message is gone, or it no longer names them.
  */
 export async function raiseMentionAlert(store: ChatRepository, deps: Pick<ProjectionDeps, "events" | "now">, context: ExecutionContext, message: string, user: string): Promise<boolean> {
   const { workspace } = context;
@@ -321,6 +335,12 @@ export async function raiseMentionAlert(store: ChatRepository, deps: Pick<Projec
   if (!found || found.removedAt || !(found.mentions.includes(user) || found.everyone)) return false;
   const member = await store.member(workspace, found.conversation, user);
   if (member?.state !== "active") return false;
+  if (found.thread && found.mentions.includes(user) && !(await store.followers(workspace, found.conversation, found.thread)).some((follow) => follow.user === user)) {
+    await store.putFollow({ workspace, conversation: found.conversation, thread: found.thread, user, following: true, at: deps.now() });
+  }
+  const conversation = await store.conversation(workspace, found.conversation);
+  const alerts = conversation && notificationReason({ kind: conversation.kind, notify: member.notify, muted: member.muted, mentioned: true, reply: Boolean(found.thread), following: true });
+  if (!alerts || ((await store.pausedUntil(workspace, user)) ?? 0) > deps.now()) return true;
   const id = randomUUID();
   await store.putNotification({ workspace, id, user, conversation: found.conversation, thread: found.thread, message: found.id, position: found.position, reason: "mention", at: deps.now() });
   await deps.events?.publish(context, "chat.notification.created", { notification: id, conversation: found.conversation, thread: found.thread || null, message: found.id, reason: "mention" }, { subject: user });

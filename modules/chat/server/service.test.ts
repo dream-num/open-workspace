@@ -335,6 +335,43 @@ test("MN1: where mentions are held, the message is delivered at once and only th
   assert.equal((await unread("grace")).mentions, 1);
 });
 
+test("MN1: following a thread because one is named, and the marks of one told of nothing, wait with the mention", async () => {
+  const setup = chatFor(homeserver.url, {}, { mentionDelaySeconds: 5 });
+  const room = await space(setup, ["grace", "bob", "mei", "lee"]);
+  // Grace and Bob hear of mentions only; Mei muted the space; Lee paused every notification.
+  await setup.call("chat.preference.update", { conversation: room.id, muted: true }, as("mei"));
+  await setup.call("chat.preference.update", { pausedUntil: Date.now() + 3_600_000 }, as("lee"));
+  const root = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "the plan" }, as("ada"));
+  // Bob replied in the thread before, so he follows it.
+  await setup.call("chat.message.send", { conversation: room.id, thread: root.id, text: "noted" }, as("bob"));
+  const named = ["grace", "bob", "mei", "lee"];
+  const reply = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, thread: root.id, text: "@Grace @Bob @Mei @Lee see this",
+    mentions: [[0, 6], [7, 4], [12, 4], [17, 4]].map(([start, length], index) => ({ ref: personRef(named[index], room.id), start, length })),
+  }, as("ada"));
+  const told = () => setup.of("chat.notification.created").filter((event) => (event.data as { message: string }).message === reply.id)
+    .map((event) => [event.subject, (event.data as { reason: string }).reason]);
+  const follows = async (who: string) => (await setup.repository.follows("acme", who, room.id)).filter((follow) => follow.thread === root.id && follow.following).length;
+  const counts = async (who: string) => (await setup.call<{ mentions: number }>("chat.unread.get", {}, as(who))).mentions;
+  const awaiting = async (who: string) => (await setup.call<ChatMessage[]>("chat.thread.list", { filter: "awaitingReply" }, as(who))).length;
+  // At once: Bob, who followed the thread before, is told of the reply as a follower; Grace of nothing, and she does
+  // not follow the thread yet. Nobody's mention is marked, and the muted and paused are asked a quiet alert.
+  assert.deepEqual(told(), [["bob", "thread"]]);
+  assert.deepEqual([await follows("grace"), await follows("bob"), await follows("mei")], [0, 1, 0]);
+  assert.deepEqual(await Promise.all(named.map(counts)), [0, 0, 0, 0]);
+  assert.deepEqual([await awaiting("grace"), await awaiting("mei")], [0, 0]);
+  assert.deepEqual(setup.of("chat.alert.requested").filter((event) => (event.data as { message: string }).message === reply.id)
+    .map((event) => [(event.data as { person: string }).person, (event.data as { quiet?: boolean }).quiet ?? false]).sort(), [["bob", false], ["grace", false], ["lee", true], ["mei", true]]);
+  // The delay ends for Grace and Mei; Lee's mention was undone, so hers is never raised.
+  const raise = (who: string) => setup.repository.atomically("acme", (store) => raiseMentionAlert(store, { events: setup.events, now: Date.now }, systemContext("acme"), reply.id, who));
+  assert.deepEqual([await raise("grace"), await raise("mei")], [true, true]);
+  // Grace follows the thread now and is told of the mention; Mei has the marks and, muted, no notification.
+  assert.deepEqual(told(), [["bob", "thread"], ["grace", "mention"]]);
+  assert.deepEqual([await follows("grace"), await follows("mei"), await follows("lee")], [1, 1, 0]);
+  assert.deepEqual([await counts("grace"), await counts("mei"), await counts("lee")], [1, 1, 0]);
+  assert.deepEqual([await awaiting("mei"), await awaiting("lee")], [0, 0]);
+});
+
 test("MN1: without a delay a mention alerts with the message, as before", async () => {
   const setup = chatFor(homeserver.url);
   const room = await space(setup, ["grace"]);

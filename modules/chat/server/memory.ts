@@ -681,6 +681,7 @@ export function memoryChat(): ChatRepository {
       async removeReaction(workspace, eventId) { t().reactions.delete(key(workspace, eventId)); },
       async holdMentionMarks(workspace, _conversation, message, users) { for (const user of users) t().mentionHolds.add(key(workspace, message, user)); },
       async liftMentionMark(workspace, message, user) { return t().mentionHolds.delete(key(workspace, message, user)); },
+      async mentionMarkHeld(workspace, message, user) { return t().mentionHolds.has(key(workspace, message, user)); },
       async putNotification(entry) { t().notifications.set(key(entry.workspace, entry.id), copy(entry)); },
       notification: async (workspace, id) => copy(t().notifications.get(key(workspace, id))),
       notifications: async (workspace, user, { before, limit }) => copy([...t().notifications.values()]

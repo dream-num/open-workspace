@@ -2641,7 +2641,9 @@ export function createChat(deps: ChatDeps) {
         if (input.forAssistant && !latest.removedAt && !latest.app && !latest.notice && latest.sender !== reader.actor.id && !current.member.muted && current.member.notify !== "none") {
           const root = latest.thread || latest.id;
           const follows = latest.thread && (await repository.follows(reader.workspace, reader.actor.id, conversation.id)).some(follow => follow.thread === root && follow.following);
-          const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
+          // A mention whose marks are still held is no mention for them yet (MN1).
+          const named = current.conversation.kind !== "direct" && latest.mentions.includes(reader.actor.id) && !await repository.mentionMarkHeld(reader.workspace, latest.id, reader.actor.id);
+          const kind = current.conversation.kind === "direct" ? "direct" : named ? "mention" : follows ? "thread" : undefined;
           if (kind) {
             const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
               thread, from: readableFloor(current.member), after: latest.position, author: reader.actor.id, limit: 1, order: "desc", now: now(),

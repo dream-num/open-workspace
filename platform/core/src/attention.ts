@@ -63,6 +63,8 @@ export const P0_DAILY_CAP_SETTING = "notifications.attention.p0DailyCap";
 export const P0_ESCALATION_MINUTES_SETTING = "notifications.attention.p0EscalationMinutes";
 export const CARD_COLLAPSE_SECONDS_SETTING = "notifications.attention.cardCollapseSeconds";
 export const KIND_OVERRIDES_SETTING = "notifications.attention.kindOverrides";
+/** The organization's switch for the card at the bottom right: off, what concerns a person is in the bell alone (MN1). */
+export const ATTENTION_CARDS_SETTING = "notifications.attention.cardsEnabled";
 
 /** Organization-level override for one attention kind's default priority and/or escalation cadence. */
 export interface AttentionKindOverride {
@@ -274,6 +276,8 @@ export interface AttentionPreferencesView {
 
 export interface AttentionNextCardResponse {
   item?: AttentionItemView;
+  /** True when the organization turned cards off: nothing is shown as one, whatever waits. */
+  cardsOff?: boolean;
   busy: boolean;
   busyReason?: AttentionBusyReason;
   waitingCount: number;

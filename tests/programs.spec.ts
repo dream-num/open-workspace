@@ -253,6 +253,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    // A person's own held mentions, listed and undone before the organization's delay ends (MN1).
+    "notifications_mention_pending", "notifications_mention_undo",
     // Administrators' notices are refused to anyone else; how the organization's own mail leaves is administration (K3).
     "notifications_notice_send", "notifications_notice_list",
     // BP62 Part K: Unified Attention inbox, pacing card, detail panel, snooze/dismiss/mute, and digest (admin sweep/metrics/capalerts follow workspace.mcpAdministration).
@@ -261,7 +263,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss",
     "notifications_attention_mutekind", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
     "notifications_attention_create", "notifications_attention_digest",
-    "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
+    "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_mention_remove", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get", "rtc_network_check",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import {
+  ATTENTION_CARDS_SETTING,
   attentionLevels,
   CARD_COLLAPSE_SECONDS_SETTING,
   DEFAULT_CARD_COLLAPSE_SECONDS,
@@ -18,6 +19,7 @@ import {
   type AttentionMetricsResponse,
   type AttentionP0CapAlertView,
 } from "@open-workspace/core/attention";
+import { DEFAULT_MENTION_DELAY_SECONDS, MENTION_DELAY_SETTING, MOST_MENTION_DELAY_SECONDS } from "@open-workspace/core/mention";
 import { ackP0CapAlert, getAttentionMetrics, listAttentionKinds, listP0CapAlerts, sweepAttention } from "./data";
 
 interface SettingEntry {
@@ -49,6 +51,8 @@ export default function AdminNotifications() {
   const [p0Cap, setP0Cap] = useState(String(DEFAULT_P0_DAILY_CAP));
   const [p0EscMin, setP0EscMin] = useState(String(DEFAULT_P0_ESCALATION_MINUTES));
   const [collapseSec, setCollapseSec] = useState(String(DEFAULT_CARD_COLLAPSE_SECONDS));
+  const [mentionDelay, setMentionDelay] = useState(String(DEFAULT_MENTION_DELAY_SECONDS));
+  const [cardsOn, setCardsOn] = useState(true);
   const [overrides, setOverrides] = useState<Record<string, { level: string; escalationMinutes: string }>>({});
   const [busy, setBusy] = useState("");
   const [status, setStatus] = useState("");
@@ -75,6 +79,8 @@ export default function AdminNotifications() {
       setP0Cap(String(capVal));
       setP0EscMin(String(escVal));
       setCollapseSec(String(colVal));
+      setMentionDelay(String(Number(byKey.get(MENTION_DELAY_SETTING)?.effective.value ?? DEFAULT_MENTION_DELAY_SECONDS)));
+      setCardsOn(byKey.get(ATTENTION_CARDS_SETTING)?.effective.value !== false);
 
       const rawOverrides = byKey.get(KIND_OVERRIDES_SETTING)?.effective.value;
       const parsed = parseAttentionKindOverrides(Array.isArray(rawOverrides) ? rawOverrides as string[] : []);
@@ -105,6 +111,22 @@ export default function AdminNotifications() {
     try {
       const version = settings.get(key)?.own?.version ?? 0;
       await callCapability("admin.setting.change", { key, value: val, expectedVersion: version });
+      setStatus(t("notifications.admin.policySaved"));
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  /** The organization's switch for cards, kept as soon as it is flipped. */
+  async function saveCards(on: boolean) {
+    setBusy(ATTENTION_CARDS_SETTING);
+    setError("");
+    setStatus("");
+    try {
+      await callCapability("admin.setting.change", { key: ATTENTION_CARDS_SETTING, value: on, expectedVersion: settings.get(ATTENTION_CARDS_SETTING)?.own?.version ?? 0 });
       setStatus(t("notifications.admin.policySaved"));
       await load();
     } catch (cause) {
@@ -184,6 +206,31 @@ export default function AdminNotifications() {
     <p className="ad-lead">{t("notifications.admin.lead")}</p>
     {error && <p className="ad-error" role="alert">{error}</p>}
     {status && <p className="ad-message" role="status">{status}</p>}
+
+    {/* Mentions told after a delay, and whether anything shows as a card (MN1, decision 0094). */}
+    <section className="ad-section" aria-labelledby="nt-admin-mentions">
+      <h2 id="nt-admin-mentions">{t("notifications.admin.mentionsHeading")}</h2>
+      <p className="ad-note">{t("notifications.admin.mentionsLead")}</p>
+      <div className="nt-admin-policy-grid">
+        <label className="nt-admin-policy-card">
+          <span>{t("notifications.admin.mentionDelaySeconds", { most: MOST_MENTION_DELAY_SECONDS })}</span>
+          <div className="nt-admin-policy-row">
+            <input type="number" className="ad-input" min={0} max={MOST_MENTION_DELAY_SECONDS} value={mentionDelay} onChange={(e) => setMentionDelay(e.target.value)} data-testid="admin-mention-delay"/>
+            <button type="button" className="ad-button primary" disabled={busy !== ""} onClick={() => void saveNumberSetting(MENTION_DELAY_SETTING, mentionDelay, 0, MOST_MENTION_DELAY_SECONDS)}>
+              {t("notifications.admin.save")}
+            </button>
+          </div>
+          <small className="ad-note">{t("notifications.admin.mentionDelayNote")}</small>
+        </label>
+        <label className="nt-admin-policy-card">
+          <span>{t("notifications.admin.cardsEnabled")}</span>
+          <div className="nt-admin-policy-row">
+            <input type="checkbox" checked={cardsOn} disabled={busy !== ""} onChange={(e) => { setCardsOn(e.target.checked); void saveCards(e.target.checked); }} data-testid="admin-attention-cards"/>
+          </div>
+          <small className="ad-note">{t("notifications.admin.cardsNote")}</small>
+        </label>
+      </div>
+    </section>
 
     {/* 1. Attention Policy */}
     <section className="ad-section" aria-labelledby="nt-admin-policy">

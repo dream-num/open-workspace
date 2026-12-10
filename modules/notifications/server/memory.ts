@@ -10,6 +10,7 @@ import type {
   StoredNotice,
   StoredNotification,
   StoredP0CapAlert,
+  StoredPendingMention,
   StoredPreference,
 } from "./repository.ts";
 
@@ -27,6 +28,7 @@ export function memoryNotifications(): NotificationsRepository {
     attentionPreferences: [] as StoredAttentionPreferences[],
     attentionMetrics: [] as StoredAttentionMetricEvent[],
     p0CapAlerts: [] as StoredP0CapAlert[],
+    pendingMentions: [] as StoredPendingMention[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newest = (left: StoredNotification, right: StoredNotification) => right.at - left.at || right.id.localeCompare(left.id);
@@ -65,9 +67,9 @@ export function memoryNotifications(): NotificationsRepository {
       state.attentionHistory = state.attentionHistory.filter((entry) => !(entry.workspaceId === workspace && removed.includes(entry.itemId)));
       return removed;
     },
-    async withdraw(workspace, key, users, selection = "unread") {
+    async withdraw(workspace, key, users, selection = "unread", except) {
       const gone = state.notifications.filter((entry) => entry.workspace === workspace && entry.key === key &&
-        (selection === "all" || entry.readAt === undefined) && (!users || users.includes(entry.user)));
+        (selection === "all" || entry.readAt === undefined) && (!users || users.includes(entry.user)) && entry.category !== except);
       const goneIds = new Set(gone.map((entry) => entry.id));
       state.notifications = state.notifications.filter((entry) => !gone.includes(entry));
       state.deliveries = state.deliveries.filter((entry) => !goneIds.has(entry.notification));
@@ -259,6 +261,39 @@ export function memoryNotifications(): NotificationsRepository {
       found.acknowledgedAt = at;
       found.acknowledgedBy = actorId;
       return copy(found);
+    },
+    async told(workspace, user, key, category) { return state.notifications.some((entry) => entry.workspace === workspace && entry.user === user && entry.key === key && (category === undefined || entry.category === category)); },
+    async mentionOf(workspace, user, key) { const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.user === user && entry.key === key); return found && copy(found); },
+    async mentionsAt(workspace, key) { return state.pendingMentions.filter((entry) => entry.workspace === workspace && entry.key === key).sort((left, right) => left.id.localeCompare(right.id)).map(copy); },
+    async putMention(mention) {
+      state.pendingMentions = state.pendingMentions.filter((entry) => !(entry.workspace === mention.workspace && entry.user === mention.user && entry.key === mention.key));
+      state.pendingMentions.push(copy(mention));
+    },
+    async pendingMention(workspace, id) { const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.id === id); return found && copy(found); },
+    async pendingMentions(workspace, author) {
+      return state.pendingMentions.filter((entry) => entry.workspace === workspace && entry.author === author && entry.user !== "" && entry.state === "held" && entry.claimedAt === undefined)
+        .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id)).map(copy);
+    },
+    async claimMention(workspace, id, at) {
+      const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.id === id && entry.state === "held");
+      if (!found) return undefined;
+      found.claimedAt ??= at;
+      return copy(found);
+    },
+    async settleMention(workspace, id, end) {
+      const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.id === id && entry.state === "held" && (!end.unclaimed || entry.claimedAt === undefined));
+      if (!found) return false;
+      found.state = end.state;
+      if (end.reason) found.reason = end.reason;
+      found.settledAt = end.at;
+      if (end.order !== undefined) found.order = end.order;
+      return true;
+    },
+    async sweepMentions(settledBefore, dueBefore) {
+      const gone = (entry: StoredPendingMention) => entry.state === "held" ? entry.dueAt < dueBefore : entry.settledAt !== undefined && entry.settledAt < settledBefore;
+      const count = state.pendingMentions.filter(gone).length;
+      state.pendingMentions = state.pendingMentions.filter((entry) => !gone(entry));
+      return count;
     },
     async atomically(change) {
       const before = structuredClone(state);

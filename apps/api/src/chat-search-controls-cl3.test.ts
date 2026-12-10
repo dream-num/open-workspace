@@ -191,6 +191,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const settingsList = await okHttp<{ key: string; own?: { version: number } }[]>("admin.setting.list", { scope: "organization" }, ada);
     const mcpAdminVer = settingsList.find((entry) => entry.key === "workspace.mcpAdministration")?.own?.version ?? 0;
     await okHttp("admin.setting.change", { key: "workspace.mcpAdministration", value: true, expectedVersion: mcpAdminVer }, ada);
+    // A personal clear is about what was told before it: the organization tells a mention at once here, since this
+    // test's clock stands still and a held mention would never come due (the delay has its own tests, mention-delay.test.ts).
+    await okHttp("admin.setting.change", { key: "notifications.mention.delaySeconds", value: 0, expectedVersion: 0 }, ada);
 
     const adaMcp = await server.app("CL3 Ada MCP", ada, "read write administer", "default", undefined, { trust: "PT8H" });
     const bobMcp = await server.app("CL3 Bob MCP", bob, "read write", "default", undefined, { trust: "PT8H" });

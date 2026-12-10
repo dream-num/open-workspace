@@ -30,14 +30,22 @@ async function send(page: Page, text: string, field = "Message") {
   await box.press("Enter");
 }
 
+const MENTION_DELAY = "notifications.mention.delaySeconds";
+const mentionDelayVersion = async (hedy: Page) =>
+  (await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" })).find((setting) => setting.key === MENTION_DELAY)?.own?.version ?? 0;
 let accounts: Page[];
 let ids: Record<"hedy" | "ada" | "grace" | "katherine", string>;
 test.beforeAll(async ({ browser }) => {
   accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper", "Katherine Johnson");
   const [hedy, ada, grace, katherine] = accounts;
   ids = { hedy: await idOf(hedy), ada: await idOf(ada), grace: await idOf(grace), katherine: await idOf(katherine) };
+  // These cases are about what Chat shows and tells, not when a mention's own alert is raised: the organization holds
+  // no mention here, so a mention alerts with its message. The delay and its Undo are in tests/mention-delay.spec.ts (MN1).
+  await call(hedy, "admin.setting.change", { key: MENTION_DELAY, value: 0, expectedVersion: await mentionDelayVersion(hedy) });
 });
 test.afterAll(async () => {
+  // The organization's own delay is given up again, so that the files after this one meet the default.
+  if (accounts?.[0]) await call(accounts[0], "admin.setting.change", { key: MENTION_DELAY, expectedVersion: await mentionDelayVersion(accounts[0]) }).catch(() => {});
   // Katherine leaves as the member she came in as, for the cases of other files.
   if (accounts?.[0] && ids?.katherine) await call(accounts[0], "organization.member.update", { userId: ids.katherine, role: "member" }).catch(() => {});
   await closeAccounts(accounts ?? []);

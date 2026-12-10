@@ -700,6 +700,23 @@ const chatCustomSections = (big: string) => `
   CREATE INDEX chat_section_items_section ON chat_section_items (workspace_id, section_id);
 `;
 
+/*
+ * MN1 (decision 0094; the owner, 2026-12-10): in Chat a message is delivered at once and only the mention's own alert
+ * waits for the organization's delay. A row says that what marks the message as a mention for one person, the mention
+ * count and the Mentions view, is held back; it leaves when the notifications module says the person was told, and
+ * stays when the mention was undone or edited out.
+ */
+const mentionHolds = (big: string) => `
+  CREATE TABLE chat_mention_holds (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    message_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    held_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, message_id, user_id)
+  );
+`;
+
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 111, name: "chat: track in-flight edits while retention runs", sqlite: guardEdits, postgres: guardEdits },
@@ -728,10 +745,11 @@ export const chatMigrations: Migration[] = [
   { id: 777, name: "chat: private starred messages and explicit unread marks (CHAT-141, CHAT-142)", sqlite: chatStarredAndUnread("INTEGER"), postgres: chatStarredAndUnread("BIGINT") },
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
   { id: 828, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
+  { id: 830, name: "chat: marks of a mention held back until its person is told (MN1)", sqlite: mentionHolds("INTEGER"), postgres: mentionHolds("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
-export const chatTables = ["chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
+export const chatTables = ["chat_mention_holds", "chat_forward_rules", "chat_forward_operations", "chat_forward_deliveries", "chat_conversations", "chat_members", "chat_counters", "chat_messages", "chat_mentions", "chat_files", "chat_reactions", "chat_reads",
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
   "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
@@ -945,7 +963,9 @@ const notRemovedNorNotice = "m.removed_at IS NULL AND m.notice IS NULL";
 const memberFloor = "CASE WHEN cm.cleared_before_position > 0 AND cm.cleared_before_position + 1 > cm.first_position THEN cm.cleared_before_position + 1 ELSE cm.first_position END";
 /** A person's read position on the thread (or main timeline) of `m`. */
 const readOf = (user: string) => `COALESCE((SELECT r.position FROM chat_reads r WHERE r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.user_id = ${user} AND r.thread_id = m.thread_id), 0)`;
-const mentionsUser = (user: string) => `(m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user}))`;
+/** What marks a message as a mention for a person is held back until the organization's delay has ended (MN1; chat_mention_holds). Names the person twice in `mentionsUser`. */
+const markShown = (user: string) => `NOT EXISTS (SELECT 1 FROM chat_mention_holds h WHERE h.workspace_id = m.workspace_id AND h.message_id = m.id AND h.user_id = ${user})`;
+const mentionsUser = (user: string) => `((m.everyone = 1 OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id = m.workspace_id AND x.message_id = m.id AND x.user_id = ${user})) AND ${markShown(user)})`;
 
 export const chatStatements: ChatStatements = {
   *pins(workspace, conversation) {
@@ -1653,7 +1673,7 @@ export const chatStatements: ChatStatements = {
   },
   *deleteMessages(workspace, ids) {
     if (!ids.length) return [];
-    for (const table of ["chat_mentions", "chat_files", "chat_reactions", "chat_notifications", "chat_agent_feedback"]) {
+    for (const table of ["chat_mentions", "chat_mention_holds", "chat_files", "chat_reactions", "chat_notifications", "chat_agent_feedback"]) {
       yield q(`DELETE FROM ${table} WHERE workspace_id = ? AND message_id IN (${list(ids)})`, workspace, ...ids);
     }
     // A thread's resolution and frequent questions go with its root.
@@ -1700,9 +1720,9 @@ export const chatStatements: ChatStatements = {
           AND m.position > ${after("main_read")} AND ${eligibleMain}) AS unread,
         (SELECT COUNT(*) FROM chat_mentions x JOIN chat_messages m ON m.workspace_id = x.workspace_id AND m.id = x.message_id
           WHERE x.workspace_id = cm.workspace_id AND x.user_id = cm.user_id AND x.conversation_id = cm.conversation_id AND x.position >= (${memberFloor})
-            AND m.everyone = 0 AND ${eligible} AND m.position > ${readOf("cm.user_id")})
+            AND m.everyone = 0 AND ${markShown("cm.user_id")} AND ${eligible} AND m.position > ${readOf("cm.user_id")})
         + (SELECT COUNT(*) FROM chat_messages m WHERE m.workspace_id = cm.workspace_id AND m.conversation_id = cm.conversation_id
-          AND m.everyone = 1 AND m.position >= (${memberFloor}) AND ${eligible} AND m.position > ${readOf("cm.user_id")}) AS mentions,
+          AND m.everyone = 1 AND ${markShown("cm.user_id")} AND m.position >= (${memberFloor}) AND ${eligible} AND m.position > ${readOf("cm.user_id")}) AS mentions,
         (SELECT COUNT(*) FROM chat_follows f LEFT JOIN chat_reads thread_read ON thread_read.workspace_id = f.workspace_id
             AND thread_read.conversation_id = f.conversation_id AND thread_read.thread_id = f.thread_id AND thread_read.user_id = f.user_id
           WHERE f.workspace_id = cm.workspace_id AND f.conversation_id = cm.conversation_id AND f.user_id = cm.user_id AND f.following = 1
@@ -1727,7 +1747,7 @@ export const chatStatements: ChatStatements = {
       LEFT JOIN chat_reads r ON r.workspace_id = m.workspace_id AND r.conversation_id = m.conversation_id AND r.user_id = ? AND r.thread_id = m.thread_id
       WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.thread_id IN (${list(roots)}) AND m.position >= ?
         AND (COALESCE(r.marked_unread, 0) = 1 OR m.app IS NOT NULL OR m.sender <> ?) AND ${notRemovedNorNotice}${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""}
-        AND m.position > COALESCE(r.position, 0) GROUP BY m.thread_id`, user, user, workspace, conversation, ...roots, from, user, ...(now !== undefined ? [now] : []));
+        AND m.position > COALESCE(r.position, 0) GROUP BY m.thread_id`, user, user, user, workspace, conversation, ...roots, from, user, ...(now !== undefined ? [now] : []));
     return roots.map((root) => {
       const row = rows.find((entry) => entry.thread_id === root);
       return { root, unread: Number(row?.unread ?? 0), mentions: Number(row?.mentions ?? 0) };
@@ -1810,7 +1830,7 @@ export const chatStatements: ChatStatements = {
         AND r.removed_at IS NULL AND m.sender<>cm.user_id AND m.app IS NULL AND m.notice IS NULL AND m.removed_at IS NULL
         ${now !== undefined ? "AND (m.expires_at IS NULL OR m.expires_at > ?) AND (r.expires_at IS NULL OR r.expires_at > ?)" : ""}
         ${conversation ? "AND m.conversation_id=?" : ""}
-        AND (c.kind='direct' OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id)
+        AND (c.kind='direct' OR (EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id) AND ${markShown("cm.user_id")})
           OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id=m.workspace_id AND f.conversation_id=m.conversation_id AND f.user_id=cm.user_id AND f.thread_id=m.thread_id AND f.following=1))
         AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.workspace_id=m.workspace_id AND a.conversation_id=m.conversation_id
           AND a.sender=cm.user_id AND a.app IS NULL AND a.notice IS NULL AND a.removed_at IS NULL AND a.position>m.position
@@ -1823,7 +1843,7 @@ export const chatStatements: ChatStatements = {
     return (yield q(`SELECT m.* FROM chat_messages m JOIN chat_members cm ON cm.workspace_id = m.workspace_id AND cm.conversation_id = m.conversation_id AND cm.user_id = ?
       WHERE m.workspace_id = ? AND cm.state = 'active' AND m.position >= (${memberFloor}) AND (m.app IS NOT NULL OR m.sender <> ?) AND m.removed_at IS NULL${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""} AND ${mentionsUser("?")}
         ${before !== undefined ? "AND m.position < ?" : ""} ORDER BY m.position DESC LIMIT ?`,
-    user, workspace, user, ...(now !== undefined ? [now] : []), user, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
+    user, workspace, user, ...(now !== undefined ? [now] : []), user, user, ...(before !== undefined ? [before] : []), limit)).map(messageRow);
   },
   *withFiles(workspace, conversation, { before, from, limit, now }) {
     return (yield q(`SELECT * FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.position >= ? AND m.removed_at IS NULL${now !== undefined ? " AND (m.expires_at IS NULL OR m.expires_at > ?)" : ""}
@@ -1846,6 +1866,18 @@ export const chatStatements: ChatStatements = {
   },
   *removeReaction(workspace, eventId) {
     yield q("DELETE FROM chat_reactions WHERE workspace_id = ? AND event_id = ?", workspace, eventId);
+  },
+  *holdMentionMarks(workspace, conversation, message, users, at) {
+    for (const user of users) {
+      yield q("INSERT INTO chat_mention_holds (workspace_id, message_id, user_id, conversation_id, held_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (workspace_id, message_id, user_id) DO NOTHING",
+        workspace, message, user, conversation, at);
+    }
+  },
+  *liftMentionMark(workspace, message, user) {
+    return (yield q("DELETE FROM chat_mention_holds WHERE workspace_id = ? AND message_id = ? AND user_id = ? RETURNING user_id", workspace, message, user)).length > 0;
+  },
+  *mentionMarkHeld(workspace, message, user) {
+    return (yield q("SELECT 1 AS held FROM chat_mention_holds WHERE workspace_id = ? AND message_id = ? AND user_id = ?", workspace, message, user)).length > 0;
   },
   *putNotification(entry) {
     yield q(`INSERT INTO chat_notifications (workspace_id, id, user_id, conversation_id, thread_id, message_id, position, reason, at, read_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

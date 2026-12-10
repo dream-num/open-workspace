@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
+import { mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { PeoplePicker, useMentions } from "@open-workspace/client-core/people/PeoplePicker";
 import { PersonName } from "@open-workspace/client-core/people/PersonCard";
 import { Modal } from "@open-workspace/client-core/shell";
@@ -82,6 +83,8 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
           title: name, ...(mentions.draft.text.trim() ? { notes: mentions.draft.text } : {}), ...(due ? { due, ...zoneOfDue } : {}), ...(repeat && due ? { repeat } : {}),
           ...(draft?.parent ? { parent: draft.parent } : { list }), ...(plan ? { planned: plan } : {}), busy, ...(starred ? { starred: true } : {}), ...(relatedIds.length ? { related: relatedIds } : {}),
         });
+        // Whoever was added with @ is told after the organization's delay: the platform's notice offers Undo (MN1).
+        if (relatedIds.length) mentionMade();
         onChanged(t("calendar.tasks.created"));
         return;
       }
@@ -99,6 +102,7 @@ export function TodoPanel({ todo: given, draft, highlighted, lists, zone, me, on
         if (membersCanEdit !== todo.membersCanEdit) changes.membersCanEdit = membersCanEdit;
       }
       if (Object.keys(changes).length) await todosApi.update(todo.id, changes);
+      if (changes.related) mentionMade();
       const planned = todo.planned ? `${todo.planned.start.slice(0, 16)}|${todo.planned.end.slice(0, 16)}` : "";
       if (plan && `${plan.start}|${plan.end}` !== planned) await todosApi.schedule(todo.id, plan.start, plan.end, plan.timeZone);
       if (!plan && todo.planned) await todosApi.unschedule(todo.id);

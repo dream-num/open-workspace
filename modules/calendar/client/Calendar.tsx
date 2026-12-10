@@ -36,6 +36,7 @@ import { dueMarks, movedBlock, movedDue, placedBlock, tasksPlace } from "./tasks
 import { TimeInsightsDialog } from "./TimeInsightsDialog";
 import { DueMark, TodoBlock, type GridMove } from "./TodoMarks";
 import { TodoPanel, type TodoDraft } from "./TodoPanel";
+import { TodoMentionNotice } from "./TodoMentionNotice";
 import { todosApi, type Todo, type TodoList } from "./todos";
 import { WorkLocationDialog } from "./WorkLocationDialog";
 import "./calendar.css";
@@ -537,6 +538,8 @@ function CalendarGrid({ app, route }: AppPageProps) {
         // The employee may already have left the task while a confirmation was saving.
         if (location.hash.slice(1) === route) location.hash = id ? `#/calendar/tasks/item/${encodeURIComponent(id)}` : "#/calendar/tasks";
       }}/>
+      {/* The Tasks view reads its lists again by itself when a to-do changes. */}
+      <TodoMentionNotice onChanged={() => {}}/>
     </div>;
   }
 
@@ -696,6 +699,7 @@ function CalendarGrid({ app, route }: AppPageProps) {
     {dialog?.kind === "externalCalendars" && <ExternalCalendarsDialog onClose={() => setDialog(undefined)} onChanged={(msg) => { setSnack(msg); load(); }}/>}
     {dialog?.kind === "todo" && <TodoPanel key={dialog.todo?.id ?? "new"} todo={dialog.todo} draft={dialog.draft} lists={todoLists} zone={zone} me={me}
       onClose={() => setDialog(undefined)} onChanged={(message, keepOpen) => { if (keepOpen) { setSnack(message); loadTodos(); } else saved(message); }}/>}
+    <TodoMentionNotice onChanged={() => loadTodos()}/>
   </div>;
 }
 

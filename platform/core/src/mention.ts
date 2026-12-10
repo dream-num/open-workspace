@@ -1,6 +1,7 @@
 import type { JsonSchema } from "./capability.ts";
 import type { Actor } from "./context.ts";
 import type { EventDefinition } from "./event.ts";
+import { NOTIFICATION_INBOX } from "./notification.ts";
 import type { ResourceRef } from "./resource.ts";
 
 /*
@@ -16,6 +17,11 @@ import type { ResourceRef } from "./resource.ts";
  *
  * Each module with mentions declares `<module>.mention.created` (`mentionCreatedEvent`) and publishes `MentionCreated`
  * as its data; the notifications module listens to every such type and tells each person once per place (K3).
+ *
+ * The person is told after a delay the organization sets, and not at all when the mention is taken back first (MN1,
+ * decision 0094). A module therefore also declares `<module>.mention.removed` (`mentionRemovedEvent`) and publishes
+ * `MentionRemoved` when a mention leaves its text or its place is deleted. Holding, undoing and telling once are the
+ * notifications module's, for every app: what the page and programs need for it is at the end of this file.
  */
 
 /** What a mention names. */
@@ -110,7 +116,7 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
 export function mentionCreatedEvent(module: string, resource: string, description?: string): EventDefinition {
   return {
     type: `${module}.mention.created`, version: 1, resource,
-    description: description ?? `Someone was mentioned in ${resource}: the person, group, agent or connector named by id, the place, the author, and whether the person named could read it.`,
+    description: description ?? `Someone was mentioned in ${resource}: the person, group, agent or connector named by id, the place, the author, and whether the person named could read it. Published when the mention is made: the person is told only when the organization's delay ends, and the mention may still be taken back (notifications.mention.dropped, ${module}.mention.removed).`,
     data: mentionCreatedSchema,
   };
 }
@@ -135,3 +141,132 @@ export const isMentionRef = (value: unknown): value is MentionRef => mentionProb
 /** The same mention twice: one reference named at one place. What a module deduplicates by before telling. */
 export const mentionKey = (mention: MentionRef) =>
   [mention.kind, mention.id, mention.resource.workspace, mention.resource.type, mention.resource.id, mention.anchor?.kind ?? "", mention.anchor?.id ?? ""].join("\u0000");
+
+/* ---- A mention taken back, and a mention held before its person is told (MN1, decision 0094). ---- */
+
+/** The data of `<module>.mention.removed`: the mention that is no longer there, as `MentionCreated` named it. */
+export interface MentionRemoved {
+  mention: MentionRef;
+  /** `deleted` when the place the mention was made in is gone; absent or `removed` when the name was taken out of it. */
+  reason?: "removed" | "deleted";
+}
+
+export const mentionRemovedSchema: JsonSchema & { type: "object" } = {
+  type: "object", required: ["mention"],
+  properties: {
+    mention: mentionRefSchema,
+    reason: { type: "string", enum: ["removed", "deleted"], description: "deleted when the place the mention was made in is gone; removed, or absent, when the name was taken out of it." },
+  },
+};
+
+/**
+ * The declaration of a module's `<module>.mention.removed`, for its manifest, beside `mentionCreatedEvent`. A module
+ * publishes it when a mention is edited out of its text, or when the place it was made in is deleted.
+ */
+export function mentionRemovedEvent(module: string, resource: string, description?: string): EventDefinition {
+  return {
+    type: `${module}.mention.removed`, version: 1, resource,
+    description: description ?? `A mention in ${resource} is no longer there: it was edited out, or its place was deleted. Whoever it named is not told of it when they were not told yet.`,
+    data: mentionRemovedSchema,
+  };
+}
+
+/**
+ * The organization's setting for how long a mention waits before its person is told, in seconds; 0 tells at once.
+ * The default and the most are Gmail's for taking back a sent message: five seconds unless changed ("By default,
+ * you'll have five seconds to click Undo", blog.google, "How to undo send in Gmail for up to 30 seconds"), and choices
+ * of 5, 10, 20 or 30 seconds (support.google.com/mail/answer/2645922, "Send cancellation period").
+ */
+export const MENTION_DELAY_SETTING = "notifications.mention.delaySeconds";
+export const DEFAULT_MENTION_DELAY_SECONDS = 5;
+export const MOST_MENTION_DELAY_SECONDS = 30;
+
+/** Listing the mentions the caller made whose people are not told yet, and taking one back before they are. */
+export const mentionHoldCapabilities = {
+  pending: "notifications.mention.pending",
+  undo: "notifications.mention.undo",
+} as const;
+
+/**
+ * Why a held mention told nobody: its author undid it, it was edited out of its text, its place was deleted, or the
+ * person named could no longer read the place when the delay ended.
+ */
+export type MentionDropReason = "undone" | "removed" | "deleted" | "access";
+export const mentionDropReasons: readonly MentionDropReason[] = ["undone", "removed", "deleted", "access"];
+
+/** A mention whose person has not been told yet, as its author reads it. */
+export interface PendingMention {
+  /** The id to undo it by. */
+  id: string;
+  /** Whom it names, as the directory names them now. */
+  person: { id: string; name: string };
+  /** The app it was made in, such as chat or todos. */
+  app: string;
+  /** Where it was made. */
+  resource?: { type: string; id: string };
+  anchor?: MentionAnchor;
+  /** When it was made, in milliseconds since 1970. */
+  createdAt: number;
+  /** When its person is told, unless it is undone or removed first. */
+  dueAt: number;
+}
+
+/** What `notifications.mention.pending` answers. */
+export interface PendingMentions {
+  mentions: PendingMention[];
+  /** The organization's delay, in seconds; 0 tells at once and holds nothing. */
+  delaySeconds: number;
+  /** The server's time when it answered: what is left of a delay is `dueAt` less this, whatever the reader's clock says. */
+  at: number;
+}
+
+export const pendingMentionSchema: JsonSchema = {
+  type: "object", required: ["id", "person", "app", "createdAt", "dueAt"],
+  properties: {
+    id: text("The id to undo it by, with notifications.mention.undo."),
+    person: { type: "object", required: ["id", "name"], properties: { id: { type: "string" }, name: { type: "string" } }, description: "Whom it names, as the directory names them now." },
+    app: text("The app it was made in, such as chat or todos."),
+    resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } }, description: "The resource it was made in." },
+    anchor: mentionAnchorSchema,
+    createdAt: { type: "integer", description: "When it was made, in milliseconds since 1970." },
+    dueAt: { type: "integer", description: "When its person is told unless it is undone or removed first, in milliseconds since 1970." },
+  },
+};
+
+/** The events about a held mention. Each is about its author's inbox, which only they read. */
+export const mentionHoldEventTypes = {
+  held: "notifications.mention.held",
+  dropped: "notifications.mention.dropped",
+  told: "notifications.mention.told",
+} as const;
+
+const heldMention = { type: "string", description: "The held mention, as notifications.mention.pending gives it." };
+const heldPlace = {
+  app: { type: "string", description: "The app the mention was made in, such as chat or todos." },
+  resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } }, description: "The resource it was made in." },
+  anchor: mentionAnchorSchema,
+};
+
+export const mentionHoldEvents: EventDefinition[] = [{
+  type: mentionHoldEventTypes.held, version: 1, resource: NOTIFICATION_INBOX,
+  description: "A mention was recorded and its person will be told after the organization's delay. Its subject is the author, who may undo it until then with notifications.mention.undo.",
+  data: {
+    type: "object", required: ["mention", "person", "app", "dueAt"],
+    properties: {
+      mention: heldMention, person: { type: "string", description: "Whom it names, by id." }, app: { type: "string" },
+      resource: { type: "object", required: ["type", "id"], properties: { type: { type: "string" }, id: { type: "string" } } }, anchor: mentionAnchorSchema,
+      dueAt: { type: "integer", description: "When the person is told, in milliseconds since 1970." },
+    },
+  },
+}, {
+  type: mentionHoldEventTypes.dropped, version: 1, resource: NOTIFICATION_INBOX,
+  description: "A held mention will tell nobody: its author undid it, it was edited out, its place was deleted, or its person could no longer read the place. Its subject is the author.",
+  data: {
+    type: "object", required: ["mention", "reason"],
+    properties: { mention: heldMention, person: { type: "string" }, reason: { type: "string", enum: [...mentionDropReasons] }, ...heldPlace },
+  },
+}, {
+  type: mentionHoldEventTypes.told, version: 1, resource: NOTIFICATION_INBOX,
+  description: "A mention's person was told, in their list and on their phones as they chose: the delay of a held mention ended, or the organization has no delay. Its subject is the author. The module the mention was made in may listen to it to raise what marks the mention there.",
+  data: { type: "object", required: ["mention"], properties: { mention: heldMention, person: { type: "string" }, ...heldPlace } },
+}];

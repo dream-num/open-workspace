@@ -1,5 +1,7 @@
 import { routes } from "@open-workspace/core/api";
 
+import type { CatalogEntry } from "@open-workspace/core/capability";
+
 /*
  * Calling a capability from the page: the same definition and implementation programs reach over HTTP and MCP
  * (platform/server-core/src/capabilities.ts), answered with its output or refused with a code and a reason.
@@ -23,4 +25,16 @@ export async function callCapability<T>(id: string, input: object = {}, options:
   const body = await response.json().catch(() => ({ code: "internal" }));
   if (!response.ok) throw new CapabilityRefusal(body.code ?? "internal", body.message ?? response.statusText);
   return body as T;
+}
+
+/*
+ * The catalog, fetched once for everything that asks at the same moment: the panel asks whether Copilot answers and
+ * whether a generation is offered as it opens, and both read one answer. A later opening of the panel asks again,
+ * since an administrator may have turned a feature on meanwhile.
+ */
+let pending: Promise<CatalogEntry[]> | undefined;
+export function capabilityCatalog(): Promise<CatalogEntry[]> {
+  pending ??= fetch(routes.capabilities, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<CatalogEntry[]> : [])
+    .finally(() => { setTimeout(() => { pending = undefined; }, 0); });
+  return pending;
 }

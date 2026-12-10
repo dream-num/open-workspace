@@ -121,3 +121,89 @@ test("uploaded Office originals and PDFs render persisted covers in Drive and Se
   await search.press("Enter");
   await expect(cell(page, "Handbook.pdf").locator("img.file-cover")).toBeVisible({ timeout: 15_000 });
 });
+
+test("an open Sites list follows the saved home revision", async ({ page, request }) => {
+  const create = await request.post("/workspace-api/capabilities/sites.project.create", { data: {
+    name: "Home cover revision", files: [{ path: "index.html", content: "<h1>First home</h1>" }],
+  } });
+  expect(create.ok()).toBe(true);
+  const { id, version } = await create.json();
+  await page.goto("/#/sites");
+  const card = page.locator(".ph-card").filter({ hasText: "Home cover revision" });
+  await expect(card).toBeVisible();
+  const status = await request.get("/workspace-api/server").then(response => response.json());
+  if (!status.modules.covers?.ready) {
+    await expect(card.locator("svg").first()).toBeVisible();
+    return;
+  }
+  const image = card.locator("img.file-cover");
+  const pixels = () => image.evaluate((img: HTMLImageElement) => {
+    if (!img.complete || img.naturalWidth !== 960 || img.naturalHeight !== 720) return "";
+    const canvas = document.createElement("canvas");
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL();
+  });
+  await expect.poll(pixels, { timeout: 35_000 }).not.toBe("");
+  const before = await pixels();
+  const update = await request.post("/workspace-api/capabilities/sites.draft.update", { data: {
+    site: id, baseVersion: version, put: [{ path: "index.html", content: "<h1>Second home</h1>" }],
+  } });
+  expect(update.ok()).toBe(true);
+  await expect.poll(async () => { const after = await pixels(); return Boolean(after && before !== after); }, { timeout: 35_000 }).toBe(true);
+  const saved = await request.get("/workspace-api/files/" + id + "/cover");
+  expect(saved.headers()["content-type"]).toBe("image/webp");
+  expect(saved.headers()["x-cover-revision"]).toBe(String(version + 1));
+});
+
+test("Forms and Drive show the same persisted image after a question is edited", async ({ page, context, request }) => {
+  const create = await request.post("/workspace-api/capabilities/forms.form.create", { data: {
+    title: "Equipment request cover", templateId: "event-registration",
+  } });
+  expect(create.ok()).toBe(true);
+  const form = await create.json();
+  const url = "/workspace-api/files/" + form.fileId + "/cover";
+  await page.goto("/#/forms");
+  const formCard = page.locator(".fm-form-card").filter({ has: page.getByRole("link", { name: form.title, exact: true }) });
+  await expect(formCard).toBeVisible();
+  const initial = await request.get(url);
+  if (initial.status() === 503 && process.env.WORKSPACE_TEST_EXPECT_COVERS !== "ready") {
+    await expect(formCard.locator(".fm-form-card-top svg")).toBeVisible();
+    return;
+  }
+  expect(initial.status()).toBe(200);
+  expect(initial.headers()["content-type"]).toBe("image/webp");
+  expect(initial.headers()["x-cover-revision"]).toBe(String(form.version));
+
+  const drive = await context.newPage();
+  await drive.goto("/");
+  const grid = drive.getByRole("button", { name: "Grid layout", exact: true });
+  if (await grid.count()) await grid.click();
+  const formImage = formCard.locator("img.file-cover");
+  const driveImage = cell(drive, form.title).locator("img.file-cover");
+  const pixels = (image: typeof formImage) => image.evaluate((img: HTMLImageElement) => {
+    if (!img.complete || img.naturalWidth !== 960 || img.naturalHeight !== 720) return "";
+    const canvas = document.createElement("canvas");
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL();
+  });
+  await expect.poll(() => pixels(formImage)).not.toBe("");
+  const before = await pixels(formImage);
+  await expect.poll(() => pixels(driveImage)).toBe(before);
+
+  const questions = form.questions.map((q: { title: string }, i: number) => i ? q : { ...q, title: "Department and contact" });
+  const changed = await request.post("/workspace-api/capabilities/forms.form.update", { data: {
+    id: form.id, expectedVersion: form.version, questions,
+  } });
+  expect(changed.ok()).toBe(true);
+  await expect.poll(async () => {
+    const current = await pixels(formImage);
+    return Boolean(current && current !== before && current === await pixels(driveImage));
+  }, { timeout: 30_000 }).toBe(true);
+  const saved = await request.get(url);
+  expect(saved.headers()["x-cover-revision"]).toBe(String(form.version + 1));
+  expect(await saved.body()).not.toEqual(await initial.body());
+  const after = await pixels(formImage);
+  await Promise.all([page.reload(), drive.reload()]);
+  await expect.poll(() => pixels(formImage)).toBe(after);
+  await expect.poll(() => pixels(driveImage)).toBe(after);
+});

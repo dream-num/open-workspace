@@ -14,10 +14,10 @@ export function EditorFrame({
       {home}
       {/* As in the Google editors: the title row and the menu bar stack to the right of the product icon. */}
       <div className="editor-titleblock">
-        <div className="editor-titlerow">{name}{fileActions}{access}{back}{saveState}</div>
+        <div className="editor-titlerow">{name}{fileActions}{access}{saveState}</div>
         {menus}
       </div>
-      <div className="editor-header-actions">{actions}{panels}{account}</div>
+      <div className="editor-header-actions">{back}{actions}{panels}{account}</div>
     </header>
     {toolbar}
     {error}

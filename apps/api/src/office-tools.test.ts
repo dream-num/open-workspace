@@ -8,6 +8,9 @@ import type { TaskView } from "@open-workspace/core/task";
 import { test, type TestContext } from "node:test";
 import { removeTestDirectory } from "@open-workspace/database/testing/directory";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
+import { COLLABORATION, type Collaboration } from "@open-workspace/office-server/collaboration";
+import type { ServerModule } from "@open-workspace/server-core/module";
+import { installed } from "./modules.ts";
 import { readConfig } from "@open-workspace/server-core/config";
 import { accountsServer } from "./testing.ts";
 import { compose } from "./server.ts";
@@ -568,4 +571,37 @@ scenario("one native revision persists inline summary text and its anchor after 
     await http("office.doc.write", { ...insert, beforeParagraph });
     assert.equal(await http("office.doc.read", { id: another.id }), "Before this summary\nIn the middle\nAfter this summary");
   }
+});
+
+test("a conditional cell edit preserves a formula committed after the cell was read", async (context) => {
+  let collaboration!: Collaboration;
+  const observer: ServerModule = {
+    manifest: { id: "testcellrevision", version: "1.0.0", platform: 1, requires: [COLLABORATION] },
+    start(_host, services) { collaboration = services.get(COLLABORATION); return {}; },
+  };
+  const { capability, person } = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,drive,authorization,organization,office,exchange,testcellrevision", WORKSPACE_WORKER: "embedded",
+  }, [...installed, observer]);
+  const owner = await person("ada", "member");
+  const create = await capability("office.document.create", { name: "Quote", kind: "sheet", rows: [[3]] }, owner);
+  assert.equal(create.status, 200);
+  const id = create.body.id;
+  const ranges = await capability("office.range.list", { id }, owner);
+  assert.equal(ranges.status, 200);
+  const sheetId = ranges.body.sheets[0].id;
+  const submit = collaboration.submit.bind(collaboration);
+  context.mock.method(collaboration, "submit", async (...args: Parameters<Collaboration["submit"]>) => {
+    const [caller, file, , revision] = args;
+    // A browser session commits between the tool's read and the SDK's commit.
+    await submit(caller, file, [{ id: "sheet.mutation.set-range-values", params: {
+      unitId: file, subUnitId: sheetId, cellValue: { 0: { 0: { f: "=4+4" } } },
+    } }], revision);
+    return submit(...args);
+  }, { times: 1 });
+  const target = { id, sheetId, cell: "A1" };
+  const edit = await capability("office.sheet.cell.set", { ...target, expected: 3, value: 99 }, owner);
+  assert.equal(edit.status, 409, JSON.stringify(edit.body));
+  const read = await capability("office.sheet.cell.get", target, owner);
+  assert.equal(read.status, 200);
+  assert.deepEqual(read.body, { value: 8, input: false });
 });

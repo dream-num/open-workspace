@@ -1,4 +1,4 @@
-import { COVER_CROP, coverServiceRoutes, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
+import { COVER_CROP, coverServiceRoutes, type FormCoverContent, type CoverUnit, type ModuleStatus } from "@open-workspace/core/api";
 import { WorkspaceError } from "@open-workspace/core/errors";
 
 const unavailable = () => new WorkspaceError("unavailable", "The cover service is unavailable. Try again after it recovers.");
@@ -13,7 +13,7 @@ export interface RenderedCover {
 
 export interface CoverClient {
   status(): Promise<ModuleStatus["covers"]>;
-  render(unit: CoverUnit, content: Record<string, unknown>): Promise<RenderedCover>;
+  render(unit: CoverUnit | "site" | "form", content: Record<string, unknown> | FormCoverContent): Promise<RenderedCover>;
   renderPdf(bytes: Uint8Array, options?: { preferWebp?: boolean }): Promise<RenderedCover>;
 }
 
@@ -92,10 +92,10 @@ export function coverClient(address?: string): CoverClient {
     } catch { /* A stopped renderer leaves the rest of the workspace available. */ }
     return { ready: false, reason: "unavailable" };
   }
-  async function render(unit: CoverUnit, content: Record<string, unknown>): Promise<RenderedCover> {
+  async function render(unit: CoverUnit | "site" | "form", content: Record<string, unknown> | FormCoverContent): Promise<RenderedCover> {
     if (!base) throw new WorkspaceError("not_configured", "Set WORKSPACE_COVERS_URL to enable file covers.");
     const reply = await fetch(new URL(coverServiceRoutes.render(unit), base), {
-      method: "POST", headers: { "content-type": "application/json", accept: "image/png" }, body: JSON.stringify(content),
+      method: "POST", headers: { "content-type": "application/json", accept: unit === "site" || unit === "form" ? "image/webp" : "image/png" }, body: JSON.stringify(content),
       redirect: "error", signal: AbortSignal.timeout(32_000),
     }).catch(() => { throw unavailable(); });
     return readImageReply(reply);

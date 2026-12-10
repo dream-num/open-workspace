@@ -20,7 +20,7 @@ export function fileIdInRoute(segment: string) {
 }
 
 /** What the way back is called: "Back to thread", "Back to conversation", or "Back". */
-export const returnLabels = ["thread", "conversation", "page"] as const;
+export const returnLabels = ["thread", "conversation", "page", "site"] as const;
 export type ReturnLabel = (typeof returnLabels)[number];
 
 export interface ReturnTarget {

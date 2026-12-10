@@ -20,5 +20,5 @@ COPY --from=page /workspace/dist-render /workspace/dist-render
 ENV HOST=0.0.0.0 PORT=3020 NODE_ENV=production UNIVER_RENDER_BROWSER=/usr/bin/chromium
 USER node
 EXPOSE 3020
-HEALTHCHECK --interval=30s --timeout=5s CMD ["node","-e","fetch('http://127.0.0.1:'+process.env.PORT+'/health/ready').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+HEALTHCHECK --interval=30s --timeout=5s CMD ["node","-e","fetch('http://127.0.0.1:'+process.env.PORT+'/health/live').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
 CMD ["node","--experimental-strip-types","main.ts"]

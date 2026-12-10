@@ -31,7 +31,9 @@ import {
   type IdentityCollectionMode,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
-import { formsApi, type FormGetResult, type FormListItem } from "./api";
+import { formsApi, type FormGetResult } from "./api";
+import { SavedFileCover } from "@open-workspace/client-core/covers";
+import { useFormList } from "./use-form-list";
 import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
@@ -126,24 +128,11 @@ export default function FormsApp({ app, route }: AppPageProps) {
 
 function FormsHome({ app }: { app: AppPageProps["app"] }) {
   const t = useT();
-  const [forms, setForms] = useState<FormListItem[]>([]);
+  const { forms, refresh, error: listError } = useFormList();
   const [search, setSearch] = useState("");
   const [aiPrompt, setAiPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const loadForms = async () => {
-    try {
-      const res = await formsApi.list();
-      setForms(res.forms);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  useEffect(() => {
-    void loadForms();
-  }, []);
 
   const handleCreateBlank = async () => {
     setBusy(true);
@@ -192,7 +181,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
     setError(null);
     try {
       await formsApi.remove(id);
-      await loadForms();
+      refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -244,7 +233,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
             </form>
           </div>
 
-          {error && <div className="fm-banner fm-banner-error" role="alert" style={{ marginBottom: 14 }}>{error}</div>}
+          {(error || listError) && <div className="fm-banner fm-banner-error" role="alert" style={{ marginBottom: 14 }}>{error || listError}</div>}
 
           <div className="fm-templates">
             <button type="button" className="fm-template-card" disabled={busy} onClick={() => void handleCreateBlank()}>
@@ -303,7 +292,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                   : undefined;
                 return (
                   <div key={item.id} className="fm-form-card" style={cardStyle}>
-                    <div className="fm-form-card-top" />
+                    <a className="fm-form-card-top" href={href} tabIndex={-1} aria-hidden="true"><SavedFileCover module="forms" id={item.fileId}><ClipboardList size={40}/></SavedFileCover></a>
                     <div className="fm-form-card-body">
                       <a className="fm-form-card-title" href={href}>{item.title}</a>
                       <div className="fm-form-card-meta">

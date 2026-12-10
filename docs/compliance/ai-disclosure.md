@@ -33,7 +33,7 @@ Every embedded implicit mark strictly omits personal identifiers (`userId` and p
 | **WebM / OGG** | UI badge | Comment/tag metadata | `AIGC` comment tag | Yes |
 | **PDF** | Embedded image pixel stamp survives PDF export | Incremental XMP stream + `/Info` `/C2PA` & `/DigitalSourceType` | `/Info` `/AIGC` + XMP | Yes |
 | **PPTX / DOCX / XLSX** | Embedded image pixel stamp survives PPTX/DOCX export | `docProps/custom.xml` (`C2PA_Provenance`) + embedded `*/media/*` | `docProps/custom.xml` (`AIGC`) | Yes (both document properties and embedded media) |
-| **HTML (Sites)** | Visible top disclosure banner (`data-open-workspace-ai-banner`) | `<script type="application/ld+json">` C2PA/IPTC block + `<meta name="ai-generated-content">` | `<meta name="aigc">` JSON | Yes |
+| **HTML (Sites)** | Published viewer footer outside the authored page frame | `<script type="application/ld+json">` C2PA/IPTC block + `<meta name="ai-generated-content">` | `<meta name="aigc">` JSON | Yes |
 
 ## 3. Interaction & Application Disclosures
 

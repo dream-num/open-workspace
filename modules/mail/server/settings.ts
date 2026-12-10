@@ -4,6 +4,7 @@ import {
   MAIL_INBOUND_ATTACHMENT_LIMIT, MAIL_OUTBOUND_ATTACHMENT_LIMIT, mailConnectKinds, mailSpamActions,
   type MailConnectKind, type MailMode, type MailSpamAction,
 } from "@open-workspace/mail-contracts";
+import { undoPreferenceSetting } from "./undo-preferences.ts";
 import type { StalwartConnection } from "./providers/stalwart.ts";
 
 /*
@@ -18,6 +19,7 @@ const setting = (definition: Omit<ConfigDefinition, "version" | "scopes" | "effe
   ({ version: 1, scopes: ["organization"], effect: "live", ...definition });
 
 export const mailSettings: ConfigDefinition[] = [
+  undoPreferenceSetting,
   setting({ key: "mail.selfHosted", type: "boolean", default: true, scopes: [], label: "Self-hosted mail",
     description: "Whether this deployment offers mail on a Stalwart instance of each organization's own (decision 0027). Turned off, Mail connects no instance and says so; the mailboxes people already have elsewhere come with E3." }),
   setting({ key: "mail.stalwart.mode", type: "enum", options: ["off", "test", "connected"], default: "off", label: "Mail server",

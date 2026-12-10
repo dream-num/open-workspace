@@ -774,4 +774,10 @@ export default {
   "meet.minutes.proposeLoading": "Loading decisions…",
   "meet.minutes.proposeEmpty": "No open decisions with options yet. Create a decision and add an option first.",
   "meet.evidence.useAsEvidence": "Use as evidence…",
+  "meet.green.elsewhere": "You're in a call in another tab of this browser. Leave it there to join here.",
+  "meet.mini.region": "Your call",
+  "meet.mini.back": "Back to meeting",
+  "meet.elsewhere.title": "You're in another call",
+  "meet.elsewhere.text": "This tab is still in a call. Go back to it, or leave it to join this one.",
+  "meet.elsewhere.leave": "Leave that call",
 } satisfies Record<string, string>;

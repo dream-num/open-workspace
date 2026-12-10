@@ -29,7 +29,7 @@ In Admin › Apps › Mail, a signed-in administrator can reserve a dedicated St
 - Mailboxes advertise `threadHistory` when the provider supports conversations. `mail.thread.get` reports whether it returned the whole conversation. A reply using `ifUnanswered` requires that complete history.
 - The organization's Stalwart as its own mail server for the workspace's own mail, registered with `OUTBOUND_MAIL` ([guides/workspace-mail.md](../../docs/guides/workspace-mail.md))
 
-Web Mail holds an individual Send for 15 seconds. Undo opens the original composer with its recipients, attachments and reply context. The worker delivers an uncancelled send after the deadline even if the browser has closed. Programs may request the same window on a send, reply, forward or provider draft with `undo: true`. Organization workflows and the separate mail merge operation keep their existing submission flow.
+Web Mail holds an individual Send for 15 seconds by default. Administrators can set the organization's period in Admin › Apps › Mail. In Mail settings › Undo Send, each member can follow the organization or select 5, 10, 15, 20 or 30 seconds. Undo opens the original composer with its recipients, attachments and reply context. The worker delivers an uncancelled send after the deadline even if the browser has closed. Programs may request the same window on a send, reply, forward or provider draft with `undo: true`. Organization workflows and the separate mail merge operation keep their existing submission flow.
 
 ## Plan
 

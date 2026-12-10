@@ -1,10 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { appById, turnedOff, type AppPageProps } from "@open-workspace/client-core/apps";
 import { sessionScope, useSession } from "@open-workspace/client-core/account";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { LazyHairlineStage } from "@open-workspace/client-core/atmosphere";
 import { callCapability, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
+import { keep, KeptPlace } from "@open-workspace/client-core/kept";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { deviceTimeZone, useLocalizationPreferences } from "@open-workspace/client-core/localization";
@@ -19,6 +20,7 @@ import { Avatar, CALL_ORIGIN, CALLS_SERVICE, MEET_EVENTS, type MeetingView } fro
 import { parseTranscriptSegmentRoute } from "./knowledge-navigation";
 import { dateText, dayIn, dayNumber, meetingDay, meetingTime, todayIn, weekOf } from "./when";
 import { AttendanceReports } from "./Attendance";
+import { CALL_SLOT, keptCall, roomKey } from "./call/kept";
 import "./meet.css";
 
 /*
@@ -48,13 +50,39 @@ export default function Meet(props: AppPageProps) {
   else if (transcriptTarget) {
     page = <TranscriptSource key={props.route} target={transcriptTarget}/>;
   }
-  else if (first === "call" && second) page = <Room key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
-  else if (code && first !== "calls") page = <Room key={code} kind="meeting" id={code} phone={phone}/>;
+  else if (first === "call" && second) page = <KeptRoom key={second} kind="call" id={second} answer={new URLSearchParams(location.hash.split("?")[1] ?? "").get("answer") === "1"} phone={phone}/>;
+  else if (code && first !== "calls") page = <KeptRoom key={code} kind="meeting" id={code} phone={phone}/>;
   else page = <Home key={session} tab={first === "calls" ? "calls" : "meetings"} phone={phone} app={props.app}/>;
   return <div className={`meet ${phone ? "meet-phone" : ""}`}>
     <Suspense fallback={<div className="meet-loading"/>}>{page}</Suspense>
     <Ringer key={session}/>
   </div>;
+}
+
+/**
+ * A meeting's room, held by the shell above the routes so that the call goes on while the person opens a Doc or
+ * another app in the same tab, and shown here while its page is open (RTC-063, CAP-003). A tab is in one call at a
+ * time: the page of another meeting offers to go back to the call or to leave it, and does not replace it.
+ */
+function KeptRoom({ kind, id, answer, phone }: { kind: "meeting" | "call"; id: string; answer?: boolean; phone: boolean }) {
+  const t = useT();
+  const key = roomKey(kind, id);
+  const inCall = useSyncExternalStore(keptCall.subscribe, keptCall.get, keptCall.get);
+  const other = inCall && inCall.key !== key ? inCall : undefined;
+  const [problem, setProblem] = useState<string>();
+  useLayoutEffect(() => {
+    if (!other) keep(CALL_SLOT, key, <Room kind={kind} id={id} answer={answer} phone={phone} keptKey={key}/>);
+  }, [other, key, kind, id, answer, phone]);
+  if (other) return <div className="me" role="region" aria-label={t("meet.elsewhere.title")}>
+    <h1>{t("meet.elsewhere.title")}</h1>
+    <p>{t("meet.elsewhere.text")}</p>
+    {problem && <p role="alert">{problem}</p>}
+    <div className="me-actions">
+      <a className="me-home" href={other.href}>{t("meet.mini.back")}</a>
+      <button type="button" className="me-again" onClick={() => { setProblem(undefined); void other.leave().catch((error: unknown) => setProblem(errorText(error))); }}>{t("meet.elsewhere.leave")}</button>
+    </div>
+  </div>;
+  return <KeptPlace slot={CALL_SLOT}/>;
 }
 
 function Home({ tab, phone, app }: { tab: "meetings" | "calls"; phone: boolean; app: AppPageProps["app"] }) {

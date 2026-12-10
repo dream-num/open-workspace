@@ -1,6 +1,7 @@
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Sealer } from "@open-workspace/server-core/config/sealer";
 import type { HeldSend } from "@open-workspace/mail-contracts";
+import { undoPreferences } from "./undo-preferences.ts";
 import { reserveSmtpData, sendVersion, undoableMail, type SendCapability } from "./undo.ts";
 import { proofreadingChanges } from "./proofreading.ts";
 import { messageStars } from "./stars.ts";
@@ -263,6 +264,7 @@ export function createMail(deps: {
   aiDisclosure?: AiDisclosurePort;
 }) {
   const { settings, provider, repository } = deps;
+  const undoPreference = undoPreferences(deps.configuration, deps.events);
   const now = deps.now ?? Date.now;
   const setMessageStar = messageStars(repository, deps.events, now);
   const wait = deps.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
@@ -1708,6 +1710,7 @@ export function createMail(deps: {
       return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
     },
 
+    undoPreference,
     async schedule(context: ExecutionContext, capability: SendCapability, input: Record<string, unknown>) {
       if (context.actor.kind === "service") throw new WorkspaceError("unsupported", "An organization workflow sends immediately under its current approval.");
       const queue = sendingQueue();
@@ -1719,7 +1722,7 @@ export function createMail(deps: {
       const { target, message, kind } = await prepared(context, capability, input);
       const version = sendVersion(confirmedSend(mailbox, message, target.senderGrant));
       return deliver(context, capability, kind, target, input as unknown as SendInput, message,
-        { hold: () => queue.schedule(context, mailbox, send, { capability, input, version }) });
+        { hold: async () => queue.schedule(context, mailbox, send, { capability, input, version }, 1000 * await undoPreference.seconds(context)) });
     },
     async undoSend(context: ExecutionContext, mailbox: string, send: string) {
       const target = await use(context, mailbox, "sendAs");

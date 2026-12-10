@@ -779,4 +779,10 @@ export default {
   "meet.minutes.proposeLoading": "正在加载决策…",
   "meet.minutes.proposeEmpty": "暂无包含选项的待定决策。请先创建决策并添加选项。",
   "meet.evidence.useAsEvidence": "用作决策证据…",
+  "meet.green.elsewhere": "你正在此浏览器的另一个标签页中通话。请先在那里离开，再在这里加入。",
+  "meet.mini.region": "你的通话",
+  "meet.mini.back": "返回会议",
+  "meet.elsewhere.title": "你正在另一个通话中",
+  "meet.elsewhere.text": "此标签页仍在通话中。你可以返回该通话，或先离开它再加入这个。",
+  "meet.elsewhere.leave": "离开该通话",
 } satisfies Record<string, string>;

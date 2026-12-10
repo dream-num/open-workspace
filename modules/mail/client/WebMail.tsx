@@ -20,7 +20,7 @@ import { AppPanels } from "@open-workspace/client-core/panels";
 import { AppsLauncher, download, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import {
   ArrowLeft, ArrowRight, AtSign, Bookmark, Check, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, Archive, FileCode, FileText, Globe, Mail, MoveToInbox, Settings, Menu, Paperclip, Pencil, Plus, Reply, RotateCw,
-  Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, UserMinus, X,
+  Search, Send, ShieldCheck, SlidersHorizontal, Sparkles, Star, Tag, Trash2, TriangleAlert, Undo2, UserMinus, X,
 } from "@open-workspace/client-core/ui/icons";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { Availability } from "@open-workspace/core/capability";
@@ -39,6 +39,7 @@ import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
 import "./mail.css";
 
+const UndoPreferenceDialog = lazy(() => import("./UndoPreferenceDialog.tsx"));
 const SignatureDialog = lazy(() => import("./SignatureDialog.tsx"));
 const VacationDialog = lazy(() => import("./VacationDialog.tsx"));
 const PersonalImportDialog = lazy(() => import("./PersonalImportDialog.tsx"));
@@ -599,7 +600,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [folderVersion, setFolderVersion] = useState(0);
   const [threadVersion, setThreadVersion] = useState(0);
   // E3: the dialog that adds a mailbox one already has, or reconnects one that waits to be.
-  const [settingsDialog, setSettingsDialog] = useState<{ type: "import" | "vacation" | "signature" | "blocked" | "access" | "aliases"; mailbox: string }>();
+  const [settingsDialog, setSettingsDialog] = useState<{ type: "undo" | "import" | "vacation" | "signature" | "blocked" | "access" | "aliases"; mailbox: string }>();
   const settingsWereOpen = useRef(false);
   const readerZone = useReaderZone();
   const [adding, setAdding] = useState<{ reconnect?: Mailbox }>();
@@ -1037,6 +1038,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       {current && <button type="button" className="ml-round ml-ai-toggle" aria-label={t("mail.ai.panel.open")} title={t("mail.ai.panel.open")}
         aria-pressed={aiPanel} onClick={() => setAiPanel((open) => !open)}><Sparkles size={20} filled={aiPanel}/></button>}
       {current && <Popover className="ml-settings" icon={<Settings size={22}/>} label={t("mail.web.settings")}>
+        <button type="button" onClick={() => setSettingsDialog({ type: "undo", mailbox: current.address })}><Undo2 size={18}/>{t("mail.undo.title")}</button>
         {current.personalSettings && <>
           <button type="button" onClick={() => setSettingsDialog({ type: "signature", mailbox: current.address })}><Pencil size={18}/>{t("mail.signature.title")}</button>
           <button type="button" onClick={() => setSettingsDialog({ type: "vacation", mailbox: current.address })}><Reply size={18}/>{t("mail.vacation.title")}</button>
@@ -1061,6 +1063,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
+      : settingsDialog.type === "undo" ? <UndoPreferenceDialog workspace={organization} member={me} onClose={closeSettings}/>
       : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
       : settingsDialog.type === "blocked" ? <BlockedSendersDialog key={current.address} mailbox={current.address} onClose={closeSettings} onChanged={() => setFolderVersion(version => version + 1)}/>
       : settingsDialog.type === "access" ? <ClientAccessDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>

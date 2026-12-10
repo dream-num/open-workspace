@@ -60,11 +60,11 @@ export function undoableMail(repository: MailRepository, tasks: Tasks, cipher: S
         throw new WorkspaceError("conflict", "The send ID already belongs to a different submission.");
       return receipt(row);
     },
-    async schedule(context: ExecutionContext, mailbox: string, send: string, call: HeldInput) {
+    async schedule(context: ExecutionContext, mailbox: string, send: string, call: HeldInput, delayMs = MAIL_UNDO_MS) {
       const fingerprint = sendVersion([call.capability, call.input]);
       return repository.atomically(async store => {
         const row: MailHold = { workspace: context.workspace, owner: context.actor.id, send, mailbox, task: randomUUID(),
-          ...(typeof call.input.draft === "string" ? { draft: call.input.draft } : {}), undoUntil: now() + MAIL_UNDO_MS,
+          ...(typeof call.input.draft === "string" ? { draft: call.input.draft } : {}), undoUntil: now() + delayMs,
           fingerprint, state: "waiting", sealed: cipher.seal(JSON.stringify(call)) };
         if (!await store.putHold(row, null)) {
           const existing = await store.hold(context.workspace, send);

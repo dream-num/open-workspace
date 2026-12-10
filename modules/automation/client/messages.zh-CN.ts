@@ -84,6 +84,7 @@ export default {
   "flows.chart.fold": "折叠路径",
   "flows.chart.folded": "已折叠 {count} 个步骤",
   "flows.chart.paths": "路径",
+  "flows.chart.moreSteps": "另有 {count} 个步骤",
   "flows.chart.actions": "执行动作",
   "flows.chart.starter": "触发条件",
   "flows.chart.manage": "管理步骤",

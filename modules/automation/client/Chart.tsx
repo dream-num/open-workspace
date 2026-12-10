@@ -4,15 +4,16 @@ import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter 
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
 import { listFilterOf, readFlow, slotOf, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
-import { appName, apps } from "@open-workspace/client-core/apps";
+import { appName } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
-import { ProductIcon, Popover } from "@open-workspace/client-core/shell";
-import { ArrowDown, ArrowUp, Bell, Bolt, EllipsisVertical, Trash2, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, Globe, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { Popover } from "@open-workspace/client-core/shell";
+import { ArrowDown, ArrowUp, Bell, EllipsisVertical, Trash2, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { decisionSteps, durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { agentSteps } from "@open-workspace/automation-contracts/agents";
 import { INCOMING_WEBHOOK_STARTER_KEY, startsOnIncomingWebhook } from "@open-workspace/automation-contracts/incoming-webhooks";
 import { AGENT_STEP, agentStarterOf } from "@open-workspace/automation-contracts/judgment";
+import { callMark, MarkIcon, starterMark } from "./FlowMarks";
 
 /*
  * The flowchart (FLW-011, decision 0034): drawn from the definition's tree, top to bottom, the starter first, each step
@@ -89,11 +90,6 @@ export function stepName(fn: string, t: (id: string) => string) {
   if (id === agentSteps.send.id) return t("flows.step.sendToAgent");
   if (id === AGENT_STEP) return t("flows.step.askMyAgent");
   return isAiStep(id) ? t(`flows.ai.${id.slice(AI_STEP_PREFIX.length)}`) : stepTitle(fn);
-}
-
-/** The app a module's steps are shown with: the one whose service it is. */
-export function appOfModule(module: string) {
-  return apps().find((app) => (app.service ?? app.id) === module);
 }
 
 /** A chip's words: "Extract › amount", "Starter › subject". */
@@ -224,16 +220,16 @@ export function Chart(props: ChartProps) {
     const fn = props.functions.get(node.function);
     const id = node.function.split(":")[0];
     const module = id.split(".")[0];
-    const app = appOfModule(module);
     const ai = isAiStep(id);
     if (id === decisionSteps.ask.id) {
       const asked = (node.task as { with?: { message?: unknown } }).with?.message;
       return card(node, <Hand size={20}/>, t("flows.step.ask"), undefined, typeof asked === "string" ? asked.slice(0, 120) : "");
     }
-    const icon = ai ? <Sparkles size={20}/> : app ? <ProductIcon kind={app.id} size={24}/> : <Bolt size={20}/>;
     const input = (node.task as { with?: Record<string, unknown> }).with ?? {};
+    const mark = callMark(id, input, t);
+    const icon = <MarkIcon mark={mark} size={"app" in mark ? 24 : 20}/>;
     const line = Object.entries(input).slice(0, 2).map(([key, value]) => `${key}: ${valueLine(value, t)}`).join(" · ");
-    return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : app ? appName(app) : module, line.slice(0, 120));
+    return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : "app" in mark ? appName(mark.app) : module, line.slice(0, 120));
   };
 
   const sequence = (list: FlowNode[], at: string): ReactNode[] => {
@@ -309,7 +305,7 @@ export function Chart(props: ChartProps) {
   const starter = type ? props.starters.find((entry) => entry.type === type) : undefined;
   const starterProblems = findings.get(STARTER) ?? [];
   const filter = Object.entries((schedule?.on?.one?.with?.data ?? {}) as Record<string, unknown>).map(([key, value]) => `${key} = ${String(value)}`).join(", ");
-  const starterApp = type ? appOfModule(type.split(".")[0]) : undefined;
+  const mark = starterMark(props.definition, t);
   // A flow on its owner's agent's judgment (WA4) says its condition, and how many kinds of change the agent watches.
   const judged = agentStarterOf(props.definition);
   const webhook = startsOnIncomingWebhook(props.definition);
@@ -319,7 +315,7 @@ export function Chart(props: ChartProps) {
       <span className="fl-chart-label">{t("flows.chart.starter")}</span>
       <div className={`fl-card starter ${props.selected === STARTER ? "selected" : ""} ${starterProblems.some((finding) => finding.severity === "error") ? "invalid" : ""}`}>
         <button type="button" className="fl-card-main" aria-pressed={props.selected === STARTER} onClick={() => props.onSelect?.(STARTER)} data-pointer={STARTER}>
-          <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : webhook ? <Globe size={20}/> : <Bolt size={20}/>}</span>
+          <span className="fl-card-icon" aria-hidden><MarkIcon mark={mark} size={"app" in mark ? 24 : 20}/></span>
           <span className="fl-card-text">
             <span className="fl-card-heading">
               <span className="fl-card-title">{judged ? t("flows.starter.agent") : webhook ? t("flows.starter.incomingWebhook") : timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>

@@ -119,6 +119,31 @@ test.describe("Flows in a workspace of one's own", () => {
     await expect(page.locator("html")).toHaveJSProperty("scrollWidth", 390);
   });
 
+  test("flow tiles follow the starter and nested actions in order and update after an edit", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
+      document: head("step-icons", "Calendar and Sheets"),
+      do: [checkIf("check", "${ true }", [
+        { first: { call: "calendar.timezone.list:1@default", with: {} } },
+        { second: { call: "calendar.timezone.list:1@default", with: {} } },
+      ]), { sheet: { call: "office.document.create:1@default", with: { kind: "sheet", name: "Results" } } }],
+    } });
+    await page.goto("/#/flows/mine");
+    const row = page.getByRole("row", { name: /Calendar and Sheets/ });
+    const tile = row.getByRole("img");
+    await expect(tile).toHaveAccessibleName("Started by a person · Check if · Calendar · Calendar · 1 more step");
+    await expect(tile).toHaveCSS("width", "48px");
+    await expect(tile.locator(".fl-mark-item")).toHaveCount(4);
+    await tile.click();
+    await page.locator('[data-pointer="/do/1/sheet"]').click();
+    await expect(page.locator('[data-pointer="/do/1/sheet"]')).toContainText("Sheets");
+    await page.locator(".fl-branch-head").getByRole("button", { name: "Manage step" }).click();
+    await page.getByRole("dialog", { name: "Manage step" }).getByRole("button", { name: "Remove step" }).click();
+    await expect.poll(async () => (await capability<Flow>(request, "automation.flow.get", { id: flow.id })).definition.do.length).toBe(1);
+    await page.goto("/#/flows/mine");
+    await expect(tile).toHaveAccessibleName("Started by a person · Sheets");
+    await expect(tile.locator(".fl-mark-item")).toHaveCount(2);
+  });
+
   test("GAT-16: a flow on a schedule shows its rule and its zone, is turned on from the page, and says when it runs next", async ({ page, request }) => {
     const flow = await capability<Flow>(request, "automation.flow.create", { definition: {
       document: { ...head("weekday-report", "Weekday report"), metadata: { schedule: { timeZone: "America/New_York" } } },

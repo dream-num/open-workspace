@@ -11,6 +11,7 @@ import { formatWhen } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Check, CircleAlert, CirclePause, ChevronLeft, ChevronRight, Play, Plus, Sparkles, Upload, Users, X } from "@open-workspace/client-core/ui/icons";
 import { api, finished, useAutomationAdminPrivileges, useLoaded, usePolling } from "./api";
+import { FlowMarks } from "./FlowMarks";
 import { isTimed, scheduleLine } from "./Chart";
 import { ShareReport } from "./ShareReport";
 
@@ -131,7 +132,10 @@ export function Discover({ compact }: { compact?: boolean }) {
           <h2>{nameOf(current)}</h2>
           <p>{templateText(current, "description", current.description)}</p>
           {!current.definition && <p className="fl-field-hint">{current.missing?.[0] ?? t("flows.templates.unavailable")}</p>}
-          <button type="button" className="fl-button primary" disabled={!current.definition || Boolean(starting)} onClick={() => start(current)}>{t("flows.templates.use")}</button>
+          <div className="fl-featured-footer">
+            {current.definition && <FlowMarks definition={current.definition} strip/>}
+            <button type="button" className="fl-button primary" disabled={!current.definition || Boolean(starting)} onClick={() => start(current)}>{t("flows.templates.use")}</button>
+          </div>
         </div>
         {upcoming.map((index) => <button type="button" key={suggestions[index].id} className="fl-featured-preview" onClick={() => setFeaturedIndex(index)}>
           <span>{nameOf(suggestions[index])}</span><ChevronRight size={20}/>
@@ -156,6 +160,7 @@ export function Discover({ compact }: { compact?: boolean }) {
       <ul>{templates.filter((template) => template.category === category).map((template) => <li key={template.id} className="fl-template">
         <h3>{templateText(template, "name", template.name)}</h3>
         <p>{templateText(template, "description", template.description)}</p>
+        {template.definition && <FlowMarks definition={template.definition} strip/>}
         <details><summary>{t("flows.chart.steps")}</summary><ol>{template.steps.map((step, index) => <li key={index}>{templateText(template, `step${index + 1}`, step)}</li>)}</ol></details>
         {!template.definition && <p className="fl-field-hint" role="note">{template.missing?.[0] ?? t("flows.templates.unavailable")}</p>}
         <button type="button" className="fl-button" disabled={!template.definition || starting !== ""} aria-label={t("flows.templates.useNamed", { name: templateText(template, "name", template.name) })}
@@ -232,7 +237,9 @@ export function MyFlows({ compact, me }: { compact?: boolean; me?: string }) {
         <tbody>{list.map((flow) => {
           const manual = !flow.definition.schedule && !startsOnIncomingWebhook(flow.definition);
           return <tr key={flow.id}>
-            <td><a href={`#/flows/f/${flow.id}`}>{flow.name}</a>{flow.shared && <span className="fl-shared" title={t("flows.mine.sharedBy", { name: flow.owner.name })}><Users size={14}/>{t("flows.mine.shared")}</span>}</td>
+            <td><a className="fl-flow-identity" href={`#/flows/f/${flow.id}`} aria-label={flow.name}>
+              <FlowMarks definition={flow.definition}/><span>{flow.name}</span>
+            </a>{flow.shared && <span className="fl-shared" title={t("flows.mine.sharedBy", { name: flow.owner.name })}><Users size={14}/>{t("flows.mine.shared")}</span>}</td>
             {!compact && <td><span>{starterLine(flow, t)}</span>
               {flow.enabled && flow.schedule?.next && <span className="fl-field-hint">{t("flows.schedule.nextRow", { when: formatWhen(Date.parse(flow.schedule.next.at), locale) })}</span>}</td>}
             {!compact && <td>{flow.lastRun ? <a href={`#/flows/r/${flow.lastRun.id}`} className={`fl-badge ${flow.lastRun.state}`}>{t(`flows.state.${flow.lastRun.state}`)} · {formatWhen(flow.lastRun.at, locale)}</a> : "—"}</td>}

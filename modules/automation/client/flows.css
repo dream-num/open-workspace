@@ -684,3 +684,14 @@
   .fl-create-menu { margin: 0 8px 0 0; }
   .fl-create-menu > .popover-trigger { width: 40px; height: 40px; }
 }
+
+.fl-flow-identity { display: inline-flex; align-items: center; gap: 12px; max-width: 100%; }
+.fl-flow-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.fl-mark-tile, .fl-mark-strip { display: inline-flex; justify-content: center; align-items: center; color: var(--ow-color-on-surface-variant); }
+.fl-mark-tile { box-sizing: border-box; flex: none; flex-wrap: wrap; align-content: center; gap: 4px; width: 48px; height: 48px; padding: 4px; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); }
+.fl-mark-item { flex: none; display: inline-flex; align-items: center; justify-content: center; }
+.fl-mark-strip { justify-content: flex-start; gap: 6px; }
+.fl-mark-strip .fl-mark-item { width: 32px; height: 32px; background: var(--ow-color-surface); border-radius: var(--ow-radius-8); }
+.fl-mark-more { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.fl-featured-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.fl-featured:has(.fl-featured-navigation) .fl-featured-footer { padding-inline-end: 76px; }

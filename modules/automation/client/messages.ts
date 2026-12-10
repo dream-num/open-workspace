@@ -98,6 +98,7 @@ export default {
   "flows.chart.fold": "Fold the paths",
   "flows.chart.folded": "{count} steps folded away",
   "flows.chart.paths": "Paths",
+  "flows.chart.moreSteps": "{count, plural, one {# more step} other {# more steps}}",
   "flows.chart.actions": "Actions",
   "flows.chart.starter": "Starter",
   "flows.chart.manage": "Manage step",

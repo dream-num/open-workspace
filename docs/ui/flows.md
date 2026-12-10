@@ -152,6 +152,8 @@ The step picker opens alongside the chart, focuses search and returns focus to t
 
 Discover uses the active theme's surface, primary and tertiary colors for its background. Examples fill the prompt, and Control+Enter or Command+Enter requests a draft. Templates and model-generated proposals open as inactive flows. A conversational request in the private secretary can create an inactive draft. A preview link in the completed turn opens that exact flow in the editor. The personal assistant panel also links to the draft it creates.
 
+In the Studio library each row has a 48×48 surface containing up to four 16 px marks in flow order. Two marks sit side by side and the last of three is centered on a second line. Repeated applications keep their positions. In Discover the marks form a strip, and the featured card shows a count for further steps. Workspace derives both presentations from the saved definition, starting with the trigger and traversing the same branches as the editor. The tile opens its flow, and Office actions use the corresponding editor mark when the resource or creation input identifies it.
+
 ## Differences
 
 - Studio's editor is a vertical list of cards; Flows draws the same cards as a flowchart, with paths side by side and joining (decision 0034).

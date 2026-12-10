@@ -499,6 +499,10 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
       await pause();
       return drafts.delete(draftKey(workspace, fileId, owner));
     },
+    async draftKept(workspace, fileId) {
+      await pause();
+      return [...drafts.values()].some((draft) => draft.workspace === workspace && draft.fileId === fileId);
+    },
     async contentSizes(workspace) {
       await pause();
       const result: Record<string, number> = {};

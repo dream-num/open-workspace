@@ -30,8 +30,9 @@ import type { FilesRepository, OwnedFile, StoredFilePart } from "./repository.ts
  *   again takes the mark away. Once the organization's period of grace has passed since the mark, the worker removes
  *   the part and its bytes leave the storage; `drive.file.part.clean` removes at once what a save left unused.
  * - Never guess. A file whose content never declared its parts loses none. Nor does a file whose content was saved
- *   since its last declaration by something that said nothing of parts, a file in Trash, a locked file or a file
- *   under a legal hold: their marks wait.
+ *   since its last declaration by something that said nothing of parts, a file someone keeps a draft of (drafts.ts:
+ *   content Drive keeps that may name any of its parts, and that becomes a file with them), a file in Trash, a
+ *   locked file or a file under a legal hold: their marks wait.
  * - Every removal asks the rule again in the transaction that removes, under the lock every save of the file is
  *   written in: a part a save named a moment before is not removed, and a save cannot name a part while it is being
  *   removed without finding it gone.
@@ -202,6 +203,8 @@ export function unusedPartsOf(options: UnusedPartsOptions) {
       const declared = await store.partDeclaration(workspace, fileId);
       // Never guess: a file that never declared, or whose content was saved since by something that said nothing.
       if (!declared || declared.revision !== contentRevision(file)) return [];
+      // Nor while a person's draft is kept beside it: Drive keeps that content too, and a copy of it takes the parts.
+      if (await store.draftKept(workspace, fileId)) return [];
       const at = now();
       await store.markUnusedParts(workspace, fileId, at);
       const limit = until === "judged" ? declared.declaredAt : until;
@@ -288,7 +291,7 @@ export function unusedPartCapabilities(unused: UnusedParts, repository: FilesRep
     id: filePartOperations.clean, version: 1, module: "drive", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false,
     kind: "command", effect: "destructive", idempotent: true, requires: { scopes: ["write"] },
     acts: [{ act: "delete", resource: "drive.file", target: "id" }],
-    description: `Removes at once the parts of a file that nothing uses any more: bytes the file owns beside its content, such as a picture that was taken out of a document, which neither the current content nor a version kept for restoring names. They are removed for good and leave the file's storage. Without this they go by themselves after the organization's period of grace, 30 days unless an administrator changed it; ${filePartOperations.list} shows them with unusedSince. A part in use is never removed, nor a part added since the content was last saved, and a file whose content never said which parts it uses loses none. For the file's owner and its managers; a file in Trash, a locked file and a file under a legal hold are refused. Answers the parts removed and how many bytes they held.`,
+    description: `Removes at once the parts of a file that nothing uses any more: bytes the file owns beside its content, such as a picture that was taken out of a document, which neither the current content nor a version kept for restoring names. They are removed for good and leave the file's storage. Without this they go by themselves after the organization's period of grace, 30 days unless an administrator changed it; ${filePartOperations.list} shows them with unusedSince. A part in use is never removed, nor a part added since the content was last saved; a file whose content never said which parts it uses loses none, and a file someone keeps a draft of after a conflict loses none until that draft goes. For the file's owner and its managers; a file in Trash, a locked file and a file under a legal hold are refused. Answers the parts removed and how many bytes they held.`,
     input: {
       type: "object", additionalProperties: false, required: ["id"],
       properties: { id: { type: "string", description: "The id of the file, as drive.file.list gives it." } },

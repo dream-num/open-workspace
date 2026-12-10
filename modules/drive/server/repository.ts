@@ -345,6 +345,8 @@ export interface FilesRepository {
   drafts(workspace: string, owner: string): Promise<StoredDraft[]>;
   /** Removes a person's draft of a file; answers whether there was one. */
   removeDraft(workspace: string, fileId: string, owner: string): Promise<boolean>;
+  /** Whether anyone keeps a draft of a file of the organization: its content, which may name any of the file's parts (OD2). */
+  draftKept(workspace: string, fileId: string): Promise<boolean>;
   /** Organization classification label definitions (BP30, DOCM-002). */
   labelDefinitions(workspace: string, includeArchived?: boolean): Promise<LabelDefinition[]>;
   labelDefinition(workspace: string, id: string): Promise<LabelDefinition | undefined>;

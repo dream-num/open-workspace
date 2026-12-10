@@ -441,8 +441,13 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.drafts(two, "ada"), []);
     // A file of another organization takes no draft.
     await assert.rejects(store.putDraft(two, { fileId: "drafted", owner: "ada", body: "{}", preview: "", reason: "failed", keptAt: 14 }));
+    // Whether anyone keeps a draft of a file, which keeps its parts (OD2): one person's is enough, in its organization.
+    assert.equal(await store.draftKept(one, "drafted-2"), true);
+    assert.equal(await store.draftKept(two, "drafted-2"), false);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), true);
     assert.equal(await store.removeDraft(one, "drafted-2", "ada"), false);
+    assert.equal(await store.draftKept(one, "drafted-2"), false);
+    assert.equal(await store.draftKept(one, "drafted"), true);
     // A draft kept in a change that fails is not kept.
     await assert.rejects(store.atomically(async (inside) => {
       await inside.removeDraft(one, "drafted", "grace");
@@ -452,6 +457,7 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     await store.remove(one, ["drafted", "drafted-2"]);
     assert.equal(await store.draft(one, "drafted", "ada"), undefined);
     assert.equal(await store.draft(one, "drafted", "grace"), undefined);
+    assert.equal(await store.draftKept(one, "drafted"), false);
   });
 
   test(`${name}: organization classification label definitions and file label assignments are isolated and cascade on file delete (BP30)`, async () => {

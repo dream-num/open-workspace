@@ -344,6 +344,9 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
     removeDraft(workspace, fileId, owner) {
       return database.prepare("DELETE FROM file_drafts WHERE workspace_id = ? AND file_id = ? AND owner = ?").run(workspace, fileId, owner).changes > 0;
     },
+    draftKept(workspace, fileId) {
+      return database.prepare("SELECT 1 FROM file_drafts WHERE workspace_id = ? AND file_id = ? LIMIT 1").get(workspace, fileId) !== undefined;
+    },
     expiredUploads(now, limit) {
       return (database.prepare("SELECT * FROM file_uploads WHERE expires_at < ? ORDER BY expires_at, id LIMIT ?").all(now, limit) as UploadRow[]).map(storedUpload);
     },

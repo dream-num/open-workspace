@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { routes } from "@open-workspace/core/api";
 import { filePartOperations, filePartsRemovedEvent, type FilePart, type FilePartsCleaned } from "@open-workspace/core/file-parts";
-import type { FileView } from "@open-workspace/core/files";
+import { draftOperations, type FileView } from "@open-workspace/core/files";
 import type { PersonalStorageSummary } from "@open-workspace/core/storage-quota";
 import { openBlobStores } from "@open-workspace/connector-storage";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -303,6 +303,40 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("drive.file.trash", { id: plan.id }, ada)).status, 200);
     assert.equal((await capability(filePartOperations.clean, { id: plan.id }, ada)).status, 409);
     assert.equal(await stored(), 1);
+  });
+
+  test(`OD2 on ${where}: a part a person's kept draft may name stays while the draft is kept, and the draft kept as a copy has it`, async (context) => {
+    const { add, capability, file, names, person, read, save, share, sweepIn } = await on(context, engine);
+    const ada = await person("ada", "member");
+    const grace = await person("grace", "member");
+    const plan = await file(ada, "Plan");
+    const [kept, dropped] = [randomBytes(900), randomBytes(1100)];
+    const [keptName, droppedName] = [sha256(kept), sha256(dropped)];
+    await add(plan.id, ada, kept);
+    await add(plan.id, ada, dropped);
+    const both = await save(plan.id, ada, "both", [keptName, droppedName]);
+    await share(plan.id, "grace", "editor", ada);
+
+    // Grace's save meets a conflict, and the page keeps her content, which shows both pictures, as her draft.
+    const keptDraft = await capability(draftOperations.keep, { id: plan.id, content: { text: "both, as Grace changed it" }, preview: "both", base: both.savedAt }, grace);
+    assert.equal(keptDraft.status, 200, JSON.stringify(keptDraft.body));
+    // Ada takes one picture out. Drive cannot know what Grace's draft names: the file loses nothing while it is kept.
+    await save(plan.id, ada, "one", [keptName]);
+    assert.deepEqual(await sweepIn(31), { files: 0, parts: 0, bytes: 0 });
+    assert.deepEqual((await capability(filePartOperations.clean, { id: plan.id }, ada)).body, { id: plan.id, removed: [], bytes: 0 });
+    assert.deepEqual(await names(plan.id, ada), [keptName, droppedName].sort());
+
+    // Grace keeps her draft as a copy: it owns both pictures, bytes and all.
+    const copied = await capability(draftOperations.copy, { id: plan.id }, grace);
+    assert.equal(copied.status, 200, JSON.stringify(copied.body));
+    const copy = copied.body as FileView;
+    assert.deepEqual(await names(copy.id, grace), [keptName, droppedName].sort());
+    assert.deepEqual((await read(copy.id, droppedName, grace)).rawPayload, dropped);
+
+    // The draft is gone: the part Ada's content left unused goes from the original, and the copy keeps its own.
+    assert.deepEqual(await sweepIn(31), { files: 1, parts: 1, bytes: 1100 });
+    assert.deepEqual(await names(plan.id, ada), [keptName]);
+    assert.deepEqual((await read(copy.id, droppedName, grace)).rawPayload, dropped);
   });
 
   test(`OD2-AT-07 on ${where}: the period of grace is the deployment's setting`, async (context) => {

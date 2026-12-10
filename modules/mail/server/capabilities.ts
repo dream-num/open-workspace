@@ -715,7 +715,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
     {
       definition: { ...base, id: "mail.outbox.undo", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
         acts: [{ act: "cancel", resource: "mail.mailbox", target: "mailbox" }],
-        description: "Cancel the caller's outgoing message before its 15-second deadline. Its draft remains editable.",
+        description: "Cancel the caller's outgoing message before its original cancellation deadline. Its draft remains editable.",
         input: { type: "object", additionalProperties: false, required: ["mailbox", "send"], properties: { mailbox: mailboxField, send: writing.send } },
         output: { type: "object", required: ["cancelled"], properties: { cancelled: { type: "boolean" } } } },
       run: (input: Input, context: ExecutionContext) => mail.undoSend(context, String(input.mailbox), String(input.send)),

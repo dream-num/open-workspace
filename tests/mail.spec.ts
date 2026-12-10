@@ -91,6 +91,61 @@ async function switchTo(page: Page, from: string, to: string) {
   await expect(page.getByRole("button", { name: `Mailbox: ${to}` })).toBeVisible();
 }
 
+test("an administrator sets the Undo Send period and a member can override it or follow the organization again", async ({ browser }) => {
+  const accounts = await prepareAccounts(browser, "Ada Lovelace");
+  const [admin, member] = accounts;
+  const user = await sessionUserId(member);
+  const key = "mail.undoSendSeconds";
+  try {
+    await setting(admin, "mail.stalwart.mode", "test");
+    await setting(admin, "mail.stalwart.url", await startStandIn());
+    await setting(admin, "mail.stalwart.secret", SECRET);
+    await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: true });
+    await visit(admin, "#/admin/p/mail.settings");
+    const row = admin.getByRole("region", { name: "Undo Send period", exact: true });
+    await row.getByRole("button", { name: "Change", exact: true }).click();
+    await row.getByRole("combobox").selectOption("20");
+    await row.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(row.getByRole("button", { name: "Change", exact: true })).toBeVisible();
+    await visit(member, `#/mail/${encodeURIComponent(ALICE)}/inbox`);
+    const open = async () => {
+      await member.getByRole("button", { name: "Mail settings" }).click();
+      await member.getByRole("button", { name: "Undo Send", exact: true }).click();
+    };
+    const dialog = member.getByRole("dialog", { name: "Undo Send" });
+    const period = dialog.getByRole("combobox", { name: "Cancellation period" });
+    const save = dialog.getByRole("button", { name: "Save changes" });
+    await open();
+    await expect(period).toHaveValue("");
+    await expect(period.locator("option:checked")).toHaveText("Follow organization (20 seconds)");
+    await expect(period.getByRole("option")).toHaveText(["Follow organization (20 seconds)", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds"]);
+    await test.info().attach("undo-period-desktop", { body: await dialog.screenshot(), contentType: "image/png" });
+    await period.selectOption("5");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await setting(admin, key, "30");
+    await member.reload();
+    await member.setViewportSize({ width: 390, height: 844 });
+    await open();
+    await expect(period).toHaveValue("5");
+    await expect(period.getByRole("option", { name: "Follow organization (30 seconds)" })).toHaveCount(1);
+    const bounds = await dialog.boundingBox();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+    await test.info().attach("undo-period-phone", { body: await dialog.screenshot(), contentType: "image/png" });
+    await period.selectOption("");
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(member.getByRole("button", { name: "Mail settings" })).toBeFocused();
+    expect(await call(member, "mail.undo.preference.get")).toMatchObject({ personalSeconds: null, effectiveSeconds: 30 });
+  } finally {
+    await setting(admin, key, undefined);
+    await call(admin, "mail.admin.binding.set", { user, address: ALICE, bound: false });
+    await setting(admin, "mail.stalwart.mode", "off");
+    await closeAccounts(accounts);
+  }
+});
+
 test("Mail undo restores the original draft and the worker delivers only the later send after the tab closes", async ({ browser }) => {
   test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");

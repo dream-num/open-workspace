@@ -5,7 +5,7 @@ import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
 import type {
   DeliverabilityRecordsAnswer, DeliverabilityReport, DeliverabilityTestSendOutcome,
   DeliveryRecord, MailAccessPolicy, MailAccount, MailAiAskResult, MailAiCrmContextResult, MailAiDraftAction, MailAiDraftResult, MailAiReplyMode, MailAiReplyResult, MailAiSuggestTimesResult, MailAiSummaryResult, MailAiTone, MailAlias, MailAttachment, MailBlockedAction, MailBlockedSender, MailBulkRecipient, MailBulkSendOutcome, MailCardCheck, MailConnectKind, MailCorrection, MailDelivery, MailDraft, MailExternalPolicy, MailExternalSyncResult, MailFolder, MailFolderList, MailGatewayConfig, MailImportJobView, MailImportPersonalListResult, MailImportProviderPreset, MailLabel, MailMessage, MailMove, MailOrgRule, MailOrgRuleAction, MailOrgRuleConditions, MailPreview, MailRuleDirection, MailSecurity, MailSecurityPolicy, MailServerAddress, MailSharedCandidate,
-  MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
+  MailUndoPreference, MailUndoSeconds, MailStatus, MailSummary, Mailbox, SendOutcome, SharedMailbox,
 } from "@open-workspace/mail-contracts";
 import type { SenderSignature, SignatureUpdate } from "@open-workspace/mail-contracts/signature";
 import type { VacationReply, VacationUpdate } from "@open-workspace/mail-contracts/vacation";
@@ -85,6 +85,9 @@ export const mailApi = {
   sendDraft: (mailbox: string, draft: string, send: string) => callCapability<HeldSend>("mail.draft.send", { mailbox, draft, send, undo: true }),
   undo: (mailbox: string, send: string) => callCapability<{ cancelled: boolean }>("mail.outbox.undo", { mailbox, send }),
   retryHeld: (mailbox: string, send: string) => callCapability<HeldSend>("mail.outbox.retry", { mailbox, send }),
+  undoPreference: () => callCapability<MailUndoPreference>("mail.undo.preference.get"),
+  setUndoPreference: (seconds: MailUndoSeconds | null, expectedVersion: number) =>
+    callCapability<MailUndoPreference>("mail.undo.preference.update", { seconds, expectedVersion }),
   heldStatus: (mailbox: string, send: string) => callCapability<{ state: string; outcome?: SendOutcome; error?: string; uncertain?: boolean }>("mail.outbox.get", { mailbox, send }),
   discardDraft: (mailbox: string, draft: string) => callCapability("mail.draft.discard", { mailbox, draft }),
   folders: (mailbox: string) => callCapability<MailFolderList>("mail.folder.list", { mailbox }),

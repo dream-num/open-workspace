@@ -273,6 +273,39 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     assert.equal((await tool<{ state: string }>("mail_outbox_get", { mailbox: BOB, send: queued.send }, grace)).state, "cancelled");
   });
 
+  await t.test("a member inherits the admin period, can override it, and each send keeps its original deadline", async () => {
+    type Preference = { organizationSeconds: number; personalSeconds: number | null; effectiveSeconds: number; version: number; lockedReason?: string };
+    const key = "mail.undoSendSeconds";
+    const read = () => ok<Preference>("mail.undo.preference.get", {}, grace);
+    const update = (seconds: number | null, expectedVersion: number) => tool<Preference>("mail_undo_preference_update", { seconds, expectedVersion }, grace);
+    assert.deepEqual(await read(), { organizationSeconds: 15, personalSeconds: null, effectiveSeconds: 15, version: 0 });
+    assert.equal((await capability("admin.setting.change", { key, value: "30", expectedVersion: 0 }, grace)).status, 403);
+    await ok("admin.setting.change", { key, value: "30", expectedVersion: 0 });
+    assert.equal((await read()).effectiveSeconds, 30);
+    const before = Date.now();
+    const input = { mailbox: BOB, send: "fixed-undo-deadline", to: [ALICE], subject: "Original cancellation period", undo: true };
+    const first = await ok<{ undoUntil: number }>("mail.message.send", input, grace);
+    assert.ok(first.undoUntil >= before + 30_000 && first.undoUntil <= Date.now() + 30_000);
+    const custom = await update(10, 0);
+    assert.deepEqual(custom, { organizationSeconds: 30, personalSeconds: 10, effectiveSeconds: 10, version: 1 });
+    assert.equal((await ok<Preference>("mail.undo.preference.get", {}, ada)).effectiveSeconds, 30);
+    await ok("admin.setting.change", { key, value: "5", expectedVersion: 1 });
+    const replay = await ok<{ undoUntil: number }>("mail.message.send", input, grace);
+    assert.equal(replay.undoUntil, first.undoUntil);
+    assert.equal((await read()).effectiveSeconds, 10);
+    const nextTime = Date.now(), second = { ...input, send: "personal-undo-deadline" };
+    const next = await ok<{ undoUntil: number }>("mail.message.send", second, grace);
+    assert.ok(next.undoUntil >= nextTime + 10_000 && next.undoUntil <= Date.now() + 10_000);
+    for (const send of [input.send, second.send]) await ok("mail.outbox.undo", { mailbox: BOB, send }, grace);
+    assert.equal((await capability("mail.undo.preference.update", { seconds: 20, expectedVersion: 0 }, grace)).status, 409);
+    assert.equal((await capability("mail.undo.preference.update", { seconds: 7, expectedVersion: 1 }, grace)).status, 400);
+    const reset = await update(null, custom.version);
+    assert.deepEqual(reset, { organizationSeconds: 5, personalSeconds: null, effectiveSeconds: 5, version: 2 });
+    await ok("admin.setting.change", { key, value: "20", lock: "Organization policy", expectedVersion: 2 });
+    assert.equal((await read()).lockedReason, "Organization policy");
+    assert.equal((await capability("mail.undo.preference.update", { seconds: 5, expectedVersion: reset.version }, grace)).status, 403);
+  });
+
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.
   await ok("mail.shared.member.set", { mailbox: SUPPORT, user: "grace", read: false, sendAs: false, manage: false });
   assert.deepEqual((await ok<{ mailboxes: { address: string }[] }>("mail.mailbox.list", {}, grace)).mailboxes.map((mailbox) => mailbox.address), [BOB]);

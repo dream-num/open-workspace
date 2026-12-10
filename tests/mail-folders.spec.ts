@@ -178,7 +178,7 @@ test("new mail appears as it arrives, labels, Archive, Delete and Move to Inbox,
     await expect(reopened.getByRole("textbox", { name: "To" })).toHaveValue(BOB);
     await reopened.getByRole("button", { name: "Send", exact: true }).click();
     await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
-    await expect(ada.getByText("You don't have any saved drafts.")).toBeVisible();
+    await expect(ada.getByText("You don't have any saved drafts.")).toBeVisible({ timeout: 35_000 });
     const arrived = await call<{ messages: { subject: string }[] }>(grace, "mail.message.search", { mailbox: BOB });
     expect(arrived.messages.map((message) => message.subject)).toContain("Budget plan");
 

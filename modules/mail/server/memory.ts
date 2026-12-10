@@ -1,9 +1,9 @@
-import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailExternalSyncRecord, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
+import type { MailAliasRecord, MailBindingRecord, MailBlockedSenderRecord, MailDeliveryRecord, MailExternalSyncRecord, MailHold, MailImportItemRecord, MailImportJobRecord, MailImportRecord, MailOrgRuleRecord, MailRepository, MailSendRecord, MailSignInRecord, MailStarOperation, SharedMailboxRecord, SharedMemberRecord } from "./repository.ts";
 
 /** Mail's store in memory, for tests and a server without a database. The databases keep the same contract (testing.ts). */
 export function memoryMail(): MailRepository {
   let state = {
-    stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
+    holds: new Map<string, MailHold>(), stars: new Map<string, MailStarOperation>(), imports: new Map<string, MailImportRecord>(), bindings: [] as MailBindingRecord[], shared: [] as SharedMailboxRecord[],
     members: [] as SharedMemberRecord[], sends: new Map<string, MailSendRecord>(), signIns: new Map<string, MailSignInRecord>(), deliveries: [] as MailDeliveryRecord[],
     aliases: [] as MailAliasRecord[], orgRules: [] as MailOrgRuleRecord[], blockedSenders: [] as MailBlockedSenderRecord[],
     importJobs: new Map<string, MailImportJobRecord>(), importItems: new Map<string, MailImportItemRecord>(), externalSyncs: [] as MailExternalSyncRecord[],
@@ -11,6 +11,18 @@ export function memoryMail(): MailRepository {
   const copy = <T>(value: T): T => structuredClone(value);
   const sendKey = (workspace: string, id: string) => `${workspace}\u0000${id}`;
   const store: MailRepository = {
+    async hold(workspace, send) { return copy(state.holds.get(sendKey(workspace, send))); },
+    async holdByTask(workspace, task) { return copy([...state.holds.values()].find(row => row.workspace === workspace && row.task === task)); },
+    async heldDraft(workspace, mailbox, draft) {
+      return [...state.holds.values()].some(row => row.workspace === workspace && row.mailbox === mailbox && row.draft === draft && (row.state === "waiting" || row.state === "sending"));
+    },
+    async putHold(record, expected) {
+      const key = sendKey(record.workspace, record.send);
+      if ((state.holds.get(key)?.state ?? null) !== expected) return false;
+      if (record.draft && expected === null && await store.heldDraft(record.workspace, record.mailbox, record.draft)) return false;
+      state.holds.set(key, copy(record));
+      return true;
+    },
     async starOperation(workspace, id) { return copy(state.stars.get(sendKey(workspace, id))); },
     async putStarOperation(workspace, id, expected, next) {
       const key = sendKey(workspace, id);
@@ -116,7 +128,8 @@ export function memoryMail(): MailRepository {
         .sort((left, right) => right.createdAt - left.createdAt || left.id.localeCompare(right.id)).slice(0, search.limit));
     },
     async pruneSends(workspace, before) {
-      const gone = [...state.sends.values()].filter((entry) => entry.workspace === workspace && entry.createdAt < before);
+      for (const [key, hold] of state.holds) if (hold.workspace === workspace && hold.undoUntil < before && (hold.state === "cancelled" || hold.state === "finished")) state.holds.delete(key);
+      const gone = [...state.sends.values()].filter((entry) => entry.workspace === workspace && entry.createdAt < before && state.holds.get(sendKey(workspace, entry.id))?.state !== "sending");
       for (const entry of gone) state.sends.delete(sendKey(workspace, entry.id));
       state.deliveries = state.deliveries.filter((entry) => !(entry.workspace === workspace && gone.some((send) => send.id === entry.send)));
       return gone.length;
@@ -206,7 +219,7 @@ export function memoryMail(): MailRepository {
     },
     async atomically(change) {
       const before = {
-        stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
+        holds: new Map(state.holds), stars: new Map(state.stars), imports: new Map(state.imports), bindings: copy(state.bindings), shared: copy(state.shared),
         members: copy(state.members), sends: new Map(state.sends), signIns: new Map(state.signIns), deliveries: copy(state.deliveries),
         aliases: copy(state.aliases), orgRules: copy(state.orgRules), blockedSenders: copy(state.blockedSenders),
         importJobs: new Map(state.importJobs), importItems: new Map(state.importItems), externalSyncs: copy(state.externalSyncs),

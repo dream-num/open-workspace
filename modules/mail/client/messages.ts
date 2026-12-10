@@ -255,6 +255,8 @@ export default {
   "mail.web.compose": "Compose",
   "mail.web.mailbox": "Mailbox",
   "mail.web.mailboxOf": "Mail of {address}",
+  "mail.web.checkDelivery": "The mail provider has not confirmed delivery. Check again using the original message.",
+  "mail.web.undo": "Undo",
   "mail.web.dismiss": "Dismiss",
   "mail.web.refresh": "Refresh",
   "mail.web.results": "Results for {query}",

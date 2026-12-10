@@ -117,7 +117,7 @@ async function webFixture(root: string, readSigned: (subject: string, text: stri
 
 // The node runner starts a fresh loopback-only native instance for each database and reads Alice's actual Inbox.
 for (const engine of ["sqlite", "postgres"] as const) test(engine + ": shared mailbox rights, connected IMAP and SMTP, vacation replies and signatures work on native Stalwart (MAT-02, MAT-08, MAT-16, MAT-17)", {
-  skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 120_000,
+  skip: !archive || engine === "postgres" && !process.env.WORKSPACE_TEST_DATABASE_URL, timeout: 135_000,
 }, async t => {
   const scratch = await mkdtemp(join(tmpdir(), "workspace-vacation-"));
   let child: Awaited<ReturnType<typeof startMailTest>>;

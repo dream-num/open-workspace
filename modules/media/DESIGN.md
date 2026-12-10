@@ -22,7 +22,7 @@ interface ImageDocument {
 }
 ```
 
-The result is drawn in four steps, which the contract states for whoever draws it: the source upright, turned counterclockwise by `turns` quarter turns, turned clockwise by `angle` degrees around the frame's centre, and cut to the frame, whose sides are parallel to the result's. A frame never reaches beyond the picture, so a result has no empty corners; the frames that fit form a convex set, which is what lets a drag stop exactly at the edge (`limit`). The contract's functions are pure and are the same on both sides: the page uses them while a handle is dragged, and the server will use them to check what a program asks for.
+The result is drawn in four steps, which the contract states for whoever draws it: the source upright, turned counterclockwise by `turns` quarter turns, turned clockwise by `angle` degrees around the frame's centre, and cut to the frame, whose sides are parallel to the result's. A frame never reaches beyond the picture, so a result has no empty corners; the frames that fit form a convex set, which is what lets a drag stop exactly at the edge (`limit`). The contract's functions are pure and are the same on both sides: the page uses them while a handle is dragged, and the server uses them to check what a program asks for.
 
 Nothing is redrawn when the file is saved. Pixels are made in three places only: on the stage, in the small picture a file list shows (the file's `preview`, a data URL as Drive makes for an uploaded picture), and in an export.
 
@@ -39,6 +39,10 @@ In the workspace database, in both of its forms, every row with its workspace.
 - **Reading an upload** ([client/render.ts](client/render.ts)). The bytes are told apart by how they begin, not by the upload's name. PNG, JPEG, WebP, BMP and AVIF are kept as they are. An SVG is drawn to pixels once, at least 2048 pixels on its longer side, and kept as PNG. A moving picture, a kind the browser does not decode, and a picture beyond 24 MB or beyond what a canvas holds are refused with the reason.
 - **The editor** ([client/editor.tsx](client/editor.tsx), [client/ImageEditor.tsx](client/ImageEditor.tsx), [client/store.ts](client/store.ts)). One store holds the file's content, the steps that can be taken back and the mode. The interface draws from it and the shell's menus and toolbar act on it. A drag shows each position and is kept as one step when the hand lets go.
 - **Export** runs in the browser: the result at its own size, as PNG, which keeps transparency, or as JPEG on white.
+
+## For programs
+
+Three capabilities on the documents port ([server/index.ts](server/index.ts)), under the file's own access: `media.image.get` answers the state without the source's bytes, `media.image.transform` sets quarter turns, an angle, a frame or a proportion, and `media.image.reset` returns to the source as it arrived. What a call leaves out stays, turned with the picture and made smaller around its centre where it would leave it, as in the editor. A `base` revision makes a change hold only over what the caller read. The module declares no event of its own: setting a frame is a save of a Drive file, told as `files.file.saved`.
 
 ## Interface
 

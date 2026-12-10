@@ -9,5 +9,7 @@ test("a renderer mounted below a prefix can serve every existing Workspace cover
     assert.equal(new URL(coverServiceRoutes.render(unit), base).pathname, `/services/preview/cover/${unit}`);
     assert.equal(routes.cover(unit), `/workspace-api/cover/${unit}`);
   }
+  assert.equal(new URL(coverServiceRoutes.renderPdf, base).pathname, "/services/preview/cover/pdf");
+  assert.equal(routes.fileCover("file-1"), "/workspace-api/files/file-1/cover");
   assert.equal(COVER_CROP, "X-Cover-Crop");
 });

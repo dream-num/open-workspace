@@ -103,6 +103,8 @@ export const routes = {
   importedSnapshot: (id: string) => `${API}/import/${id}/snapshot`,
   /** POST a file's saved content as JSON; answers with a PNG of its first page. */
   cover: (unit: CoverUnit | ":unit") => `${API}/cover/${unit}`,
+  /** GET the persisted PNG cover of an authorized Drive file (native Univer, Office original or PDF). */
+  fileCover: (id: string) => `${API}/files/${id}/cover`,
   /** POST a whiteboard's content as JSON; answers with a PowerPoint file. */
   boardExport: `${API}/export/board`,
   /** GET: the active browser Univer license token for signed-in editors (never includes the server licenseKey). */
@@ -119,6 +121,7 @@ export const COVER_CROP = "X-Cover-Crop";
 export const coverServiceRoutes = {
   ready: "health/ready",
   render: (unit: CoverUnit) => `cover/${unit}`,
+  renderPdf: "cover/pdf",
 } as const;
 
 /** The renderer distinguishes missing assets and a missing browser from a healthy deployment. */

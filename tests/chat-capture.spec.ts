@@ -276,6 +276,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await expect(review).toBeHidden();
       const queued = ada.locator(".ch-queue-item").filter({ hasText: /^Screen recording \d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2}\.(mp4|webm)/ });
       await expect(queued).toHaveAttribute("data-upload-state", "ready", { timeout: 60_000 });
+      const queuedName = queued.getAttribute("data-file-name");
       await expect(ada.getByText("Added to your message. Link copied")).toBeVisible({ timeout: 15_000 });
       const link = await ada.evaluate(() => navigator.clipboard.readText());
       expect(link).toMatch(new RegExp(`^${PAGE.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/#/file/[^/]+$`));
@@ -290,22 +291,57 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await sendShared(ada);
       await expect(message(ada, text)).toBeVisible({ timeout: 15_000 });
 
-      // The reader plays it inline: it has a length, and it seeks.
+      // The reader is offered it as a video to play inline (CHAT-152), and the file they are served plays with its
+      // true length and seeks. The file is read here as the inline player reads it, through Drive's route as the
+      // reader, in a player of the test's own: the bubble's player starts playing at once and puts its poster back
+      // when a clip of a few seconds ends, which a slow machine cannot seek in reliably.
       await openConversation(grace, room.id);
       const bubble = message(grace, text);
       await expect(bubble).toBeVisible({ timeout: 30_000 });
-      await bubble.getByRole("button", { name: /play/i }).first().click();
-      const played = await bubble.locator("video").first().evaluate(async (video: HTMLVideoElement) => {
-        if (video.readyState < 1) await new Promise((done) => video.addEventListener("loadedmetadata", done, { once: true }));
-        const duration = video.duration;
-        video.currentTime = Math.min(1.5, duration / 2);
-        await new Promise((done) => { video.addEventListener("seeked", done, { once: true }); setTimeout(done, 8000); });
-        return { duration, at: video.currentTime, error: video.error?.message ?? null };
-      });
-      expect(played.error).toBeNull();
-      expect(Number.isFinite(played.duration)).toBe(true);
+      await expect(bubble.getByRole("button", { name: /^Play video Screen recording / })).toBeVisible({ timeout: 30_000 });
+      const fileId = decodeURIComponent(link.split("/#/file/")[1]!);
+      const played = await grace.evaluate(async (source) => {
+        const video = document.createElement("video");
+        video.muted = true;
+        video.preload = "metadata";
+        document.body.append(video);
+        const within = <T>(what: string, run: (resolve: (value: T) => void, reject: (reason: Error) => void) => void) => new Promise<T>((resolve, reject) => {
+          const timer = window.setTimeout(() => reject(new Error(`Timed out waiting for ${what}`)), 30_000);
+          const fail = () => { window.clearTimeout(timer); reject(new Error(`Video error ${video.error?.code}: ${video.error?.message}`)); };
+          video.addEventListener("error", fail, { once: true });
+          run((value) => { window.clearTimeout(timer); video.removeEventListener("error", fail); resolve(value); }, reject);
+        });
+        try {
+          const duration = await within<number>("the video's length", (resolve) => {
+            video.addEventListener("loadedmetadata", () => resolve(video.duration), { once: true });
+            video.src = source;
+          });
+          const at = await within<number>("the seek", (resolve) => {
+            video.addEventListener("seeked", () => resolve(video.currentTime), { once: true });
+            video.currentTime = Math.min(1.5, duration / 2);
+          });
+          return { duration, at, width: video.videoWidth, height: video.videoHeight };
+        } finally {
+          video.removeAttribute("src");
+          video.load();
+          video.remove();
+        }
+      }, api(`files/${encodeURIComponent(fileId)}/content`));
+      expect(Number.isFinite(played.duration), "the reader's player is told the length").toBe(true);
       expect(Math.abs(played.duration - reviewed.duration)).toBeLessThan(0.5);
       expect(played.at).toBeGreaterThan(0.5);
+      expect([played.width, played.height]).toEqual([1280, 720]);
+      console.log("[chat-capture] recording as the reader's player reads it:", JSON.stringify({ name: await queuedName, ...played }));
+
+      // And the bubble's own player plays it: after Play its time moves, and it shows no error.
+      await bubble.getByRole("button", { name: /^Play video Screen recording / }).click();
+      const card = bubble.locator(".ch-video-card");
+      await expect.poll(() => card.getAttribute("data-video-state"), { timeout: 15_000 }).not.toBe("poster");
+      await expect.poll(() => card.evaluate((element) => {
+        if (element.getAttribute("data-video-state") === "error") return "error";
+        const video = element.querySelector("video");
+        return video && (video.currentTime > 0.2 || video.ended) ? "plays" : "waiting";
+      }), { timeout: 30_000 }).toBe("plays");
 
       // Discard keeps nothing: a second recording is thrown away from its bar and the composer stays empty.
       await capture.getByRole("button", { name: "More ways to capture" }).click();

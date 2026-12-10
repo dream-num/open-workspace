@@ -11,33 +11,92 @@ import { cli, signInCli } from "./support/cli";
 
 const command = promisify(execFile);
 
-test("the Sites editor's side panel and settings keep the measures read from Google Sites", async ({ page, request }) => {
+test("the Sites editor adds and switches pages from the canvas and keeps appearance in Settings", async ({ page, request }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  const created = await request.post("/workspace-api/capabilities/sites.project.create", { data: { name: "Measures" } });
+  const created = await request.post("/workspace-api/capabilities/sites.project.create", { data: { name: "Measures", files: [{ path: "index.html", content: '<meta name="workspace-navigation" content="managed"><h1>Home</h1>' }] } });
   expect(created.ok(), await created.text()).toBe(true);
   const { id } = await created.json();
   await page.goto(`/#/file/${id}`);
-  const panel = page.getByRole("complementary", { name: "Insert, pages and themes" });
-  await expect(panel).toHaveCSS("width", "256px");
-  await expect(panel.getByRole("tab", { name: "Pages" })).toHaveCSS("height", "48px");
-  const tile = panel.getByRole("tabpanel").getByRole("button").first();
-  await expect(tile).toHaveCSS("width", "88px");
-  await expect(tile).toHaveCSS("height", "66px");
-  await panel.getByRole("tab", { name: "Pages" }).click();
-  const add = panel.getByRole("button", { name: "New page" });
-  await expect(add).toHaveCSS("width", "56px");
-  await expect(add).toHaveCSS("height", "56px");
-  await panel.getByRole("tab", { name: "Themes" }).click();
-  const theme = panel.locator(".ss-swatch").first();
-  await expect(theme).toHaveCSS("width", "215px");
-  await expect(theme).toHaveCSS("height", "122px");
-  await expect(theme).toHaveCSS("border-radius", "10px");
+  const selector = page.getByRole("combobox", { name: "Page", exact: true });
+  await expect(page.getByRole("tab", { name: "Insert" })).toHaveCount(0);
+  const homeActions = page.getByRole("button", { name: "Actions for Home" });
+  await expect(selector).toHaveValue("index.html");
+  await expect(homeActions).toHaveCount(0);
+  const newPage = page.getByRole("button", { name: "New page" });
+  await newPage.focus();
+  await page.keyboard.press("Enter");
+  const pageName = page.getByRole("textbox", { name: "Page name" });
+  await pageName.fill("Review schedule");
+  await pageName.press("Enter");
+  await expect(page.frameLocator("iframe.ss-frame").getByRole("heading", { name: "Review schedule" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "New page" })).toBeHidden();
+  await expect(selector).toHaveValue("review-schedule.html");
+  await page.reload();
+  await expect(selector).toHaveValue("review-schedule.html");
+  await page.getByRole("button", { name: "Actions for Review schedule" }).click();
+  const actions = page.getByRole("dialog", { name: "Actions for Review schedule" });
+  await expect(actions.getByRole("button")).toHaveText(["Remove from site menu", "Delete"]);
+  await page.keyboard.press("Escape");
+  await selector.selectOption("index.html");
+  await expect(page.frameLocator("iframe.ss-frame").getByRole("heading", { name: "Review schedule" })).toHaveCount(0);
+  await homeActions.click();
+  await page.getByRole("button", { name: "Add to site menu" }).click();
+  const siteMenu = page.getByRole("navigation", { name: "Navigation", exact: true });
+  await expect(siteMenu.getByRole("link", { name: "Home" })).toBeVisible();
+  await homeActions.click();
+  await page.getByRole("button", { name: "Remove from site menu" }).click();
+  await expect(siteMenu.getByRole("link", { name: "Review schedule" })).toBeVisible();
+  await expect(siteMenu.getByRole("link", { name: "Home" })).toHaveCount(0);
   await page.locator('.ss-icon[aria-label="Settings"]').click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings).toHaveCSS("width", "707px");
   const section = settings.getByRole("button", { name: "Navigation" });
   await expect(section).toHaveCSS("height", "48px");
   await expect(section).toHaveCSS("width", "256px");
+  await settings.getByRole("button", { name: "Appearance", exact: true }).click();
+  const theme = settings.getByLabel("Themes", { exact: true });
+  const selected = await theme.selectOption({ index: 1 });
+  await settings.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(settings).toBeHidden();
+  const updated = await request.post("/workspace-api/capabilities/sites.project.get", { data: { site: id } });
+  expect((await updated.json()).theme.name).toBe(selected[0]);
+  await selector.selectOption("review-schedule.html");
+  await page.getByRole("button", { name: "Actions for Review schedule" }).click();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(selector).toHaveValue("index.html");
+  await expect(homeActions).toHaveCount(0);
+});
+
+test("inserting an embed in Edit HTML keeps the editor's text and only changes the page on Save", async ({ page, request }) => {
+  const created = await request.post("/workspace-api/capabilities/sites.project.create", {
+    data: { name: "Handbook", files: [{ path: "index.html", content: "<main><h1>Handbook</h1></main>" }] },
+  });
+  expect(created.ok()).toBe(true);
+  const { id } = await created.json();
+  await page.goto(`/#/file/${id}`);
+  const edit = page.getByRole("button", { name: "Edit HTML" });
+  const source = page.getByRole("textbox", { name: "HTML of index.html" });
+  const embed = page.getByRole("button", { name: "Embed", exact: true });
+  await expect(embed).toHaveCount(0);
+  for (const action of ["Cancel", "Save"]) {
+    await expect(edit).toHaveAttribute("aria-expanded", "false");
+    await edit.click();
+    await expect(edit).toHaveAttribute("aria-expanded", "true");
+    await expect(source).not.toHaveValue(/Opening hours/);
+    await source.fill("<main><h1>Handbook</h1><p>Opening hours</p></main>");
+    await embed.click();
+    const dialog = page.getByRole("dialog", { name: "Embed from the web" });
+    await dialog.getByRole("tab", { name: "Embed code" }).click();
+    await dialog.getByRole("textbox", { name: "Embed code" }).fill("<p>Weekdays</p>");
+    await dialog.getByRole("button", { name: "Insert", exact: true }).click();
+    await expect(source).toHaveValue(/Opening hours<\/p><p>Weekdays/);
+    await page.getByRole("button", { name: action, exact: true }).click();
+    await expect(source).toHaveCount(0);
+  }
+  await page.reload();
+  const frame = page.frameLocator("iframe.ss-frame");
+  await expect(frame.getByText("Opening hours")).toBeVisible();
+  await expect(frame.getByText("Weekdays")).toBeVisible();
 });
 
 for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
@@ -51,7 +110,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const cli = (...args: string[]) => command(process.execPath, ["--experimental-strip-types", resolve("apps/cli/src/main.ts"), "sites", ...args], {
         env: { ...process.env, WORKSPACE_SERVER: baseURL, XDG_CONFIG_HOME: temporary },
       });
-      await writeFile(join(temporary, "index.html"), `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head>
+      await writeFile(join(temporary, "index.html"), `<!doctype html><html><head><meta name="ai-generated-content" content="true"><link rel="stylesheet" href="style.css"></head>
 <body><h1>Field guide</h1><output id="info">Loading</output><script src="site.js"></script></body></html>`);
       await writeFile(join(temporary, "style.css"), "h1{color:rgb(12, 34, 56)}");
       await writeFile(join(temporary, "site.js"), 'window.workspace.info().then(info => { document.querySelector("output").textContent = info.name + " v" + info.version; });');
@@ -81,6 +140,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
         await expect(iframe).toHaveAttribute("referrerpolicy", "no-referrer");
         expect(new URL((await iframe.getAttribute("src"))!).hostname).not.toBe(new URL(page.url()).hostname);
         const content = iframe.contentFrame();
+        await expect(content.locator("meta[name=ai-generated-content]")).toHaveCount(1);
+        await expect(content.locator("[data-open-workspace-ai-banner]")).toHaveCount(0);
+        const attribution = page.getByRole("contentinfo").filter({ hasText: "Contains AI-generated content" });
+        if (path.startsWith("/s/")) await expect(attribution).toBeVisible();
+        else await expect(attribution).toHaveCount(0);
         await expect(content.getByRole("heading", { name: "Field guide" })).toHaveCSS("color", "rgb(12, 34, 56)");
         await expect(content.locator("output")).toHaveText(`Field guide v${version + 1}`);
       }
@@ -96,9 +160,12 @@ test("a publisher shares a release with two named viewers and the third stays ou
   await signInAs(page, "Hedy Lamarr");
   await workIn(page);
   await call(page, "organization.organization.update", { joinPolicy: "anyone" });
-  const viewers = ["Grace Hopper", "Katherine Johnson"];
-  for (const person of viewers) {
-    await signInAs(page, person);
+  const viewers = [
+    { name: "Grace Hopper", email: "grace@example.com" },
+    { name: "Katherine Johnson", email: "katherine@example.com" },
+  ];
+  for (const { name } of viewers) {
+    await signInAs(page, name);
     await workIn(page);
   }
   await signInAs(page, "Ada Lovelace");
@@ -111,22 +178,22 @@ test("a publisher shares a release with two named viewers and the third stays ou
   const share = page.getByRole("dialog");
   await share.getByRole("button", { name: "Manage" }).click();
   const picker = share.getByRole("combobox", { name: "Add people and groups" });
-  for (const name of viewers) {
-    await picker.fill(name);
-    await share.getByRole("option", { name: new RegExp(name) }).click();
+  for (const { name, email } of viewers) {
+    await picker.fill(email);
+    await share.getByRole("option", { name: `${name} ${email}`, exact: true }).click();
   }
   await expect(share.getByRole("combobox", { name: "Role", exact: true })).toHaveValue("viewer");
   await share.getByRole("button", { name: "Share", exact: true }).click();
   // The selected names also appear before the grants are saved. Wait for the server-backed list.
-  for (const name of viewers) {
+  for (const { name } of viewers) {
     const member = share.getByRole("listitem").filter({ has: page.getByText(name, { exact: true }) });
     await expect(member.getByRole("combobox")).toHaveValue("viewer");
   }
 
   const address = `members-${id.slice(0, 12)}`;
   await call(page, "sites.release.publish", { site: id, address });
-  for (const person of viewers) {
-    await signInAs(page, person);
+  for (const { name } of viewers) {
+    await signInAs(page, name);
     await workIn(page);
     const documentRequest = page.waitForRequest((request) => request.resourceType() === "document" && new URL(request.url()).pathname.startsWith("/t/"));
     await page.goto(`${PAGE}/s/${address}`);
@@ -216,26 +283,34 @@ test("an employee pushes media with the signed-in CLI and publishes under the or
     await writeFile(join(folder, "index.html"), "<main><h1>Handbook</h1></main>");
     const push = cli(profile, "sites", "push", folder, "--site", project.id, "--upload");
     expect(await push.ended, push.errors()).toBe(0);
-    const draft = await call<{ files: { path: string; driveFile?: string }[] }>(employee, "sites.project.get", { site: project.id });
+    const draft = await call<{ version: number; files: { path: string; driveFile?: string }[] }>(employee, "sites.project.get", { site: project.id });
     const image = draft.files.find((file) => file.path === drawing)?.driveFile;
     const video = draft.files.find((file) => file.path === clip)?.driveFile;
     expect(image).toBeTruthy();
     expect(video).toBeTruthy();
     made.push(image!, video!);
+    // Keep the uploaded Drive image, then attach it anew from the HTML editor.
+    await call(employee, "sites.draft.update", { site: project.id, baseVersion: draft.version, remove: [drawing] });
     await visit(employee, `#/file/${project.id}`);
+    await employee.getByRole("button", { name: "Edit HTML" }).click();
     await employee.getByRole("button", { name: "Images", exact: true }).click();
     const picker = employee.getByRole("dialog", { name: "Insert image" });
     await picker.getByLabel("Image in Drive").selectOption(image!);
     await picker.getByLabel("Alt text").fill("Department badge");
     await picker.getByRole("button", { name: "Insert", exact: true }).click();
-    const frame = employee.locator("iframe.ss-frame").contentFrame();
-    await expect(frame.getByRole("img", { name: "Department badge" })).toBeVisible();
-    expect(await frame.getByRole("img", { name: "Department badge" }).evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(17);
+    const source = employee.getByRole("textbox", { name: "HTML of index.html" });
+    await expect(source).toHaveValue(/Department badge/);
+    const beforeSave = await call<{ files: { driveFile?: string }[] }>(employee, "sites.project.get", { site: project.id });
+    expect(beforeSave.files.some(file => file.driveFile === image)).toBe(false);
     await employee.getByRole("button", { name: "Drive video", exact: true }).click();
     const videos = employee.getByRole("dialog", { name: "Insert video from Drive" });
     await videos.getByLabel("Video in Drive").selectOption(video!);
     await videos.getByLabel("Video description").fill("Department briefing");
     await videos.getByRole("button", { name: "Insert", exact: true }).click();
+    await employee.getByRole("button", { name: "Save", exact: true }).click();
+    const frame = employee.locator("iframe.ss-frame").contentFrame();
+    await expect(frame.getByRole("img", { name: "Department badge" })).toBeVisible();
+    expect(await frame.getByRole("img", { name: "Department badge" }).evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(17);
     const player = frame.getByLabel("Department briefing");
     await expect.poll(() => player.evaluate(el => (el as HTMLVideoElement).videoWidth)).toBe(32);
     await player.evaluate(async el => { const video = el as HTMLVideoElement; video.muted = true; await video.play(); });

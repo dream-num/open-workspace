@@ -63,7 +63,20 @@ function findEntry<C>(entries: MenuEntry<C>[], id: string): MenuAction<C> | unde
   }
 }
 
+function hasReviewToolbar(file: WorkspaceFile) {
+  return file.kind === "doc" || file.kind === "smartdoc" || file.kind === "slide";
+}
+
 function menuAllowed(id: string, file: WorkspaceFile) {
+  if (id.startsWith("view.watermark.")) return can(file, "canEdit");
+  if (hasReviewToolbar(file)) {
+    if (id === "insert.comment") return can(file, "canComment");
+    if (id === "file.move") return can(file, "canMove");
+    if (id === "file.trash") return can(file, "canTrash");
+    if (id === "edit.cut") return can(file, "canCopy") && can(file, "canEdit");
+    if (/^(insert|format|slide|arrange)\./.test(id) || /^edit\.(undo|redo|paste|delete|duplicate)/.test(id)
+      || ["file.rename", "file.page-setup", "view.motion"].includes(id)) return can(file, "canEdit");
+  }
   if (id === "edit.copy" || id === "edit.cut") return can(file, "canCopy");
   if (id === "file.print") return can(file, "canPrint");
   if (id === "file.copy") return can(file, "canDuplicate");
@@ -77,6 +90,7 @@ function restrictMenu(entry: MenuEntry<EditorContext>, file: WorkspaceFile): Men
   if (entry === "separator") return entry;
   if (entry.children) return {
     ...entry, children: entry.children.map((child) => restrictMenu(child, file)),
+    ...(entry.id === "view.watermark" && !can(file, "canEdit") ? { reason: "access" as const } : {}),
     ...(entry.id === "file.download" && !can(file, "canDownload") && !can(file, "canExport") ? { reason: "access" as const } : {}),
   };
   return menuAllowed(entry.id, file) ? entry : { ...entry, run: undefined, reason: "access" };
@@ -104,7 +118,8 @@ export default function EditorShell({ file, back, returnTo }: FileViewProps) {
   const locale = useLocale();
   const closing = useRef(Promise.resolve());
   const access = kindById(file.kind)?.mountCapabilities?.map(key => can(file, key)) ?? [];
-  return <Editor key={JSON.stringify([locale, ...access])} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
+  const reviewOnPhone = formFactor() === "mobile" && hasReviewToolbar(file) && !can(file, "canEdit");
+  return <Editor key={JSON.stringify([locale, reviewOnPhone, ...access])} reviewOnPhone={reviewOnPhone} file={file} kind={file.kind} back={back} closing={closing} returnTo={returnTo}/>;
 }
 
 /** The module that edits a kind of file, as the kind's app declares it. */
@@ -119,7 +134,7 @@ async function loadEditor(kind: Kind, form: FormFactor) {
 }
 
 /** The frame around one open file: title bar, menu bar, toolbar, saving, and the editor's own canvas. */
-function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
+function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { reviewOnPhone: boolean; file: WorkspaceFile; kind: Kind; back: string; returnTo?: ReturnTarget; closing: RefObject<Promise<void>> }) {
   const locale = useLocale();
   // Read once: the page opens the file again when the form factor changes (workspace.tsx).
   const [form] = useState(formFactor);
@@ -485,7 +500,8 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       if (person && converted && writable) await updateFile(entry.id, { importName: undefined });
       if (!alive) return;
       const session: EditorSession = await product.mount(container, entry, person ? undefined : snapshot, {
-        locale: getLocale(), formFactor: form,
+        // The native phone workbenches expose authoring controls. Readers use the permission-filtered workspace toolbar.
+        locale: getLocale(), formFactor: reviewOnPhone ? "desktop" : form,
         ...(person && opened ? { collaboration: { user: { id: person.id, name: person.name, avatar: person.picture } } } : {}),
       });
       if (!alive) {
@@ -596,9 +612,14 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     const placed = arrangeEditor(kind, loaded.product.menus(loaded.session), loaded.product.toolbar(loaded.session), loaded.product.actions?.(loaded.session) ?? []);
     const restricted = (groups: MenuGroup<EditorContext>[]) => groups.map((group) => ({ ...group, entries: group.entries.map((entry) => restrictMenu(entry, file)) }));
     const menus = restricted(placed.menus);
+    const toolbar = hasReviewToolbar(file) ? placed.toolbar.filter(entry => {
+      if (entry === "separator") return can(file, "canEdit");
+      if (entry.id === "tool.comment") return can(file, "canComment");
+      return can(file, "canEdit") || entry.id === "tool.zoom" || entry.id === "tool.print";
+    }) : placed.toolbar;
     return {
       menus, searchable: placed.searchable === placed.menus ? menus : restricted(placed.searchable),
-      tools: placed.toolbar.map((entry) => restrictTool(entry, file)),
+      tools: toolbar.map((entry) => restrictTool(entry, file)),
       actions: placed.actions.map((entry) => restrictTool(entry, file)),
     };
   }, [loaded, stage, file, kind]);
@@ -670,8 +691,8 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
       download(content, `${file.name}.${extension}`);
     },
     watermark: async (text) => {
-      loaded?.session.watermark?.(text);
       await updateFile(file.id, { watermark: text });
+      loaded?.session.watermark?.(text);
     },
     importFile: () => {
       const exchange = loaded?.session.exchange;
@@ -753,9 +774,11 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   const status = busy ? t(busy) : saveState === "saved" ? t(filesPlace().saved) : saveState === "saving" ? t("workspace.saving")
     : saveState === "connecting" ? t("workspace.connecting") : t("workspace.retrySave");
   const owner = appOfKind(kind);
-  const home = owner ? `#/${owner.id}` : back;
+  const home = returnTo ? `#${returnTo.route}` : owner ? `#/${owner.id}` : back;
   const messages = owner ? messagesOf(owner) : "workspace";
-  const homeLabel = translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
+  const homeLabel = returnTo
+    ? translate("workspace.returnFromProduct", locale, { product: owner ? appName(owner, locale) : kind })
+    : translate("workspace.productHome", locale, { name: owner ? appName(owner, locale) : "" });
   // Every text the menus and toolbars can show is declared as soon as they are built, shown or not (GLB-021).
   useEffect(() => {
     if (context && view) declareMessages([...menuTexts(messages, view.searchable, context), ...(view.searchable === view.menus ? [] : menuTexts(messages, view.menus, context)), ...toolTexts(messages, [...view.tools, ...view.actions])]);
@@ -765,11 +788,11 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
   // On a phone the frame is one row for an editor that draws its own controls there, and the desktop frame otherwise.
   const phoneFrame = form === "mobile" && (loaded ? loaded.product.phone === true : true);
   const phoneActions = phoneFrame && view ? view.searchable.flatMap(group => group.entries.filter(
-    (entry): entry is MenuAction<EditorContext> => entry !== "separator" && Boolean(entry.phone))) : [];
+    (entry): entry is MenuAction<EditorContext> => entry !== "separator" && (Boolean(entry.phone) || (reviewOnPhone && entry.id === "view.comments")))) : [];
   const Frame = editorFrame();
   return <Frame root={shell} kind={kind} phone={phoneFrame} menusHidden={menusHidden} printRestricted={!canPrint || lost}
-    // As in the Google editors, the product icon leads to that product's home page.
-    home={<a className="editor-home" href={home} aria-label={homeLabel} title={homeLabel} onClick={(event) => {
+    // Opening a related file makes its product mark a way back to the source.
+    home={<a className="editor-home" href={home} aria-label={homeLabel} title={returnTo ? t(returnLabel(returnTo)) : homeLabel} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
       void leave(() => home).catch(handleError);
@@ -808,7 +831,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     back={returnTo && <a className="editor-return" href={`#${returnTo.route}`} onClick={(event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
       event.preventDefault();
-      void leave(() => `#${returnTo.route}`).catch(handleError);
+      void leave(() => home).catch(handleError);
     }}><ArrowLeft size={18} className="ow-mirror"/>{t(returnLabel(returnTo))}</a>}
     saveState={loaded && <span className="save-status" role="status" title={status}>
       {busy ? <><CloudUpload size={18}/>{t(busy)}</> : saveState === "saved" ? <><CloudCheck size={18}/><span className="sr-only">{t(filesPlace().saved)}</span></>
@@ -861,7 +884,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     account={<AccountMenu/>}
     // Products that keep the SDK's own layout, such as Base and Board, define no application toolbar.
     toolbar={context && view && view.tools.length > 0 && <Toolbar entries={view.tools} menus={view.searchable} context={context} run={run} label={t("workspace.editingToolbar")} messages={messages}
-      modes={loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
+      modes={editable && loaded?.product.modes} collapsed={menusHidden} onCollapse={setMenusHidden}/>}
     error={(actionError || (offered && !unsaved?.open && !lost) || (freshness && !lost)) && <>
       {actionError && <p className="editor-error" role="alert">{t(actionError)}</p>}
       {freshness && !lost && <div className="editor-freshness" role="region" aria-label={t("workspace.sync.freshnessLabel")}>
@@ -884,7 +907,7 @@ function Editor({ file, kind, back, closing, returnTo }: { file: WorkspaceFile; 
     status={initializationError ? <div className="message editor-message" role="alert"><h1>{t("workspace.editorCouldNotLoad")}</h1><p>{initializationError}</p>
       <button className="secondary" onClick={() => { setInitializationError(""); setAttempt(attempt + 1); }}>{t("workspace.tryAgain")}</button>
     </div> : !loaded && <div className="message editor-message" role="status">{translate("workspace.openingKind", locale, nounParams(kindLabel))}</div>}
-    canvas={<div ref={host} className="univer-host" aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>}
+    canvas={<div ref={host} className="univer-host" data-phone-review={reviewOnPhone || undefined} data-can-edit={editable} aria-label={translate("workspace.kindCanvas", locale, nounParams(kindLabel))} inert={lost || undefined}/>}
     overlays={<>
       {lost && <div className="message editor-message editor-lost" role="alert"><h1>{t("workspace.accessRemoved")}</h1><p>{t("workspace.accessRemovedHint")}</p>
         <a className="secondary" href={back}>{t("workspace.backToFiles")}</a></div>}

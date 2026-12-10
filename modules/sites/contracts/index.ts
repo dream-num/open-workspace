@@ -173,6 +173,8 @@ export interface SiteAnalyticsReport {
 
 export interface SiteProject {
   id: string;
+  linkedSheets?: number;
+  pendingBindings?: number;
   name: string;
   /** The name of its published address, `/s/<address>`, once it has one. */
   address: string | null;
@@ -338,7 +340,7 @@ export const BRIDGE = "open-workspace.sites/1";
  * What a page may ask: its own display information, and for each binding of the Site what the visitor may do with it,
  * its records, one more record and a download. A request names a binding and never a file, a worksheet or a range.
  */
-export const bridgeActions = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live"] as const;
+export const bridgeActions = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live", "binding.cell.read", "binding.cell.write"] as const;
 export type BridgeAction = (typeof bridgeActions)[number];
 
 /**
@@ -544,8 +546,8 @@ export interface BindingField {
 }
 
 /** What a binding points at in the worksheet, by an id that stays through renames, inserted rows and inserted columns. */
-export type BindingTarget = { name: { id: string } } | { table: { id: string } };
-export const bindingOperations = ["list", "append"] as const;
+export type BindingTarget = { name: { id: string } } | { table: { id: string } } | { cell: string };
+export const bindingOperations = ["list", "append", "cell"] as const;
 export type BindingOperation = (typeof bindingOperations)[number];
 
 export interface DataBinding {
@@ -563,7 +565,14 @@ export interface DataBinding {
   operations: BindingOperation[];
 }
 
-/** The name of a binding in a page's declarations: lower-case letters, digits and hyphens, starting with a letter. */
+/** Input types that the page bridge can bind to a scalar cell. */
+export const CELL_INPUT_TYPES: readonly string[] = ["text", "number", "range", "checkbox"];
+/** A fixed cell reference for an approved scalar binding. */
+export const CELL_ADDRESS = /^[A-Z]{1,3}[1-9][0-9]{0,6}$/;
+export const cellReference = (source: string, sheet: string, cell: string) =>
+  [encodeURIComponent(source), encodeURIComponent(sheet), cell].join(":");
+
+/** The name a page uses for an approved binding. */
 export const BINDING_NAME = /^[a-z][a-z0-9-]{0,39}$/;
 /** What a page sends as a submission's id, made once for a record and sent again on a retry. */
 export const SUBMISSION_ID = /^[A-Za-z0-9_-]{8,100}$/;
@@ -584,6 +593,8 @@ export interface BindingAccess {
   read: boolean;
   /** Add a record. */
   append: boolean;
+  /** Present on scalar bindings. */
+  writeCell?: boolean;
   /** Download its records. */
   download: boolean;
   /** Why not, in words for the person, for each of the three that is false. */

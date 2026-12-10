@@ -10,11 +10,19 @@ const buildLicense = import.meta.env?.VITE_UNIVER_LICENSE?.trim() || "";
  */
 export const license: string = buildLicense || UNIVER_LICENSE;
 
-let lastKnown: string = license;
+interface ActiveLicense { license: string; source?: unknown }
+let lastKnown: ActiveLicense | undefined;
+
+export function selectEditorLicense(active: ActiveLicense | undefined, configured: string, collaboration: boolean): string {
+  if (!active) return configured || UNIVER_LICENSE;
+  // The SDK signs collaboration ticket requests with the token of the server that issues the ticket.
+  if (!collaboration && configured && active.source === "development") return configured;
+  return active.license;
+}
 
 /** Resets the offline fallback license (used by tests and after Admin updates the license). */
 export function resetLicenseCache() {
-  lastKnown = license;
+  lastKnown = undefined;
 }
 
 /**
@@ -23,21 +31,15 @@ export function resetLicenseCache() {
  * without rebuilding static assets or refreshing the page. Falls back to the last known or build-time token when
  * offline or standalone. The server licenseKey never leaves the server.
  */
-export async function resolveLicense(): Promise<string> {
-  if (typeof window === "undefined" || typeof fetch !== "function") return lastKnown;
-  try {
-    const response = await fetch(window.location.origin + routes.officeLicense, {
-      credentials: "include",
-      cache: "no-store",
-    });
-    if (!response.ok) return lastKnown;
-    const body = (await response.json()) as { license?: unknown; source?: unknown };
-    if (typeof body?.license !== "string" || !body.license.trim()) return lastKnown;
-    // Keep an explicit build-time VITE_UNIVER_LICENSE when the server only runs the bundled development license.
-    const next = buildLicense && body.source === "development" ? buildLicense : body.license.trim();
-    lastKnown = next;
-    return next;
-  } catch {
-    return lastKnown;
+export async function resolveLicense(collaboration = false): Promise<string> {
+  if (typeof window !== "undefined" && typeof fetch === "function") {
+    try {
+      const response = await fetch(window.location.origin + routes.officeLicense, { credentials: "include", cache: "no-store" });
+      if (response.ok) {
+        const body = (await response.json()) as { license?: unknown; source?: unknown };
+        if (typeof body?.license === "string" && body.license.trim()) lastKnown = { license: body.license.trim(), source: body.source };
+      }
+    } catch { /* An offline editor can still use its last known license. */ }
   }
+  return selectEditorLicense(lastKnown, buildLicense, collaboration);
 }

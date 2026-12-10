@@ -260,3 +260,52 @@ test("MW1 keeps a phone's layout choice across rotation and apart from the deskt
   await page.getByRole("button", { name: "Mobile version" }).tap();
   await expect(page.locator(".ph-list-row").first()).toBeVisible();
 });
+
+test("Docs and Slides switch between review and editing controls as a phone user's role changes", async ({ browser }) => {
+  test.setTimeout(150_000);
+  const accounts = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [, owner, reader] = accounts;
+  const files: string[] = [];
+  try {
+    await reader.setViewportSize({ width: 390, height: 844 });
+    const { principal } = await (await reader.request.get(api("session"))).json();
+    for (const kind of ["doc", "slide"]) {
+      const { id } = await call<{ id: string }>(owner, "office.document.create", {
+        kind, name: `Phone review ${kind}`, ...(kind === "doc" ? { text: "Review the budget" } : {}),
+      });
+      files.push(id);
+      const grant = (role: string) => call(owner, "drive.access.grant", { id, subject: { kind: "user", id: principal.user.id }, role });
+      await grant("viewer");
+      await visit(reader, `#/file/${id}`);
+      await saved(reader);
+      const host = reader.locator(".univer-host");
+      const comment = reader.getByRole("button", { name: "Insert comment", exact: true });
+      await expect(reader.getByRole("button", { name: "Print", exact: true })).toBeEnabled();
+      await expect(comment).toHaveCount(0);
+      await expect(host.getByRole("button", { name: /^(New Slide|Insert|Edit)$/ })).toHaveCount(0);
+      await grant("commenter");
+      await expect(comment).toBeEnabled();
+      if (kind === "doc") {
+        await reader.bringToFront();
+        await host.locator("canvas:visible").last().click({ position: { x: 170, y: 85 } });
+        await reader.keyboard.press("ControlOrMeta+a");
+        await comment.click();
+        const submit = reader.getByRole("button", { name: "Add Comment", exact: true });
+        await expect(submit).toBeVisible();
+        await reader.keyboard.type("Please review from my phone");
+        await submit.click();
+        await expect(reader.getByText("Please review from my phone", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+      }
+      await grant("editor");
+      await expect(reader.getByRole("button", { name: "Print", exact: true })).toHaveCount(0);
+      if (kind === "slide") await expect(host.getByRole("button", { name: "New Slide", exact: true })).toBeEnabled();
+      await grant("viewer");
+      await expect(reader.getByRole("button", { name: "Print", exact: true })).toBeEnabled();
+      await expect(comment).toHaveCount(0);
+    }
+  } finally {
+    await visit(reader, "#/files");
+    await remove(owner, ...files);
+    await closeAccounts(accounts);
+  }
+});

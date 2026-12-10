@@ -1,0 +1,4 @@
+/* The SDK filmstrip header only creates slides. Readers still use the thumbnails to navigate. */
+:is(.univer-host[data-can-edit="false"], [data-readonly="true"]) aside:has([data-u-comp="slide-thumbnail-item"]) > header { display: none; }
+
+[data-form-factor="mobile"] :is([data-phone-review], [data-readonly="true"]) aside:has([data-u-comp="slide-thumbnail-item"]) { max-width: 25vw; }

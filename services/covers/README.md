@@ -40,6 +40,7 @@ Start the workspace in another terminal with `WORKSPACE_COVERS_URL=http://127.0.
 | Request | Response |
 | --- | --- |
 | `GET /health/ready` | 200 with `{"ready":true}`, or 503 with `{"ready":false,"reason":"browser"}` or `"page"` |
+| `GET /health/live` | 200 when the service is listening, including when only native Form covers are available |
 | `POST /cover/{unit}` with a JSON snapshot | 200 with PNG bytes and an optional `x-cover-crop` header containing left, top, width and height |
 | `POST /cover/pdf` with `application/pdf` bytes | 200 with crisp 960px page-1 image (`image/webp` when `Accept` prefers WebP, else `image/png`) rendered offline via `pdfjs-dist` inside headless Chromium |
 | Unrenderable snapshot or PDF | 422 |
@@ -47,3 +48,7 @@ Start the workspace in another terminal with `WORKSPACE_COVERS_URL=http://127.0.
 | Temporary renderer failure | 503 |
 
 The units are sheet, doc, slide, board and base. The deployment URL may end in a path prefix. The service accepts up to 64 MiB of JSON, handles one render at a time and permits one waiting render. The browser closes after 90 idle seconds. The main workspace always serves the file-kind icon while a saved file has no picture.
+
+The private `POST /cover/site` accepts `{ files: [{ path, type, content }] }` with base64 contents. It captures the saved `index.html` at 960 × 720 as WebP using the same browser as PDF covers. Each Site uses a fresh context with scripts disabled and network access restricted to the supplied assets.
+
+The internal `POST /cover/form` endpoint draws a 960 × 720 WebP from a saved form title, theme and up to two question labels using native Canvas. It runs independently of Chromium and the Office render page.

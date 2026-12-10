@@ -46,7 +46,7 @@ export const sites: AppManifest = {
   title: (route, _files, t) => route.startsWith("/sites/preview/") ? t("sites.previewTitle") : undefined,
   kinds: [{
     id: SITE_KIND, label: "Site", plural: "Sites", title: "Untitled site", color: "#5069ca", icon: SitesMark, frame: "sheet",
-    View: lazy(() => import("./Editor")), Miniature: SiteMiniature,
+    View: lazy(() => import("./Editor")), Miniature: SiteMiniature, SavedCover: lazy(() => import("./SiteCover")),
     templates: [
       { id: "event", name: "Event", subtitle: "Personal" },
       { id: "club", name: "Club", subtitle: "Personal" },

@@ -73,6 +73,7 @@ export const forms: AppManifest = {
       },
       View: lazy(() => import("./FormFileView")),
       Miniature: FormMiniature,
+      SavedCover: lazy(() => import("./FormCover")),
       templates: [
         { id: "event-registration", name: "Event registration", subtitle: "Events" },
         { id: "customer-feedback", name: "Customer feedback", subtitle: "Feedback" },

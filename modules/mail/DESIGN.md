@@ -88,6 +88,8 @@ What E3 left: Gmail's delegated mailboxes, finding Microsoft 365's shared mailbo
 
 ### Undo before provider submission
 
+The workspace configuration service resolves `mail.undoSendSeconds` for the organization and the authenticated member. The setting is an enum with 5, 10, 15, 20 and 30 second options and a 15-second default. An override belongs to the member in that workspace, across mailboxes. Personal changes use the expected version. Resetting an override resumes inheritance. The scheduler records the effective deadline with the hold, so changing settings or replaying a request cannot move a queued message.
+
 The ordinary composer opts into `undo: true` on the existing send, reply, forward and draft-send operations. Validation runs before scheduling and again under the original principal at dispatch. The workspace stores a sealed temporary envelope and the due time in `mail_send_holds` (migration 827). The task carries only the send ID. Saving the hold and enqueueing the worker share a transaction. SQLite and PostgreSQL both enforce one active send for a provider draft. Cancellation and worker dispatch compare and change the same waiting state. The worker uses the existing send ledger and its provider Message-ID to reconcile a lost provider response. A program can follow the result with `mail.outbox.get`, cancel with `mail.outbox.undo`, and reconcile an uncertain submission with `mail.outbox.retry`. Completed and cancelled envelopes are erased; their receipts follow Mail's delivery retention.
 
 ## E4 as built

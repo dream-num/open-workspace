@@ -1,18 +1,25 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type CSSProperties } from "react";
 import type { AppPageProps } from "@open-workspace/client-core/apps";
 import { ProductBar } from "@open-workspace/client-core/home/bar";
 import { translateText, useT } from "@open-workspace/client-core/i18n";
+import type { WorkspaceFile } from "@open-workspace/client-core/model";
+import { fileAsNow, listFiles } from "@open-workspace/client-core/storage";
 import {
   Check,
   ChevronLeft,
   ClipboardList,
   Eye,
+  Palette,
   Plus,
   Send,
   Sparkles,
   Table,
   Trash2,
+  UserPlus,
+  X,
 } from "@open-workspace/client-core/ui/icons";
+
+const ShareDialog = lazy(() => import("@open-workspace/client-core/sharing/ShareDialog"));
 import {
   formTemplates,
   type FormDefinition,
@@ -20,11 +27,12 @@ import {
   type FormPublishing,
   type FormQuizConfig,
   type FormResponseView,
+  type FormTheme,
   type IdentityCollectionMode,
   type RespondentFormView,
 } from "@open-workspace/forms-contracts";
 import { formsApi, type FormGetResult, type FormListItem } from "./api";
-import { FormBuilder } from "./FormBuilder";
+import { ACCENT_SWATCHES, FormBuilder } from "./FormBuilder";
 import { FormRunner } from "./FormRunner";
 import { PublishDialog } from "./PublishDialog";
 import { ResponsesTab } from "./ResponsesTab";
@@ -47,13 +55,71 @@ function parseFormsRoute(route: string): {
   return { view: "editor", formId, tab: "questions", query };
 }
 
+function TemplateMiniature({ accent, bg, variant }: { accent: string; bg: string; variant: string }) {
+  return (
+    <svg viewBox="0 0 180 120" width="100%" height="100%" aria-hidden preserveAspectRatio="xMidYMid slice">
+      <rect width="180" height="120" fill={bg} />
+      <rect x="22" y="12" width="136" height="30" rx="6" fill="#ffffff" />
+      <rect x="22" y="12" width="136" height="7" rx="3" fill={accent} />
+      <rect x="32" y="25" width="76" height="5" rx="2" fill="#3c4043" opacity=".75" />
+      <rect x="32" y="33" width="52" height="3.5" rx="1.5" fill="#9aa0a6" />
+
+      <rect x="22" y="48" width="136" height="28" rx="6" fill="#ffffff" />
+      {variant === "feedback" ? (
+        <>
+          <rect x="32" y="54" width="60" height="4" rx="2" fill="#5f6368" opacity=".6" />
+          {[0, 1, 2, 3, 4].map((i) => (
+            <circle key={i} cx={40 + i * 22} cy="67" r="5" fill={i < 4 ? accent : "#dadce0"} opacity={i < 4 ? ".85" : "1"} />
+          ))}
+        </>
+      ) : variant === "operations" ? (
+        <>
+          <rect x="32" y="54" width="116" height="4" rx="1.5" fill={accent} opacity=".28" />
+          <rect x="32" y="61" width="54" height="4" rx="1.5" fill="#dadce0" />
+          <rect x="94" y="61" width="22" height="4" rx="1.5" fill="#dadce0" />
+          <rect x="124" y="61" width="24" height="4" rx="1.5" fill={accent} opacity=".55" />
+          <rect x="32" y="68" width="48" height="4" rx="1.5" fill="#dadce0" />
+          <rect x="124" y="68" width="24" height="4" rx="1.5" fill={accent} opacity=".55" />
+        </>
+      ) : variant === "education" ? (
+        <>
+          <circle cx="35" cy="59" r="4.5" fill={accent} />
+          <rect x="46" y="56.5" width="70" height="4.5" rx="2" fill="#5f6368" opacity=".7" />
+          <rect x="124" y="55" width="24" height="8" rx="4" fill={accent} opacity=".2" />
+          <circle cx="35" cy="70" r="4" fill="none" stroke="#9aa0a6" strokeWidth="1.8" />
+          <rect x="46" y="68" width="54" height="4" rx="2" fill="#dadce0" />
+        </>
+      ) : (
+        <>
+          <circle cx="35" cy="59" r="4" fill="none" stroke={accent} strokeWidth="2" />
+          <rect x="46" y="56.5" width="84" height="4.5" rx="2" fill="#dadce0" />
+          <circle cx="35" cy="69" r="4" fill="none" stroke="#bdc1c6" strokeWidth="1.8" />
+          <rect x="46" y="66.5" width="66" height="4.5" rx="2" fill="#e8eaed" />
+        </>
+      )}
+
+      <rect x="22" y="82" width="136" height="26" rx="6" fill="#ffffff" />
+      <rect x="31" y="90" width="8" height="8" rx="2" fill="none" stroke={accent} strokeWidth="2" />
+      <rect x="46" y="92" width="74" height="4.5" rx="2" fill="#dadce0" />
+    </svg>
+  );
+}
+
+const CATEGORY_LABEL: Record<string, string> = {
+  events: "Events",
+  feedback: "Feedback",
+  operations: "Operations",
+  education: "Quiz",
+  hr: "HR",
+};
+
 export default function FormsApp({ app, route }: AppPageProps) {
   const parsed = parseFormsRoute(route);
   if (parsed.view === "respond" && parsed.formId) {
-    return <RespondPage formId={parsed.formId} query={parsed.query} />;
+    return <RespondPage key={parsed.formId} formId={parsed.formId} query={parsed.query} />;
   }
   if (parsed.view === "editor" && parsed.formId) {
-    return <FormWorkspace formId={parsed.formId} initialTab={parsed.tab} backHref="#/forms" />;
+    return <FormWorkspace key={parsed.formId} formId={parsed.formId} initialTab={parsed.tab} backHref="#/forms" />;
   }
   return <FormsHome app={app} />;
 }
@@ -183,7 +249,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
           <div className="fm-templates">
             <button type="button" className="fm-template-card" disabled={busy} onClick={() => void handleCreateBlank()}>
               <div className="fm-template-preview">
-                <Plus size={36} color="currentColor" />
+                <Plus size={38} color="currentColor" />
               </div>
               <span className="fm-template-title">{t("forms.home.blankForm")}</span>
               <span className="fm-template-sub">{t("forms.home.blankSubtitle")}</span>
@@ -191,7 +257,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
 
             {formTemplates.map((tpl) => {
               const tplName = translateText(`forms.template.form.${tpl.id}.name`, tpl.name);
-              const tplSub = translateText(`forms.template.form.${tpl.id}.subtitle`, tpl.category);
+              const tplSub = translateText(`forms.template.form.${tpl.id}.subtitle`, CATEGORY_LABEL[tpl.category] ?? tpl.category);
               return (
                 <button
                   key={tpl.id}
@@ -204,7 +270,11 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                     className="fm-template-preview"
                     style={{ "--fm-tpl-bg": tpl.theme.backgroundColor, "--fm-tpl-accent": tpl.theme.accentColor } as CSSProperties}
                   >
-                    <ClipboardList size={32} color="currentColor" />
+                    <TemplateMiniature
+                      accent={tpl.theme.accentColor}
+                      bg={tpl.theme.backgroundColor}
+                      variant={tpl.category}
+                    />
                   </div>
                   <span className="fm-template-title">{tplName}</span>
                   <span className="fm-template-sub">{tplSub}</span>
@@ -228,8 +298,11 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                 const href = item.role === "respondent"
                   ? `#/forms/${encodeURIComponent(item.id)}/respond`
                   : `#/forms/${encodeURIComponent(item.id)}`;
+                const cardStyle = item.themeAccentColor
+                  ? ({ "--fm-card-accent": item.themeAccentColor } as CSSProperties)
+                  : undefined;
                 return (
-                  <div key={item.id} className="fm-form-card">
+                  <div key={item.id} className="fm-form-card" style={cardStyle}>
                     <div className="fm-form-card-top" />
                     <div className="fm-form-card-body">
                       <a className="fm-form-card-title" href={href}>{item.title}</a>
@@ -237,7 +310,7 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                         <span className={`fm-badge fm-badge-${item.status}`}>{statusLabel(item.status)}</span>
                         {item.quizEnabled && <span className="fm-badge">{t("forms.badge.quiz")}</span>}
                         {typeof item.responseCount === "number" && (
-                          <span>{t("forms.home.responseCount", { count: String(item.responseCount) })}</span>
+                          <span>{t("forms.home.responseCount", { count: item.responseCount })}</span>
                         )}
                       </div>
                     </div>
@@ -253,11 +326,13 @@ function FormsHome({ app }: { app: AppPageProps["app"] }) {
                       {item.role === "editor" && (
                         <button
                           type="button"
-                          className="fm-btn fm-btn-sm fm-btn-danger"
+                          className="fm-btn fm-btn-icon danger"
+                          style={{ marginInlineStart: "auto" }}
                           aria-label={t("forms.action.delete")}
+                          title={t("forms.action.delete")}
                           onClick={() => void handleDelete(item.id)}
                         >
-                          <Trash2 size={12} />
+                          <Trash2 size={14} />
                         </button>
                       )}
                     </div>
@@ -284,18 +359,57 @@ export function FormWorkspace({
   const t = useT();
   const [result, setResult] = useState<FormGetResult | null>(null);
   const [tab, setTab] = useState<"questions" | "responses" | "settings">(initialTab);
+  const [liveTheme, setLiveTheme] = useState<FormTheme | null>(null);
+  const [liveTitle, setLiveTitle] = useState<string | null>(null);
+  const [responseCount, setResponseCount] = useState<number | null>(null);
+  const [saveState, setSaveState] = useState<{ dirty: boolean; saving: boolean }>({ dirty: false, saving: false });
+  const [shareTarget, setShareTarget] = useState<{ file: WorkspaceFile; files: WorkspaceFile[] } | null>(null);
+
+  const handleDirtyChange = useCallback((dirty: boolean, saving: boolean) => {
+    setSaveState({ dirty, saving });
+  }, []);
+
+  const openCollaboratorsShare = async (targetBaseFileId: string) => {
+    try {
+      const [file, files] = await Promise.all([fileAsNow(targetBaseFileId), listFiles()]);
+      const resolved = file ?? files.find((f) => f.id === targetBaseFileId) ?? null;
+      if (resolved) setShareTarget({ file: resolved, files });
+    } catch {
+      // Ignore transient storage errors when opening collaborators dialog.
+    }
+  };
+  const [showThemeDrawer, setShowThemeDrawer] = useState(false);
   const [showPublish, setShowPublish] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Reset tab & transient state cleanly whenever formId or initialTab changes (prevents cross-form state bleed!)
   useEffect(() => {
     setTab(initialTab);
-  }, [initialTab]);
+  }, [formId, initialTab]);
 
   useEffect(() => {
     let alive = true;
+    setResult(null);
+    setLiveTheme(null);
+    setLiveTitle(null);
+    setResponseCount(null);
+    setShowThemeDrawer(false);
+    setShowPublish(false);
     setError(null);
     void formsApi.get(formId).then(
-      (res) => { if (alive) setResult(res); },
+      (res) => {
+        if (!alive) return;
+        setResult(res);
+        if (res.form) {
+          setLiveTheme(res.form.theme);
+          setLiveTitle(res.form.title);
+          if (res.canReadResponses) {
+            void formsApi.summary(res.form.id).then((sum) => {
+              if (alive) setResponseCount(sum.totalResponses);
+            }).catch(() => undefined);
+          }
+        }
+      },
       (err) => { if (alive) setError(err instanceof Error ? err.message : String(err)); },
     );
     return () => { alive = false; };
@@ -336,13 +450,21 @@ export function FormWorkspace({
   }
 
   const form = result.form!;
+  const effectiveTheme = liveTheme ?? form.theme;
+  const fontClass = effectiveTheme.fontStyle === "formal"
+    ? " fm-font-formal"
+    : effectiveTheme.fontStyle === "playful"
+      ? " fm-font-playful"
+      : "";
   const style = {
-    "--fm-accent": form.theme.accentColor || "#673ab7",
-    "--fm-bg": form.theme.backgroundColor || "#f0ebf8",
+    "--fm-accent": effectiveTheme.accentColor || "#673ab7",
+    "--fm-bg": effectiveTheme.backgroundColor || "#f0ebf8",
   } as CSSProperties;
 
   const updateFormState = (updated: FormDefinition) => {
     setResult((prev) => (prev ? { ...prev, form: updated } : prev));
+    setLiveTheme(updated.theme);
+    setLiveTitle(updated.title);
   };
 
   const statusText = form.status === "published"
@@ -352,18 +474,49 @@ export function FormWorkspace({
       : t("forms.status.draft");
 
   return (
-    <div className="fm-shell" style={style}>
+    <div className={`fm-shell${fontClass}`} style={style}>
       <header className="fm-topbar">
         <div className="fm-topbar-row">
           <div className="fm-topbar-left">
-            <a className="fm-btn fm-btn-sm" href={backHref}>
-              <ChevronLeft size={14} /> {t("forms.action.allForms")}
+            <a className="fm-btn fm-btn-sm fm-btn-ghost" href={backHref}>
+              <ChevronLeft size={15} /> {t("forms.action.allForms")}
             </a>
             <ClipboardList size={22} className="fm-topbar-icon" />
-            <strong style={{ fontSize: 16 }}>{form.title}</strong>
+            <strong className="fm-topbar-title">{liveTitle ?? form.title}</strong>
             <span className={`fm-badge fm-badge-${form.status}`}>{statusText}</span>
+            {result.canEdit && tab === "questions" && (
+              <span className="fm-topbar-save-state">
+                {saveState.saving
+                  ? t("forms.builder.savingShort")
+                  : saveState.dirty
+                    ? t("forms.builder.unsavedShort")
+                    : t("forms.builder.savedShort")}
+              </span>
+            )}
           </div>
           <div className="fm-topbar-actions">
+            {result.canEdit && tab === "questions" && (
+              <button
+                type="button"
+                className="fm-btn fm-btn-icon"
+                aria-label={t("forms.builder.themeDrawerTitle")}
+                title={t("forms.builder.themeDrawerTitle")}
+                onClick={() => setShowThemeDrawer((v) => !v)}
+              >
+                <Palette size={18} />
+              </button>
+            )}
+            {result.canEdit && (
+              <button
+                type="button"
+                className="fm-btn fm-btn-icon"
+                aria-label={t("forms.action.shareCollaborators")}
+                title={t("forms.action.shareCollaborators")}
+                onClick={() => void openCollaboratorsShare(form.baseFileId)}
+              >
+                <UserPlus size={18} />
+              </button>
+            )}
             <a className="fm-btn fm-btn-sm" href={`#/file/${encodeURIComponent(form.baseFileId)}`}>
               <Table size={14} /> {t("forms.action.smartTable")}
             </a>
@@ -371,7 +524,7 @@ export function FormWorkspace({
               <Eye size={14} /> {t("forms.action.preview")}
             </a>
             {result.canEdit && (
-              <button type="button" className="fm-btn fm-btn-primary" onClick={() => setShowPublish(true)}>
+              <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" onClick={() => setShowPublish(true)}>
                 <Send size={14} /> {t("forms.action.publish")}
               </button>
             )}
@@ -394,7 +547,10 @@ export function FormWorkspace({
             className={`fm-tab${tab === "responses" ? " active" : ""}`}
             onClick={() => setTab("responses")}
           >
-            {t("forms.tabs.responses")}
+            <span>{t("forms.tabs.responses")}</span>
+            {responseCount !== null && responseCount > 0 && (
+              <span className="fm-tab-count">{responseCount}</span>
+            )}
           </button>
           {result.canEdit && (
             <button
@@ -410,22 +566,122 @@ export function FormWorkspace({
         </div>
       </header>
 
-      {tab === "questions" && (
-        <FormBuilder form={form} canEdit={result.canEdit} onSaved={updateFormState} />
-      )}
-      {tab === "responses" && (
-        <ResponsesTab form={form} canEdit={result.canEdit} onFormUpdated={updateFormState} />
-      )}
-      {tab === "settings" && result.canEdit && (
-        <FormSettingsTab form={form} onSaved={updateFormState} />
-      )}
+      <div className="fm-workspace-body">
+        <div className="fm-workspace-main">
+          {tab === "questions" && (
+            <FormBuilder
+              key={form.id}
+              form={form}
+              canEdit={result.canEdit}
+              liveTheme={effectiveTheme}
+              onThemeChange={setLiveTheme}
+              onTitlePreview={setLiveTitle}
+              onDirtyChange={handleDirtyChange}
+              onToggleThemeDrawer={() => setShowThemeDrawer((v) => !v)}
+              onSaved={updateFormState}
+            />
+          )}
+          {tab === "responses" && (
+            <ResponsesTab
+              key={form.id}
+              form={form}
+              canEdit={result.canEdit}
+              onFormUpdated={updateFormState}
+              onCountChange={setResponseCount}
+            />
+          )}
+          {tab === "settings" && result.canEdit && (
+            <FormSettingsTab key={form.id} form={form} onSaved={updateFormState} />
+          )}
+        </div>
+
+        {/* Live Google Forms-style right-side Theme Drawer */}
+        {showThemeDrawer && result.canEdit && tab === "questions" && (
+          <aside className="fm-theme-drawer" aria-label={t("forms.builder.themeDrawerTitle")}>
+            <div className="fm-theme-drawer-head">
+              <h3><Palette size={17} /> {t("forms.builder.themeDrawerTitle")}</h3>
+              <button type="button" className="fm-btn fm-btn-icon" aria-label={t("forms.action.close")} onClick={() => setShowThemeDrawer(false)}>
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="fm-col" style={{ gap: 8 }}>
+              <strong style={{ fontSize: 13 }}>{t("forms.builder.themeColor")}</strong>
+              <div className="fm-swatch-grid">
+                {ACCENT_SWATCHES.map(([accent, bg]) => {
+                  const selected = effectiveTheme.accentColor === accent;
+                  return (
+                    <button
+                      key={accent}
+                      type="button"
+                      className={`fm-swatch${selected ? " active" : ""}`}
+                      style={{ background: accent }}
+                      aria-label={accent}
+                      onClick={() => setLiveTheme((prev) => ({ ...(prev ?? form.theme), accentColor: accent, backgroundColor: bg }))}
+                    >
+                      {selected && <Check size={14} />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="fm-field" style={{ flex: "none" }}>
+              <label htmlFor="fm-theme-font">{t("forms.builder.fontStyle")}</label>
+              <select
+                id="fm-theme-font"
+                className="fm-select"
+                value={effectiveTheme.fontStyle ?? "default"}
+                onChange={(e) =>
+                  setLiveTheme((prev) => ({
+                    ...(prev ?? form.theme),
+                    fontStyle: e.target.value as FormTheme["fontStyle"],
+                  }))
+                }
+              >
+                <option value="default">{t("forms.builder.fontDefault")}</option>
+                <option value="formal">{t("forms.builder.fontFormal")}</option>
+                <option value="playful">{t("forms.builder.fontPlayful")}</option>
+              </select>
+            </div>
+
+            <div className="fm-field" style={{ flex: "none" }}>
+              <label htmlFor="fm-header-img-url">{t("forms.builder.headerImageLabel")}</label>
+              <input
+                id="fm-header-img-url"
+                className="fm-input"
+                placeholder={t("forms.builder.headerImagePlaceholder")}
+                value={effectiveTheme.headerImageUrl ?? ""}
+                onChange={(e) =>
+                  setLiveTheme((prev) => ({
+                    ...(prev ?? form.theme),
+                    headerImageUrl: e.target.value || undefined,
+                  }))
+                }
+              />
+            </div>
+          </aside>
+        )}
+      </div>
 
       {showPublish && (
         <PublishDialog
+          key={form.id}
           form={form}
           onUpdated={updateFormState}
+          onOpenCollaborators={result.canEdit ? () => void openCollaboratorsShare(form.baseFileId) : undefined}
           onClose={() => setShowPublish(false)}
         />
+      )}
+
+      {shareTarget && (
+        <Suspense fallback={null}>
+          <ShareDialog
+            file={shareTarget.file}
+            files={shareTarget.files}
+            onClose={() => setShareTarget(null)}
+          />
+        </Suspense>
       )}
     </div>
   );
@@ -439,6 +695,12 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQuiz(form.quizConfig);
+    setPub(form.publishing);
+    setPost(form.postSubmit);
+  }, [form.id, form.version]);
 
   const handleSave = async () => {
     setBusy(true);
@@ -464,22 +726,25 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
   return (
     <div className="fm-canvas">
       <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18 }}>{t("forms.settings.quizHeading")}</h2>
-        <label className="fm-toggle">
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.quizHeading")}</h2>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-make-quiz">{t("forms.settings.makeQuiz")}</label>
           <input
+            id="fm-set-make-quiz"
             type="checkbox"
+            className="fm-switch-input"
             checked={quiz.enabled}
             onChange={(e) => setQuiz((prev) => ({ ...prev, enabled: e.target.checked }))}
           />
-          <span>{t("forms.settings.makeQuiz")}</span>
-        </label>
+        </div>
         {quiz.enabled && (
-          <div className="fm-col">
-            <div className="fm-field" style={{ maxWidth: 280 }}>
-              <label htmlFor="fm-release-mode">{t("forms.settings.releaseMode")}</label>
+          <div className="fm-col" style={{ gap: 6 }}>
+            <div className="fm-setting-row">
+              <label className="fm-setting-label" htmlFor="fm-release-mode">{t("forms.settings.releaseMode")}</label>
               <select
                 id="fm-release-mode"
                 className="fm-select"
+                style={{ maxWidth: 280 }}
                 value={quiz.releaseMode}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, releaseMode: e.target.value as "immediately" | "after_review" }))}
               >
@@ -487,33 +752,38 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
                 <option value="after_review">{t("forms.settings.releaseAfterReview")}</option>
               </select>
             </div>
-            <label className="fm-toggle">
+            <div className="fm-setting-row">
+              <label className="fm-setting-label" htmlFor="fm-set-pts">{t("forms.settings.showPointValues")}</label>
               <input
+                id="fm-set-pts"
                 type="checkbox"
+                className="fm-switch-input"
                 checked={quiz.showPointValues}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showPointValues: e.target.checked }))}
               />
-              <span>{t("forms.settings.showPointValues")}</span>
-            </label>
-            <label className="fm-toggle">
+            </div>
+            <div className="fm-setting-row">
+              <label className="fm-setting-label" htmlFor="fm-set-corr">{t("forms.settings.showCorrectAnswers")}</label>
               <input
+                id="fm-set-corr"
                 type="checkbox"
+                className="fm-switch-input"
                 checked={quiz.showCorrectAnswers}
                 onChange={(e) => setQuiz((prev) => ({ ...prev, showCorrectAnswers: e.target.checked }))}
               />
-              <span>{t("forms.settings.showCorrectAnswers")}</span>
-            </label>
+            </div>
           </div>
         )}
       </div>
 
       <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18 }}>{t("forms.settings.responsesHeading")}</h2>
-        <div className="fm-field" style={{ maxWidth: 300 }}>
-          <label htmlFor="fm-identity-mode">{t("forms.settings.collectIdentity")}</label>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.responsesHeading")}</h2>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-identity-mode">{t("forms.settings.collectIdentity")}</label>
           <select
             id="fm-identity-mode"
             className="fm-select"
+            style={{ maxWidth: 280 }}
             value={pub.collectIdentity}
             onChange={(e) => setPub((prev) => ({ ...prev, collectIdentity: e.target.value as IdentityCollectionMode }))}
           >
@@ -523,48 +793,58 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
           </select>
         </div>
 
-        <label className="fm-toggle">
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-anon">{t("forms.settings.anonymousInternal")}</label>
           <input
+            id="fm-set-anon"
             type="checkbox"
+            className="fm-switch-input"
             checked={pub.anonymousInternal}
             onChange={(e) => setPub((prev) => ({ ...prev, anonymousInternal: e.target.checked }))}
           />
-          <span>{t("forms.settings.anonymousInternal")}</span>
-        </label>
-        <label className="fm-toggle">
+        </div>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-limit1">{t("forms.settings.limitOneResponse")}</label>
           <input
+            id="fm-set-limit1"
             type="checkbox"
+            className="fm-switch-input"
             checked={pub.limitOneResponse}
             onChange={(e) => setPub((prev) => ({ ...prev, limitOneResponse: e.target.checked }))}
           />
-          <span>{t("forms.settings.limitOneResponse")}</span>
-        </label>
-        <label className="fm-toggle">
+        </div>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-edit">{t("forms.settings.allowEditAfterSubmit")}</label>
           <input
+            id="fm-set-edit"
             type="checkbox"
+            className="fm-switch-input"
             checked={pub.allowEditAfterSubmit}
             onChange={(e) => setPub((prev) => ({ ...prev, allowEditAfterSubmit: e.target.checked }))}
           />
-          <span>{t("forms.settings.allowEditAfterSubmit")}</span>
-        </label>
-        <label className="fm-toggle">
+        </div>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-shuffle">{t("forms.settings.shuffleQuestions")}</label>
           <input
+            id="fm-set-shuffle"
             type="checkbox"
+            className="fm-switch-input"
             checked={Boolean(pub.shuffleQuestions)}
             onChange={(e) => setPub((prev) => ({ ...prev, shuffleQuestions: e.target.checked }))}
           />
-          <span>{t("forms.settings.shuffleQuestions")}</span>
-        </label>
-        <label className="fm-toggle">
+        </div>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-notify">{t("forms.settings.notifyOwners")}</label>
           <input
+            id="fm-set-notify"
             type="checkbox"
+            className="fm-switch-input"
             checked={pub.notifyOwners}
             onChange={(e) => setPub((prev) => ({ ...prev, notifyOwners: e.target.checked }))}
           />
-          <span>{t("forms.settings.notifyOwners")}</span>
-        </label>
+        </div>
 
-        <div className="fm-row" style={{ flexWrap: "wrap", gap: 16 }}>
+        <div className="fm-row" style={{ gap: 16, paddingBlockStart: 8 }}>
           <div className="fm-field" style={{ maxWidth: 200 }}>
             <label htmlFor="fm-max-responses">{t("forms.settings.maxResponses")}</label>
             <input
@@ -598,7 +878,7 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
       </div>
 
       <div className="fm-card fm-col">
-        <h2 style={{ margin: 0, fontSize: 18 }}>{t("forms.settings.postSubmitHeading")}</h2>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 500 }}>{t("forms.settings.postSubmitHeading")}</h2>
         <div className="fm-field">
           <label htmlFor="fm-confirm-msg">{t("forms.settings.confirmationMessage")}</label>
           <textarea
@@ -609,29 +889,33 @@ function FormSettingsTab({ form, onSaved }: { form: FormDefinition; onSaved: (fo
             onChange={(e) => setPost((prev) => ({ ...prev, confirmationMessage: e.target.value }))}
           />
         </div>
-        <label className="fm-toggle">
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-copy">{t("forms.settings.sendResponseCopy")}</label>
           <input
+            id="fm-set-copy"
             type="checkbox"
+            className="fm-switch-input"
             checked={post.sendCopyToRespondent}
             onChange={(e) => setPost((prev) => ({ ...prev, sendCopyToRespondent: e.target.checked }))}
           />
-          <span>{t("forms.settings.sendResponseCopy")}</span>
-        </label>
-        <label className="fm-toggle">
+        </div>
+        <div className="fm-setting-row">
+          <label className="fm-setting-label" htmlFor="fm-set-another">{t("forms.settings.showSubmitAnother")}</label>
           <input
+            id="fm-set-another"
             type="checkbox"
+            className="fm-switch-input"
             checked={post.showSubmitAnother}
             onChange={(e) => setPost((prev) => ({ ...prev, showSubmitAnother: e.target.checked }))}
           />
-          <span>{t("forms.settings.showSubmitAnother")}</span>
-        </label>
+        </div>
       </div>
 
       {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
       {error && <div className="fm-banner fm-banner-error" role="alert">{error}</div>}
 
       <div className="fm-row" style={{ justifyContent: "flex-end" }}>
-        <button type="button" className="fm-btn fm-btn-primary" disabled={busy} onClick={() => void handleSave()}>
+        <button type="button" className="fm-btn fm-btn-primary fm-btn-pill" disabled={busy} onClick={() => void handleSave()}>
           <Check size={14} /> {t("forms.action.save")}
         </button>
       </div>

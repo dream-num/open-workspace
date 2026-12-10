@@ -1,0 +1,174 @@
+import assert from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import type { PendingMention } from "@open-workspace/core/mention";
+import type { NotificationPage } from "@open-workspace/core/notification";
+import { startTestPostgres } from "@open-workspace/database/testing/postgres";
+import { accountsServer, type Headers } from "./testing.ts";
+
+/*
+ * Mentions held before their people are told (MN1, decision 0094), through the server as it is put together, on both
+ * databases, over HTTP as the page calls it and over MCP as a program does. A module publishes its mention and that
+ * is all it does: here the notifications module's test fixture, for a comment of a real Drive folder, and To-dos, for a
+ * related member. The package's scenarios, by name: a mention is told only after the organization's delay; one undone
+ * or removed before it ends is never told; the delay is held on the server, so a program's mention is held the same
+ * way; whoever lost access to the place meanwhile is told nothing; a delay of 0 tells at once.
+ */
+
+const MODULES = "files,drive,organization,authorization,admin,localization,notifications,notificationsfixture,calendar,todos";
+const DELAY_SECONDS = 2;
+
+async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
+  const end = Date.now() + timeout;
+  for (;;) {
+    const value = await what();
+    if (done(value)) return value;
+    if (Date.now() > end) throw new Error(`Waited ${timeout} ms in vain; last: ${JSON.stringify(value)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+/** Longer than the delay and the worker's passes after it: what is not told by then is not told. */
+const pastTheDelay = () => new Promise((resolve) => setTimeout(resolve, DELAY_SECONDS * 1000 + 1500));
+
+interface Pending { mentions: PendingMention[]; delaySeconds: number }
+interface Held { type: string; subject?: string; data: Record<string, unknown> }
+
+async function workspace(context: TestContext, database: "sqlite" | "postgres") {
+  const pg = database === "postgres" ? await startTestPostgres() : undefined;
+  let server: Awaited<ReturnType<typeof accountsServer>>;
+  try {
+    server = await accountsServer(context, {
+      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+      ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
+    });
+  } catch (error) {
+    await pg?.stop();
+    throw error;
+  }
+  if (pg) context.after(() => pg.stop());
+  const ok = async <T>(id: string, input: object, headers: Headers): Promise<T> => {
+    const answer = await server.capability(id, input, headers);
+    assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+    return answer.body as T;
+  };
+  const tool = async <T>(id: string, input: object, headers: Headers): Promise<{ isError?: boolean; value: T }> => {
+    const result = (await server.mcp("tools/call", { name: id.replaceAll(".", "_"), arguments: input }, headers)).body.result as { isError?: boolean; content: { text: string }[] };
+    return { ...(result.isError ? { isError: true } : {}), value: (result.isError ? result.content[0].text : JSON.parse(result.content[0].text)) as T };
+  };
+  const hedy = await server.person("hedy", "owner");
+  const ada = await server.person("ada", "member");
+  const bob = await server.person("bob", "member");
+  const pending = (who: Headers) => ok<Pending>("notifications.mention.pending", {}, who);
+  const list = (who: Headers) => ok<NotificationPage>("notifications.notification.list", {}, who);
+  const events = async (type: string): Promise<Held[]> => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 }))
+    .map((event) => ({ type: event.type, subject: event.subject, data: event.data as Record<string, unknown> })).reverse();
+  const delay = async (seconds: number, expectedVersion: number) => ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: seconds, expectedVersion }, hedy);
+  return { ...server, ok, tool, hedy, ada, bob, pending, list, events, delay };
+}
+
+for (const database of ["sqlite", "postgres"] as const) {
+test(database + ": a mention is told only after the organization's delay, and one undone, removed or no longer readable before it ends is never told, over HTTP and MCP", async (context) => {
+  const { app, ok, tool, capability, hedy, ada, bob, pending, list, events, delay } = await workspace(context, database);
+  // The default is Gmail's five seconds; an administrator changes it, within 0 to 30, and nobody else does.
+  assert.equal((await pending(ada)).delaySeconds, 5);
+  assert.equal((await capability("admin.setting.change", { key: "notifications.mention.delaySeconds", value: 31, expectedVersion: 0 }, hedy)).status, 400);
+  assert.equal((await capability("admin.setting.change", { key: "notifications.mention.delaySeconds", value: 1, expectedVersion: 0 }, ada)).status, 403);
+  await delay(DELAY_SECONDS, 0);
+  // Where the mentions are made: a folder of Ada's that Bob may read.
+  const folder = await ok<{ id: string }>("drive.folder.create", { name: "Launch plan" }, ada);
+  await ok("drive.access.grant", { id: folder.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  // The program signed in for Ada: what she does in the page, it does over MCP.
+  const program = await app("Ada's assistant", ada);
+  const mentionBob = (comment: string, who: Headers = ada) => ok("notificationsfixture.mention.create", { user: "bob", file: folder.id, comment }, who);
+
+  /* ---- Told after the delay, once. ---- */
+  await mentionBob("c1");
+  const { mentions: [held] } = await until(() => pending(ada), (answer) => answer.mentions.length === 1);
+  assert.deepEqual({ ...held, id: "", createdAt: 0, dueAt: 0 }, { id: "", person: { id: "bob", name: "bob" }, app: "notificationsfixture", resource: { type: "drive.file", id: folder.id }, anchor: { kind: "comment", id: "c1" }, createdAt: 0, dueAt: 0 });
+  assert.equal(held.dueAt - held.createdAt, DELAY_SECONDS * 1000);
+  // Recorded, and nobody told: Bob's list and count are empty, and he reads nothing of what is held.
+  assert.deepEqual([(await list(bob)).notifications.length, (await ok<{ unread: number }>("notifications.notification.count", {}, bob)).unread], [0, 0]);
+  assert.deepEqual((await pending(bob)).mentions, []);
+  // The program reads the same over MCP.
+  const overMcp = await tool<Pending>("notifications.mention.pending", {}, program.headers);
+  assert.deepEqual([overMcp.isError, overMcp.value], [undefined, { mentions: [held], delaySeconds: DELAY_SECONDS }]);
+  const told = await until(() => list(bob), (page) => page.notifications.length === 1);
+  assert.deepEqual([told.unread, told.notifications[0].title, told.notifications[0].category, told.notifications[0].link], [1, "ada mentioned you in a comment", "mention", `/d/${folder.id}`]);
+  assert.ok(told.notifications[0].at >= held.dueAt, "told no earlier than when the delay ended");
+  await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+  assert.deepEqual((await events("notifications.mention.held")).map((event) => [event.subject, event.data.mention, event.data.person, event.data.dueAt]), [["ada", held.id, "bob", held.dueAt]]);
+  assert.deepEqual(await until(() => events("notifications.mention.told"), (found) => found.length === 1), [{ type: "notifications.mention.told", subject: "ada", data: { mention: held.id, person: "bob" } }]);
+  // Told, it is too late to undo: over HTTP and over MCP alike.
+  assert.equal((await capability("notifications.mention.undo", { mention: held.id }, ada)).status, 404);
+  assert.equal((await tool("notifications.mention.undo", { mention: held.id }, program.headers)).isError, true);
+
+  /* ---- Undone before the delay ends: by the page over HTTP, by a program over MCP, and by nobody else. ---- */
+  await mentionBob("c2");
+  const [second] = (await until(() => pending(ada), (answer) => answer.mentions.length === 1)).mentions;
+  assert.equal((await capability("notifications.mention.undo", { mention: second.id }, bob)).status, 404);
+  assert.equal((await capability("notifications.mention.undo", { mention: second.id }, hedy)).status, 404);
+  assert.deepEqual(await ok("notifications.mention.undo", { mention: second.id }, ada), { mention: second });
+  // A program's own mention is held the same way, and it takes it back itself.
+  const made = await tool<{ event: string }>("notificationsfixture.mention.create", { user: "bob", file: folder.id, comment: "c3" }, program.headers);
+  assert.equal(made.isError, undefined, JSON.stringify(made.value));
+  const [third] = (await until(() => tool<Pending>("notifications.mention.pending", {}, program.headers), (answer) => answer.value.mentions.length === 1)).value.mentions;
+  assert.equal(third.anchor?.id, "c3");
+  const undone = await tool<{ mention: PendingMention }>("notifications.mention.undo", { mention: third.id }, program.headers);
+  assert.deepEqual([undone.isError, undone.value.mention.id], [undefined, third.id]);
+  assert.deepEqual((await pending(ada)).mentions, []);
+
+  /* ---- Removed from its text before the delay ends. ---- */
+  await mentionBob("c4");
+  const [fourth] = (await until(() => pending(ada), (answer) => answer.mentions.length === 1)).mentions;
+  await ok("notificationsfixture.mention.remove", { user: "bob", file: folder.id, comment: "c4" }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+
+  /* ---- Bob loses access to the place before the delay ends. ---- */
+  await mentionBob("c5");
+  const [fifth] = (await until(() => pending(ada), (answer) => answer.mentions.length === 1)).mentions;
+  await ok("drive.access.revoke", { id: folder.id, subject: { kind: "user", id: "bob" } }, ada);
+  await until(() => events("notifications.mention.dropped"), (found) => found.length === 4);
+  await pastTheDelay();
+  // None of the four reached Bob: his list still holds the first mention and nothing else.
+  assert.deepEqual((await list(bob)).notifications.map((entry) => entry.id), [told.notifications[0].id]);
+  assert.deepEqual((await events("notifications.mention.dropped")).map((event) => [event.subject, event.data.mention, event.data.reason]),
+    [["ada", second.id, "undone"], ["ada", third.id, "undone"], ["ada", fourth.id, "removed"], ["ada", fifth.id, "access"]]);
+  assert.equal((await events("notifications.mention.told")).length, 1);
+
+  /* ---- A delay of 0 tells at once and holds nothing. ---- */
+  await delay(0, 1);
+  await ok("drive.access.grant", { id: folder.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  await mentionBob("c6");
+  await until(() => list(bob), (page) => page.notifications.length === 2, 3_000);
+  assert.deepEqual(await pending(ada), { mentions: [], delaySeconds: 0 });
+  assert.equal((await events("notifications.mention.held")).length, 5);
+});
+
+test(database + ": To-dos gets the delay, the undo and the cancellation from its mention events alone", async (context) => {
+  const { ok, ada, bob, pending, list, events, delay } = await workspace(context, database);
+  await delay(DELAY_SECONDS, 0);
+  const todo = await ok<{ id: string }>("todos.item.create", { title: "Draft the press release" }, ada);
+  // Ada adds Bob with @ and takes him out again before the delay ends: he is told nothing.
+  await ok("todos.item.update", { item: todo.id, related: ["bob"] }, ada);
+  const [first] = (await until(() => pending(ada), (answer) => answer.mentions.length === 1)).mentions;
+  assert.deepEqual([first.app, first.person.id, first.resource, first.anchor], ["todos", "bob", { type: "todos.item", id: todo.id }, undefined]);
+  await ok("todos.item.update", { item: todo.id, related: [] }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+  assert.deepEqual((await events("todos.mention.removed")).map((event) => event.data), [{ mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "todos.item", id: todo.id } } }]);
+  // Added again and undone from the notice: still nothing.
+  await ok("todos.item.update", { item: todo.id, related: ["bob"] }, ada);
+  const [again] = (await until(() => pending(ada), (answer) => answer.mentions.length === 1)).mentions;
+  await ok("notifications.mention.undo", { mention: again.id }, ada);
+  // A to-do deleted with someone still held for it: dropped with it.
+  const other = await ok<{ id: string }>("todos.item.create", { title: "Book the room", related: ["bob"] }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 1);
+  await ok("todos.item.delete", { item: other.id }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+  await pastTheDelay();
+  assert.deepEqual((await list(bob)).notifications.filter((entry) => entry.category === "mention"), []);
+  assert.deepEqual((await events("notifications.mention.dropped")).map((event) => event.data.reason), ["removed", "undone", "removed"]);
+  // Left in place, the mention is told when the delay ends, with the to-do as where it leads.
+  const kept = await ok<{ id: string }>("todos.item.create", { title: "Send the invitations", related: ["bob"] }, ada);
+  const told = await until(() => list(bob), (page) => page.notifications.some((entry) => entry.category === "mention"));
+  assert.deepEqual(told.notifications.filter((entry) => entry.category === "mention").map((entry) => [entry.app, entry.title, entry.resource]), [["todos", "ada mentioned you", { type: "todos.item", id: kept.id }]]);
+});
+}

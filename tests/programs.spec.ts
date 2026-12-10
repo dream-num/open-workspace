@@ -248,6 +248,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_device_list", "notifications_device_register", "notifications_device_revoke", "notifications_device_unregister",
     "notifications_notification_count", "notifications_notification_list", "notifications_notification_read", "notifications_notification_remove",
     "notifications_notification_test", "notifications_preference_get", "notifications_preference_update", "notifications_status_get",
+    // A person's own held mentions, listed and undone before the organization's delay ends (MN1).
+    "notifications_mention_pending", "notifications_mention_undo",
     // Administrators' notices are refused to anyone else; how the organization's own mail leaves is administration (K3).
     "notifications_notice_send", "notifications_notice_list",
     // BP62 Part K: Unified Attention inbox, pacing card, detail panel, snooze/dismiss/mute, and digest (admin sweep/metrics/capalerts follow workspace.mcpAdministration).

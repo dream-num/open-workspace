@@ -227,7 +227,7 @@ export const notifications: ServerModule = {
       : undefined;
     sweepTimer?.unref();
     return {
-      capabilities: [...notificationCapabilities(service, pushAllowed), ...notices, ...attentionCapabilities(attention)],
+      capabilities: [...notificationCapabilities(service, pushAllowed, holds), ...notices, ...attentionCapabilities(attention)],
       close() {
         if (sweepTimer) clearInterval(sweepTimer);
         for (const provider of providers) provider.close?.();

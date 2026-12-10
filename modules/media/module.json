@@ -1,14 +1,46 @@
 {
-  "name": "Image and video editors",
-  "description": "Editing images and videos as files in Drive.",
+  "name": "Image editor",
+  "description": "Cuts and turns pictures kept in Drive, without changing the original.",
   "order": 60,
   "requires": [
     "drive"
   ],
   "translations": {
     "zh-CN": {
-      "name": "图片和视频编辑",
-      "description": "在云端硬盘中编辑图片和视频文件。"
+      "name": "图片编辑",
+      "description": "裁剪和旋转云端硬盘中的图片，不改动原图。"
+    },
+    "zh-TW": {
+      "name": "圖片編輯",
+      "description": "裁剪和旋轉雲端硬碟中的圖片，不變更原圖。"
+    },
+    "ja-JP": {
+      "name": "画像編集",
+      "description": "ドライブ内の画像を、元の画像を変更せずに切り抜き、回転します。"
+    },
+    "ko-KR": {
+      "name": "이미지 편집",
+      "description": "원본을 변경하지 않고 드라이브의 이미지를 자르고 회전합니다."
+    },
+    "de-DE": {
+      "name": "Bildbearbeitung",
+      "description": "Bilder in Drive zuschneiden und drehen, ohne das Original zu ändern."
+    },
+    "fr-FR": {
+      "name": "Retouche d'images",
+      "description": "Recadrez et faites pivoter les images de Drive sans modifier l'original."
+    },
+    "es-ES": {
+      "name": "Editor de imágenes",
+      "description": "Recorta y gira las imágenes de Drive sin cambiar el original."
+    },
+    "pt-BR": {
+      "name": "Editor de imagens",
+      "description": "Corte e gire as imagens do Drive sem alterar o original."
+    },
+    "ar-SA": {
+      "name": "محرر الصور",
+      "description": "قص الصور المحفوظة في Drive وتدويرها من دون تغيير الأصل."
     }
   }
 }

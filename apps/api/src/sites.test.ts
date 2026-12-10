@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { embedHtmlAiDisclosure } from "@open-workspace/core/ai-disclosure";
 import { installed } from "./server.ts";
 import { SITES_REPOSITORY, type SitesRepository } from "@open-workspace/sites-server/repository";
 import type { Token } from "@open-workspace/server-core/module";
@@ -19,19 +20,23 @@ import { accountsServer, type Headers } from "./testing.ts";
 const ORIGIN = "http://sites.localhost:4998";
 const onOrigin = { host: "sites.localhost:4998" };
 
-async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>, policy?: AgentPolicy) {
+async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>, policy?: AgentPolicy,
+  withRepository?: (repository: SitesRepository) => SitesRepository) {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let made: Awaited<ReturnType<typeof accountsServer>>;
   try {
-    const available = (beforeSiteWrite || policy) && installed.map((module) => module.manifest.id !== "sites" ? module : {
+    const available = (beforeSiteWrite || policy || withRepository) && installed.map((module) => module.manifest.id !== "sites" ? module : {
       ...module, manifest: { ...module.manifest, requires: [...module.manifest.requires ?? [], ...(policy ? [CAPABILITIES] : [])] },
       start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
         if (policy) services.get(CAPABILITIES).registerAgentPolicy(policy);
-        if (!beforeSiteWrite) return module.start(host, services);
+        if (!beforeSiteWrite && !withRepository) return module.start(host, services);
         const repository = services.get(SITES_REPOSITORY);
-        const gated: SitesRepository = { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } };
+        const gated: SitesRepository = beforeSiteWrite
+          ? { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } }
+          : repository;
+        const provided = withRepository?.(gated) ?? gated;
         return module.start(host, { ...services, get<T>(token: Token<T>): T {
-          return token.key === SITES_REPOSITORY.key ? gated as T : services.get(token);
+          return token.key === SITES_REPOSITORY.key ? provided as T : services.get(token);
         } });
       },
     });
@@ -61,6 +66,30 @@ async function server(context: Parameters<typeof accountsServer>[0], database: "
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: publishing imported disclosure without Models keeps the notice outside the page`, async (context) => {
+  const { capability, person, frame, fetchOnOrigin } = await server(context, database);
+  const owner = await person("ada", "member");
+  const source = "<main><p>Guide</p><div role='note'>Written by the editor</div></main>";
+  const imported = embedHtmlAiDisclosure(source, { modelUse: "import", contentKind: "published", generatedAt: "2026-12-07T06:00:00Z",
+    humanEdited: false, explicitBanner: true, implicitMetadata: false });
+  const created = await capability("sites.project.create", { name: "Guide", files: [
+    { path: "index.html", content: source }, { path: "details.html", content: imported },
+  ] }, owner);
+  assert.equal(created.status, 200);
+  const site = created.body.id;
+  const draft = await frame({ site, version: 1, page: "details.html" }, owner);
+  assert.equal(draft.status, 200);
+  assert.equal(draft.body.aiNotice, undefined);
+  assert.doesNotMatch((await fetchOnOrigin(draft.body.url)).body, /data-open-workspace-ai-banner/);
+  assert.equal((await capability("sites.release.publish", { site }, owner)).status, 200);
+  const released = await frame({ site, page: "details.html" }, owner);
+  assert.equal(released.status, 200);
+  assert.equal(released.body.aiNotice, "Contains AI-generated content");
+  const html = (await fetchOnOrigin(released.body.url)).body;
+  assert.doesNotMatch(html, /data-open-workspace-ai-banner/);
+  assert.match(html, /Written by the editor/);
+});
+
 test(`${database}: editors read and replace one authored Site element at a fixed revision over HTTP and MCP`, async (context) => {
   const { capability, tool, person } = await server(context, database);
   const owner = await person("ada", "admin"), other = await person("grace", "member");
@@ -492,6 +521,43 @@ test(`${database}: saving cell markup keeps the draft when the agent cannot requ
   assert.equal(draft.error, false, String(draft.body));
   assert.deepEqual(draft.body.cellProposals, { pending: 0, skipped: 1 });
   assert.deepEqual((await capability("sites.proposal.list", { site: draft.body.id }, owner)).body, []);
+});
+
+test(`${database}: a proposal outage returns the committed Site and reports missing binding proposals`, async (context) => {
+  let fail: "list" | "write" | undefined = "list";
+  const { capability, person, app, tool } = await server(context, database, undefined, undefined, repository => ({
+    ...repository,
+    async proposals(workspace, site) {
+      if (fail === "list") throw new Error("Proposal storage unavailable");
+      return repository.proposals(workspace, site);
+    },
+    atomically(work) {
+      return repository.atomically(store => work({ ...store, async putProposal(proposal) {
+        if (fail === "write" && (proposal.content.target as { cell: string }).cell === "B4") throw new Error("Proposal write unavailable");
+        return store.putProposal(proposal);
+      } }));
+    },
+  }));
+  const owner = await person("ada", "member");
+  const agent = await app("Builder", owner);
+  const files = [{ path: "index.html", content: '<output data-univer-cell-text="book:sheet:B3"></output><output data-univer-cell-text="book:sheet:B4"></output>' }];
+  const draft = await tool("sites_project_create", { name: "Quote", files }, agent.headers);
+  assert.equal(draft.error, false, String(draft.body));
+  assert.equal(draft.body.version, 1);
+  assert.deepEqual(draft.body.cellProposals, { pending: 0, skipped: 2 });
+  assert.equal(draft.body.pendingBindings, undefined);
+  const site = draft.body.id;
+  fail = "write";
+  const updated = await capability("sites.draft.update", { site, baseVersion: 1, files }, owner);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.version, 2);
+  assert.deepEqual(updated.body.cellProposals, { pending: 1, skipped: 1 });
+  fail = undefined;
+  assert.equal((await capability("sites.proposal.list", { site }, owner)).body.length, 1);
+  const retried = await capability("sites.draft.update", { site, baseVersion: updated.body.version, files }, owner);
+  assert.equal(retried.status, 200);
+  assert.deepEqual(retried.body.cellProposals, { pending: 2, skipped: 0 });
+  assert.equal((await capability("sites.proposal.list", { site }, owner)).body.length, 2);
 });
 
 test(`${database}: proposals from agents change nothing until a person accepts them (SAT-14 step 3)`, async (context) => {

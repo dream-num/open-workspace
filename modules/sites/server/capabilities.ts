@@ -3,10 +3,10 @@ import { roles, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
-import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import {
   defaultTheme, isPage, proposalKinds, SITE_KIND, sitesAddresses,
-  type BindingState, type ProposalKind, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
+  type BindingState, type DataBinding, type ProposalKind, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
 } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
 import { confirmedActOf, holdToConfirmed, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
@@ -267,10 +267,13 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const releaseMedia = new Map((canPreview ? [] : release?.media ?? []).map((file) => [file.path, file]));
     const visibleFiles = shown.files.map((file) => releaseMedia.get(file.path) ?? file);
     const publicAllowed = Boolean(project.publicAccess) && (await options.publicPublishingAllowed?.(context.workspace) ?? false);
+    const pendingBindings = rights.canEdit
+      ? await repository.proposals(context.workspace, id).then(rows => rows.filter(p => p.kind === "binding" && p.state === "open").length).catch(() => undefined)
+      : undefined;
     return {
       id, name: entry.name, address: project.address, version: shown.version, files: rights.canEdit ? visibleFiles : visibleFiles.map(({ driveFile: _source, ...file }) => file),
-      ...(rights.canEdit && { linkedSheets: new Set(shown.settings.bindings?.map(binding => binding.source.id)).size,
-        pendingBindings: (await repository.proposals(context.workspace, id)).filter(p => p.kind === "binding" && p.state === "open").length }),
+      ...(rights.canEdit && { linkedSheets: new Set(shown.settings.bindings?.map(binding => binding.source.id)).size }),
+      ...(pendingBindings !== undefined && { pendingBindings }),
       theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
       publicAccess: Boolean(project.publicAccess),
       customDomain: project.customDomain ?? null,
@@ -287,7 +290,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     };
   }
 
-  async function proposeCells(context: ExecutionContext, site: string, version: number, prepared: Awaited<ReturnType<Drafts["prepare"]>>) {
+  async function proposeCells(context: ExecutionContext, site: string, version: number, prepared: Awaited<ReturnType<Drafts["prepare"]>>, bindings: DataBinding[] = []) {
     const cells = new Map<string, ReturnType<typeof declaredCells>[number]>();
     for (const { file, bytes } of prepared) {
       if (!bytes || !isPage(file.path)) continue;
@@ -297,13 +300,16 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       }
     }
     if (!cells.size) return {};
-    const snapshot = await drafts.version(context.workspace, site, version);
-    const existing = await repository.proposals(context.workspace, site);
+    for (const binding of bindings) {
+      if ("cell" in binding.target) cells.delete(JSON.stringify([binding.source.id, binding.sheet.id, binding.target.cell]));
+    }
+    if (!cells.size) return { cellProposals: { pending: 0, skipped: 0 } };
+    const existing = await repository.proposals(context.workspace, site).catch(() => undefined);
+    if (!existing) return { cellProposals: { pending: 0, skipped: cells.size } };
     const { idempotencyKey: _outer, ...caller } = context;
-    let remaining = Math.max(0, 50 - (snapshot?.settings.bindings?.length ?? 0) - existing.filter(p => p.kind === "binding" && p.state === "open").length);
+    let remaining = Math.max(0, 50 - bindings.length - existing.filter(p => p.kind === "binding" && p.state === "open").length);
     let pending = 0, skipped = 0;
     for (const [key, cell] of cells) {
-      if (snapshot?.settings.bindings?.some(b => b.source.id === cell.source && b.sheet.id === cell.sheet && "cell" in b.target && b.target.cell === cell.cell)) continue;
       const prior = existing.find(p => p.kind === "binding" && p.content.source === cell.source && p.content.sheet === cell.sheet
         && (p.content.target as { cell?: string } | undefined)?.cell === cell.cell && (p.content.direction ?? "read") === cell.direction);
       if (prior) { if (prior.state === "open") pending++; continue; }
@@ -315,8 +321,8 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
         const result = await options.registry.execute("sites.proposal.create", { site, kind: "binding", content },
           { ...caller, idempotencyKey: `cells:${site}:${version}:${suffix}:${cell.direction}` }) as { state?: string };
         if (result?.state === "open") { pending++; remaining--; } else skipped++;
-      } catch (error) {
-        if (!isWorkspaceError(error)) throw error;
+      } catch {
+        // The draft is already committed. Surface each failed proposal without asking the caller to repeat the save.
         skipped++;
       }
     }
@@ -330,7 +336,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const incoming = upload ? { ...change, files: await options.assets.bundle(context, upload, limits.uploadBytes ?? limits.bytes) } : change;
     const prepared = await drafts.prepare(context, incoming);
     const made = await drafts.change(context, id, baseVersion, incoming, limits, { upload, prepared });
-    return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)), ...await proposeCells(context, id, made.version, prepared) };
+    return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)), ...await proposeCells(context, id, made.version, prepared, made.settings.bindings) };
   }
 
   async function pageHtml(context: ExecutionContext, site: string, path: string, number: number) {

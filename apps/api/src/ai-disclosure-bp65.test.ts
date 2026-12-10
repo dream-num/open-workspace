@@ -496,7 +496,8 @@ for (const engine of engines) {
     // Imported HTML may carry attribution without displaying a label of its own.
     const manual = '<html><body><h1>Guide</h1><div role="note">Written by the editor</div></body></html>';
     const marked = embedHtmlAiDisclosure(manual, { explicitBanner: true, modelUse: "sites.agent.write", contentKind: "published", generatedAt: "2026-12-07T06:00:00Z", humanEdited: false });
-    for (const [content, expected] of [[marked, true], [manual, false]] as const) {
+    const bannerOnly = embedHtmlAiDisclosure(manual, { explicitBanner: true, implicitMetadata: false, modelUse: "sites.agent.write", contentKind: "published", generatedAt: "2026-12-07T06:00:00Z", humanEdited: false });
+    for (const [content, expected, noticeExpected] of [[marked, true, true], [bannerOnly, false, true], [manual, false, false]] as const) {
       const created = await ws.capability("sites.project.create", { name: "Imported guide", files: [{ path: "index.html", content }] }, ada);
       assert.equal(created.status, 200);
       const audit = await ws.capability("models.disclosure.audit.list", { resourceType: "sites.site", resourceId: created.body.id }, ada);
@@ -506,6 +507,8 @@ for (const engine of engines) {
       assert.equal(firstVersion.notice, undefined);
       assert.match(firstVersion.html, /Written by the editor/);
       assert.equal(inspectHtmlAiDisclosure(firstVersion.html).containsAiGenerated, expected);
+      assert.equal((await ws.capability("sites.release.publish", { site: created.body.id }, ada)).status, 200);
+      assert.equal((await siteFrame(created.body.id)).notice, noticeExpected ? "包含 AI 生成内容" : undefined);
     }
 
     // ---- Privacy-safe audit & Own-view preference boundary ----

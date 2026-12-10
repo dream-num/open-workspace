@@ -162,7 +162,9 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     for (const file of version.files) {
       if (!isPage(file.path) || file.driveFile) continue;
       const found = await drafts.read(version.workspace, version.files, file.path);
-      if (found && inspectHtmlAiDisclosure(found.bytes.toString("utf8")).containsAiGenerated) {
+      if (!found) continue;
+      const html = found.bytes.toString("utf8");
+      if (inspectHtmlAiDisclosure(html).containsAiGenerated || withoutHtmlAiBanner(html) !== html) {
         marked = true;
         break;
       }
@@ -174,10 +176,9 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
 
   async function publishedNotice(version: StoredVersion, locale?: string) {
     const disclosure = aiDisclosure?.();
-    if (!disclosure) return undefined;
-    const recorded = await recordedProvenance(disclosure, version.workspace, version.site, version.files);
+    const recorded = disclosure && await recordedProvenance(disclosure, version.workspace, version.site, version.files);
     if (!recorded && !await hasMarkedPage(version)) return undefined;
-    const policy = await disclosure.effectivePolicy(version.workspace).catch(() => undefined);
+    const policy = await disclosure?.effectivePolicy(version.workspace).catch(() => undefined);
     if (policy && !policy.explicitEnabled && !policy.jurisdiction.publishedTextAndMediaExplicitMandatory) return undefined;
     return policy?.styles.published.label ?? containsAiLabel(locale);
   }

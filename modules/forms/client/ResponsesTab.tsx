@@ -5,26 +5,343 @@ import {
   Check,
   ExternalLink,
   FileSpreadsheet,
+  Info,
   Lock,
+  Paperclip,
   Sparkles,
+  Star,
   Table,
   Trash2,
 } from "@open-workspace/client-core/ui/icons";
-import type { FormDefinition, FormResponseSummary, FormResponseView } from "@open-workspace/forms-contracts";
+import type {
+  CurrencyAnswer,
+  FileUploadAnswerItem,
+  FormAnswerValue,
+  FormDefinition,
+  FormQuestion,
+  FormResponseSummary,
+  FormResponseView,
+  LineItemsAnswer,
+} from "@open-workspace/forms-contracts";
 import { formsApi } from "./api";
 
 interface ResponsesTabProps {
   form: FormDefinition;
   canEdit: boolean;
   onFormUpdated: (form: FormDefinition) => void;
+  onCountChange?: (count: number) => void;
 }
 
-export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps) {
+function formatBytes(bytes?: number): string {
+  if (!bytes || !Number.isFinite(bytes)) return "";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function formatCurrency(val: CurrencyAnswer): string {
+  const code = (val.currency || "USD").toUpperCase();
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: code }).format(val.amount);
+  } catch {
+    return `${val.amount} ${code}`;
+  }
+}
+
+function parseFileItems(raw: unknown): FileUploadAnswerItem[] {
+  if (Array.isArray(raw)) {
+    return raw.filter((item): item is FileUploadAnswerItem =>
+      Boolean(item && typeof item === "object" && "fileName" in item),
+    );
+  }
+  if (typeof raw === "string" && raw.trim().startsWith("[")) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parseFileItems(parsed);
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function FormattedAnswer({
+  question: q,
+  value,
+  openFileLabel,
+  lineAmountLabel,
+  lineTotalFormat,
+  gridRowHeader,
+}: {
+  question: FormQuestion;
+  value: FormAnswerValue | undefined;
+  openFileLabel: string;
+  lineAmountLabel: string;
+  lineTotalFormat: (total: string) => string;
+  gridRowHeader: string;
+}) {
+  if (value === undefined || value === null || value === "") {
+    return <span style={{ color: "var(--ow-color-on-surface-variant)" }}>—</span>;
+  }
+
+  if (q.type === "checkboxes" && Array.isArray(value)) {
+    const items = value.map(String).filter(Boolean);
+    if (!items.length) return <span style={{ color: "var(--ow-color-on-surface-variant)" }}>—</span>;
+    return (
+      <div className="fm-chip-list">
+        {items.map((item, idx) => (
+          <span key={`${item}-${idx}`} className="fm-chip">{item}</span>
+        ))}
+      </div>
+    );
+  }
+
+  if (q.type === "multiple_choice" || q.type === "dropdown") {
+    return <span className="fm-chip">{String(value)}</span>;
+  }
+
+  if (q.type === "rating" && typeof value === "number") {
+    const max = q.ratingMax ?? 5;
+    return (
+      <div className="fm-row" style={{ gap: 4 }}>
+        {Array.from({ length: max }, (_, i) => i + 1).map((n) => (
+          <Star key={n} size={16} filled={n <= value} style={{ color: n <= value ? "#f59e0b" : "var(--ow-color-outline-variant)" }} />
+        ))}
+        <span style={{ fontSize: 13, color: "var(--ow-color-on-surface-variant)", marginInlineStart: 4 }}>
+          {value} / {max}
+        </span>
+      </div>
+    );
+  }
+
+  if (q.type === "linear_scale" && typeof value === "number") {
+    return (
+      <span className="fm-chip">
+        {value} / {q.scaleMax ?? 5}
+      </span>
+    );
+  }
+
+  if (q.type === "currency" && typeof value === "object" && "amount" in value) {
+    return <strong style={{ fontSize: 15 }}>{formatCurrency(value as CurrencyAnswer)}</strong>;
+  }
+
+  if (q.type === "file_upload") {
+    const files = parseFileItems(value);
+    if (!files.length) return <span style={{ color: "var(--ow-color-on-surface-variant)" }}>—</span>;
+    return (
+      <div className="fm-chip-list">
+        {files.map((item) => (
+          <a
+            key={item.uploadId || item.driveFileId || item.fileName}
+            className="fm-file-chip"
+            href={item.driveFileId ? `#/file/${encodeURIComponent(item.driveFileId)}` : undefined}
+            title={openFileLabel}
+          >
+            <Paperclip size={14} />
+            <span>{item.fileName}</span>
+            {item.sizeBytes ? (
+              <span style={{ fontSize: 11, color: "var(--ow-color-on-surface-variant)" }}>{formatBytes(item.sizeBytes)}</span>
+            ) : null}
+            {item.driveFileId && <ExternalLink size={12} />}
+          </a>
+        ))}
+      </div>
+    );
+  }
+
+  if ((q.type === "multiple_choice_grid" || q.type === "checkbox_grid") && typeof value === "object" && !Array.isArray(value)) {
+    const entries = Object.entries(value as Record<string, string | string[]>);
+    if (!entries.length) return <span style={{ color: "var(--ow-color-on-surface-variant)" }}>—</span>;
+    return (
+      <table className="fm-line-table">
+        <thead>
+          <tr>
+            <th>{gridRowHeader}</th>
+            <th>{q.title}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {entries.map(([rowLabel, chosen]) => (
+            <tr key={rowLabel}>
+              <td style={{ fontWeight: 500 }}>{rowLabel}</td>
+              <td>
+                {Array.isArray(chosen) ? (
+                  <div className="fm-chip-list">
+                    {chosen.map((c) => <span key={c} className="fm-chip">{c}</span>)}
+                  </div>
+                ) : (
+                  <span className="fm-chip">{String(chosen)}</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  if (q.type === "line_items" && typeof value === "object" && "rows" in value) {
+    const data = value as LineItemsAnswer;
+    const cols = q.lineItemColumns?.length
+      ? q.lineItemColumns
+      : [
+          { id: "description", label: "Description", type: "text" as const },
+          { id: "quantity", label: "Qty", type: "number" as const },
+          { id: "unitPrice", label: "Unit price", type: "currency" as const },
+        ];
+    const amountCol = q.lineItemAmountColumn ?? "amount";
+    const visibleCols = cols.filter((c) => c.id !== amountCol);
+    return (
+      <div className="fm-col" style={{ gap: 8 }}>
+        <table className="fm-line-table">
+          <thead>
+            <tr>
+              {visibleCols.map((c) => <th key={c.id}>{c.label}</th>)}
+              <th style={{ textAlign: "end" }}>{lineAmountLabel}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data.rows ?? []).map((row, idx) => (
+              <tr key={idx}>
+                {visibleCols.map((c) => <td key={c.id}>{row[c.id] ?? "—"}</td>)}
+                <td style={{ textAlign: "end", fontVariantNumeric: "tabular-nums" }}>{row[amountCol] ?? 0}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div style={{ textAlign: "end", fontSize: 13 }}>
+          <strong>{lineTotalFormat(`${data.total ?? 0}${data.currency ? ` ${data.currency}` : ""}`)}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  return <div style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{String(value)}</div>;
+}
+
+const PIE_COLORS = [
+  "#4285f4",
+  "#ea4335",
+  "#fbbc04",
+  "#34a853",
+  "#ab47bc",
+  "#00acc1",
+  "#ff7043",
+  "#9e9d24",
+  "#5c6bc0",
+  "#f06292",
+];
+
+function SummaryPieChart({ items, ariaLabel }: { items: { label: string; count: number; percent: number }[]; ariaLabel: string }) {
+  const [hovered, setHovered] = useState<number | null>(null);
+  const nonZero = items
+    .map((item, idx) => ({ ...item, color: PIE_COLORS[idx % PIE_COLORS.length], origIdx: idx }))
+    .filter((item) => item.count > 0);
+  const total = nonZero.reduce((sum, item) => sum + item.count, 0);
+  const cx = 92;
+  const cy = 92;
+  const r = 82;
+
+  let accAngle = -Math.PI / 2;
+  const slices = nonZero.map((item) => {
+    const frac = total > 0 ? item.count / total : 0;
+    const startAngle = accAngle;
+    const sweep = frac * Math.PI * 2;
+    const endAngle = startAngle + sweep;
+    accAngle = endAngle;
+    const midAngle = startAngle + sweep / 2;
+    const x1 = cx + r * Math.cos(startAngle);
+    const y1 = cy + r * Math.sin(startAngle);
+    const x2 = cx + r * Math.cos(endAngle);
+    const y2 = cy + r * Math.sin(endAngle);
+    const largeArc = sweep > Math.PI ? 1 : 0;
+    const d = `M ${cx} ${cy} L ${x1.toFixed(2)} ${y1.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)} Z`;
+    const lx = cx + r * 0.62 * Math.cos(midAngle);
+    const ly = cy + r * 0.62 * Math.sin(midAngle);
+    return { ...item, frac, d, lx, ly };
+  });
+
+  return (
+    <div className="fm-pie-layout">
+      <svg
+        className="fm-pie-svg"
+        viewBox="0 0 184 184"
+        width={184}
+        height={184}
+        role="img"
+        aria-label={ariaLabel}
+      >
+        {slices.length === 1 ? (
+          <g
+            onMouseEnter={() => setHovered(slices[0].origIdx)}
+            onMouseLeave={() => setHovered(null)}
+          >
+            <circle cx={cx} cy={cy} r={r} fill={slices[0].color} />
+            <text x={cx} y={cy + 4} textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="600">
+              100%
+            </text>
+          </g>
+        ) : (
+          slices.map((s) => (
+            <g
+              key={s.label}
+              style={{
+                opacity: hovered !== null && hovered !== s.origIdx ? 0.55 : 1,
+                transition: "opacity 140ms ease",
+                cursor: "default",
+              }}
+              onMouseEnter={() => setHovered(s.origIdx)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              <path d={s.d} fill={s.color} stroke="var(--ow-color-surface)" strokeWidth="1.5">
+                <title>{`${s.label}: ${s.count} (${s.percent}%)`}</title>
+              </path>
+              {s.percent >= 8 && (
+                <text
+                  x={s.lx.toFixed(1)}
+                  y={(s.ly + 4).toFixed(1)}
+                  textAnchor="middle"
+                  fill="#ffffff"
+                  fontSize="11"
+                  fontWeight="600"
+                  pointerEvents="none"
+                >
+                  {s.percent}%
+                </text>
+              )}
+            </g>
+          ))
+        )}
+      </svg>
+      <div className="fm-pie-legend">
+        {items.map((item, idx) => {
+          const color = PIE_COLORS[idx % PIE_COLORS.length];
+          return (
+            <div
+              key={item.label}
+              className={`fm-pie-legend-row fm-bar-row${hovered === idx ? " active" : ""}`}
+              onMouseEnter={() => setHovered(idx)}
+              onMouseLeave={() => setHovered(null)}
+            >
+              <span className="fm-pie-dot" style={{ background: color }} aria-hidden />
+              <span className="fm-pie-label" title={item.label}>{item.label}</span>
+              <span className="fm-bar-val">{item.count} ({item.percent}%)</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: ResponsesTabProps) {
   const t = useT();
-  const [view, setView] = useState<"summary" | "individual">("summary");
+  const [view, setView] = useState<"summary" | "question" | "individual">("summary");
   const [summary, setSummary] = useState<FormResponseSummary | null>(null);
   const [responses, setResponses] = useState<FormResponseView[]>([]);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [selectedQIdx, setSelectedQIdx] = useState(0);
   const [gradeDrafts, setGradeDrafts] = useState<Record<string, { points: number; feedback: string }>>({});
   const [aiResult, setAiResult] = useState<{ overview: string; themes: { theme: string; count: number; examples: string[] }[] } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -40,6 +357,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
       ]);
       setSummary(sumRes);
       setResponses(listRes.responses);
+      onCountChange?.(sumRes.totalResponses);
       if (selectedIdx >= listRes.responses.length) setSelectedIdx(0);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -51,6 +369,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
   }, [form.id]);
 
   const current = responses[selectedIdx];
+  const currentQuestion = form.questions[selectedQIdx];
 
   useEffect(() => {
     if (!current) {
@@ -68,6 +387,11 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
     }
     setGradeDrafts(next);
   }, [current?.id, form.questions]);
+
+  const respondentLabel = (resp: FormResponseView): string => {
+    if (resp.respondentName && resp.respondentEmail) return `${resp.respondentName} (${resp.respondentEmail})`;
+    return resp.respondentName || resp.respondentEmail || resp.respondentInputEmail || resp.respondentUserId || t("forms.responses.anonymousRespondent");
+  };
 
   const handleToggleAccepting = async () => {
     setBusy(true);
@@ -172,13 +496,15 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
     }
   };
 
+  const totalCount = summary?.totalResponses ?? responses.length;
+
   return (
     <div className="fm-canvas">
       <div className="fm-card fm-col">
         <div className="fm-row" style={{ justifyContent: "space-between" }}>
           <div className="fm-row">
-            <h2 style={{ margin: 0, fontSize: 20 }}>
-              {t("forms.responses.countHeading", { count: String(summary?.totalResponses ?? responses.length) })}
+            <h2 style={{ margin: 0, fontSize: 22, fontWeight: 500 }}>
+              {t("forms.responses.countHeading", { count: totalCount })}
             </h2>
             {form.quizConfig.enabled && summary?.quizSummary && (
               <span className="fm-badge">
@@ -205,13 +531,13 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
           </div>
         </div>
 
-        <div className="fm-row" style={{ justifyContent: "space-between" }}>
+        <div className="fm-row" style={{ justifyContent: "space-between", paddingBlockStart: 6, borderBlockStart: "1px solid var(--ow-color-divider-soft)" }}>
           <div className="fm-row" role="tablist">
             <button
               type="button"
               role="tab"
               aria-selected={view === "summary"}
-              className={`fm-btn fm-btn-sm${view === "summary" ? " fm-btn-primary" : ""}`}
+              className={`fm-btn fm-btn-sm${view === "summary" ? " fm-btn-primary" : " fm-btn-ghost"}`}
               onClick={() => setView("summary")}
             >
               <ChartColumn size={14} /> {t("forms.responses.tabSummary")}
@@ -219,8 +545,17 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
             <button
               type="button"
               role="tab"
+              aria-selected={view === "question"}
+              className={`fm-btn fm-btn-sm${view === "question" ? " fm-btn-primary" : " fm-btn-ghost"}`}
+              onClick={() => setView("question")}
+            >
+              {t("forms.responses.tabQuestion")}
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={view === "individual"}
-              className={`fm-btn fm-btn-sm${view === "individual" ? " fm-btn-primary" : ""}`}
+              className={`fm-btn fm-btn-sm${view === "individual" ? " fm-btn-primary" : " fm-btn-ghost"}`}
               onClick={() => setView("individual")}
             >
               {t("forms.responses.tabIndividual")}
@@ -234,17 +569,22 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
               </button>
             )}
             {canEdit && (
-              <label className="fm-toggle">
+              <label className="fm-switch">
+                <span>{t("forms.responses.acceptingLabel")}</span>
                 <input
                   type="checkbox"
+                  className="fm-switch-input"
                   checked={form.publishing.acceptingResponses}
                   disabled={busy}
                   onChange={() => void handleToggleAccepting()}
                 />
-                <span>{t("forms.responses.acceptingLabel")}</span>
               </label>
             )}
           </div>
+        </div>
+
+        <div className="fm-banner fm-banner-muted" style={{ paddingBlock: 8, paddingInline: 12, fontSize: 12 }}>
+          <Info size={14} /> <span>{t("forms.responses.smartTableOneWayHint")}</span>
         </div>
 
         {notice && <div className="fm-banner fm-banner-success" role="status">{notice}</div>}
@@ -253,7 +593,7 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
 
       {aiResult && (
         <div className="fm-card fm-col">
-          <h3 style={{ margin: 0, fontSize: 16 }}>
+          <h3 style={{ margin: 0, fontSize: 16, display: "inline-flex", alignItems: "center", gap: 6 }}>
             <Sparkles size={16} /> {t("forms.responses.aiSummaryHeading")}
           </h3>
           <p style={{ margin: 0, fontSize: 14 }}>{aiResult.overview}</p>
@@ -272,43 +612,165 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
             <p className="fm-q-desc" style={{ margin: 0 }}>{t("forms.responses.empty")}</p>
           </div>
         ) : (
-          summary.questions.map((qs) => (
-            <div key={qs.questionId} className="fm-card fm-col">
-              <div className="fm-row" style={{ justifyContent: "space-between" }}>
-                <strong>{qs.title}</strong>
-                <span className="fm-badge">{t("forms.responses.answeredCount", { count: String(qs.answeredCount) })}</span>
-              </div>
-              {qs.distribution && qs.distribution.length > 0 && (
-                <div>
-                  {qs.distribution.map((item) => (
-                    <div key={item.label} className="fm-bar-row">
-                      <span className="fm-bar-label" title={item.label}>{item.label}</span>
-                      <div className="fm-bar-track">
-                        <div className="fm-bar-fill" style={{ width: `${Math.min(100, item.percent)}%` }} />
+          summary.questions.map((qs) => {
+            const qDef = form.questions.find((q) => q.id === qs.questionId);
+            const gridRows = qs.gridDistribution ? Object.entries(qs.gridDistribution) : [];
+            const gridCols = gridRows.length
+              ? [...new Set(gridRows.flatMap(([, cols]) => Object.keys(cols)))]
+              : [];
+            return (
+              <div key={qs.questionId} className="fm-card fm-col">
+                <div className="fm-row" style={{ justifyContent: "space-between" }}>
+                  <strong style={{ fontSize: 15 }}>{qs.title}</strong>
+                  <span className="fm-badge">{t("forms.responses.answeredCount", { count: String(qs.answeredCount) })}</span>
+                </div>
+
+                {qs.distribution && qs.distribution.length > 0 && (
+                  (qs.type === "multiple_choice" || qs.type === "dropdown") ? (
+                    <SummaryPieChart items={qs.distribution} ariaLabel={t("forms.responses.distributionChart")} />
+                  ) : (
+                    <div>
+                      {qs.distribution.map((item) => (
+                        <div key={item.label} className="fm-bar-row">
+                          <span className="fm-bar-label" title={item.label}>{item.label}</span>
+                          <div className="fm-bar-track">
+                            <div className="fm-bar-fill" style={{ width: `${Math.min(100, item.percent)}%` }} />
+                          </div>
+                          <span className="fm-bar-val">{item.count} ({item.percent}%)</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {gridRows.length > 0 && gridCols.length > 0 && (
+                  <table className="fm-grid-table">
+                    <thead>
+                      <tr>
+                        <th>{t("forms.responses.gridRowHeader")}</th>
+                        {gridCols.map((col) => <th key={col}>{col}</th>)}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {gridRows.map(([rowLabel, counts]) => (
+                        <tr key={rowLabel}>
+                          <td style={{ fontWeight: 500 }}>{rowLabel}</td>
+                          {gridCols.map((col) => (
+                            <td key={col}>
+                              {counts[col] ? <span className="fm-badge">{counts[col]}</span> : "0"}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+
+                {qs.numeric && (
+                  <div className="fm-row">
+                    <span className="fm-badge">{t("forms.responses.statMin", { value: String(qs.numeric.min) })}</span>
+                    <span className="fm-badge">{t("forms.responses.statAvg", { value: String(qs.numeric.average) })}</span>
+                    <span className="fm-badge">{t("forms.responses.statMax", { value: String(qs.numeric.max) })}</span>
+                  </div>
+                )}
+
+                {qs.type === "file_upload" && qs.recentText && qs.recentText.length > 0 ? (
+                  <div className="fm-chip-list">
+                    {qs.recentText.flatMap((rawTxt) => parseFileItems(rawTxt)).map((item, idx) => (
+                      <a
+                        key={`${item.uploadId || item.fileName}-${idx}`}
+                        className="fm-file-chip"
+                        href={item.driveFileId ? `#/file/${encodeURIComponent(item.driveFileId)}` : undefined}
+                      >
+                        <Paperclip size={14} />
+                        <span>{item.fileName}</span>
+                        {item.sizeBytes ? (
+                          <span style={{ fontSize: 11, color: "var(--ow-color-on-surface-variant)" }}>{formatBytes(item.sizeBytes)}</span>
+                        ) : null}
+                        {item.driveFileId && <ExternalLink size={12} />}
+                      </a>
+                    ))}
+                  </div>
+                ) : qs.recentText && qs.recentText.length > 0 ? (
+                  <div className="fm-col" style={{ gap: 6 }}>
+                    {qs.recentText.map((txt, idx) => (
+                      <div key={idx} style={{ padding: "8px 12px", background: "var(--ow-color-surface-container-low)", borderRadius: 8, fontSize: 13 }}>
+                        {qDef?.type === "line_items" ? txt : txt}
                       </div>
-                      <span className="fm-bar-val">{item.count} ({item.percent}%)</span>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {qs.numeric && (
-                <div className="fm-row">
-                  <span className="fm-badge">{t("forms.responses.statMin", { value: String(qs.numeric.min) })}</span>
-                  <span className="fm-badge">{t("forms.responses.statAvg", { value: String(qs.numeric.average) })}</span>
-                  <span className="fm-badge">{t("forms.responses.statMax", { value: String(qs.numeric.max) })}</span>
-                </div>
-              )}
-              {qs.recentText && qs.recentText.length > 0 && (
-                <div className="fm-col" style={{ gap: 6 }}>
-                  {qs.recentText.map((txt, idx) => (
-                    <div key={idx} style={{ padding: "8px 10px", background: "var(--ow-color-surface-tonal)", borderRadius: 6, fontSize: 13 }}>
-                      {txt}
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )
+      )}
+
+      {view === "question" && (
+        responses.length === 0 || !currentQuestion ? (
+          <div className="fm-card">
+            <p className="fm-q-desc" style={{ margin: 0 }}>{t("forms.responses.empty")}</p>
+          </div>
+        ) : (
+          <div className="fm-col">
+            <div className="fm-card fm-row" style={{ justifyContent: "space-between" }}>
+              <select
+                className="fm-select"
+                style={{ maxWidth: 360 }}
+                aria-label={t("forms.builder.questionTitleLabel")}
+                value={selectedQIdx}
+                onChange={(e) => setSelectedQIdx(Number(e.target.value))}
+              >
+                {form.questions.map((q, idx) => (
+                  <option key={q.id} value={idx}>{idx + 1}. {q.title}</option>
+                ))}
+              </select>
+              <div className="fm-row">
+                <button
+                  type="button"
+                  className="fm-btn fm-btn-sm"
+                  disabled={selectedQIdx <= 0}
+                  onClick={() => setSelectedQIdx((i) => Math.max(0, i - 1))}
+                >
+                  {t("forms.responses.prev")}
+                </button>
+                <span style={{ fontSize: 13 }}>
+                  {t("forms.responses.questionIndexOf", { current: String(selectedQIdx + 1), total: String(form.questions.length) })}
+                </span>
+                <button
+                  type="button"
+                  className="fm-btn fm-btn-sm"
+                  disabled={selectedQIdx >= form.questions.length - 1}
+                  onClick={() => setSelectedQIdx((i) => Math.min(form.questions.length - 1, i + 1))}
+                >
+                  {t("forms.responses.next")}
+                </button>
+              </div>
             </div>
-          ))
+
+            {responses.map((resp, idx) => (
+              <div key={resp.id} className="fm-card fm-col">
+                <div className="fm-row" style={{ justifyContent: "space-between" }}>
+                  <span style={{ fontSize: 12, color: "var(--ow-color-on-surface-variant)" }}>
+                    #{idx + 1} · {respondentLabel(resp)}
+                  </span>
+                  {resp.recordLocked && (
+                    <span className="fm-badge">
+                      <Lock size={12} /> {t("forms.responses.recordLocked")}
+                    </span>
+                  )}
+                </div>
+                <FormattedAnswer
+                  question={currentQuestion}
+                  value={resp.answers[currentQuestion.id]}
+                  openFileLabel={t("forms.responses.openFile")}
+                  lineAmountLabel={t("forms.lineItems.amount")}
+                  lineTotalFormat={(total) => t("forms.lineItems.total", { total })}
+                  gridRowHeader={t("forms.responses.gridRowHeader")}
+                />
+              </div>
+            ))}
+          </div>
         )
       )}
 
@@ -348,13 +810,14 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
               </div>
               <div className="fm-row">
                 <span className="fm-q-desc" style={{ margin: 0 }}>
-                  {current.respondentUserId ?? current.respondentInputEmail ?? t("forms.responses.anonymousRespondent")}
+                  {respondentLabel(current)}
                 </span>
                 {canEdit && (
                   <button
                     type="button"
                     className="fm-btn fm-btn-sm fm-btn-danger"
-                    disabled={busy}
+                    disabled={busy || current.recordLocked}
+                    title={current.recordLocked ? t("forms.responses.recordLockedDeleteHint") : t("forms.action.delete")}
                     onClick={() => void handleDeleteResponse(current.id)}
                   >
                     <Trash2 size={14} /> {t("forms.action.delete")}
@@ -364,20 +827,21 @@ export function ResponsesTab({ form, canEdit, onFormUpdated }: ResponsesTabProps
             </div>
 
             {form.questions.map((q) => {
-              const raw = current.answers[q.id];
-              const display = raw === undefined || raw === null
-                ? "—"
-                : typeof raw === "string" || typeof raw === "number" || typeof raw === "boolean"
-                  ? String(raw)
-                  : JSON.stringify(raw);
               const draft = gradeDrafts[q.id];
               const gradable = canEdit && form.quizConfig.enabled && (q.type === "paragraph" || q.type === "short_answer" || (q.quiz && q.quiz.points > 0));
               return (
                 <div key={q.id} className="fm-card fm-col">
-                  <strong>{q.title}</strong>
-                  <div style={{ fontSize: 14, whiteSpace: "pre-wrap" }}>{display}</div>
+                  <strong style={{ fontSize: 15 }}>{q.title}</strong>
+                  <FormattedAnswer
+                    question={q}
+                    value={current.answers[q.id]}
+                    openFileLabel={t("forms.responses.openFile")}
+                    lineAmountLabel={t("forms.lineItems.amount")}
+                    lineTotalFormat={(total) => t("forms.lineItems.total", { total })}
+                    gridRowHeader={t("forms.responses.gridRowHeader")}
+                  />
                   {gradable && draft && (
-                    <div className="fm-row" style={{ borderBlockStart: "1px solid var(--ow-color-divider-soft)", paddingBlockStart: 10 }}>
+                    <div className="fm-row" style={{ borderBlockStart: "1px solid var(--ow-color-divider-soft)", paddingBlockStart: 12 }}>
                       <div className="fm-field" style={{ maxWidth: 140 }}>
                         <label htmlFor={`fm-grade-pts-${q.id}`}>{t("forms.quiz.pointsAwarded")}</label>
                         <input

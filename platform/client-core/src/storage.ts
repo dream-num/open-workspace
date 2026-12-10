@@ -1,5 +1,5 @@
 import { draftOperations, type DraftReason, type FileDraft } from "@open-workspace/core/files";
-import { describe } from "./apps";
+import { describe, kindById } from "./apps";
 import { callCapability } from "./capabilities";
 import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
@@ -125,6 +125,16 @@ export async function createFile(kind: Kind, parentId: string | null, options: {
   /** With `blob` for an editor file: the Office file's name; the editor converts the bytes on first open. */
   importName?: string;
 } = {}) {
+  const customCreate = !options.blob ? kindById(kind)?.create : undefined;
+  if (customCreate) {
+    const file = await customCreate({
+      parentId,
+      name: options.name?.trim() || describe(kind).title,
+      ...(options.templateId ? { templateId: options.templateId } : {}),
+    });
+    notify();
+    return file;
+  }
   const file = await (await store()).create({
     kind, parentId, name: options.name?.trim() || describe(kind).title, templateId: options.templateId,
     preview: options.preview, importName: options.importName,

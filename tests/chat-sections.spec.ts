@@ -60,26 +60,29 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   await ada.getByRole("button", { name: "Create", exact: true }).click();
   await expect(nav.getByRole("region", { name: secTwo })).toBeVisible();
 
+  const dmHref = `#/chat/c/${dm.id}`;
+  const spaceHref = `#/chat/c/${space.id}`;
+
   // Move both the Space AND the DM with Grace into `secOne` (mixed placement).
-  const spaceRow = nav.locator(".ch-nav-row").filter({ hasText: spaceName }).first();
+  const spaceRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${spaceHref}"]`) }).first();
   await spaceRow.hover();
   await spaceRow.getByRole("button", { name: `Move ${spaceName}` }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
-  await expect(projectSection.getByRole("link", { name: new RegExp(spaceName) })).toBeVisible();
-  await expect(nav.getByRole("region", { name: "Spaces" }).getByRole("link", { name: new RegExp(spaceName) })).toHaveCount(0);
+  await expect(projectSection.locator(`a[href="${spaceHref}"]`)).toBeVisible();
+  await expect(nav.getByRole("region", { name: "Spaces" }).locator(`a[href="${spaceHref}"]`)).toHaveCount(0);
 
-  const dmRow = nav.locator(".ch-nav-row").filter({ hasText: "Grace Hopper" }).first();
+  const dmRow = nav.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${dmHref}"]`) }).first();
   await dmRow.hover();
   await dmRow.getByRole("button", { name: "Move Grace Hopper" }).click();
   await ada.locator(".popover-items").getByRole("button", { name: secOne, exact: true }).click();
-  await expect(projectSection.getByRole("link", { name: /Grace Hopper/ })).toBeVisible();
-  await expect(nav.getByRole("region", { name: "Direct messages" }).getByRole("link", { name: /Grace Hopper/ })).toHaveCount(0);
+  await expect(projectSection.locator(`a[href="${dmHref}"]`)).toBeVisible();
+  await expect(nav.getByRole("region", { name: "Direct messages" }).locator(`a[href="${dmHref}"]`)).toHaveCount(0);
 
   // Grace sends a message in the space, Ada collapses `secOne`, and sees the unread count on the collapsed section header.
   await call(grace, "chat.message.send", { conversation: space.id, text: `Status update ${tag}` });
-  await expect(projectSection.getByRole("link", { name: new RegExp(spaceName) }).locator(".ch-badge")).toBeVisible({ timeout: 10_000 });
+  await expect(projectSection.locator(`a[href="${spaceHref}"] .ch-badge`)).toBeVisible({ timeout: 10_000 });
   await projectSection.locator(".ch-section-toggle").click();
-  await expect(projectSection.getByRole("link", { name: new RegExp(spaceName) })).toHaveCount(0);
+  await expect(projectSection.locator(`a[href="${spaceHref}"]`)).toHaveCount(0);
   await expect(projectSection.locator(".ch-section-head .ch-badge")).toBeVisible();
 
   // Rename `secTwo` and move it above `secOne`.
@@ -105,12 +108,12 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   // Re-expand `secOne` and drag the Space into `secTwoRenamed` (desktop drag-and-drop).
   const secOneReloaded = nav.getByRole("region", { name: secOne });
   await secOneReloaded.locator(".ch-section-toggle").click();
-  await expect(secOneReloaded.getByRole("link", { name: new RegExp(spaceName) })).toBeVisible();
-  const draggableSpaceRow = secOneReloaded.locator(".ch-nav-row").filter({ hasText: spaceName }).first();
+  await expect(secOneReloaded.locator(`a[href="${spaceHref}"]`)).toBeVisible();
+  const draggableSpaceRow = secOneReloaded.locator(".ch-nav-row").filter({ has: ada.locator(`a[href="${spaceHref}"]`) }).first();
   const vipAfterReload = nav.getByRole("region", { name: secTwoRenamed });
   await draggableSpaceRow.dragTo(vipAfterReload);
-  await expect(vipAfterReload.getByRole("link", { name: new RegExp(spaceName) })).toBeVisible();
-  await expect(secOneReloaded.getByRole("link", { name: new RegExp(spaceName) })).toHaveCount(0);
+  await expect(vipAfterReload.locator(`a[href="${spaceHref}"]`)).toBeVisible();
+  await expect(secOneReloaded.locator(`a[href="${spaceHref}"]`)).toHaveCount(0);
 
   // Grace does not see Ada's personal sections.
   await visit(grace, "#/chat");
@@ -122,13 +125,13 @@ test("personal custom sidebar sections mix DMs and spaces, persist across reload
   await secOneReloaded.getByRole("button", { name: `Section options for ${secOne}` }).click();
   await ada.getByRole("button", { name: "Delete section" }).click();
   await expect(nav.getByRole("region", { name: secOne })).toHaveCount(0);
-  await expect(nav.getByRole("region", { name: "Direct messages" }).getByRole("link", { name: /Grace Hopper/ })).toBeVisible();
+  await expect(nav.getByRole("region", { name: "Direct messages" }).locator(`a[href="${dmHref}"]`)).toBeVisible();
 
   await vipAfterReload.locator(".ch-section-head").hover();
   await vipAfterReload.getByRole("button", { name: `Section options for ${secTwoRenamed}` }).click();
   await ada.getByRole("button", { name: "Delete section" }).click();
   await expect(nav.getByRole("region", { name: secTwoRenamed })).toHaveCount(0);
-  await expect(nav.getByRole("region", { name: "Spaces" }).getByRole("link", { name: new RegExp(spaceName) })).toBeVisible();
+  await expect(nav.getByRole("region", { name: "Spaces" }).locator(`a[href="${spaceHref}"]`)).toBeVisible();
 
   // Verify DM id is still valid.
   expect(dm.id).toBeTruthy();

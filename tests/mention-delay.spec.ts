@@ -16,6 +16,30 @@ const DELAY_KEY = "notifications.mention.delaySeconds";
 const DELAY_SECONDS = 8;
 const idOf = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 const notice = (page: Page) => page.getByTestId("mention-notice");
+/** What the notice has read out: the live region stays in the page and only its text changes. */
+const said = (page: Page) => page.getByTestId("mention-notice-status");
+const UNDONE_IN_CHAT = "Undone. Grace Hopper won't be notified of the mention, but can still see the message.";
+/** Records what the page shows on the desktop, in place of the system's own notifications. */
+async function watchDesktop(page: Page) {
+  await page.context().grantPermissions(["notifications"]);
+  await page.addInitScript(() => {
+    const shown: string[] = [];
+    class Recorded {
+      static permission = "granted";
+      static requestPermission = async () => "granted";
+      onclick: (() => void) | null = null;
+      constructor(title: string) { shown.push(title); }
+      close() {}
+    }
+    Object.assign(window, { Notification: Recorded, shownOnDesktop: shown });
+  });
+}
+const shownOnDesktop = (page: Page) => page.evaluate(() => (window as unknown as { shownOnDesktop: string[] }).shownOnDesktop);
+const chatMarks = async (page: Page, message: string) => ({
+  unread: (await call<{ conversations: number; mentions: number }>(page, "chat.unread.get")),
+  mentioned: (await call<{ id: string }[]>(page, "chat.mention.list")).some((entry) => entry.id === message),
+  reasons: (await call<{ message: string; reason: string }[]>(page, "chat.notification.list")).filter((entry) => entry.message === message).map((entry) => entry.reason),
+});
 const version = async (hedy: Page) => (await call<Setting[]>(hedy, "admin.setting.list", { scope: "organization" })).find((setting) => setting.key === DELAY_KEY)?.own?.version ?? 0;
 const mentionsOf = async (page: Page, app: string) => (await call<Listed>(page, "notifications.notification.list", { limit: 100 })).notifications.filter((entry) => entry.app === app && entry.category === "mention");
 /** Removes what a case left in a person's list. */
@@ -42,13 +66,17 @@ test.afterAll(async () => {
   await closeAccounts(accounts ?? []);
 });
 
-test("Chat: a mention shows the notice with Undo; undone, nobody is told; left in place, the person's bell shows it after the delay", async () => {
+test("Chat: a mention shows the notice with Undo; undone, the other person has an ordinary unread and no mark of a mention; left in place, the mention reaches them after the delay", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;
   await clear(grace);
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Launch ${Date.now()}`, people: [ids.grace] });
-  await visit(grace, "#/files");
+  // Grace has Chat open elsewhere and lets her browser notify her; a space tells her of mentions only.
+  await watchDesktop(grace);
+  await visit(grace, "#/chat");
   await expect(grace.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
+  const before = (await call<{ mentions: number }>(grace, "chat.unread.get")).mentions;
+  const sentBy = async (text: string) => (await call<{ messages: { id: string; text: string }[] }>(ada, "chat.message.list", { conversation: room.id })).messages.find((entry) => entry.text.includes(text))!.id;
   await visit(ada, `#/chat/c/${room.id}`);
   const box = ada.getByRole("textbox", { name: "Message", exact: true });
   await expect(box).toBeVisible();
@@ -69,14 +97,21 @@ test("Chat: a mention shows the notice with Undo; undone, nobody is told; left i
   await visit(ada, `#/chat/c/${room.id}`);
   await expect(notice(ada)).toContainText(/^Grace Hopper will be notified in \d seconds?/);
   expect(await mentionsOf(grace, "chat")).toEqual([]);
-  await notice(ada).getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(notice(ada).getByRole("status")).toHaveText("Undone. Nobody was notified.");
+  const first = await sentBy("can you look at the plan?");
+  // The message is there for Grace at once, as an ordinary unread: nothing marks it as a mention yet.
+  await expect.poll(async () => (await chatMarks(grace, first)).unread.conversations).toBeGreaterThan(0);
+  expect(await chatMarks(grace, first)).toMatchObject({ unread: { mentions: before }, mentioned: false, reasons: [] });
+  // Undo from the keyboard, wherever the focus is: the notice says what is true in Chat.
+  await ada.keyboard.press("Alt+Shift+Z");
+  await expect(said(ada)).toHaveText(UNDONE_IN_CHAT);
+  await expect(notice(ada)).toHaveText(UNDONE_IN_CHAT);
   expect((await call<{ mentions: unknown[] }>(ada, "notifications.mention.pending")).mentions).toEqual([]);
   await pastTheDelay(ada);
-  // Nobody was told: Grace's bell has no count and her list no mention.
+  // Still an ordinary unread and nothing more: no mention count, no Mentions entry, no notification of Chat's or the bell's, nothing on the desktop.
+  expect(await chatMarks(grace, first)).toMatchObject({ unread: { mentions: before }, mentioned: false, reasons: [] });
   expect(await mentionsOf(grace, "chat")).toEqual([]);
-  await expect(grace.getByRole("button", { name: "Notifications", exact: true })).toBeVisible();
   await expect(grace.locator(".nt-badge")).toHaveCount(0);
+  expect(await shownOnDesktop(grace)).toEqual([]);
   await expect(notice(ada)).toHaveCount(0);
 
   // Ada mentions Grace again and leaves it: when the delay ends the notice goes, and Grace's bell shows it.
@@ -86,6 +121,11 @@ test("Chat: a mention shows the notice with Undo; undone, nobody is told; left i
   await expect(grace.getByRole("button", { name: "Notifications: 1 unread", exact: true })).toBeVisible({ timeout: 30_000 });
   await expect(notice(ada)).toHaveCount(0);
   expect((await mentionsOf(grace, "chat")).length).toBe(1);
+  // And Chat's own marks with it: the mention count, the Mentions view, its notification, and the desktop.
+  const second = await sentBy("the plan is in the folder");
+  await expect.poll(async () => (await chatMarks(grace, second)).reasons).toEqual(["mention"]);
+  expect(await chatMarks(grace, second)).toMatchObject({ unread: { mentions: before + 1 }, mentioned: true });
+  await expect.poll(async () => (await shownOnDesktop(grace)).length).toBeGreaterThan(0);
   await grace.getByRole("button", { name: "Notifications: 1 unread", exact: true }).click();
   await expect(grace.getByRole("list", { name: "Notifications" }).getByRole("listitem")).toHaveCount(1);
   await clear(grace);
@@ -108,6 +148,22 @@ test("Chat: a name edited out of the message before the delay ends cancels the m
   expect(await mentionsOf(grace, "chat")).toEqual([]);
 });
 
+test("Chat: everyone, edited out of the message before the delay ends, is told nothing of a mention", async () => {
+  test.setTimeout(90_000);
+  const [, ada, grace] = accounts;
+  await clear(grace);
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Everyone ${Date.now()}`, people: [ids.grace] });
+  await visit(ada, `#/chat/c/${room.id}`);
+  await expect(ada.getByRole("textbox", { name: "Message", exact: true })).toBeVisible();
+  const sent = await call<{ id: string }>(ada, "chat.message.send", { conversation: room.id, text: "@all wrong room", everyone: true });
+  await expect(notice(ada)).toContainText(/will be notified in \d seconds?/, { timeout: 10_000 });
+  await call(ada, "chat.message.edit", { conversation: room.id, message: sent.id, text: "wrong room", everyone: false });
+  await expect(notice(ada)).toHaveCount(0, { timeout: 10_000 });
+  await pastTheDelay(ada);
+  expect(await chatMarks(grace, sent.id)).toMatchObject({ mentioned: false, reasons: [] });
+  expect(await mentionsOf(grace, "chat")).toEqual([]);
+});
+
 test("To-dos: adding someone with @ shows the same notice, and Undo takes them out again untold", async () => {
   test.setTimeout(120_000);
   const [, ada, grace] = accounts;
@@ -117,7 +173,7 @@ test("To-dos: adding someone with @ shows the same notice, and Undo takes them o
   const addGrace = async () => {
     await visit(ada, `#/calendar/tasks/item/${todo.id}`);
     const people = ada.getByRole("combobox", { name: "Add people", exact: true });
-    await expect(people).toBeVisible();
+    await expect(people).toBeVisible({ timeout: 20_000 });
     await people.fill("Gra");
     await ada.getByRole("option", { name: /Grace Hopper/ }).click();
     await ada.getByRole("button", { name: "Save", exact: true }).click();
@@ -127,7 +183,7 @@ test("To-dos: adding someone with @ shows the same notice, and Undo takes them o
   await addGrace();
   expect(await related()).toEqual([ids.grace]);
   await notice(ada).getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(notice(ada).getByRole("status")).toHaveText("Undone. Nobody was notified.");
+  await expect(said(ada)).toHaveText("Undone. Nobody was notified.");
   // In a to-do being related is all the mention did: Undo takes Grace out again.
   await expect.poll(related).toEqual([]);
   await pastTheDelay(ada);

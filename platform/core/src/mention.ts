@@ -116,7 +116,7 @@ export const mentionCreatedSchema: JsonSchema & { type: "object" } = {
 export function mentionCreatedEvent(module: string, resource: string, description?: string): EventDefinition {
   return {
     type: `${module}.mention.created`, version: 1, resource,
-    description: description ?? `Someone was mentioned in ${resource}: the person, group, agent or connector named by id, the place, the author, and whether the person named could read it.`,
+    description: description ?? `Someone was mentioned in ${resource}: the person, group, agent or connector named by id, the place, the author, and whether the person named could read it. Published when the mention is made: the person is told only when the organization's delay ends, and the mention may still be taken back (notifications.mention.dropped, ${module}.mention.removed).`,
     data: mentionCreatedSchema,
   };
 }

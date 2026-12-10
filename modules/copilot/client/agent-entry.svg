@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="524 -936 352 352">
+  <defs>
+    <linearGradient id="spectrum" x1="68%" y1="8%" x2="32%" y2="92%">
+      <stop offset="0%" stop-color="#F56858"/>
+      <stop offset="29%" stop-color="#F56858"/>
+      <stop offset="43%" stop-color="#E878AB"/>
+      <stop offset="57%" stop-color="#9A86FC"/>
+      <stop offset="72%" stop-color="#5C99FF"/>
+      <stop offset="100%" stop-color="#5C99FF"/>
+    </linearGradient>
+    <radialGradient id="aqua" cx="15%" cy="62%" r="45%">
+      <stop offset="0" stop-color="#02B6CA"/>
+      <stop offset="42%" stop-color="#02B6CA"/>
+      <stop offset="100%" stop-color="#02B6CA" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="violet" cx="86%" cy="41%" r="37%">
+      <stop offset="0" stop-color="#B37AF6"/>
+      <stop offset="43%" stop-color="#B37AF6"/>
+      <stop offset="100%" stop-color="#B37AF6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path d="M700 -936Q716-776 876-760Q716-744 700-584Q684-744 524-760Q684-776 700-936Z" fill="url(#spectrum)"/>
+  <path d="M700 -936Q716-776 876-760Q716-744 700-584Q684-744 524-760Q684-776 700-936Z" fill="url(#aqua)"/>
+  <path d="M700 -936Q716-776 876-760Q716-744 700-584Q684-744 524-760Q684-776 700-936Z" fill="url(#violet)"/>
+</svg>

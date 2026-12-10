@@ -13,6 +13,18 @@ export interface IconProps extends Omit<SVGProps<SVGSVGElement>, "ref"> {
 
 export type IconComponent = ForwardRefExoticComponent<IconProps & RefAttributes<SVGSVGElement>>;
 
+/** A workspace identity mark from an SVG sprite, with the same sizing and pack overrides as a symbol. */
+export function artworkIcon(sprite: string, name: string, viewBox = "0 0 24 24"): IconComponent {
+  const Mark = forwardRef<SVGSVGElement, IconProps>(function Mark({ size = 24, filled, ...props }, ref) {
+    const Override = packIcon(name);
+    if (Override) return <Override ref={ref} size={size} filled={filled} {...props}/>;
+    return <svg ref={ref} width={size} height={size} viewBox={viewBox} fill="currentColor"
+      aria-hidden={props["aria-label"] ? undefined : true} {...props}><use href={`${sprite}#${name}`}/></svg>;
+  });
+  Mark.displayName = name;
+  return Mark;
+}
+
 /**
  * One Material Symbol as a React component, honoring optical size (opsz 20/24/48), active FILL=1 states,
  * and optional overrides from the installed InterfacePack (`interfaces/google` defaults to Material Symbols).

@@ -1,0 +1,48 @@
+/* The image editor inside the editor shell: a dark stage, as Drive's viewer has, with the frame's controls around it. */
+.mi-host { width: 100%; height: 100%; }
+.mi { display: flex; flex-direction: column; width: 100%; height: 100%; background: var(--ow-color-preview-stage); color: var(--ow-color-on-preview-stage); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.mi *, .mi *::before { box-sizing: border-box; }
+.mi button { font: inherit; color: inherit; cursor: pointer; }
+.mi button:disabled { cursor: default; opacity: .38; }
+.mi :focus-visible { outline: 2px solid var(--ow-color-preview-focus); outline-offset: 2px; }
+.mi-empty { display: grid; place-items: center; padding: 24px; text-align: center; }
+
+.mi-stage { position: relative; flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; }
+.mi-stage canvas { display: block; }
+.mi-view .mi-stage canvas { border-radius: var(--ow-radius-4); }
+.mi-transform .mi-stage { overflow: hidden; touch-action: none; }
+.mi-transform .mi-stage canvas { position: absolute; inset: 0; }
+
+.mi-head { flex: 0 0 auto; display: grid; justify-items: center; gap: 4px; padding: 12px 16px 4px; }
+.mi-head h2 { margin: 0; font: var(--ow-font-weight-regular) var(--ow-font-size-22)/var(--ow-font-line-28) var(--ow-font-family-display); }
+.mi-head p { margin: 0 0 8px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); }
+.mi-ratios { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.mi-chip { height: var(--ow-control-height-32); padding: 0 14px; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-16); background: transparent; }
+.mi-chip:hover, .mi-round:hover, .mi-outlined:hover:not(:disabled) { background: var(--ow-color-preview-hover); }
+.mi-chip[aria-pressed="true"], .mi-round[aria-pressed="true"] { border-color: transparent; background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+.mi-round { display: inline-grid; place-items: center; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 1px solid var(--ow-color-preview-outline); border-radius: var(--ow-radius-16); background: transparent; }
+
+.mi-frame { position: absolute; cursor: move; touch-action: none; }
+.mi-corner { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; padding: 0; border: 0; background: transparent; touch-action: none; }
+.mi-corner::before { content: ""; position: absolute; inset: 9px; border: 0 solid var(--ow-color-on-preview-stage); }
+.mi-nw { cursor: nwse-resize; } .mi-se { cursor: nwse-resize; } .mi-ne { cursor: nesw-resize; } .mi-sw { cursor: nesw-resize; }
+.mi-nw::before { inset: 12px 0 0 12px; border-width: 3px 0 0 3px; }
+.mi-ne::before { inset: 12px 12px 0 0; border-width: 3px 3px 0 0; }
+.mi-se::before { inset: 0 12px 12px 0; border-width: 0 3px 3px 0; }
+.mi-sw::before { inset: 0 0 12px 12px; border-width: 0 0 3px 3px; }
+
+.mi-foot { flex: 0 0 auto; display: grid; justify-items: center; gap: 12px; padding: 8px 16px 16px; }
+.mi-turning { display: flex; align-items: center; gap: 24px; width: min(760px, 100%); }
+.mi-ruler { flex: 1; min-width: 0; display: grid; justify-items: center; gap: 2px; }
+.mi-ruler output { font-weight: var(--ow-font-weight-medium); }
+.mi-ruler input { width: 100%; margin: 0; accent-color: var(--ow-color-on-preview-stage); }
+.mi-ticks { display: flex; justify-content: space-between; width: 100%; font-size: var(--ow-font-size-11); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); }
+.mi-pill { height: var(--ow-control-height-40); padding: 0 24px; border: 0; border-radius: var(--ow-radius-pill); font-weight: var(--ow-font-weight-medium); }
+.mi .mi-outlined { border: 1px solid var(--ow-color-preview-outline); background: transparent; }
+.mi .mi-done { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
+
+/* On a phone the proportions wrap and the ruler keeps the full width under the quarter turn and Reset. */
+@media (max-width: 599px) {
+  .mi-turning { flex-wrap: wrap; justify-content: space-between; gap: 12px; }
+  .mi-ruler { order: 3; flex-basis: 100%; }
+}

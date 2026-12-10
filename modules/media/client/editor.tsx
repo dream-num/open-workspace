@@ -1,0 +1,129 @@
+import { createRoot } from "react-dom/client";
+import type { EditorContext, EditorModule, EditorSession } from "@open-workspace/client-core/editor/session";
+import { translate } from "@open-workspace/client-core/i18n";
+import { Crop, Download, Redo2, Rotate90Ccw, Undo2 } from "@open-workspace/client-core/ui/icons";
+import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
+import { ImageEditor } from "./ImageEditor";
+import { importImage, ImportRefused, type Refusal } from "./render";
+import { ImageStore } from "./store";
+
+/*
+ * The image editor as the editor shell sees it: how an image file is mounted, what the menus and the toolbar offer,
+ * and how an uploaded picture becomes an image file. The file's content and its rules are the contract's
+ * (modules/media/contracts/image.ts).
+ */
+
+/** The extensions of the uploads an image file can be made from. The manifest offers the same to Drive. */
+export const IMPORTS = ["png", "jpg", "jpeg", "webp", "bmp", "avif", "svg"];
+
+export interface ImageSession extends EditorSession { store: ImageStore }
+type Context = EditorContext<ImageSession>;
+
+const refusals: Record<Refusal, string> = {
+  type: "images.import.type", animated: "images.import.animated", large: "images.import.large", decode: "images.import.decode",
+};
+/** Someone who may only read the file changes nothing in it. */
+const held = ({ session }: Context) => session.store.readOnly ? "access" as const : false;
+const ZOOMS = [50, 75, 100, 150, 200];
+
+const menus = (): MenuGroup<Context>[] => [
+  { id: "file", label: "File", entries: [
+    { id: "file.copy", label: "Make a copy", run: ({ app }) => app.makeCopy() },
+    { id: "file.download", label: "Download", icon: Download, children: [
+      { id: "file.download.png", label: "PNG image (.png)", run: ({ app }) => app.exportAs("png") },
+      { id: "file.download.jpg", label: "JPEG image (.jpg)", run: ({ app }) => app.exportAs("jpg") },
+    ] },
+    "separator",
+    { id: "file.rename", label: "Rename", run: ({ app }) => app.rename() },
+    { id: "file.move", label: "Move", run: ({ app }) => app.move() },
+    { id: "file.trash", label: "Move to trash", run: ({ app }) => app.trash() },
+    "separator",
+    { id: "file.details", label: "Details", run: ({ app }) => app.details() },
+  ] },
+  { id: "edit", label: "Edit", entries: [
+    { id: "edit.undo", label: "Undo", shortcut: "Mod+Z", icon: Undo2, run: ({ session }) => session.store.undo(), blocked: held },
+    { id: "edit.redo", label: "Redo", shortcut: "Mod+Y", icon: Redo2, run: ({ session }) => session.store.redo(), blocked: held },
+  ] },
+  { id: "view", label: "View", entries: [
+    { id: "view.zoom", label: "Zoom", children: ZOOMS.map((percent) => (
+      { id: `view.zoom.${percent}`, label: `${percent}%`, literal: true, run: ({ app }: Context) => app.zoom(percent / 100), checked: ({ zoom }: Context) => zoom === percent / 100 })) },
+    { id: "view.fullscreen", label: "Full screen", run: ({ app }) => app.fullScreen() },
+  ] },
+  { id: "image", label: "Image", entries: [
+    { id: "image.transform", label: "Crop and rotate", icon: Crop, run: ({ session }) => session.store.setMode(session.store.mode === "transform" ? "view" : "transform"),
+      checked: ({ session }) => session.store.mode === "transform", blocked: held },
+    { id: "image.turn", label: "Rotate 90° counterclockwise", icon: Rotate90Ccw, run: ({ session }) => session.store.turn(), blocked: held },
+    "separator",
+    { id: "image.reset", label: "Reset to the original picture", run: ({ session }) => session.store.reset(), blocked: held },
+  ] },
+];
+
+const toolbar = (): ToolEntry<Context>[] => [
+  { type: "button", id: "edit.undo", label: "Undo", icon: Undo2, run: ({ session }) => session.store.undo() },
+  { type: "button", id: "edit.redo", label: "Redo", icon: Redo2, run: ({ session }) => session.store.redo() },
+  "separator",
+  { type: "button", id: "image.transform", label: "Crop and rotate", icon: Crop, showLabel: true,
+    run: ({ session }) => session.store.setMode(session.store.mode === "transform" ? "view" : "transform"), active: ({ session }) => session.store.mode === "transform" },
+  { type: "button", id: "image.turn", label: "Rotate 90° counterclockwise", icon: Rotate90Ccw, run: ({ session }) => session.store.turn() },
+];
+
+const imageEditor: EditorModule<ImageSession> = {
+  async mount(container, file, data, options) {
+    const store = new ImageStore();
+    await store.open(data);
+    if (options.readOnly) store.setReadOnly(true);
+    const host = document.createElement("div");
+    host.className = "mi-host";
+    container.append(host);
+    const root = createRoot(host);
+    // Mounted without content, the editor only converts an upload for the shell and shows nothing.
+    if (data !== undefined) root.render(<ImageEditor store={store} name={file.name}/>);
+    // The shell shows the shortcuts in its menus; the editor is the one that answers them.
+    const keys = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "y") return;
+      event.preventDefault();
+      if (key === "y" || event.shiftKey) store.redo(); else store.undo();
+    };
+    host.addEventListener("keydown", keys);
+    return {
+      store,
+      // A content this editor cannot read is kept as it is: opening a file never empties it.
+      save: () => store.document ?? data,
+      preview: () => store.thumbnail(),
+      watch: (events) => {
+        store.events = events;
+        return () => { store.events = undefined; };
+      },
+      zoom: (ratio) => store.setZoom(ratio),
+      readOnly: (readOnly) => store.setReadOnly(readOnly),
+      dispose: () => {
+        host.removeEventListener("keydown", keys);
+        root.unmount();
+        host.remove();
+        store.close();
+      },
+      exchange: {
+        imports: IMPORTS,
+        importFile: async (upload) => {
+          try {
+            return await importImage(upload);
+          } catch (error) {
+            throw new Error(translate(error instanceof ImportRefused ? refusals[error.reason] : refusals.decode));
+          }
+        },
+        exports: { png: () => store.export("image/png"), jpg: () => store.export("image/jpeg") },
+      },
+    };
+  },
+  menus,
+  toolbar,
+  actions: () => [
+    { type: "button", id: "download", label: "Download", icon: Download, showLabel: true, run: ({ app }) => app.exportAs("png") },
+  ],
+};
+
+/** The shell hands every menu and tool the session this module mounted, so it may take the module as any editor's. */
+export const editor = imageEditor as unknown as EditorModule;

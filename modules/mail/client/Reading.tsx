@@ -28,7 +28,7 @@ import { blobOf, mailApi, type DeliveryAnswer, type RemoteImage } from "./api";
 import { kindIcon } from "./cards";
 import { deliveryDetail } from "./delivery";
 
-export function MailAttachmentName({ file }: { file: MailAttachment }) {
+export function MailAttachmentName({ file }: { file: Pick<MailAttachment, "name" | "type"> }) {
   const upload = { name: file.name, mediaType: file.type };
   const Icon = uploadIcon(upload);
   const format = !extension(file.name) && uploadFormatLabel(upload);

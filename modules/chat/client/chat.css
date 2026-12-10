@@ -169,7 +169,7 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
 .ch-catchup-private { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: auto; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
 .ch-catchup-card ul { margin: 8px 0; padding-inline-start: 20px; font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 .ch-catchup-card li + li { margin-top: 4px; }
-.ch-catchup-link { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-inline-start: 4px; padding: 0 4px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface); color: var(--ow-color-primary); font-size: var(--ow-font-size-12); text-decoration: none; vertical-align: 1px; }
+.ch-catchup-link { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-inline-start: 4px; padding: 0 4px; border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); color: var(--ow-color-primary); font-size: var(--ow-font-size-12); text-decoration: none; vertical-align: 1px; }
 .ch-catchup-card footer { display: flex; flex-direction: column; gap: 2px; }
 .ch-agent-digest { display: flex; flex-direction: column; gap: 8px; }
 /* A document posted into the conversation (CA5; the owner's answer, item 10): a card like a Drive file's, its cover above its name. */
@@ -1542,3 +1542,55 @@ a.ch-row:hover, .ch-found:hover { background: var(--ow-color-state-hover); }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Capture (CHAT-172; docs/ui/chat.md "Capture"). Shapes, sizes and colours are Material 3's, through the pack's tokens:
+   a control that is not square never takes the circle radius, which is a percentage and draws an ellipse on it; common
+   buttons are 40px high with the button radius (full at this height, and whatever a pack's shape says elsewhere); one
+   filled button for a panel's main action, an outlined one for its second, text buttons for the rest.
+   The capture button is a split button: full corners outside, small ones where its two parts meet, 2px apart. */
+.ch-capture { display: inline-flex; align-items: center; flex: none; gap: 2px; }
+.ch-capture .ch-capture-main, .ch-capture-more .popover-trigger { display: grid; place-items: center; height: var(--ow-control-height-36); padding: 0; border: 0; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-capture .ch-capture-main { width: 36px; border-start-start-radius: var(--ow-radius-18); border-end-start-radius: var(--ow-radius-18); border-start-end-radius: var(--ow-radius-4); border-end-end-radius: var(--ow-radius-4); }
+.ch-capture-more .popover-trigger { width: 24px; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: var(--ow-radius-18); border-end-end-radius: var(--ow-radius-18); }
+.ch-capture .ch-capture-main:only-child { border-radius: var(--ow-radius-18); }
+.ch-capture .ch-capture-main:hover:not(:disabled), .ch-capture-more .popover-trigger:hover, .ch-capture-more.open .popover-trigger { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ch-capture .ch-capture-main:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
+.ch-capture button:focus-visible, .ch-capture-panel button:focus-visible, .ch-queue-edit:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+/* While a recording runs the button is a chip that says so: the error container's pair, as wide as its time. */
+.ch-capture.recording .ch-capture-main { display: inline-flex; align-items: center; gap: 8px; width: auto; padding-inline: 12px; border-radius: var(--ow-radius-18); background: var(--ow-color-error-container); color: var(--ow-color-on-error-container); font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); font-variant-numeric: tabular-nums; }
+.ch-capture.recording .ch-capture-main:hover { background: color-mix(in srgb, var(--ow-color-error-container) 92%, var(--ow-color-on-error-container)); color: var(--ow-color-on-error-container); }
+.ch-capture-dot { flex: none; width: 10px; height: 10px; border-radius: var(--ow-radius-circle); background: var(--ow-color-error); animation: ch-capture-pulse 1.6s ease-in-out infinite; }
+.ch-capture-panel.paused .ch-capture-dot { animation: none; opacity: 0.4; }
+@keyframes ch-capture-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .ch-capture-dot { animation: none; } }
+.ch-plus .ch-narrow-only { display: none; }
+@container (max-width: 419.98px) {
+  .ch-tools > .ch-capture { display: none; }
+  .ch-plus .ch-narrow-only { display: flex; }
+}
+/* What a screen recording shows in the field: an outlined card with one row of content and its actions at the end. */
+.ch-capture-panel { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 4px 12px 8px; padding: 12px 16px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-12); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font: var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-capture-panel > svg { flex: none; color: var(--ow-color-on-surface-variant); }
+.ch-capture-panel small { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); }
+.ch-capture-choices { display: grid; gap: 8px; }
+.ch-capture-choices label { display: flex; align-items: center; gap: 12px; min-height: var(--ow-control-height-24); cursor: pointer; }
+.ch-capture-count { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: var(--ow-radius-circle); background: var(--ow-color-error); color: var(--ow-color-on-error); font-weight: var(--ow-font-weight-medium); font-variant-numeric: tabular-nums; }
+.ch-capture-time { font-variant-numeric: tabular-nums; }
+.ch-capture-panel .ch-capture-go, .ch-capture-panel .ch-capture-outlined, .ch-capture-panel .ch-capture-text { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none; min-height: var(--ow-control-height-40); padding: 0 24px; border-radius: var(--ow-radius-20); font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); white-space: nowrap; cursor: pointer; transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-capture-panel .ch-capture-go { border: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ch-capture-panel .ch-capture-go:has(> svg) { padding-inline: 16px 24px; }
+.ch-capture-panel .ch-capture-go:hover { background: color-mix(in srgb, var(--ow-color-primary) 92%, var(--ow-color-primary-shade)); box-shadow: var(--ow-elevation-control); }
+.ch-capture-panel .ch-capture-outlined { border: 1px solid var(--ow-color-outline); background: transparent; color: var(--ow-color-primary); }
+.ch-capture-panel .ch-capture-text { padding: 0 12px; border: 0; background: transparent; color: var(--ow-color-primary); }
+.ch-capture-panel .ch-capture-outlined:hover, .ch-capture-panel .ch-capture-text:hover { background: var(--ow-color-primary-hover); }
+.ch-capture-panel .ch-capture-icon { display: grid; place-items: center; flex: none; width: 40px; height: var(--ow-control-height-40); padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-capture-panel .ch-capture-icon:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ch-capture-panel.review { align-items: flex-start; }
+.ch-capture-panel.review video { width: 240px; max-width: 100%; aspect-ratio: 16 / 9; border-radius: var(--ow-radius-8); background: var(--ow-palette-neutral-1000); }
+.ch-capture-review { display: grid; gap: 4px; min-width: 0; }
+.ch-capture-review strong { font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); }
+.ch-capture-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+/* Edit and copy on a queued file are the queue's own small buttons (CL2), beside Retry and Remove. */
+.ch-queue-edit { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 28px; height: var(--ow-control-height-28); padding: 0 6px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ch-queue-edit:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+@media (max-width: 600px) { .ch-queue-edit { min-width: 44px; min-height: 44px; } }

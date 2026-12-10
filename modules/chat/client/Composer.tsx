@@ -1,7 +1,13 @@
 import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
-import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
+import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, SCREEN_RECORDING_SECONDS, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
+import { captureFileName } from "@open-workspace/client-core/annotator/model";
 import { appById } from "@open-workspace/client-core/apps";
+import { canCapture, captureSource, grabFrame, stopCapture } from "@open-workspace/client-core/capture";
+import { inCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
+import { workspaceClipboard } from "@open-workspace/client-core/clipboard";
+import { useFormFactor } from "@open-workspace/client-core/form-factor";
+import { canRecord } from "@open-workspace/client-core/recorder";
 import { parseResourceLink } from "@open-workspace/client-core/resource-links";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -13,13 +19,15 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Bold, Code, HardDrive, Italic, List, ListOrdered, Plus, ProgressActivity, RefreshCw, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Bold, Code, Copy, Crop, HardDrive, Italic, List, ListOrdered, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
+import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } from "./Capture";
+import { sameRecordingPlace, screenRecording } from "./capture-recording";
 import { DrivePicker, FileAccessDialog } from "./Dialogs";
 import { EmojiPicker } from "./Emoji";
 import { formatSelection } from "./formatting";
@@ -45,6 +53,8 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 /** The shared voice input and Chat's recorder, each a chunk of its own, fetched when a composer shows it (VOI-053). */
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
+/** The annotator opens only when a picture was captured or is edited: a chunk of its own. */
+const ImageAnnotator = lazy(() => import("@open-workspace/client-core/annotator"));
 
 interface MentionOption extends ChatPerson { kind: "person" | "connector" | "organizationAgent" | "agent" | "everyone"; detail?: string; disabled?: boolean; face?: AgentFace; owner?: AgentOwnerBadge; personalAgent?: boolean; organizationAgent?: boolean }
 
@@ -54,9 +64,11 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, label, placeholder }: {
+export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
   workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
+  /** Says something short to the person without taking the focus, as the conversation's own notices do. */
+  onNotice?(text: string): void;
   label: string; placeholder: string;
 }) {
   const t = useT();
@@ -77,6 +89,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const runnerRef = useRef<UploadRunner | null>(null);
   if (!runnerRef.current) runnerRef.current = createUploadRunner(MAX_CONCURRENT_UPLOADS);
   const folderRef = useRef<Promise<string> | undefined>(undefined);
+  /** Who waits for an upload's file: a recording's link goes on the clipboard once its file exists (CHAT-173). */
+  const uploadWaiters = useRef(new Map<string, { resolve(id: string): void; reject(reason: unknown): void }>());
   useEffect(() => {
     folderRef.current = undefined;
     const runner = createUploadRunner(MAX_CONCURRENT_UPLOADS);
@@ -359,10 +373,14 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         if (runner.isCancelled(key)) return;
         const made = await createFile("upload", folder, { name, blob: file, preview });
         if (runner.isCancelled(key)) return;
+        uploadWaiters.current.get(key)?.resolve(made.id);
+        uploadWaiters.current.delete(key);
         setAttached((current) => current.map((entry) => entry.key === key
           ? { ...entry, id: made.id, name: made.name, state: "ready", preview: preview ?? entry.preview, error: undefined }
           : entry));
       } catch (failure) {
+        uploadWaiters.current.get(key)?.reject(failure);
+        uploadWaiters.current.delete(key);
         if (runner.isCancelled(key)) return;
         setAttached((current) => current.map((entry) => entry.key === key
           ? { ...entry, state: "failed", error: errorText(failure) }
@@ -371,11 +389,11 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     });
   }
 
-  function enqueueFiles(files: File[]) {
-    if (!files.length || isEphemeral || editing) return;
+  function enqueueFiles(files: File[], captured?: QueuedAttachment["captured"]): string[] {
+    if (!files.length || isEphemeral || editing) return [];
     if (!shareFiles.allowed) {
       setError(shareFilesReason ?? shareFiles.reason);
-      return;
+      return [];
     }
     setError("");
     const stamp = new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -388,12 +406,14 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         name: file.name || fallback,
         state: "uploading",
         file,
+        ...(captured ? { captured } : {}),
       };
     });
     setAttached((current) => [...current, ...entries]);
     for (const entry of entries) {
       if (entry.file) scheduleUpload(entry.key, entry.file, entry.name);
     }
+    return entries.map((entry) => entry.key);
   }
 
   function retryAttachment(key: string) {
@@ -407,8 +427,110 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   }
 
   function removeAttachment(key: string) {
+    uploadWaiters.current.get(key)?.reject(new Error("removed"));
+    uploadWaiters.current.delete(key);
     runnerRef.current?.cancel(key);
     setAttached((current) => current.filter((entry) => entry.key !== key));
+  }
+
+  /*
+   * Captures (CHAT-172, CHAT-173): a screenshot or a screen recording made here ends in this composer's queue, never
+   * sent by itself, and on the clipboard: a picture as itself, a recording as its file's link, which is what a
+   * browser's clipboard takes.
+   */
+  const form = useFormFactor();
+  const recordingState = useSyncExternalStore(screenRecording.subscribe, screenRecording.state);
+  const calling = useSyncExternalStore(watchInCall, inCall);
+  const place = useMemo(() => ({ conversation: conversation.id, ...(thread ? { thread } : {}) }), [conversation.id, thread]);
+  const recordingHere = recordingState.phase !== "idle" && sameRecordingPlace(recordingState, place) ? recordingState : undefined;
+  const [shot, setShot] = useState<{ image: HTMLCanvasElement | ImageBitmap; replaces?: QueuedAttachment }>();
+  const [recordingOptions, setRecordingOptions] = useState(false);
+  const capturable = canAttachFiles && postPermission.allowed && form !== "mobile" && canCapture();
+  const recordingReason = calling ? t("chat.capture.inCall") : recordingState.phase !== "idle" && !recordingHere ? t("chat.capture.elsewhere") : undefined;
+  // A page newer than its server, during an upgrade, is told nothing about captures: then none is offered.
+  const allowed = conversation.capture as ConversationView["capture"] | undefined;
+  const offer: CaptureOffer = {
+    screenshot: capturable && Boolean(allowed?.screenshots),
+    recording: capturable && Boolean(allowed?.screenRecording) && canRecord(),
+    ...(recordingReason ? { recordingReason } : {}),
+  };
+  const fileLink = (id: string) => new URL(`/#/file/${encodeURIComponent(id)}`, window.location.origin).href;
+
+  async function takeScreenshot() {
+    if (!offer.screenshot) return;
+    setError("");
+    const picked = await captureSource().pick({ purpose: "still", excludeSelf: false });
+    if ("problem" in picked) {
+      if (picked.problem !== "dismissed") setError(t(`chat.capture.problem.${picked.problem}`));
+      return;
+    }
+    try {
+      setShot({ image: await grabFrame(picked.stream) });
+    } catch {
+      setError(t("chat.capture.problem.failed"));
+    } finally {
+      // One frame was all that was asked for: the browser's "sharing" bar goes away with the stream.
+      stopCapture(picked.stream);
+    }
+  }
+
+  function annotated(png: Promise<Blob>) {
+    const taken = shot;
+    setShot(undefined);
+    if (!taken) return;
+    if (taken.replaces) {
+      const { key, name } = taken.replaces;
+      void png.then((blob) => {
+        removeAttachment(key);
+        enqueueFiles([new File([blob], `${name.replace(/\.[^.]+$/, "")}.png`, { type: "image/png" })]);
+      }).catch(() => setError(t("chat.capture.problem.failed")));
+      return;
+    }
+    // Still inside the click that confirmed, which is when a browser lets a page write to the clipboard.
+    const copied = workspaceClipboard().copyImage(png);
+    void png.then(async (blob) => {
+      enqueueFiles([new File([blob], captureFileName(t("chat.capture.screenshotName"), new Date(), "png"), { type: "image/png" })], "screenshot");
+      onNotice?.(t((await copied) ? "chat.capture.addedAndCopied" : "chat.capture.addedNotCopied"));
+    }).catch(() => setError(t("chat.capture.problem.failed")));
+    field.current?.focus();
+  }
+
+  async function editPicture(entry: QueuedAttachment) {
+    if (!entry.file) return;
+    try {
+      setShot({ image: await createImageBitmap(entry.file), replaces: entry });
+    } catch {
+      setError(t("chat.capture.problem.failed"));
+    }
+  }
+
+  async function startScreenRecording(options: { narrate: boolean; sound: boolean }) {
+    setRecordingOptions(false);
+    setError("");
+    const outcome = await screenRecording.start({ ...place, ...options, maxSeconds: allowed?.screenRecordingSeconds ?? SCREEN_RECORDING_SECONDS });
+    if (!outcome.started) {
+      if (outcome.problem && outcome.problem !== "recording") setError(t(`chat.capture.problem.${outcome.problem}`));
+      return;
+    }
+    if (options.narrate && !outcome.narrated) onNotice?.(t("chat.capture.noMicrophone"));
+  }
+
+  function addRecording() {
+    const recording = screenRecording.take();
+    if (!recording) return;
+    const file = new File([recording.blob], captureFileName(t("chat.capture.recordingName"), new Date(), recording.extension), { type: recording.mediaType });
+    const [key] = enqueueFiles([file], "recording");
+    if (!key) return;
+    // The link exists once the file is uploaded; the clipboard is given it as a promise inside this click.
+    const link = new Promise<string>((resolve, reject) => uploadWaiters.current.set(key, { resolve: (id) => resolve(fileLink(id)), reject }));
+    link.catch(() => {});
+    void workspaceClipboard().copyFile(file, link).then((copied) => onNotice?.(t(copied ? "chat.capture.addedLinkCopied" : "chat.capture.addedNotCopied")));
+    field.current?.focus();
+  }
+
+  function copyRecordingLink(entry: QueuedAttachment) {
+    if (!entry.id || !entry.file) return;
+    void workspaceClipboard().copyFile(entry.file, fileLink(entry.id)).then((copied) => onNotice?.(t(copied ? "chat.capture.linkCopied" : "chat.capture.notCopied")));
   }
 
   function pasted(event: ClipboardEvent<HTMLTextAreaElement>) {
@@ -690,6 +812,16 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
                 <RefreshCw size={14} aria-hidden="true"/><span>{t("chat.retry")}</span>
               </button>
             )}
+            {entry.file?.type.startsWith("image/") && entry.state !== "uploading" && (
+              <button type="button" className="ch-queue-edit" aria-label={t("chat.capture.editPicture", { name: entry.name })} title={t("chat.capture.editPicture", { name: entry.name })} onClick={() => void editPicture(entry)}>
+                <Crop size={14} aria-hidden="true"/>
+              </button>
+            )}
+            {entry.captured === "recording" && entry.state === "ready" && entry.id && (
+              <button type="button" className="ch-queue-edit" aria-label={t("chat.capture.copyLink", { name: entry.name })} title={t("chat.capture.copyLink", { name: entry.name })} onClick={() => copyRecordingLink(entry)}>
+                <Copy size={14} aria-hidden="true"/>
+              </button>
+            )}
             <button type="button" className="ch-queue-remove" aria-label={t("chat.removeAttachment", { name: entry.name })} title={t("chat.removeAttachment", { name: entry.name })} onClick={() => removeAttachment(entry.key)}>
               <X size={14} aria-hidden="true"/>
             </button>
@@ -736,12 +868,19 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           })}
         </div>
       )}
+      {recordingOptions && !recordingHere && <RecordingOptions canNarrate={Boolean(navigator.mediaDevices?.getUserMedia)}
+        onStart={(options) => void startScreenRecording(options)} onCancel={() => setRecordingOptions(false)}/>}
+      {recordingHere && <RecordingPanel state={recordingHere} onPause={screenRecording.pause} onResume={screenRecording.resume} onStop={screenRecording.stop}
+        onDiscard={screenRecording.discard} onAdd={addRecording} onAgain={() => { screenRecording.discard(); setRecordingOptions(true); }}/>}
       <div className="ch-tools" data-empty={empty}>
         {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
           <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
+          {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
+          {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors size={20}/>{t("chat.capture.screenshot")}</button>}
+          {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
         </Popover>}
         <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
         <span className="ch-emoji-holder">
@@ -750,6 +889,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         </span>
         {!isEphemeral && <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Upload size={20}/></button>}
         {!isEphemeral && <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><HardDrive size={20}/></button>}
+        {!isEphemeral && !editing && <CaptureButton offer={offer}
+          {...(recordingHere?.phase === "recording" ? { running: { seconds: recordingHere.seconds } } : {})}
+          onScreenshot={() => void takeScreenshot()} onRecording={() => setRecordingOptions(true)} onStop={screenRecording.stop}/>}
         {!isEphemeral && !editing && postPermission.allowed && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
@@ -763,6 +905,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     </div>
     {linkPreview && <OutsideLinkPreviewCard preview={linkPreview} onRemove={() => { setDismissedPreviewUrl(linkPreview.url); setLinkPreview(null); }}/>}
     {error && <p className="ch-error" role="alert">{error}</p>}
+    {shot && <Suspense fallback={null}>
+      <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); field.current?.focus(); }}/>
+    </Suspense>}
     {picking && <DrivePicker catalog={catalog} onClose={() => setPicking(false)} onPick={(files) => {
       setPicking(false);
       setAttached((current) => [

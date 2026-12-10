@@ -52,6 +52,7 @@ function findTarget(node: EventTarget | null): HTMLElement | null {
   if (!(node instanceof Element)) return null;
   const el = node.closest<HTMLElement>("button, a[href], [data-tooltip]");
   if (!el) return null;
+  if (el.hasAttribute("data-ow-custom-tooltip")) return null;
   if (el.getAttribute("aria-expanded") === "true") return null;
   if (!isIconOnlyControl(el)) return null;
   return tooltipText(el) ? el : null;

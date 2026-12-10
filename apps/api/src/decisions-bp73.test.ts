@@ -950,6 +950,28 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const daveSession = (await call("GET", "/workspace-api/session", undefined, dave)).body as Session;
     const daveId = daveSession.principal!.user.id;
 
+    const dashboardProject = "portfolio-review";
+    const dashboardDecisions = [];
+    for (const question of ["Review support staffing?", "Renew the supplier contract?"]) {
+      dashboardDecisions.push(await okHttp<DecisionRecord>("decisions.decision.create", {
+        question, projectId: dashboardProject, deciderIds: [adaId],
+      }, ada));
+    }
+    await okHttp("decisions.decision.create", { question: "Private staffing review?", projectId: dashboardProject }, dave);
+    const overview = await okHttp<{ projects: { projectId: string; total: number; waiting: number }[] }>(
+      "decisions.decision.list", { projectId: dashboardProject, overviewOnly: true }, ada,
+    );
+    assert.equal(overview.projects[0].total, 2);
+    assert.equal(overview.projects[0].waiting, 2);
+    const pageOne = await okHttp<{ decisions: DecisionRecord[]; nextCursor: string }>(
+      "decisions.decision.list", { projectId: dashboardProject, limit: 1 }, ada,
+    );
+    const pageTwo = await okHttp<{ decisions: DecisionRecord[]; nextCursor?: string }>(
+      "decisions.decision.list", { projectId: dashboardProject, limit: 1, cursor: pageOne.nextCursor }, ada,
+    );
+    assert.equal(pageTwo.nextCursor, undefined);
+    assert.deepEqual([pageOne.decisions[0].id, pageTwo.decisions[0].id].sort(), dashboardDecisions.map((row) => row.id).sort());
+
     // Finding 1: Privilege escalation (consulted -> decider/owner, withdraw/reopen) & lifecycle state machine
     const govDec = await okHttp<DecisionRecord>("decisions.decision.create", {
       question: "Adopt Rust parser for ingestion pipeline",

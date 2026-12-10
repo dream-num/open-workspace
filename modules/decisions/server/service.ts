@@ -3,6 +3,7 @@ import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import {
   classifyRecommendationAdoption,
   DECISION_CAPABILITIES,
+  DECISION_RESOURCE_TYPE,
   DECISION_EVENTS,
   type ContextCompleteness,
   type ContextGap,
@@ -20,6 +21,9 @@ import {
   type DecisionSource,
   type DecisionSourcePath,
   type DecisionState,
+  AWAITING_DECISION_STATES,
+  DECIDED_STATES,
+  type DecisionProjectCounts,
   type DecisionTimeFields,
   type GradedOutcomeState,
   type OutcomeStepState,
@@ -72,7 +76,7 @@ import {
  *   - 100% model-free operation (Z.13 / P.3).
  */
 
-export const DECISION_RESOURCE = "decisions.decision";
+export const DECISION_RESOURCE = DECISION_RESOURCE_TYPE;
 export const PROPOSAL_RESOURCE = "decisions.proposal";
 
 export function isRationaleRequiredOnDecision(stored: StoredDecision): boolean {
@@ -1307,11 +1311,13 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
   async function listDecisions(
     context: ExecutionContext,
     query: DecisionListQuery & {
+      overviewOnly?: boolean;
+      cursor?: string;
       deadlineBefore?: string;
       role?: "all" | "decider" | "owner" | "consulted" | "informed";
       search?: string;
     } = {},
-  ): Promise<{ decisions: DecisionRecord[]; nextCursor?: string }> {
+  ): Promise<{ decisions: DecisionRecord[]; nextCursor?: string; projects?: DecisionProjectCounts[] }> {
     if (context.actor.kind !== "system") assertMemberAccess(context);
     const states = query.state
       ? (Array.isArray(query.state) ? query.state : [query.state])
@@ -1325,7 +1331,17 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
     const matched: StoredDecision[] = [];
     let beforeUpdatedAt: number | undefined;
     let beforeId: string | undefined;
-    for (let rounds = 0; rounds < 100 && matched.length < limit; rounds++) {
+    if (query.cursor) {
+      const separator = query.cursor.indexOf("/");
+      beforeUpdatedAt = Number(query.cursor.slice(0, separator));
+      beforeId = query.cursor.slice(separator + 1);
+      if (separator <= 0 || !Number.isSafeInteger(beforeUpdatedAt) || beforeUpdatedAt < 0 || !beforeId) {
+        throw new WorkspaceError("invalid_input", "Invalid decision cursor.");
+      }
+    }
+    const projects = new Map<string | null, DecisionProjectCounts>();
+    let nextCursor: string | undefined;
+    for (let rounds = 0; ; rounds++) {
       const roundBatch = rounds === 0 ? batchSize : Math.min(batchSize * 2 ** Math.min(rounds, 4), 200);
       const batch = await repository.listDecisions(context.workspace, {
         states,
@@ -1358,17 +1374,30 @@ export function createDecisionsService(options: DecisionsServiceOptions) {
           const hay = `${d.question} ${d.rationale ?? ""} ${d.typeId ?? ""}`.toLowerCase();
           if (!hay.includes(needle)) continue;
         }
-        matched.push(d);
-        if (matched.length >= limit) break;
+        if (query.overviewOnly) {
+          const counts = projects.get(d.projectId) ?? { projectId: d.projectId, total: 0, waiting: 0, decided: 0, carryingOut: 0 };
+          counts.total++;
+          if (AWAITING_DECISION_STATES.includes(d.state) && (d.deciderIds.includes(uid) || await checkRightsRole() === "decider")) counts.waiting++;
+          if (DECIDED_STATES.includes(d.state)) counts.decided++;
+          if (d.state === "carrying_out") counts.carryingOut++;
+          projects.set(d.projectId, counts);
+        } else if (matched.length === limit) {
+          const last = matched[limit - 1];
+          nextCursor = `${last.updatedAt}/${last.id}`;
+          break;
+        } else {
+          matched.push(d);
+        }
       }
-      if (batch.length < roundBatch) break;
+      if (nextCursor || batch.length < roundBatch) break;
       const tail = batch[batch.length - 1];
       beforeUpdatedAt = tail.updatedAt;
       beforeId = tail.id;
     }
 
+    if (query.overviewOnly) return { decisions: [], projects: [...projects.values()] };
     const decisions = await Promise.all(matched.map((d) => hydrateDecision(context, d)));
-    return { decisions };
+    return { decisions, ...(nextCursor ? { nextCursor } : {}) };
   }
 
   async function updateDecision(

@@ -46,3 +46,10 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 | BP92 | Forward-only evidence extraction batched owner intake, `decisions.extraction.inbox`, `decisions.extraction.batched` Part K attention, and GM3 `ExtractionProposalsBanner` (`Z.17 E.7`, `E.16`) | done |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
+
+
+### Decision dashboard
+
+From a decision detail page, the secretary can read the open decision and, when the policies suite is enabled, the policy versions pinned to it. The page passes references. Each read runs with the caller's current access.
+
+Open Decisions to see the decisions visible to you, those awaiting your decision, those being carried out and those already decided. The last count includes execution, completion and review. Choose a project to scope the counts and follow a count into the matching queue. The project table shows projects with at least one visible decision, ordered by decisions waiting for you. Decisions without a project still count in the overall view. The list capability accepts `overviewOnly` for the same counts and a returned `nextCursor` for additional records.

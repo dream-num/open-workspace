@@ -144,6 +144,10 @@ for (const kind of ["doc", "slide"] as const) {
       await expect(reviewer.getByText("View only", { exact: true })).toBeVisible();
       await expect(editing).toHaveCount(0);
       await expect(addComment).toHaveCount(0);
+      const watermark = reviewer.getByRole("menuitem", { name: "Watermark", exact: true });
+      await menu(reviewer, "View");
+      await expect(watermark).toBeDisabled();
+      await reviewer.keyboard.press("Escape");
       const print = reviewer.getByRole("button", { name: "Print", exact: true });
       await expect(print).toBeEnabled();
       if (kind === "slide") await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeHidden();
@@ -152,6 +156,9 @@ for (const kind of ["doc", "slide"] as const) {
       await expect(reviewer.getByText("Comment only", { exact: true })).toBeVisible();
       await expect(addComment).toBeEnabled();
       await expect(editing).toHaveCount(0);
+      await menu(reviewer, "View");
+      await expect(watermark).toBeDisabled();
+      await reviewer.keyboard.press("Escape");
       if (kind === "doc") {
         await reviewer.bringToFront();
         const canvas = reviewer.locator(".univer-host canvas:visible").last();
@@ -181,6 +188,8 @@ for (const kind of ["doc", "slide"] as const) {
       }
       await grant("editor");
       await expect(editing).toBeEnabled();
+      await menu(reviewer, "View", "Watermark", "Draft");
+      await expect.poll(async () => (await (await owner.request.get(api(`files/${id}`))).json()).watermark).toBe("Draft");
       if (kind === "slide") await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeVisible();
       await grant("viewer");
       await expect(editing).toHaveCount(0);

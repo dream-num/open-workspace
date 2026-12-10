@@ -68,6 +68,7 @@ function hasReviewToolbar(file: WorkspaceFile) {
 }
 
 function menuAllowed(id: string, file: WorkspaceFile) {
+  if (id.startsWith("view.watermark.")) return can(file, "canEdit");
   if (hasReviewToolbar(file)) {
     if (id === "insert.comment") return can(file, "canComment");
     if (id === "file.move") return can(file, "canMove");
@@ -89,6 +90,7 @@ function restrictMenu(entry: MenuEntry<EditorContext>, file: WorkspaceFile): Men
   if (entry === "separator") return entry;
   if (entry.children) return {
     ...entry, children: entry.children.map((child) => restrictMenu(child, file)),
+    ...(entry.id === "view.watermark" && !can(file, "canEdit") ? { reason: "access" as const } : {}),
     ...(entry.id === "file.download" && !can(file, "canDownload") && !can(file, "canExport") ? { reason: "access" as const } : {}),
   };
   return menuAllowed(entry.id, file) ? entry : { ...entry, run: undefined, reason: "access" };
@@ -689,8 +691,8 @@ function Editor({ file, kind, back, closing, returnTo, reviewOnPhone }: { review
       download(content, `${file.name}.${extension}`);
     },
     watermark: async (text) => {
-      loaded?.session.watermark?.(text);
       await updateFile(file.id, { watermark: text });
+      loaded?.session.watermark?.(text);
     },
     importFile: () => {
       const exchange = loaded?.session.exchange;

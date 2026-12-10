@@ -143,6 +143,7 @@ Decisions so far:
 | [0094](decisions/0094-mentions-held-then-told-and-in-the-editors.md) | Mentions: one panel and one person card in the editors too; told after a delay the organization sets and undoable before it, held by the notifications module for every app; in Office's text a `FIELD` with the person's id, in comments the comment's `MENTION` range; the server reads mentions from committed content; the card on a sent comment's mention waits for the SDK; delivery into Chat is open |
 | [0095](decisions/0095-protected-parts-in-the-authorization-service.md) | Protected parts of a document: the SDK keeps which part is protected, the grants live in the one authorization service as a narrowing under the file, asked per object, with people from the directory. Amends design/permissions.md, section 7 |
 | [0096](decisions/0096-chat-captures-beyond-google-chat.md) | Chat's composer captures screenshots and screen recordings as extensions beyond Google Chat, through one capture source in client-core that Meet's sharing uses too and a desktop shell later replaces; nothing is converted on a server, and every capture ends in the composer and on the clipboard |
+| [0097](decisions/0097-the-call-stays-in-the-tab.md) | A call stays while the person moves in the workspace: the shell holds the room above the routes and docks it, and a tab and a browser are in one call at a time |
 
 ## Rules
 

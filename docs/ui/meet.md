@@ -164,6 +164,23 @@ Not measured: Google Meet itself for any of this, since it has no such participa
 
 Desktop Chrome at 1440×900 showed a 44px label row and an 18×18 checkbox in both the lobby and the audio menu. The 40×48 settings button and 48×48 microphone button have separate pointer targets across the existing 88×48 group. The [browser test](../../tests/meet-noise.spec.ts) verifies the same producer stays muted while the person's chosen input switches processing. Chrome's synthetic microphone and the native mediasoup worker were used. These figures are workspace measurements. The Google settings panel and acoustic performance on physical microphones were not measured.
 
+## The call while elsewhere (MC1)
+
+While a person in a call opens a Doc or another app in the same tab, the call goes on and stands docked at the foot of the page (RTC-063, [decision 0097](../decisions/0097-the-call-stays-in-the-tab.md)). Google Meet keeps a meeting in a tab of its own and has no such surface to measure, so the dock follows **Material Design 3's components** through the pack's tokens, with Material Symbols. The values were read in Chrome at `1440 × 900` on 2026-12-11 ([`meet-stays.spec.ts`](../../tests/meet-stays.spec.ts) checks them).
+
+| Part | As built |
+| --- | --- |
+| The surface | Fixed 16px from the foot and from the start of the page, 64px high and as wide as its content (about 514px with a short name), corners of 16px, surface container high, the popup elevation; padding 16px at the start and 12px at the end, 12px between its parts. It stands above the app's page and below its dialogs |
+| Name | An 8px dot of the success colour, then the meeting's name in 14px/20px medium, cut with an ellipsis past 200px |
+| Microphone, camera, hand | Material 3 icon buttons, 40 × 40 with 20px icons, 8px apart. A microphone or camera that is off takes the error container, as the call's own bar shows it off in red; the raised hand takes the secondary container. One that cannot act now is disabled with the reason as its tooltip |
+| Back to meeting | A tonal button: 40px high, corners of 20px, the secondary container, an 18px icon and the label in 14px/20px medium, 16px before the icon and 24px after the label. On a phone it shows the icon alone and keeps its name |
+| Leave | A filled error button, 56 × 40 with corners of 20px, as the call's own Leave is wider than its other buttons |
+| On a phone | 8px from the edges, as wide as the screen, the name taking what room is left |
+| Another tab | The lobby says "You're in a call in another tab of this browser. Leave it there to join here." above a disabled Join now |
+| Another meeting in this tab | The page says "You're in another call", with Back to meeting (filled) and Leave that call (outlined) |
+
+Not compared yet: the dock beside Google Chat's and Google Meet's small call surfaces. That needs a Google Meet call joined in the test workspace, which asks for the camera and the microphone, which only the owner may allow.
+
 ## Not measured
 
 A call with several cameras on, screen sharing by someone else, a breakout room that is open, live streaming, the notes and recording as they arrive in Drive, and a narrow window.

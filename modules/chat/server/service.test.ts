@@ -9,7 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver } from "@open-workspace/server-core/authorization";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
-import { raiseMentionAlert, systemContext } from "./projection.ts";
+import { alertTells, raiseMentionAlert, systemContext } from "./projection.ts";
 
 /*
  * Chat's service through its capabilities, against the Matrix stand-in (tests/support/matrix-homeserver.mjs): the
@@ -370,6 +370,16 @@ test("MN1: following a thread because one is named, and the marks of one told of
   assert.deepEqual([await follows("grace"), await follows("mei"), await follows("lee")], [1, 1, 0]);
   assert.deepEqual([await counts("grace"), await counts("mei"), await counts("lee")], [1, 1, 0]);
   assert.deepEqual([await awaiting("mei"), await awaiting("lee")], [0, 0]);
+  // Whether an alert tells anything is Chat's to answer on the server when the delay ends (MENTION_ALERTS), by each
+  // member's own choices as they are then: the muted and the paused are told nothing, until they change their minds.
+  const place = { resource: { type: "chat.conversation", id: room.id }, anchor: { kind: "message", id: reply.id } };
+  const tells = (who: string) => alertTells(setup.repository, Date.now, "acme", who, place);
+  assert.deepEqual(await Promise.all(named.map(tells)), [true, true, false, false]);
+  await setup.call("chat.preference.update", { conversation: room.id, muted: false }, as("mei"));
+  assert.equal(await tells("mei"), true);
+  // Nothing for whoever the message does not name, and nothing to hold back of a place that is not a message of Chat.
+  assert.equal(await tells("ada"), false);
+  assert.equal(await alertTells(setup.repository, Date.now, "acme", "mei", { resource: { type: "drive.file", id: "f1" } }), true);
 });
 
 test("MN1: without a delay a mention alerts with the message, as before", async () => {

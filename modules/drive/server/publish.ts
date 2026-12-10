@@ -231,6 +231,11 @@ export function drivePublishCapabilities(options: DrivePublishOptions): Capabili
       // The published file owns copies of the source's parts, as any copy of a file does (OD1).
       const sourceParts = await repository.parts(workspace, submission.sourceFileId);
       if (sourceParts.length && !blobs) throw new WorkspaceError("not_configured", "Blob storage is not available to publish the file's parts.");
+      // The approvers approved the file as it was submitted. Adding a part is not a save, so the revision the
+      // submission is bound to does not tell of it: a part the file gained since was seen by none of them.
+      if (sourceParts.some((part) => part.createdAt > submission.createdAt)) {
+        throw new WorkspaceError("conflict", "The source file gained a part after this publish submission was created. Submit a new publish request for the file as it is now.");
+      }
       let staged: StagedParts | undefined;
 
       try {

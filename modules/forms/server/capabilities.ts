@@ -296,6 +296,7 @@ export function formCapabilities(service: FormsService, models?: ModelService): 
                 role: { enum: ["editor", "reader", "respondent"] },
                 responseCount: { type: "integer" },
                 quizEnabled: { type: "boolean" },
+                themeAccentColor: { type: "string" },
                 publicToken: { type: ["string", "null"] },
                 updatedAt: { type: "integer" },
                 createdAt: { type: "integer" },

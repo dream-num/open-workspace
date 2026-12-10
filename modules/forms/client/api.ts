@@ -31,6 +31,7 @@ export interface FormListItem {
   role: "editor" | "reader" | "respondent";
   responseCount?: number;
   quizEnabled: boolean;
+  themeAccentColor?: string;
   publicToken?: string | null;
   updatedAt: number;
   createdAt: number;

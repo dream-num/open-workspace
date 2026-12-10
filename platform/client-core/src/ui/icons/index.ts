@@ -238,6 +238,7 @@ export { Compass } from "./Compass";
 export { Bolt } from "./Bolt";
 export { ThumbUp } from "./ThumbUp";
 export { ThumbDown } from "./ThumbDown";
+export { Heart } from "./Heart";
 export { Flag } from "./Flag";
 export { Pin } from "./Pin";
 export { PinOff } from "./PinOff";

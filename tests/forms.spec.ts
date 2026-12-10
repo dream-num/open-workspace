@@ -31,7 +31,7 @@ test("builds a branching form, publishes, submits a response, views summary & li
   await page.getByLabel("Question type").first().selectOption("multiple_choice");
 
   // Add second section and question in section 2
-  await page.getByRole("button", { name: "Add section" }).click();
+  await page.getByRole("button", { name: "Add section" }).first().click();
   await expect(page.getByText("Section 2 of 2")).toBeVisible();
   await page.getByLabel("Section title").nth(1).fill("Dietary Notes");
   await page.locator('[data-section-id]').nth(1).getByRole("button", { name: "Add question" }).click();
@@ -66,8 +66,8 @@ test("builds a branching form, publishes, submits a response, views summary & li
   // Return to form workspace and inspect Responses Summary, Individual, and Link to spreadsheet
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("link", { name: "Team Retreat Registration" }).click();
-  await page.getByRole("tab", { name: "Responses" }).click();
-  await expect(page.getByRole("heading", { name: "1 responses" })).toBeVisible();
+  await page.getByRole("tab", { name: /Responses/ }).click();
+  await expect(page.getByRole("heading", { name: "1 response" })).toBeVisible();
   await expect(page.locator(".fm-bar-row").first()).toContainText("Option 1");
   await expect(page.locator(".fm-bar-row").first()).toContainText("100%");
 
@@ -107,11 +107,18 @@ test("runs a quiz template with delayed review, manual grade release & record lo
   // Open Responses -> Individual -> Save & release grade -> Record locked badge
   await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("link", { name: "Knowledge assessment quiz" }).click();
-  await page.getByRole("tab", { name: "Responses" }).click();
+  await page.getByRole("tab", { name: /Responses/ }).click();
   await page.getByRole("tab", { name: "Individual" }).click();
   await page.getByRole("button", { name: "Save & release grade" }).click();
   await expect(page.getByRole("status")).toContainText("Grade saved, released, and smart table record locked.");
   await expect(page.getByText("Record locked", { exact: true })).toBeVisible();
+
+  // Verify Drive '+ New -> Forms' creates a real form bound to a smart table (no 'Form not found.')
+  await page.goto("/#/drive");
+  await page.getByRole("button", { name: /^New$/i }).first().click();
+  await page.getByRole("menuitem", { name: /^Forms$/i }).first().click();
+  await expect(page.getByRole("tab", { name: "Questions" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Smart table" })).toBeVisible();
 
   // Switch to Simplified Chinese (zh-CN) and verify zero missing keys
   await setLanguage(request, "zh-CN");

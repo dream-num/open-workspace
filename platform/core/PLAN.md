@@ -35,6 +35,16 @@ Proves: the schema takes a part and refuses what is not one, a name is one path 
 
 Used by: `modules/drive` (the server), `platform/client-core` (the page), `platform/server-core` (the documents port).
 
+## OD2, step 1: The parts a content uses
+
+Needs: OD1's contracts. By addition only.
+
+1. `file-parts.ts`: `FilePart.unusedSince` with its place in the schema, `filePartOperations.clean`, `filePartsRemovedEvent` with its reasons, `FilePartsCleaned`, and `FILE_PARTS_USED_FIELD` with `filePartNames` for the page's save. Done
+
+Proves: a part says since when it is unused, the event names its reasons, and a list with a name no part could have is no list, in `src/file-parts.test.ts`.
+
+Used by: `modules/drive` (the server), `platform/client-core` (the page's save).
+
 ## X7.1: Errors a caller can act on
 
 The core step for [decision 0035](../../docs/decisions/0035-ways-in-for-agents.md) adds optional structured details, next actions and retry advice to the error body, a JSON Schema, and a public projection from a thrown workspace refusal. `src/errors.test.ts` checks both the original two-field form and the enriched form.

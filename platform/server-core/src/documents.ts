@@ -3,6 +3,7 @@ import type { ExecutionContext } from "@open-workspace/core/context";
 import type { Action, FileCapabilities } from "@open-workspace/core/access";
 import type { FileLockSummary } from "@open-workspace/core/drive-approvals";
 import type { FirstDaySamples } from "@open-workspace/core/setup";
+import type { FilePart } from "@open-workspace/core/file-parts";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
 import { token } from "./module.ts";
@@ -95,6 +96,47 @@ export interface Documents {
    * and `protect(..., "preview")` first; files with `protected: true` or `inTrash: true` must never have covers drawn.
    */
   coverSource?(workspace: string, id: string): Promise<CoverSource | undefined>;
+  /**
+   * The parts a file owns (OD1, decision 0093; core/file-parts.ts): named bytes beside its content, such as a picture
+   * placed in a document. For a caller who may read the file, outside Trash; a protected file's parts are refused
+   * as its content is. A file one may not read, or in Trash, has none to show: an empty list.
+   */
+  parts?(caller: Caller, id: string): Promise<FilePart[]>;
+  /**
+   * One part of a file and where its bytes are, or `undefined` when the caller may not read the file, the file is in
+   * Trash, or it has no such part. `use` says what the bytes are read for, which a protected file's condition is
+   * asked with (`open` when left out). The storage key stays inside the server: the module reads the bytes from the
+   * `blobs` area of `BLOB_STORAGE` itself, as with `bytes`.
+   */
+  part?(caller: Caller, id: string, name: string, use?: ContentUse): Promise<StoredFilePart | undefined>;
+  /**
+   * Adds a part to a file, once. The caller must be able to edit the file, which must be outside Trash and not
+   * locked; the bytes count in the file's quota and are held to the organization's limits for one part and for the
+   * parts of one file. Without `name` the part is named by the SHA-256 of its bytes. A name the file already has
+   * answers that part when its bytes are the same, and is refused with `conflict` when they are not: a part is never
+   * rewritten. Nothing removes a part but the removal of its file.
+   */
+  putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
+}
+
+/** A part with the key of its bytes in the `blobs` area of the store of bytes. The key never leaves the server. */
+export type StoredFilePart = FilePart & { key: string };
+
+/** What a module hands over to add a part to a file. */
+export interface NewFilePart {
+  /** The bytes, whole or as they arrive. */
+  bytes: Uint8Array | AsyncIterable<Uint8Array>;
+  /** What the bytes are, as a media type. */
+  mediaType: string;
+  /**
+   * The part's name, for a module whose content already names its parts by ids of its own; it must fit
+   * `FILE_PART_NAME`. Left out, the name is the SHA-256 of the bytes, which is what the page and programs always get.
+   */
+  name?: string;
+  /** The name of the file the bytes came from. */
+  fileName?: string;
+  /** How many bytes will arrive, when known before they do: quota and the limit are then asked before the first byte. */
+  size?: number;
 }
 
 /** What the server needs to draw and persist a file's cover without a browser sending its content back. */

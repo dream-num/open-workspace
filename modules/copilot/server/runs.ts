@@ -95,14 +95,6 @@ export const CHAT_USE = "copilot.chat";
 export class NoTaskModel extends Error {}
 /** OpenAI's published limit of tools in one request; a catalog larger than it is cut, the open app's first. */
 const MAX_TOOLS = 128;
-
-/** Appends built-in run tools (e.g. `ask_for_plan`, `sources`, `give_answer`) without exceeding OpenAI's 128-tool cap. */
-function appendBuiltInTools(tools: AgentTool[], extras: AgentTool[]) {
-  if (!extras.length) return;
-  const keep = Math.max(0, MAX_TOOLS - extras.length);
-  if (tools.length > keep) tools.length = keep;
-  tools.push(...extras);
-}
 // Everyday file names differ from the nouns in Office capability IDs.
 const officeKindsInSpeech: [string, RegExp][] = [
   ["sheet", /\b(?:spreadsheets?|workbooks?|sheets?|excel|xlsx?)\b|\u8868\u683c|\u5de5\u4f5c[\u8868\u7c3f]/iu],
@@ -717,7 +709,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
   }
 
   /** The capabilities the person's assistant may call now: offered to agents, ready, and not Copilot's own. */
-  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = ""): Promise<AgentTool[]> {
+  async function toolsFor(live: Live, module: string | undefined, keep: (entry: CatalogEntry) => boolean = () => true, previousPrompt = "", reserve = 0): Promise<AgentTool[]> {
     const catalog = await registry.catalog(acting(live));
     const connector = live.mention?.connector !== undefined ? live.mention : undefined;
     const sources = selectedSources(live.record);
@@ -746,16 +738,17 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       ? []
       : await dataNodeTools(options.dataNodes?.(), catalog, acting(live), keep);
     if (nodes.length) outside = [...outside, ...nodes];
-    if (sources && outside.length > MAX_TOOLS - offered.length) {
+    const budget = Math.max(0, MAX_TOOLS - reserve);
+    if (sources && outside.length > budget - offered.length) {
       // Keep the workspace reader and offer each selected account one operation before its next one.
       const counts = new Map<OutsideTool["selected"], number>();
       outside = outside.map(tool => {
         const turn = counts.get(tool.selected) ?? 0;
         counts.set(tool.selected, turn + 1);
         return { tool, turn };
-      }).sort((a, b) => a.turn - b.turn).slice(0, MAX_TOOLS - offered.length).map(item => item.tool);
+      }).sort((a, b) => a.turn - b.turn).slice(0, Math.max(0, budget - offered.length)).map(item => item.tool);
     }
-    const room = Math.max(0, MAX_TOOLS - outside.length);
+    const room = Math.max(0, budget - outside.length);
     const crowded = offered.length > room;
     const attachmentReadCaps = new Set(
       (recordAttachments(live.record) ?? [])
@@ -930,7 +923,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (create && selected[selected.length - 1].priority >= 2) selected[selected.length - 1] = create;
     }
     const own = selected.map(({ entry }) => tool(entry));
-    return [...own, ...outside.slice(0, MAX_TOOLS).map((each) => tool(each.entry, each))];
+    return [...own, ...outside.slice(0, budget).map((each) => tool(each.entry, each))];
   }
 
   /** The tool a run gives its answer with: its input is the shape asked for, checked by the provider before it is taken. */
@@ -1786,13 +1779,14 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
           live.setup = await readSetupSettings(registry, acting(live));
           resolved.viewState = { settings: live.setup };
         }
-        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt);
         const actingContext = acting(live);
         const specialistOrgAdmin = !administratorsOwnAgent(actingContext)
           && (!actingContext.delegation || actingContext.delegation.administer === true)
           && Boolean(options.adminPrivileges && (await options.adminPrivileges.myStanding(actingContext).catch(() => undefined))?.orgWidePrivileges.length);
         // An administrator's own agent, with its person there, may ask once for a whole plan of administration acts.
-        if (!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin))) appendBuiltInTools(tools, [planTool(live)]);
+        const includePlan = Boolean(!sources && !bounded && !setup && !mention && !live.flowProposal && options.requests?.plan && (administratorsOwnAgent(actingContext) || (isInOwnConversation(actingContext) && specialistOrgAdmin)));
+        const tools = identity ? [] : await toolsFor(live, resolved?.moduleId, setup ? setupTool : bounded?.allows ?? live.flowProposal?.allows, bounded || setup ? undefined : earlier.at(-1)?.prompt, includePlan ? 1 : 0);
+        if (includePlan) tools.push(planTool(live));
         if (connectorMention && !tools.length) throw new WorkspaceError("forbidden", "There are no allowed operations through a connection you may use for this mention.");
         if (sources && !tools.length) throw new WorkspaceError("forbidden", sourceUnavailable);
         const agent = live.self && options.agents ? { stored: await options.agents.ensure(context), notes: sources || bounded || connectorMention || identity ? [] : await options.agents.remembered(context) } : undefined;
@@ -2156,14 +2150,15 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
         await input.started?.(record.id);
         const settings = await options.settings(context);
         const maxTurns = Math.min(settings.maxTurns, input.maxTurns ?? settings.maxTurns);
-        // A run that answers in public is offered the acts its turn may use and nothing else of the catalog, and reads
-        // sources through the audience of its place alone.
-        const tools = await toolsFor(live, undefined, shared ? offeredInTurn(shared) : input.tools);
         const sources = shared ? sourcesTool(live) : undefined;
-        appendBuiltInTools(tools, [
+        const builtIn = [
           ...(sources ? [sources] : []),
           ...(input.answer ? [answerTool(live, input.answer)] : []),
-        ]);
+        ];
+        // A run that answers in public is offered the acts its turn may use and nothing else of the catalog, and reads
+        // sources through the audience of its place alone.
+        const tools = await toolsFor(live, undefined, shared ? offeredInTurn(shared) : input.tools, "", builtIn.length);
+        tools.push(...builtIn);
         if (live.shared) for (const tool of tools) live.shared.offered.add(tool.capability);
         // What the agent remembers about its person is theirs alone: it is not given to a run that answers in public (AGH-012).
         // Conversely, place memory is loaded ONLY for shared runs of that specific place, never for personal runs (AGH-015).

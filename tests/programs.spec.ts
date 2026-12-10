@@ -378,7 +378,9 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     ...["subscription_create", "subscription_list", "subscription_get", "subscription_update", "subscription_delete", "subscription_rotate", "subscription_test",
       "delivery_list", "event_list"].map((name) => `workspace_${name}`),
     // The skills, and the rest of an answer cut for its length, are the host's too (X7); start page (HP1).
-    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set"].sort());
+    "workspace_skills_list", "workspace_skills_get", "workspace_result_continue", "workspace_startpage_get", "workspace_startpage_set",
+    // The image file for programs (P1.2): its state, and its frame set or reset.
+    "media_image_get", "media_image_transform", "media_image_reset"].sort());
   // The server says which modules it has and which this deployment loaded.
   const loaded = JSON.parse((await call("tools/call", { name: "workspace_module_list", arguments: {} })).result.content[0].text);
   type Listed = { id: string; state: string };
@@ -387,12 +389,11 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     .toEqual(["exchange running", "covers running", "files running", "drive running", "nextcloud running", "slack running", "feishu running", "chatwebhooks running", "dingtalk running", "discord running", "teams running", "googlechat running", "wecom running", "office running", "features running", "admin running", "knowledge running", "organization running", "translation running", "directoryfixture running", "authorization running",
       // The region module answers where an organization's data lives since G9; its two fixtures stand for the services that ask it and for a second region.
       "region running", "regionfixture running", "regiontarget running",
-      "localization running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "decisions running", "copilot running", "agui running", "a2a running",
+      "localization running", "media running", "mail running", "mailfixture running", "calendar running", "todos running", "chat running", "rtc running", "meet running", "recording running", "transcription running", "minutes running", "contacts running", "models running", "modelsfixture running", "outbound running", "notifications running", "notificationsfixture running", "sites running", "forms running", "automation running", "flowsfixture running", "approvals running", "decisions running", "copilot running", "agui running", "a2a running",
       // My agents is there for the one person of a workspace without accounts too (AGP-040).
       "identity running"]);
-  // The modules whose place is made and which are not built yet are listed as such.
-  expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id))
-    .toEqual(expect.arrayContaining(["media"]));
+  // A module whose place is made and which is not built yet is listed as planned. None is now: media was the last.
+  expect(loaded.filter((module: Listed) => module.state === "planned").map((module: Listed) => module.id)).toEqual([]);
   expect(loaded.find((module: { id: string }) => module.id === "office")).toMatchObject({ requires: ["workspace.documents"], provides: ["office.pending-change-worktrees", "office.forms-port", "office.base-reporting"] });
   // A tool that cannot do what was asked says why instead of failing the request.
   const refused = await call("tools/call", { name: "drive_folder_create", arguments: { project: "yes" } });

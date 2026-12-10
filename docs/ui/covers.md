@@ -63,7 +63,7 @@ sequenceDiagram
     S->>B: the render page loads the snapshot and captures the target
     B-->>S: PNG
     S-->>C: PNG, with a crop region when only part is the cover
-    C->>C: crops, scales to 640px wide, encodes as WebP
+    C->>C: crops when needed, scales up to 960px wide, keeps WebP or encodes as WebP
     C->>DB: stores it under the file's id with its version
     C-->>C: tells cards and other tabs to change the picture
 ```
@@ -74,14 +74,14 @@ The page's queue handles one file at a time, and the server draws one picture at
 
 | File | Captured | On the card |
 | --- | --- | --- |
-| Sheets | About 640×480 at the top left of the first visible sheet, the range worked out from the real column widths and row heights | Full width from the top; the rest is cut off |
-| Docs | Page 1, whole | The same; the card shows the top of the page, as in Google Drive |
+| Sheets | About 960–1056×720 at the top left of the first visible sheet (`scale: 1.5`), the range worked out from the real column widths and row heights | Full width from the top; the rest is cut off |
+| Docs | Page 1, whole (`scale: 1.25`, ~992px wide) | The same; the card shows the top of the page, as in Google Drive |
 | Smart Docs | A pageless document is one page as tall as its content. Beyond the rendering limit (8192px) a paged copy is made and its page 1 taken | The same |
-| Slides | Slide 1 | Shown whole, with space above and below |
+| Slides | Slide 1 | Shown whole for landscape/square decks (`height <= width * 1.15`); tall portrait decks switch automatically to full-width top-aligned |
 | Whiteboard | Everything on the current page, with a margin of 80 | Shown whole; the board's own background continues around it |
-| Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover keeps the grid only | Full width from the top |
-| PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
-| Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | Imported in memory via `@univerjs-pro/exchange-node` without modifying the original file, then rendered by `services/covers` | Same framing as the matching native kind (`slide` shown whole) |
+| Smart Tables | The current view of the current table. The rendering includes the table list and the toolbar; the cover crops to the top-left 720×540 grid area for sharp table text | Full width from the top |
+| PDF (native and uploaded `.pdf`) | Page 1 rendered directly via `pdfjs-dist` in `services/covers` (`POST /cover/pdf`, returning crisp WebP at 960px wide when negotiated), without converting uploaded PDFs to Univer PDF | Full width from the top, like Google Drive |
+| Uploaded Office originals (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.tsv`, `.pptx`, `.ppt`) | Imported in memory via `@univerjs-pro/exchange-node` without modifying the original file, then rendered by `services/covers` | Same framing as the matching native kind (including adaptive portrait slide framing) |
 | Other uploads | Pictures and videos get their thumbnail at upload; other binaries show their glyph and type label | Icon and type label |
 
 A template file that was never opened has no snapshot and keeps its drawn sketch until it has been opened and closed once. An empty whiteboard has nothing to draw.
@@ -90,8 +90,8 @@ A template file that was never opened has no snapshot and keeps its drawn sketch
 
 | Place | Holds |
 | --- | --- |
-| Server `BLOB_STORAGE.area("covers")` | Authoritative server-side persisted PNGs (`c-<hash>-<revision>.png` and optional `.crop` sidecar) shared across every device, user, Drive grid, Search results, Product Home, Mail card, and Chat `ResourceCard` (both local disk and S3) |
-| The browser's IndexedDB, store `covers` | Lightweight local WebP cache (640px wide, 2 to 8 KB) keyed by file id and revision for instant zero-flicker rendering |
+| Server `BLOB_STORAGE.area("covers")` | Authoritative server-side persisted WebP/PNG covers (`c-<hash>-<revision>.webp` or `.png` and optional `.crop` sidecar) shared across every device, user, Drive grid, Search results, Product Home, Mail card, and Chat `ResourceCard` (both local disk and S3). Workers sweep any stale revisions left across restarts hourly |
+| The browser's IndexedDB, store `covers` | Lightweight local WebP cache (up to 960px wide for Retina sharpness, ~5 to 25 KB) keyed by file id and revision for instant zero-flicker rendering |
 | `savedAt` / `modifiedAt` on the file | The file's content revision (`contentRevision`). Updating a file writes a new revision key and removes the previous revision's blobs |
 
 Protected (EN2) and `noDownload` / `noPreview` label-restricted files never have covers generated or served. All cover responses carry `Cache-Control: private, no-store` so access revocation takes effect immediately (ENT-012).
@@ -101,10 +101,10 @@ Protected (EN2) and `noDownload` / `noPreview` label-restricted files never have
 | Interface | Note |
 | --- | --- |
 | `GET /workspace-api/server` | Reports `covers: { ready, reason? }` under `modules`. `reason` is `unconfigured` without a provider, `unavailable` when the provider cannot be reached, `page` for a missing render page or `browser` for a missing browser |
-| `GET /workspace-api/files/:id/cover` | Authorized persisted file cover endpoint (DS2). Checks Drive read access and EN2 protection, returns cached PNG from `BLOB_STORAGE` in O(1) when the revision matches, or renders and persists once (single-flight) for native Univer files, native PDFs, and uploaded Office/PDF originals. Reports `X-Cover-Revision` and optional `X-Cover-Crop` |
+| `GET /workspace-api/files/:id/cover` | Authorized persisted file cover endpoint (DS2). Checks Drive read access and EN2 protection, returns cached WebP/PNG from `BLOB_STORAGE` in O(1) when the revision matches, or renders and persists once (single-flight) for native Univer files, native PDFs, and uploaded Office/PDF originals. Reports `X-Cover-Revision` and optional `X-Cover-Crop` |
 | `POST /workspace-api/cover/:unit` | Direct snapshot rendering for `sheet`, `doc`, `slide`, `board`, or `base` (kept for browser-only local mode and direct snapshot tools). Answers `image/png` with optional `X-Cover-Crop` |
 
-The [workspace adapter](../../modules/office/server/covers) listens to committed Drive events (`files.file.created`, `files.file.saved`, `files.file.deleted`, `files.file.changed`, `authorization.protection.changed`): new or uncovered files pre-render immediately (`0s`), while continuous edits to files that already have a cover debounce by `WORKSPACE_COVERS_DEBOUNCE_SECONDS` (default `30s`, max-wait `300s`). The MCP and CLI capabilities are `office.file.cover` (by Drive file id) and `office.page.render` (by raw snapshot).
+The [workspace adapter](../../modules/office/server/covers) integrates natively with the workspace's outbox and `TASKS` worker queues (`covers` queue, task kind `office.cover.render`, durable `office.covers` subscription to `files.file.created`, `files.file.saved`, `files.file.deleted`, `files.file.changed`, `drive.file.label.changed`, and `authorization.protection.changed`): new or uncovered files enqueue an immediate render, while continuous edits to files that already have a cover coalesce across all cluster nodes into one delayed task via deterministic time-bucket `idempotencyKey` and `runAfter` (`WORKSPACE_COVERS_DEBOUNCE_SECONDS`, default `30s`). Workers also run an hourly stale-revision sweep across `BLOB_STORAGE.area("covers")`. When `TASKS` is not bound (for example in unit tests), it falls back to an in-process queue. The MCP and CLI capabilities are `office.file.cover` (by Drive file id) and `office.page.render` (by raw snapshot).
 
 ## What it needs
 

@@ -480,11 +480,14 @@ test("E2: Gmail keeps drafts, labels, archive and the Trash, and counts its fold
   assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "all" })).total, 2);
 
   // A draft at Gmail: saved, saved again in its place with its file, reopened and sent once, then gone.
-  const first = await mail.draftSave(ada, { mailbox: GMAIL, to: ["carol@example.com"], subject: "Draft", text: "One", attachments: [{ name: "a.txt", type: "text/plain", content: Buffer.from("A").toString("base64") }] });
+  const first = await mail.draftSave(ada, { mailbox: GMAIL, to: ["carol@example.com"], subject: "Draft", text: "One", messages: [budget.id], attachments: [{ name: "a.txt", type: "text/plain", content: Buffer.from("A").toString("base64") }] });
   const second = await mail.draftSave(ada, { mailbox: GMAIL, draft: first.draft.id, to: ["carol@example.com"], subject: "Draft", text: "One and two" });
   assert.deepEqual((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).messages.map((message) => message.id), [second.draft.id]);
   const opened = (await mail.draftGet(ada, { mailbox: GMAIL, draft: second.draft.id })).draft;
-  assert.deepEqual([opened.text, opened.attachments.map((file) => file.name)], ["One and two", ["a.txt"]]);
+  assert.deepEqual([opened.text, opened.attachments.map((file) => file.name)], ["One and two", ["a.txt", "Budget.eml"]]);
+  const original = await mail.original(ada, { mailbox: GMAIL, message: budget.id });
+  const attached = await mail.attachment(ada, { mailbox: GMAIL, message: opened.id, attachment: opened.attachments[1].blobId });
+  assert.equal(attached.content, original.content);
   const sent = await mail.draftSend(ada, { mailbox: GMAIL, draft: second.draft.id, send: "gmail-draft-1" });
   assert.equal(sent.state, "submitted");
   assert.equal((await mail.search(ada, { mailbox: GMAIL, folder: "drafts" })).total, 0);

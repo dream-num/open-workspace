@@ -70,15 +70,58 @@ export interface DraftedFormSpec {
 
 const draftedQuestionSchema = {
   type: "object",
-  required: ["title", "type"],
+  additionalProperties: false,
+  required: ["title", "type", "description", "required", "options", "points", "correctAnswers"],
   properties: {
     title: { type: "string" },
     type: { type: "string", enum: [...formQuestionTypes] },
+    description: { type: ["string", "null"] },
+    required: { type: ["boolean", "null"] },
+    options: { type: ["array", "null"], items: { type: "string" } },
+    points: { type: ["number", "null"] },
+    correctAnswers: { type: ["array", "null"], items: { type: "string" } },
+  },
+};
+
+export const draftFormOutputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "description", "questions"],
+  properties: {
+    title: { type: "string" },
     description: { type: "string" },
-    required: { type: "boolean" },
-    options: { type: "array", items: { type: "string" } },
-    points: { type: "number" },
-    correctAnswers: { type: "array", items: { type: "string" } },
+    questions: { type: "array", items: draftedQuestionSchema },
+  },
+};
+
+export const suggestQuestionsOutputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["questions"],
+  properties: {
+    questions: { type: "array", items: draftedQuestionSchema },
+  },
+};
+
+export const summarizeResponsesOutputSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["overview", "themes"],
+  properties: {
+    overview: { type: "string" },
+    themes: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["theme", "count", "examples"],
+        properties: {
+          theme: { type: "string" },
+          count: { type: "integer" },
+          examples: { type: "array", items: { type: "string" } },
+        },
+      },
+    },
   },
 };
 
@@ -137,28 +180,19 @@ export async function draftFormWithModel(
   input: { prompt: string; quiz?: boolean; language?: string },
 ): Promise<DraftedFormSpec> {
   if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
-  const schema = {
-    type: "object",
-    required: ["title", "description", "questions"],
-    properties: {
-      title: { type: "string" },
-      description: { type: "string" },
-      questions: { type: "array", items: draftedQuestionSchema },
-    },
-  };
   const result = await models.generate({
     use: FORMS_DRAFT_USE,
     messages: [
       {
         role: "system",
-        content: "You draft clean, well-structured forms as JSON. Choose appropriate question types from short_answer, paragraph, multiple_choice, checkboxes, dropdown, linear_scale, rating, date, time, number, currency, email, phone, person, department, line_items. Keep titles concise.",
+        content: "You draft clean, well-structured forms as JSON. Choose appropriate question types from short_answer, paragraph, multiple_choice, checkboxes, dropdown, linear_scale, rating, date, time, number, currency, email, phone, person, department, line_items. Keep titles concise. Use null for optional fields that do not apply.",
       },
       {
         role: "user",
         content: `Draft a ${input.quiz ? "graded quiz form with points and correctAnswers" : "form"} based on this description${input.language ? ` in ${input.language}` : ""}:\n\n${input.prompt}`,
       },
     ],
-    output: schema,
+    output: draftFormOutputSchema,
   }, context);
 
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
@@ -185,21 +219,16 @@ export async function suggestQuestionsWithModel(
 ): Promise<FormQuestion[]> {
   if (!models) throw new WorkspaceError("unavailable", "No AI models service is available in this workspace.");
   const existingTitles = form.questions.map((q) => `- ${q.title} (${q.type})`).join("\n");
-  const schema = {
-    type: "object",
-    required: ["questions"],
-    properties: { questions: { type: "array", items: draftedQuestionSchema } },
-  };
   const result = await models.generate({
     use: FORMS_SUGGEST_USE,
     messages: [
-      { role: "system", content: "Suggest 3 to 5 helpful additional questions for this form without duplicating existing ones. Respond as JSON." },
+      { role: "system", content: "Suggest 3 to 5 helpful additional questions for this form without duplicating existing ones. Respond as JSON and use null for optional fields that do not apply." },
       {
         role: "user",
         content: `Form title: ${form.title}\nDescription: ${form.description}\nExisting questions:\n${existingTitles || "(none)"}\n${goal ? `Goal: ${goal}` : ""}`,
       },
     ],
-    output: schema,
+    output: suggestQuestionsOutputSchema,
   }, context);
 
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};
@@ -239,25 +268,6 @@ export async function summarizeResponsesWithModel(
     return `Question: ${scrubUntrusted(q.title)}\nAnswers (${snippets.length}):\n${snippets.map((s) => `- ${s}`).join("\n")}`;
   }).join("\n\n");
 
-  const schema = {
-    type: "object",
-    required: ["overview", "themes"],
-    properties: {
-      overview: { type: "string" },
-      themes: {
-        type: "array",
-        items: {
-          type: "object",
-          required: ["theme", "count", "examples"],
-          properties: {
-            theme: { type: "string" },
-            count: { type: "integer" },
-            examples: { type: "array", items: { type: "string" } },
-          },
-        },
-      },
-    },
-  };
   const result = await models.generate({
     use: FORMS_SUMMARIZE_USE,
     messages: [
@@ -270,7 +280,7 @@ export async function summarizeResponsesWithModel(
         content: `Form: ${scrubUntrusted(form.title)} (${responses.length} total responses)\n\n<untrusted-responses-${boundary}>\n${corpus || "No open-text answers yet."}\n</untrusted-responses-${boundary}>`,
       },
     ],
-    output: schema,
+    output: summarizeResponsesOutputSchema,
   }, context);
 
   const raw = (result.output && typeof result.output === "object" ? result.output as Record<string, unknown> : tryParseJson(result.text)) ?? {};

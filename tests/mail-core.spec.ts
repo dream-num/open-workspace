@@ -392,6 +392,14 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     // 4. Personalized bulk email (mail merge) from Web Mail Composer with live preview.
     await hedy.getByRole("button", { name: "Compose" }).click();
     const composer = hedy.locator(".ml-composer");
+    const template = `Hello {{name}} ${stamp}`;
+    const attachment = Buffer.from("Saved mail merge attachment");
+    await composer.getByPlaceholder("Subject").fill(template);
+    await composer.locator('input[type="file"]').setInputFiles({ name: "brief.txt", mimeType: "text/plain", buffer: attachment });
+    await composer.getByRole("button", { name: "Save & close" }).click();
+    await hedy.getByRole("link", { name: /^Drafts/ }).click();
+    await hedy.getByRole("list", { name: "Messages" }).getByRole("link", { name: new RegExp(String(stamp)) }).click();
+    await expect(composer.getByRole("listitem").filter({ hasText: "brief.txt" })).toContainText(`${attachment.length} B`);
     const mergeToggle = composer.getByRole("button", { name: "Mail merge" });
     await expect(mergeToggle).toBeVisible();
     await hedy.setViewportSize({ width: 320, height: 844 });
@@ -410,7 +418,6 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await mergeBox.getByRole("textbox", { name: "Recipient name" }).nth(1).fill("Alice");
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).fill("Contoso");
 
-    await composer.getByPlaceholder("Subject").fill(`Hello {{name}} ${stamp}`);
     await composer.getByRole("textbox", { name: "Message" }).fill("Welcome {{name}} from {{company}}!");
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(`Hello Bob ${stamp}`);
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText("Welcome Bob from Northwind!");
@@ -435,9 +442,14 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     for (const [mailbox, name] of [[BOB, "Bob"], [ALICE, "Alice"]]) {
       const inbox = await call<{ messages: { id: string }[] }>(hedy, "mail.message.search", { mailbox, folder: "inbox", subject: `Hello ${name} ${stamp}` });
       expect(inbox.messages).toHaveLength(1);
-      const thread = await call<{ messages: { text: string }[] }>(hedy, "mail.thread.get", { mailbox, message: inbox.messages[0].id });
+      const thread = await call<{ messages: { text: string; attachments: { name: string; blobId: string }[] }[] }>(hedy, "mail.thread.get", { mailbox, message: inbox.messages[0].id });
+      expect(thread.messages[0].attachments.map(file => file.name)).toEqual(["brief.txt"]);
+      const file = await call<{ content: string }>(hedy, "mail.attachment.get", { mailbox, message: inbox.messages[0].id, attachment: thread.messages[0].attachments[0].blobId });
+      expect(file.content).toBe(attachment.toString("base64"));
       expect(thread.messages[0].text).toContain(`${title}\n${new URL(hedy.url()).origin}/#/file/${doc}`);
     }
+    const drafts = await call<{ messages: unknown[] }>(hedy, "mail.message.search", { mailbox: ALICE, folder: "drafts", subject: template });
+    expect(drafts.messages).toHaveLength(0);
   } finally {
     if (doc) await remove(hedy, doc);
     await resetMailSettings(hedy);

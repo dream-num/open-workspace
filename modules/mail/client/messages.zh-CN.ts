@@ -561,6 +561,7 @@ export default {
   "mail.merge.previewRecipient": "预览收件人",
   "mail.merge.needRecipient": "请至少添加一个邮件合并收件人地址。",
   "mail.merge.sendAll": "逐一发送",
+  "mail.merge.draftCleanupFailed": "未能移除草稿：{reason}",
   "mail.merge.sentSummary": "邮件合并已完成：已发送 {sent}/{total} 封（失败 {failed} 封）。",
   "mail.legal.noticeTitle": "组织强制法律声明（发送时由服务器自动附加）",
   "mail.admin.domainVerified": "已验证",

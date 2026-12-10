@@ -1265,6 +1265,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
                 properties: { address, fields: { type: "object", additionalProperties: { type: "string" }, description: "Key-value template fields such as name or company." } },
               },
             },
+            draft: { ...writing.draft, description: "A draft in the sending mailbox from which to copy attachments. It remains available for another batch." },
+            keep: writing.keep, messages: writing.messages,
             attachments: {
               type: "array", maxItems: 20, description: "Optional files attached to each personalized message.",
               items: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", maxLength: 255 }, type: { type: "string", maxLength: 200 }, content: { type: "string" } } },

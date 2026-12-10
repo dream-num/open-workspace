@@ -116,7 +116,7 @@ export const mailApi = {
   blockSender: (sender: string, action: MailBlockedAction = "spam", mailbox?: string) =>
     callCapability<{ blocked: MailBlockedSender; moved: number }>("mail.sender.block", { sender, action, ...(mailbox ? { mailbox } : {}) }),
   unblockSender: (sender: string) => callCapability<{ sender: string; unblocked: boolean }>("mail.sender.unblock", { sender }),
-  bulkSend: (input: { mailbox: string; send?: string; subject: string; text: string; textSuffix?: string; recipients: MailBulkRecipient[]; attachments?: { name: string; type: string; content: string }[] }) =>
+  bulkSend: (input: { mailbox: string; send?: string; subject: string; text: string; textSuffix?: string; recipients: MailBulkRecipient[] } & Partial<Pick<Outgoing, "attachments" | "draft" | "keep" | "messages">>) =>
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),

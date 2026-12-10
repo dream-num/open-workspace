@@ -13,7 +13,7 @@ import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, 
 import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
-import { draftText, type Draft } from "./drafts";
+import { attachmentSize, draftText, type Draft } from "./drafts";
 
 /*
  * The composer, after Gmail's (docs/ui/mail.md): 600px wide at the bottom right, a 40px title bar with Minimize and
@@ -70,7 +70,7 @@ export interface ComposerHandle {
 export function Composer({ draft, mailbox, visible, writing, outboundLimit, legalSignature, ref, onChange, onClose, onSent, onBulkSent, recipients }: {
   draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability; outboundLimit?: number; legalSignature?: string;
   ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
-  onBulkSent?: (outcome: MailBulkSendOutcome) => void;
+  onBulkSent?: (outcome: MailBulkSendOutcome, draftId?: string) => void;
   recipients: (text: string) => string[];
 }) {
   // E2: whether this mailbox's provider keeps drafts, and how the last save went.
@@ -278,6 +278,15 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     }
     setSending(true);
     setProblem("");
+    // Wait for the provider's current attachment IDs before sending from either compose mode.
+    const kept = draft.mode === "draft" ? await save() : await saving.current;
+    if (draft.mode === "draft" && !kept) { setSending(false); return; }
+    const ready = latest.current;
+    const files = {
+      attachments: ready.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
+      ...(ready.messages?.length ? { messages: ready.messages.map((entry) => entry.id) } : {}),
+      ...(ready.id ? { draft: ready.id, keep: ready.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
+    };
     if (mergeMode) {
       const batch: MailBulkRecipient[] = mergeRows
         .map(row => ({
@@ -295,9 +304,9 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           text: draft.text,
           ...(draft.cards?.length ? { textSuffix: draftText({ text: "", cards: draft.cards }, window.location.origin) } : {}),
           recipients: batch,
-          ...(draft.attachments.length ? { attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []) } : {}),
+          ...files,
         });
-        onBulkSent?.(outcome);
+        onBulkSent?.(outcome, ready.id);
       } catch (failure) {
         done.current = false;
         setProblem(errorText(failure));
@@ -306,19 +315,10 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       }
       return;
     }
-    // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
-    // waits for a save under way, so that the draft it names is the one in the Drafts.
-    const kept = draft.mode === "draft" ? await save() : await saving.current;
-    if (draft.mode === "draft" && !kept) { setSending(false); return; }
     done.current = true;
-    const ready = latest.current;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
-      text: draftText(draft, window.location.origin),
-      // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
-      attachments: ready.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
-      ...(ready.messages?.length ? { messages: ready.messages.map((entry) => entry.id) } : {}),
-      ...(ready.id ? { draft: ready.id, keep: ready.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
+      text: draftText(draft, window.location.origin), ...files,
     };
     try {
       const outcome = draft.mode === "draft" && kept?.id ? await mailApi.sendDraft(draft.from, kept.id, draft.send)
@@ -347,7 +347,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     </header>
     {!small && <div className="ml-compose-fields">
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
-        {draft.mode === "new" && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
+        {(draft.mode === "new" || (draft.mode === "draft" && !draft.inReplyTo)) && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
           <Users size={20} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
         </button>}
       </div>
@@ -424,7 +424,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       </div>}
       {draft.attachments.length > 0 && <ul className="ml-attachments composing" aria-label={t("mail.web.attachments")}>
         {draft.attachments.map((file, index) => <li key={`${file.name}-${index}`}>
-          <span className="ml-file-name">{file.name}</span><span className="ml-muted">{new Intl.NumberFormat(locale, { style: "unit", unit: "kilobyte", maximumFractionDigits: 0 }).format(Math.max(1, file.size / 1024))}</span>
+          <span className="ml-file-name">{file.name}</span><span className="ml-muted">{attachmentSize(file.size, locale)}</span>
           <button type="button" className="ml-round small" aria-label={t("mail.compose.removeFile", { name: file.name })} title={t("mail.compose.removeFile", { name: file.name })}
             onClick={() => set({ attachments: draft.attachments.filter((_file, at) => at !== index) })}><X size={16}/></button>
         </li>)}

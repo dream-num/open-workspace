@@ -558,6 +558,7 @@ export default {
   "mail.merge.previewRecipient": "Preview recipient",
   "mail.merge.needRecipient": "Add at least one recipient email address for mail merge.",
   "mail.merge.sendAll": "Send individually",
+  "mail.merge.draftCleanupFailed": "The draft could not be removed: {reason}",
   "mail.merge.sentSummary": "Mail merge complete: {sent} of {total} sent ({failed} failed).",
   "mail.legal.noticeTitle": "Mandatory organization legal footer (appended automatically on send)",
   "mail.admin.domainVerified": "Verified",

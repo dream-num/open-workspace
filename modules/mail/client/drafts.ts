@@ -9,7 +9,12 @@ import { cardLinksOf, mailCardLink } from "@open-workspace/mail-contracts";
 
 /** A file of a draft: with its content while only the page has it, with `blobId` once the provider keeps it. */
 export interface DraftFile { name: string; type: string; size: number; content?: string; blobId?: string }
+
+export const attachmentSize = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
+  ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
+
 export interface Draft {
+  inReplyTo?: string;
   /** The send's id, the same for every attempt to send this message (MAIL-021). */
   send: string;
   /** `draft`: one opened again from the Drafts, sent as it is kept there. */

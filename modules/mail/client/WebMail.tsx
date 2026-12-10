@@ -32,7 +32,7 @@ import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
 import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
 import { buildMailParagraphEvidenceTarget } from "./evidence-anchor";
-import { addressList, draftsOf, reopenDraftBody, type Draft } from "./drafts";
+import { addressList, attachmentSize, draftsOf, reopenDraftBody, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
 import { fullTime, sentText, whenText } from "./when";
 import { asksSomething, parseSearch, searchText, type SearchQuery } from "./search";
@@ -144,8 +144,6 @@ const newSend = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Mat
 /** When a message came, as Gmail's list says it: the time today, the day this year, the date before. */
 /** The zone the reader's settings resolved (G7): mail's times are theirs, never the browser's unless they follow it. */
 const useReaderZone = () => useLocalizationPreferences()?.context.timeZone ?? deviceTimeZone();
-const sizeText = (bytes: number, locale: string) => bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024
-  ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(bytes / 1024)} KB` : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
 
 /** The menu of mailboxes (MAIL-022, BP40): the current one's picture and address at the top right, unified inbox when multiple exist, and the others a click away. */
 function MailboxMenu({ mailboxes, current, unified, onChoose, onChooseUnified, onAdd }: {
@@ -550,7 +548,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
         {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
           <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span>
           {file.aiDisclosure?.containsAiGenerated && <span className="ml-ai-badge" data-testid="mail-attachment-ai-badge">{t("mail.aiDisclosure.containsAi")}</span>}
-          <span className="ml-muted">{sizeText(file.size, locale)}</span>
+          <span className="ml-muted">{attachmentSize(file.size, locale)}</span>
           {opensInPlace(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}
           <button type="button" className="ml-round small" onClick={() => onDownload(message, file)} aria-label={t("mail.web.download", { name: file.name })} title={t("mail.web.download", { name: file.name })}><Download size={18}/></button>
         </li>)}
@@ -1002,7 +1000,7 @@ export default function WebMail({ app, route }: AppPageProps) {
       const cached = local?.id === kept.id ? local : undefined;
       setDraft({
         send: cached?.send ?? newSend(), mode: "draft", id: kept.id, from: current.address, to: kept.to.join(", "), cc: kept.cc.join(", "), bcc: kept.bcc.join(", "), subject: kept.subject,
-        ...reopenDraftBody(kept.text, window.location.origin, cached),
+        ...reopenDraftBody(kept.text, window.location.origin, cached), inReplyTo: kept.inReplyTo,
         attachments: kept.attachments.map((file) => ({ name: file.name, type: file.type, size: file.size, blobId: file.blobId })),
       });
     }, (failure) => { if (request === openingDraft.current) setNotice(errorText(failure)); });
@@ -1192,10 +1190,15 @@ export default function WebMail({ app, route }: AppPageProps) {
         else loadList();
         loadFolders();
       }}
-      onBulkSent={(outcome) => {
+      onBulkSent={async (outcome, draftId) => {
         if (drafts.get(draft.from)?.send === draft.send) drafts.remove(draft.from);
         setDraft(current => current?.send === draft.send ? undefined : current);
-        setNotice(t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed }));
+        let notice = t("mail.merge.sentSummary", { sent: outcome.sent, total: outcome.total, failed: outcome.failed });
+        if (draftId && !outcome.failed) {
+          try { await mailApi.discardDraft(draft.from, draftId); }
+          catch (failure) { notice += " " + t("mail.merge.draftCleanupFailed", { reason: errorText(failure) }); }
+        }
+        setNotice(notice);
         loadList();
         loadFolders();
       }}

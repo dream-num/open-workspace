@@ -371,6 +371,59 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
     }
   });
 
+  test("a screen recording follows the person through the workspace and is found again in its conversation (CAP-003)", async () => {
+    test.setTimeout(180_000);
+    const [, ada] = accounts;
+    const stamp = Date.now();
+    const room = await call<ConversationView>(ada, "chat.conversation.create", { kind: "space", name: `Recording that follows ${stamp}`, people: [ids.grace] });
+    const go = (route: string) => ada.evaluate((hash) => { location.hash = hash; }, route);
+    try {
+      await openConversation(ada, room.id);
+      const capture = ada.getByTestId("chat-capture");
+      await capture.getByRole("button", { name: "More ways to capture" }).click();
+      await ada.getByRole("button", { name: "Screen recording", exact: true }).click();
+      const options = ada.getByTestId("chat-recording-options");
+      await options.getByRole("checkbox", { name: "Narrate with your microphone" }).uncheck();
+      await options.getByRole("button", { name: "Start recording" }).click();
+      const bar = ada.getByTestId("chat-recording-bar");
+      await expect(bar).toBeVisible({ timeout: 10_000 });
+      const dock = ada.getByRole("region", { name: "Screen recording" });
+      // In its conversation the composer's own bar says it all: no dock.
+      await expect(dock).toHaveCount(0);
+
+      // Elsewhere in the workspace the recording goes on, docked at the foot of the page, and is paused and resumed there.
+      await go("#/files");
+      await expect(bar).toHaveCount(0);
+      await expect(dock).toBeVisible();
+      await expect(dock.getByRole("timer")).toHaveAccessibleName(/^0:\d\d of 3:00$/);
+      const box = (await dock.boundingBox())!;
+      expect([Math.round(box.height), Math.round(box.x), Math.round(ada.viewportSize()!.height - box.y - box.height)]).toEqual([64, 16, 16]);
+      await dock.getByRole("button", { name: "Pause recording" }).click();
+      await expect(dock.getByRole("button", { name: "Resume recording" })).toBeVisible();
+      await dock.getByRole("button", { name: "Resume recording" }).click();
+
+      // Back to conversation: the composer's bar again, and the same recording, still running.
+      await dock.getByRole("link", { name: "Back to conversation" }).click();
+      await expect(bar).toBeVisible();
+      await expect(dock).toHaveCount(0);
+
+      // Stopped from the dock elsewhere, it waits for its review in its conversation; nothing is added by itself.
+      await go("#/files");
+      await dock.getByRole("button", { name: "Stop" }).click();
+      await expect(dock).toContainText("Your recording is ready to add");
+      await dock.getByRole("link", { name: "Back to conversation" }).click();
+      const review = ada.getByTestId("chat-recording-review");
+      await expect(review).toBeVisible();
+      await expect(ada.locator(".ch-queue-item")).toHaveCount(0);
+      await review.getByRole("button", { name: "Discard" }).click();
+      await expect(review).toHaveCount(0);
+      await go("#/files");
+      await expect(dock).toHaveCount(0);
+    } finally {
+      await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});
+    }
+  });
+
   test("the limit stops a recording, settings take each offer away, and a narrow composer keeps both in the plus menu", async () => {
     test.setTimeout(240_000);
     const [hedy, ada] = accounts;

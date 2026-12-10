@@ -146,6 +146,18 @@ export default {
     label: "允许预览的外部域名",
     description: "可选的外部链接预览域名白名单；留空则允许除禁用列表以外的所有公开 https 域名。",
   },
+  "chat.screenshots.enabled": {
+    label: "输入框截图",
+    description: "输入框是否提供“截图”：成员选择标签页、窗口或屏幕，对截到的图片裁剪和标注后添加到消息中。图片和粘贴的图片一样，保存在发送者的云端硬盘里。默认开启。Google Chat 没有这个按钮，这里沿用大家熟悉的聊天工具的做法。",
+  },
+  "chat.screenRecording.enabled": {
+    label: "输入框录屏",
+    description: "输入框是否提供“录屏”：成员录制标签页、窗口或屏幕，可选择同时录下自己的讲解，然后把视频添加到消息中。成员在通话中时不提供录屏，会议自己的录制会告知所有参会者。默认开启。",
+  },
+  "chat.screenRecording.maxSeconds": {
+    label: "录屏最长时长（秒）",
+    description: "输入框录屏的最长时长，单位为秒（10 到 1800）。默认 180 秒，与 Google Chat 录制消息的三分钟一致；上限为 Google Vids 录屏工具的 30 分钟。",
+  },
   "chat.linkPreviews.cacheMinutes": {
     label: "外部链接预览缓存时长（分钟）",
     description: "每个组织缓存已抓取外部链接预览的分钟数；设为 0 表示禁用缓存（默认 60 分钟）。",

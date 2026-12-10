@@ -7,6 +7,7 @@ import type {
   StoredPoll, StoredPollVote, StoredPollAnonVote, StoredSurvey, StoredSurveyAnswer, StoredSurveyResponse,
   StoredStandupConfig, StoredStandupRound, StoredStandupPrompt, StoredChatInvitation,
   ProviderEventType, StoredProviderEvent, StoredProviderMedia, StoredLinkPreviewCache, StoredStarredMessage,
+  StoredChatSection, StoredChatSectionItem,
 } from "@open-workspace/chat-server/repository";
 import type { Migration } from "./migration.ts";
 
@@ -673,6 +674,31 @@ const chatLifecycleAndEphemeral = `
   CREATE INDEX IF NOT EXISTS chat_messages_unclassified ON chat_messages (workspace_id, position DESC) WHERE classified_at IS NULL AND removed_at IS NULL AND notice IS NULL;
   CREATE INDEX IF NOT EXISTS chat_messages_type_scan ON chat_messages (workspace_id, conversation_id, position DESC) WHERE removed_at IS NULL AND notice IS NULL;
 `;
+// Personal custom sidebar sections and conversation-to-section assignments (Google Chat / Slack style).
+const chatCustomSections = (big: string) => `
+  CREATE TABLE chat_sections (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    collapsed INTEGER NOT NULL DEFAULT 0,
+    created_at ${big} NOT NULL,
+    changed_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, id)
+  );
+  CREATE INDEX chat_sections_user ON chat_sections (workspace_id, user_id, position, created_at);
+  CREATE TABLE chat_section_items (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    section_id TEXT NOT NULL,
+    assigned_at ${big} NOT NULL,
+    PRIMARY KEY (workspace_id, user_id, conversation_id),
+    FOREIGN KEY (workspace_id, section_id) REFERENCES chat_sections (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX chat_section_items_section ON chat_section_items (workspace_id, section_id);
+`;
 
 export const chatMigrations: Migration[] = [
   { id: 110, name: "chat: conversations, members, the index of messages, reads and notifications", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -701,6 +727,7 @@ export const chatMigrations: Migration[] = [
   { id: 776, name: "chat: outside link preview cache and message preview storage (LK4; CHAT-131 to CHAT-133)", sqlite: chatOutsideLinkPreviews("INTEGER"), postgres: chatOutsideLinkPreviews("BIGINT") },
   { id: 777, name: "chat: private starred messages and explicit unread marks (CHAT-141, CHAT-142)", sqlite: chatStarredAndUnread("INTEGER"), postgres: chatStarredAndUnread("BIGINT") },
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
+  { id: 826, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */
@@ -708,7 +735,7 @@ export const chatTables = ["chat_forward_rules", "chat_forward_operations", "cha
   "chat_follows", "chat_notifications", "chat_pauses", "chat_streams", "chat_upload_folders", "chat_space_agents", "chat_agent_unprompted", "chat_thread_resolutions", "chat_agent_faq", "chat_agent_feedback",
   "chat_digest_subscribers", "chat_agent_digests", "chat_agent_decisions", "chat_agent_todo_reminders", "chat_space_todo_prefs", "chat_agent_todo_weekly", "chat_agent_meetings", "chat_pins", "chat_welcome_pending", "chat_agent_flags", "chat_agent_inactive",
   "chat_polls", "chat_poll_votes", "chat_poll_receipts", "chat_poll_anon_votes", "chat_surveys", "chat_survey_receipts", "chat_survey_responses", "chat_standups", "chat_standup_rounds", "chat_standup_prompts", "chat_invitations",
-  "chat_provider_counters", "chat_provider_events", "chat_provider_media", "chat_link_previews", "chat_starred_messages"] as const;
+  "chat_provider_counters", "chat_provider_events", "chat_provider_media", "chat_link_previews", "chat_starred_messages", "chat_sections", "chat_section_items"] as const;
 
 // -----------------------------------------------------------------------------------------------------------------
 // Rows and values.
@@ -2114,5 +2141,87 @@ export const chatStatements: ChatStatements = {
       }
     }
     return count;
+  },
+  *sections(workspace, user) {
+    const rows = yield q(
+      "SELECT * FROM chat_sections WHERE workspace_id = ? AND user_id = ? ORDER BY position ASC, created_at ASC, id ASC",
+      workspace, user,
+    );
+    return rows.map((row): StoredChatSection => ({
+      workspace: String(row.workspace_id),
+      id: String(row.id),
+      user: String(row.user_id),
+      name: String(row.name),
+      position: Number(row.position),
+      collapsed: Boolean(Number(row.collapsed)),
+      createdAt: Number(row.created_at),
+      changedAt: Number(row.changed_at),
+    }));
+  },
+  *section(workspace, user, id) {
+    const [row] = yield q(
+      "SELECT * FROM chat_sections WHERE workspace_id = ? AND id = ? AND user_id = ?",
+      workspace, id, user,
+    );
+    if (!row) return undefined;
+    return {
+      workspace: String(row.workspace_id),
+      id: String(row.id),
+      user: String(row.user_id),
+      name: String(row.name),
+      position: Number(row.position),
+      collapsed: Boolean(Number(row.collapsed)),
+      createdAt: Number(row.created_at),
+      changedAt: Number(row.changed_at),
+    };
+  },
+  *putSection(entry) {
+    yield q(
+      `INSERT INTO chat_sections (workspace_id, id, user_id, name, position, collapsed, created_at, changed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, id) DO UPDATE SET name = excluded.name, position = excluded.position,
+         collapsed = excluded.collapsed, changed_at = excluded.changed_at`,
+      entry.workspace, entry.id, entry.user, entry.name, entry.position, flag(entry.collapsed), entry.createdAt, entry.changedAt,
+    );
+  },
+  *deleteSection(workspace, user, id) {
+    const [existing] = yield q("SELECT id FROM chat_sections WHERE workspace_id = ? AND id = ? AND user_id = ?", workspace, id, user);
+    if (!existing) return false;
+    yield q("DELETE FROM chat_section_items WHERE workspace_id = ? AND user_id = ? AND section_id = ?", workspace, user, id);
+    yield q("DELETE FROM chat_sections WHERE workspace_id = ? AND id = ? AND user_id = ?", workspace, id, user);
+    return true;
+  },
+  *reorderSections(workspace, user, orderedIds, changedAt) {
+    for (let i = 0; i < orderedIds.length; i++) {
+      yield q(
+        "UPDATE chat_sections SET position = ?, changed_at = ? WHERE workspace_id = ? AND id = ? AND user_id = ?",
+        i, changedAt, workspace, orderedIds[i], user,
+      );
+    }
+  },
+  *sectionItems(workspace, user) {
+    const rows = yield q(
+      "SELECT * FROM chat_section_items WHERE workspace_id = ? AND user_id = ? ORDER BY assigned_at ASC, conversation_id ASC",
+      workspace, user,
+    );
+    return rows.map((row): StoredChatSectionItem => ({
+      workspace: String(row.workspace_id),
+      user: String(row.user_id),
+      conversation: String(row.conversation_id),
+      section: String(row.section_id),
+      assignedAt: Number(row.assigned_at),
+    }));
+  },
+  *setSectionItem(workspace, user, conversation, section, assignedAt) {
+    if (section === null) {
+      yield q("DELETE FROM chat_section_items WHERE workspace_id = ? AND user_id = ? AND conversation_id = ?", workspace, user, conversation);
+      return;
+    }
+    yield q(
+      `INSERT INTO chat_section_items (workspace_id, user_id, conversation_id, section_id, assigned_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (workspace_id, user_id, conversation_id) DO UPDATE SET section_id = excluded.section_id, assigned_at = excluded.assigned_at`,
+      workspace, user, conversation, section, assignedAt,
+    );
   },
 };

@@ -48,6 +48,25 @@
 .ch-shortcut:hover, .ch-nav-item:hover { background: var(--ow-color-state-hover); }
 .ch-shortcut[aria-current], .ch-nav-item[aria-current] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .ch-drawer h2 { margin: 16px 12px 4px; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
+.ch-section { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; border-radius: var(--ow-radius-12); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), outline-color var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.ch-section.drop-target { background: var(--ow-color-primary-container); outline: 2px dashed var(--ow-color-primary); outline-offset: -2px; }
+.ch-section-head { display: flex; align-items: center; gap: 2px; min-height: var(--ow-control-height-28); padding-inline: 4px; }
+.ch-section-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 0; border-radius: var(--ow-radius-8); background: transparent; color: var(--ow-color-on-surface-variant); text-align: start; }
+.ch-section-toggle:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
+.ch-section-toggle h2 { margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-20) var(--ow-font-family-body); color: inherit; }
+.ch-section-menu .popover-trigger, .ch-nav-more .popover-trigger { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); }
+.ch-section-menu .popover-trigger:hover, .ch-nav-more .popover-trigger:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
+.ch-section-menu { opacity: 0; flex: 0 0 auto; }
+.ch-section-head:hover .ch-section-menu, .ch-section-head:focus-within .ch-section-menu { opacity: 1; }
+.ch-nav-row { position: relative; display: flex; align-items: center; border-radius: var(--ow-radius-16); }
+.ch-nav-row .ch-nav-item { flex: 1; min-width: 0; padding-inline-end: 30px; }
+.ch-nav-more { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); opacity: 0; }
+.ch-nav-row:hover .ch-nav-more, .ch-nav-row:focus-within .ch-nav-more { opacity: 1; }
+@media (hover: none) { .ch-section-menu, .ch-nav-more { opacity: 1; } }
+.ch-menu-label { padding: 4px 16px 6px; font-size: var(--ow-font-size-12); font-weight: var(--ow-font-weight-medium); color: var(--ow-color-on-surface-variant); }
+.ch .popover-items > button.ch-danger { color: var(--ow-color-error); }
+.ch-new-section { display: inline-flex; align-items: center; gap: 8px; height: var(--ow-control-height-32); margin-top: 12px; padding: 0 12px; border: 0; border-radius: var(--ow-radius-16); background: transparent; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); font-weight: var(--ow-font-weight-medium); text-align: start; }
+.ch-new-section:hover { background: var(--ow-color-state-hover); color: var(--ow-color-on-surface); }
 .ch-nav-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ch-nav-item.unread .ch-nav-name { font-weight: var(--ow-font-weight-bold); }
 .ch-nav-empty { padding: 4px 12px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }

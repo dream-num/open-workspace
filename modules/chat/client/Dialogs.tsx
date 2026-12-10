@@ -1,4 +1,4 @@
-import type { ChatPerson, ConversationView, EphemeralPolicy, HistoryGrant, HistoryMode } from "@open-workspace/chat-contracts";
+import { CHAT_SECTION_MAX_NAME, type ChatPerson, type ChatSectionView, type ConversationView, type EphemeralPolicy, type HistoryGrant, type HistoryMode } from "@open-workspace/chat-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import { rememberPick } from "@open-workspace/client-core/people/directory";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
@@ -602,6 +602,66 @@ export function EphemeralTimerDialog({ conversation, policy, onClose, onSaved }:
       <div className="dialog-actions">
         <button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
         <button className="text-button" disabled={busy}>{t("chat.save")}</button>
+      </div>
+    </form>
+  </Dialog>;
+}
+
+/** Creates or renames a personal custom Chat sidebar section, optionally moving a conversation into it immediately. */
+export function SectionDialog({
+  section,
+  assignConversation,
+  onClose,
+  onSaved,
+}: {
+  section?: ChatSectionView;
+  assignConversation?: string;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(section?.name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (section) {
+        await chatApi.updateSection(section.id, { name: trimmed });
+      } else {
+        const created = await chatApi.createSection(trimmed);
+        if (assignConversation) {
+          await chatApi.assignSection(assignConversation, created.id);
+        }
+      }
+      onSaved();
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <Dialog title={t(section ? "chat.sections.renameTitle" : "chat.sections.createTitle")} onClose={onClose}>
+    <form className="ch-form" onSubmit={(event) => void submit(event)}>
+      <label className="ch-label">
+        {t("chat.sections.nameLabel")}
+        <input
+          value={name}
+          maxLength={CHAT_SECTION_MAX_NAME}
+          placeholder={t("chat.sections.namePlaceholder")}
+          onChange={(event) => setName(event.target.value)}
+          autoFocus
+          required
+        />
+      </label>
+      {error && <p className="ch-error" role="alert">{error}</p>}
+      <div className="dialog-actions">
+        <button type="button" className="text-button" onClick={onClose}>{t("chat.cancel")}</button>
+        <button className="text-button" disabled={busy || !name.trim()}>{t(section ? "chat.save" : "chat.sections.createAction")}</button>
       </div>
     </form>
   </Dialog>;

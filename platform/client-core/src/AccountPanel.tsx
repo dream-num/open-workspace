@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type ChangeEvent, type CSSProperties } from "react";
 import {
   accountCapabilities,
-  OWN_ACCOUNTS,
   PROFILE_BIO_MAX,
   type AvatarView,
   type ProfileView,
@@ -18,6 +17,14 @@ import { openFeedbackDialog } from "./feedback/trigger";
 import { formFactorChoice, setFormFactor, useFormFactor } from "./formFactor";
 import { useT } from "./i18n";
 import { forgetCards } from "./people/directory";
+import {
+  accountDisplayName,
+  formatIdentityDetails,
+  hasWorkspaceAccounts,
+  refreshSelfIdentity,
+  useSelfIdentity,
+  workspaceRoleMessage,
+} from "./self-identity";
 import { AppDisplayName, appPath, errorText } from "./shell";
 import { filesPlace } from "./storage";
 import {
@@ -102,11 +109,15 @@ export default function AccountPanel() {
   const [profileError, setProfileError] = useState("");
   const [profileSaved, setProfileSaved] = useState(false);
 
-  const withAccounts = Boolean(who?.methods.some((method) => method.start || method.id === OWN_ACCOUNTS));
+  const withAccounts = hasWorkspaceAccounts(who);
   const user: User = who?.principal?.user ?? { id: "local-user", name: "Local user" };
   // The local person's name is a description, so it is said in the reader's language. A real name is not.
-  const name = withAccounts ? user.name : t(user.name);
+  const name = accountDisplayName(user, withAccounts, t);
   const current = who?.principal?.workspace;
+  const roleKey = workspaceRoleMessage(current?.role);
+  const roleLabel = roleKey ? t(roleKey) : undefined;
+  const selfIdentity = useSelfIdentity(who);
+  const detailLine = formatIdentityDetails(selfIdentity);
   const others = (who?.workspaces ?? []).filter((workspace) => workspace.id !== current?.id);
   const invitations = who?.invitations ?? [];
   const attempt = (work: Promise<unknown>) => void work.catch((error: unknown) => setFailure(errorText(error)));
@@ -172,6 +183,7 @@ export default function AccountPanel() {
       setDraftName(updated.name);
       setDraftBio(updated.bio ?? "");
       forgetCards();
+      refreshSelfIdentity();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
@@ -203,6 +215,7 @@ export default function AccountPanel() {
         canEditAvatar: prev?.canEditAvatar ?? true,
       }));
       forgetCards();
+      refreshSelfIdentity();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
@@ -231,6 +244,7 @@ export default function AccountPanel() {
         canEditAvatar: prev?.canEditAvatar ?? true,
       }));
       forgetCards();
+      refreshSelfIdentity();
       setProfileSaved(true);
       await refreshSession();
     } catch (error) {
@@ -262,8 +276,11 @@ export default function AccountPanel() {
           {withAccounts && (
             <div className="account-person-head">
               {current && <span className="account-organization"><Building size={14}/>{current.name}</span>}
-              <span className="account-pill">{t("workspace.account.signedIn")}</span>
+              <span className="account-pill">{roleLabel ?? t("workspace.account.signedIn")}</span>
             </div>
+          )}
+          {withAccounts && detailLine && (
+            <div className="account-person-details" title={detailLine}>{detailLine}</div>
           )}
         </div>
         <button type="button" className="account-close" aria-label={t("workspace.close")} title={t("workspace.close")}><X size={20}/></button>

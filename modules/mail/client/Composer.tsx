@@ -417,7 +417,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         <input value={draft.subject} placeholder={t("mail.compose.subject")} onChange={(event) => set({ subject: event.target.value })}/></label>
       <textarea className="ml-compose-text" aria-label={t("mail.compose.body")} value={draft.text} onChange={(event) => set({ text: event.target.value })}
         autoFocus={draft.mode === "reply" || draft.mode === "replyAll"}/>
-      {draft.mode !== "new" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
+      {draft.mode !== "new" && draft.mode !== "draft" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
       {legalSignature && <div className="ml-legal-preview" aria-label={t("mail.legal.noticeTitle")}>
         <strong>{t("mail.legal.noticeTitle")}</strong>
         <p>{legalSignature}</p>
@@ -453,21 +453,21 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           </li>;
         })}
       </ul>}
-      {problem && <p className="ml-problem" role="alert">{problem}</p>}
-      <footer className="ml-composer-actions">
-        <button type="button" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
-        <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
-          availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
-          replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
-          insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
-        <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
-        <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
-        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
-        <span className="ml-toolbar-gap"/>
-        {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
-        <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
-      </footer>
     </div>}
+    {!small && problem && <p className="ml-problem" role="alert">{problem}</p>}
+    {!small && <footer className="ml-composer-actions">
+      <button type="button" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
+      <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
+        availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
+        replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
+        insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
+      <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
+      <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
+      <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
+      <span className="ml-toolbar-gap"/>
+      {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
+      <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
+    </footer>}
     {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
       setChoosing(false);
       if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });

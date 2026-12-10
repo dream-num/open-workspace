@@ -429,8 +429,16 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(title);
     await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: title }).click();
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(title);
+    const send = composer.getByRole("button", { name: "Send individually" });
+    const fields = composer.locator(".ml-compose-fields");
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(composer.getByRole("button", { name: "Discard draft" })).toBeInViewport({ ratio: 1 });
+    expect(await fields.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const preview = mergeBox.locator(".ml-merge-preview");
+    expect(await preview.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(composer.getByText("The message you reply to is quoted under your text.")).toHaveCount(0);
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
-    await composer.getByRole("button", { name: "Send individually" }).click();
+    await send.click();
     await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
 
     // Bob receives ONLY his own personalized email without Alice exposed.

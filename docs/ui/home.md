@@ -13,7 +13,7 @@ The home pages of the seven products (`#/doc`, `#/smartdoc`, `#/sheet`, `#/slide
 | File card | 210px wide, 20px apart, at most 5 columns. Thumbnail: Docs 208×263, Sheets 208×157, Slides 208×119. Border `#c4c7c5`, blue on hover. Title 14px/500, `#444746`. Time 12px | The same. Columns go from 5 down to 2 with the window's width |
 | Menus | Radius 4px, 6px padding above and below. Filter and sort entries 34px high; file menu entries 40px with an icon | The same |
 
-The list layout and the dialogs were not measured; they use the type sizes, colors and spacing above. Google's product icons and its four-colored plus are trademarks, so these are drawn for this application. A product icon is a rounded square in a light tint of the product's color with a glyph in a dark shade of it; in lists and menus, where it is small, only the glyph is shown. The plus is one rounded shape in a blend from teal through blue to indigo, the colors of the Univer mark.
+The list layout and the dialogs were not measured; they use the type sizes, colors and spacing above. Google's product icons and its four-colored plus are trademarks, so these are drawn for this application. A product icon is a rounded square in a light tint of the product's color with a glyph in a dark shade of it; in lists and menus, where it is small, only the glyph is shown. The blank template centers a 56 px flat-ended plus with 9 px arms. Violet, blue, cyan and orange meet at its diagonal joint. Drive uses the same mark at 24 px.
 
 ## Entries
 

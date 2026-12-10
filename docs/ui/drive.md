@@ -293,3 +293,11 @@ A card without a picture of its file, an uploaded Office original or PDF among t
 ### Searching inside files across the workspace
 
 The button beside the results opens the workspace content search with Drive selected. The 640px dialog uses a 44px search row and collapsible filters for source type, field, person and dates. Each result shows its passage and opens the cited location. The employee's named secretary can answer from those results while the links stay on screen. The desktop test searches for wording that appears only in the body of a document. [Browser scenario](../../tests/knowledge-opensearch.spec.ts)
+
+## Workspace app and upload identity
+
+The sheet mark has a header and six cells. Smart Tables has two independently outlined records. Slides pairs a filmstrip with a canvas, Whiteboard pairs a note with a pen, Forms shows radio choices, and Sites shows a navigation bar and page layout. The approved colors and drawing conventions are in the [Google icon palette](google-icon-palette.md).
+
+Original sheet, document and presentation uploads use three layered file marks. XLSX, XLS, ODS, CSV and TSV share green. DOCX, DOC, ODT and RTF share blue. PPTX, PPT, ODP and KEY share amber. Markdown, PDF, text, raster images, vector graphics, video, audio, source code, structured data, archives, mail, calendars and contacts have their own silhouettes. An unidentified upload has a neutral file mark.
+
+Cards keep the original format next to the name, including when a known media type identifies an extensionless upload. Native cards show the app name. When a cover is available it occupies the preview area. Visually identifying a format does not enable a new viewer or converter.

@@ -1,6 +1,7 @@
-import { identity, imageDocument, isInline, turned, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
+import { identity, imageDocument, isInline, turned, type ImageContent, type ImageDocument, type ImageTransform } from "@open-workspace/media-contracts/image";
 import type { EditorEvents } from "@open-workspace/client-core/editor/session";
-import { decoded, exported, thumbnail } from "./render";
+import { readFilePart } from "@open-workspace/client-core/storage";
+import { decoded, exported, sourceBlob, thumbnail } from "./render";
 
 /*
  * One open image file: its content, the steps that can be taken back, and what the interface shows of it. The
@@ -33,12 +34,24 @@ export class ImageStore {
     this.events?.acted();
   }
 
-  /** Takes a saved content. One of another shape leaves the store empty, and the interface says so. */
-  async open(saved: unknown) {
+  /**
+   * Takes a saved content of the file `file`. One of another shape leaves the store empty, and the interface says so.
+   * Version 2's picture is read from the part it names, version 1's from inside the content.
+   */
+  async open(saved: unknown, file: string) {
     const document = imageDocument(saved);
-    if (!document || !isInline(document)) return;
-    this.picture = await decoded(document.source);
+    if (!document) return;
+    this.picture = await decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(file, document.source.part));
     this.document = document;
+    this.changed();
+  }
+  /**
+   * Takes the same picture under content that keeps it elsewhere, as an upgrade to version 2 gives it: the frame is
+   * the one shown now, and nothing is a step to take back or a change to save.
+   */
+  moved(document: ImageDocument) {
+    if (!this.document) return;
+    this.document = { ...document, transform: this.document.transform };
     this.changed();
   }
   close() {

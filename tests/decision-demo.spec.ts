@@ -156,7 +156,10 @@ test("BP82 RD.5: Full 6-stage decision trace demo in Chrome (precedents, evidenc
     const exportResult = exportSection.getByTestId("process-standards-export-result");
     await expect(exportResult).toBeVisible({ timeout: 15_000 });
     await expect(exportResult).toContainText("ocel2.json");
-    await expect(exportResult).toContainText("Decision");
+    // The decisions are counted in the result's own line. The page shows only the file's first 1200 characters below it,
+    // and which object types those hold depends on what the cases before this one left in the workspace: looking for
+    // "Decision" there held only while this file ran second in its shard.
+    await expect(exportResult).toContainText(/[1-9]\d* decisions?\b/);
     await expect(exportResult).toContainText("evidence items");
 
     // -------------------------------------------------------------------------

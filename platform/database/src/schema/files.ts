@@ -1,5 +1,5 @@
 import type { FileSource, WorkspaceFile } from "@open-workspace/core/files";
-import type { StoredContent, StoredDraft, StoredUpload } from "@open-workspace/drive-server/repository";
+import type { StoredContent, StoredDraft, StoredFilePart, StoredUpload } from "@open-workspace/drive-server/repository";
 import type { Migration } from "./migration.ts";
 
 // Text ids, integer milliseconds and plain columns. PostgreSQL keeps the milliseconds as BIGINT, which the
@@ -55,6 +55,27 @@ const draftsTable = (integer: string) => `
     FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
   );
   CREATE INDEX file_drafts_owner ON file_drafts (workspace_id, owner, kept_at);
+`;
+
+// OD1 (decision 0093): named bytes a file owns beside its content. A name is one in its file and is written once;
+// `blob_key` is a key of the store of bytes that is this part's alone. A part goes with its file, and an
+// organization's parts with the organization.
+const partsTable = (integer: string) => `
+  CREATE TABLE file_parts (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    file_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size ${integer} NOT NULL,
+    media_type TEXT NOT NULL,
+    file_name TEXT,
+    blob_key TEXT NOT NULL,
+    created_by TEXT NOT NULL,
+    created_at ${integer} NOT NULL,
+    PRIMARY KEY (workspace_id, file_id, name),
+    FOREIGN KEY (workspace_id, file_id) REFERENCES files (workspace_id, id) ON DELETE CASCADE
+  );
+  CREATE INDEX file_parts_blob ON file_parts (blob_key);
 `;
 
 export const filesMigrations: Migration[] = [{
@@ -198,7 +219,8 @@ export const filesMigrations: Migration[] = [{
   id: 171, name: "the outside source of a mounted file",
   sqlite: "ALTER TABLE files ADD COLUMN source_json TEXT;", postgres: "ALTER TABLE files ADD COLUMN source_json TEXT;",
 }, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
-{ id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") }];
+{ id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
+{ id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }
@@ -235,6 +257,19 @@ export const draftValues = (workspace: string, draft: StoredDraft) =>
 export const storedDraft = (row: DraftRow): StoredDraft => ({
   fileId: row.file_id, owner: row.owner, body: row.body, preview: row.preview, reason: row.reason,
   ...(row.base !== null ? { base: Number(row.base) } : {}), keptAt: Number(row.kept_at),
+});
+
+/** A row of `file_parts`, as both databases hand it back. */
+export interface PartRow {
+  file_id: string; name: string; sha256: string; size: number | string; media_type: string; file_name: string | null; blob_key: string;
+  created_by: string; created_at: number | string;
+}
+export const partColumns = ["workspace_id", "file_id", "name", "sha256", "size", "media_type", "file_name", "blob_key", "created_by", "created_at"];
+export const partValues = (workspace: string, part: StoredFilePart) =>
+  [workspace, part.fileId, part.name, part.sha256, part.size, part.mediaType, part.fileName ?? null, part.blob, part.createdBy, part.createdAt];
+export const storedPart = (row: PartRow): StoredFilePart => ({
+  fileId: row.file_id, name: row.name, sha256: row.sha256, size: Number(row.size), mediaType: row.media_type,
+  ...(row.file_name !== null ? { fileName: row.file_name } : {}), blob: row.blob_key, createdBy: row.created_by, createdAt: Number(row.created_at),
 });
 
 /** A row of `files`, as both databases hand it back. */

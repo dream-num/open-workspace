@@ -88,6 +88,28 @@ Needs: N1, W11.
 
 Proves: an upload broken off at half goes on from there, in `server/uploads.test.ts` and, through HTTP and MCP on both databases and both stores, in `apps/api/src/uploads.test.ts`; on the page in `tests/uploads.spec.ts`.
 
+## OD1: File parts
+
+Needs: W5, N1. Serves the `prepare` and `discuss` stages of a decision ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 10).
+
+1. The contracts in `platform/core/src/file-parts.ts`, alone first: `FilePart` with its schema, the rule for a name, the capability ids, the event, the two routes. Done
+2. The documents port's `parts`, `part` and `putPart` (`platform/server-core/src/documents.ts`). Done
+3. `file_parts` on both databases (migration 826), the repository's methods with their contract, the cleanup of the store of bytes naming a part's bytes, the table copied by a move to PostgreSQL. Done
+4. `server/parts.ts`: the rules, the page's routes, the three capabilities and the event; parts counted in the storage, copied by every copy Drive makes, gone with the file, taken along by an organization's export; the two limits as settings. Done
+5. The page's functions in `platform/client-core/src/storage.ts` (`putFilePart`, `readFilePart`, `listFileParts`, `filePartUrl`, `partsHere`). Done
+
+The acceptance scenarios, each a test in `apps/api/src/file-parts.test.ts` through HTTP and MCP on SQLite and PostgreSQL:
+
+- **OD1-AT-01.** A part added to a file is named by the SHA-256 of its bytes. The same bytes again, by the page or by a program, answer the part there is and are kept once; one event tells of it. Nothing rewrites or removes a part, and adding one is not a save of the file.
+- **OD1-AT-02.** A copy of a file owns copies of its parts, with bytes of its own. Deleting a file for good removes its parts and their bytes and leaves its copies'. Trash keeps them: a file in Trash takes no part and shows none, and has them all when restored. A locked file takes no part; a protected place's parts are refused where its content is. A server module reaches the same parts through the documents port, and may name one by an id of its own, written once all the same.
+- **OD1-AT-03.** A part counts in full in the storage its file counts in. One that does not fit the quota, is larger than `files.maxPartMegabytes`, or would be more than `files.maxPartsPerFile` is refused and leaves nothing; a part the file has is answered all the same. A file whose bytes are in a part is refused where it does not fit as the same bytes of content are: moved into a shared drive, moved out of one into a person's storage, and as a draft kept as a copy. A shared drive's own report counts parts as its quota does, and a reader of a shared drive reads a part only while readers may take a copy there.
+- **OD1-AT-04.** A part is read by whoever may read its file and added by whoever may edit it, and refused without that on every way in: the page's routes, the capabilities over HTTP, the MCP tools, the documents port. Access taken away is taken away from the parts at once.
+- **OD1-AT-05.** What an app reads of a part, by the route or as a tool, is recorded as a copy that left; asking what a part is takes none. An app that may only read adds no part.
+
+Proves: the scenarios above; the rules alone in `server/parts.test.ts`; the repository's contract in `server/testing.ts`, run in memory, on SQLite and on PostgreSQL; the move to PostgreSQL in `platform/database/src/tools/move.test.ts`; the page's side in `platform/client-core/src/storage/parts.test.ts`.
+
+Leaves for OD2: Office's pictures and the image editor's source kept as parts, and what is written under "Open" in the design.
+
 ## FR3: The first-day files
 
 - [x] Describe durable per-person sample ownership and the live checklist in the [Drive design](DESIGN.md#first-day-samples-fr3).

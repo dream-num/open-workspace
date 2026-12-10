@@ -1,4 +1,5 @@
 import type { FilePatch, Kind, NewFile, WorkspaceFile } from "../model";
+import type { FilePartsStore } from "./parts";
 
 /**
  * Where the file catalog and the content are kept. There are two answers: the workspace server
@@ -18,4 +19,9 @@ export interface FileStore {
   convert(id: string, kind: Kind): Promise<WorkspaceFile>;
   /** Deletes a file in Trash for good, with everything inside it, and says which files went. */
   remove(id: string): Promise<string[]>;
+  /**
+   * The parts files own beside their content (OD1, parts.ts). Only the workspace server keeps parts: a page without a
+   * server keeps such bytes in a file's content, which is the one exception decision 0093 makes.
+   */
+  readonly parts?: FilePartsStore;
 }

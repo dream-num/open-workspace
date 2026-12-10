@@ -6,7 +6,7 @@ import {
 } from "@open-workspace/core/team-drives";
 import type {
   FileMark, FilesRepository, StoredContent, StoredDraft, StoredFileApproval, StoredFileApprovalHistory,
-  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFileVersion, StoredOrganizePlan, StoredUpload,
+  StoredFileApprovalStep, StoredFileLabel, StoredFileLock, StoredFilePart, StoredFileVersion, StoredOrganizePlan, StoredUpload,
 } from "./repository.ts";
 
 /*
@@ -28,6 +28,8 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
   let files = new Map<string, { workspace: string; owner: string; file: WorkspaceFile }>();
   let contents = new Map<string, StoredContent>();
   let marks = new Map<string, FileMark>();
+  // A file's parts, by the file's id and then by name: an id names one file in the whole deployment.
+  let parts = new Map<string, Map<string, StoredFilePart>>();
   let drives = new Map<string, Pick<TeamDrive, "settings" | "locks" | "settingsVersion"> & { governance: TeamDriveGovernance }>();
   let members = new Map<string, Map<string, TeamDriveMember["role"] | null>>();
   let publishSubmissionsMap = new Map<string, DrivePublishSubmission>();
@@ -252,6 +254,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         if (files.get(id)?.workspace !== workspace) continue;
         files.delete(id);
         contents.delete(id);
+        parts.delete(id);
         drives.delete(id);
         members.delete(id);
         for (const key of marks.keys()) if (key.startsWith(`${workspace}\u0000`) && key.endsWith(`\u0000${id}`)) marks.delete(key);
@@ -303,7 +306,43 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async referencedBlobs(keys) {
       await pause();
       const named = new Set([...contents.entries()].filter(([, stored]) => stored.kind === "bytes").map(([id, stored]) => stored.blob ?? id));
+      for (const owned of parts.values()) for (const part of owned.values()) named.add(part.blob);
       return keys.filter((key) => named.has(key));
+    },
+    async parts(workspace, fileId) {
+      await pause();
+      if (files.get(fileId)?.workspace !== workspace) return [];
+      return [...parts.get(fileId)?.values() ?? []].map((part) => structuredClone(part))
+        .sort((left, right) => left.createdAt - right.createdAt || (left.name < right.name ? -1 : left.name > right.name ? 1 : 0));
+    },
+    async part(workspace, fileId, name) {
+      await pause();
+      const found = files.get(fileId)?.workspace === workspace ? parts.get(fileId)?.get(name) : undefined;
+      return found && structuredClone(found);
+    },
+    async putPart(workspace, part) {
+      writing();
+      await pause();
+      if (files.get(part.fileId)?.workspace !== workspace) return false;
+      const owned = parts.get(part.fileId) ?? new Map<string, StoredFilePart>();
+      if (owned.has(part.name)) return false;
+      // A new map each time, so that a change that fails puts back the parts as they were (`atomically`).
+      parts.set(part.fileId, new Map(owned).set(part.name, structuredClone(part)));
+      return true;
+    },
+    async partTotals(workspace, fileId) {
+      await pause();
+      const owned = files.get(fileId)?.workspace === workspace ? [...parts.get(fileId)?.values() ?? []] : [];
+      return { count: owned.length, bytes: owned.reduce((sum, part) => sum + part.size, 0) };
+    },
+    async partSizes(workspace) {
+      await pause();
+      const result: Record<string, number> = {};
+      for (const [fileId, owned] of parts) {
+        if (files.get(fileId)?.workspace !== workspace || !owned.size) continue;
+        result[fileId] = [...owned.values()].reduce((sum, part) => sum + part.size, 0);
+      }
+      return result;
     },
     async putUpload(upload) {
       writing();
@@ -584,7 +623,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
     async atomically(change) {
       const before = {
         minutesDocuments: new Map(minutesDocuments), firstDayWithdrawals: new Set(firstDayWithdrawals), firstDayPairs: new Map(firstDayPairs),
-        files: new Map(files), contents: new Map(contents), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
+        files: new Map(files), contents: new Map(contents), parts: new Map(parts), marks: new Map(marks), drives: new Map(drives), members: new Map(members),
         publishSubmissionsMap: new Map(publishSubmissionsMap),
         uploads: new Map(uploads), drafts: new Map(drafts), labelDefs: new Map(labelDefs), fileLabelMap: new Map(fileLabelMap),
         organizePlans: new Map(organizePlans), fileVersionsMap: new Map(fileVersionsMap), fileLocksMap: new Map(fileLocksMap),
@@ -599,6 +638,7 @@ export function memoryFiles(options: MemoryOptions = {}): FilesRepository {
         firstDayPairs = before.firstDayPairs;
         files = before.files;
         contents = before.contents;
+        parts = before.parts;
         marks = before.marks;
         drives = before.drives;
         members = before.members;

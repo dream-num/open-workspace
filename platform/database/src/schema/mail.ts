@@ -138,7 +138,7 @@ const mailHolds = `CREATE TABLE mail_send_holds (
 );
 CREATE UNIQUE INDEX mail_send_holds_active_draft ON mail_send_holds(workspace_id, mailbox, draft)
   WHERE draft IS NOT NULL AND state IN ('waiting','sending');`;
-export const mailHoldMigration: Migration = { id: 826, name: "hold outgoing mail during the undo window", sqlite: mailHolds, postgres: mailHolds };
+export const mailHoldMigration: Migration = { id: 827, name: "hold outgoing mail during the undo window", sqlite: mailHolds, postgres: mailHolds };
 
 const mailStarOperations = `CREATE TABLE mail_star_operations (
   workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,

@@ -36,7 +36,7 @@ Bugs and parity gaps are fixed, but these areas are not deepened in Phase 1:
 - **Chat platform connectors:** the eight existing platforms (`Slack`, `Feishu/Lark`, `DingTalk`, `WeCom`, `Discord`, `Microsoft Teams`, `Google Chat`, incoming webhooks). No new chat platform in Phase 1.
 - **Data synchronization and transformation (`BP52`):** no new transformation or data-warehouse features. External data enters as decision material and results write back (`Y.4`).
 - **LLMOps statistics:** sandbox replay and department rollout remain the defaults; no new statistical experimentation machinery.
-- **Media editors:** `modules/media` remains untouched in Phase 1.
+- **Media editors:** `modules/media` remains untouched in Phase 1. Amended by [decision 0091](0091-image-editor-in-phase-1.md): the image editor is built in Phase 1; the video editor stays frozen.
 
 ### 4. Explicitly out of Phase 1 (Part PB.3 and Z.17 E.16)
 

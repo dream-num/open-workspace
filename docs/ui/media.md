@@ -25,3 +25,43 @@ Read from Google Vids in the owner's Business Plus test organization ([reference
 ## Not measured
 
 The panels behind the rail (AI Video, Avatar, Voiceover, Music and the rest), a video with scenes and media, playback, export, and a narrow window. The image editor's reference, the editor of Google Photos, is not part of Workspace and was not measured.
+
+## The image editor, compared with Google Pics
+
+The image editor follows Google Pics ([decision 0091](../decisions/0091-image-editor-in-phase-1.md)). Read from Google Drive and Google Pics in the Business Plus test organization ([references.md](references.md), rule 7) on 2026-12-10, in a window 1440 CSS pixels wide, dark as Pics is. One test picture was uploaded and opened; nothing else in the account is recorded.
+
+### Where it starts: Drive's viewer
+
+| Part | Google Drive | Here |
+| --- | --- | --- |
+| The entry | At the top right of the viewer, before Share: an outlined split pill, "Edit with Google Pics" with the Pics mark, and a caret. The caret opens "Open in new tab", then "Connected apps" (Google Pics), "Suggested third-party apps" and "Connect more apps" | The viewer's primary "Edit" button, a split button when several apps can open the upload, as for Office and PDF uploads |
+| What a click does | Adds a Google Pics file next to the picture, named after it without its extension, and opens it in a new tab. Every click adds another file. The picture is not changed | Opens "Create editable copy?" first, then adds the image file next to the picture and opens it in the same tab. The owner kept the dialog (decision 0091) |
+| The viewer's own menus | File (Open, Share, Download, Approvals, Rename, Move, Add to starred, Details, Security limitations, Print), View (Comments, Zoom, Full screen), Insert (Add a comment), Tools (Ask Gemini, Manage notifications). Nothing changes the picture | Not compared here; the viewer is recorded in [drive.md](drive.md) |
+
+### The editor
+
+| Part | Google Pics | Here |
+| --- | --- | --- |
+| Title bar | The Pics mark, the name (click to rename), a 24px menu button and the save state ("Saved to Drive"). The menu: New, Open, Make a copy, Move to trash, Version history, Print, Help, Accessibility, Feedback | The editor shell's title bar and its File menu: Make a copy, Download (PNG, JPEG), Rename, Move, Move to trash, Details. Version history and Print are not offered yet |
+| Tools | One pill centred in the bar: Undo and Redo (32×32, radius 4px), a zoom tool, the zoom ("Fit"), the frame's proportion with a crop glyph ("Custom", 107×32), "Add" and "Refine". At the right, round 40×40 buttons: New image, Export, Copy to clipboard, Share | The shell's toolbar: Undo, Redo, "Crop and rotate" with the crop glyph, and the quarter turn. Zoom is in the View menu. Download is the title bar's action |
+| Add | Generate with Gemini, Upload from computer, Add from Drive, Import from Photos | Not built: an image file holds one picture |
+| Refine | Remove background | Not built (P1.4, a model) |
+| Export | Three sizes: the picture's own ("1600 × 1000, Original size"), 2K and 4K, the latter two "Upscale with Gemini". JPEG | The picture's own size, as PNG or JPEG. No upscaling |
+| The prompt | A box 658×56 under the picture, "Edit this image with Gemini", with Add images, Style and Submit; a hint over the picture, "Hover over an object or drag to select an area to edit" | Not built (P1.4, a model) |
+
+### Transform
+
+Opened by the proportion button. The bar's tools give way to a heading.
+
+| Part | Google Pics | Here |
+| --- | --- | --- |
+| Heading | "Transform", and under it "Adjust your frame" | The same two lines |
+| Proportions | Outlined chips 32px high, radius 16px, 8px apart, each with a small rectangle of its shape: 16:9 (80px wide), 4:3 (74), 3:2 (73), 5:4 (74), 1:1 (69); a round 32px "More aspect ratios"; a round 32px lock, filled `#004a77` when on | The same five chips, without the small rectangles; "More aspect ratios" opens a second row (Free, Original, 4:5, 2:3, 3:4, 9:16) instead of a menu; the lock |
+| The frame | The picture with a white frame, a white bracket at each corner and lines at the thirds | The same. What the frame leaves out is darkened |
+| Zoom | At the right of the picture: Zoom in, a vertical slider 280px high, Zoom out | Not built: the corner handles set the same size |
+| Rotation | Under the picture: a round 32px "Rotate 90° counterclockwise", then a ruler from -90° to +90° with a label every 15° and the angle above its mark, then "Reset" (87×40, radius 20px, outlined) | The quarter turn, a slider from -90° to +90° with the angle above it and a label every 30°, and Reset. A slider, not a ruler that moves under a fixed mark |
+| Leaving | "Done", a filled pill 66×40, radius 20px, `#a8c7fa`. Google's help calls it "Exit" | "Done". Each change is kept as it is made and can be undone |
+
+### Not measured
+
+The prompt's answers, selecting an object or an area, editing text in a picture, the list behind "More aspect ratios", version history, sharing, and a narrow window: Pics is offered on a computer only.

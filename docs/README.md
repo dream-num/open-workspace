@@ -137,6 +137,7 @@ Decisions so far:
 | [0088](decisions/0088-time-in-decisions.md) | Time in decisions: six times and one availability constraint modelled on `modules/decisions`, execution plans reusing Univer Bases Gantt smart tables and `modules/todos`, no separate project-management module in Phase 1 (BP71, BP83) |
 | [0089](decisions/0089-decision-evidence-anchors-provenance-stances.md) | Decision evidence: completed 19-kind `PassageAnchor` with quotes, locations aligned to W3C Web Annotation, provenance aligned to W3C PROV-O without RDF, versioned options, stated/inferred/confirmed assertions, lineage by independent origin, non-voting stances on proposals, and no retroactive history mining in Phase 1 (BP71, BP85–BP92) |
 | [0090](decisions/0090-drive-search-query.md) | Drive search: one query line read by the page, its address and `drive.file.search`; Enter opens a results page at `#/search?q=`; Drive's words found in names and inside Drive's files; content across the workspace beside the results (DS1) |
+| [0091](decisions/0091-image-editor-in-phase-1.md) | The image editor is built in Phase 1 after Google Pics, as a file of its own kind next to the upload that keeps the source and a frame over it; the video editor stays frozen. Amends 0084 |
 
 ## Rules
 

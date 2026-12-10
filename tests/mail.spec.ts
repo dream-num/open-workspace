@@ -120,7 +120,21 @@ test("Mail undo restores the original draft and the worker delivers only the lat
     const bounds = await bar.boundingBox();
     expect(bounds!.x).toBeLessThan(32);
     expect(tab.viewportSize()!.height - bounds!.y - bounds!.height).toBeLessThan(32);
-    await test.info().attach("undo-send", { body: await bar.screenshot(), contentType: "image/png" });
+    const viewport = tab.viewportSize()!;
+    const capture = async (name: string) => {
+      const path = test.info().outputPath(name + ".png");
+      await bar.screenshot({ path });
+      await test.info().attach(name, { path, contentType: "image/png" });
+    };
+    await capture("undo-send-desktop");
+    await tab.setViewportSize({ width: 390, height: 844 });
+    await expect(undo).toBeVisible();
+    const phone = await bar.boundingBox();
+    expect(phone!.x).toBeGreaterThanOrEqual(0);
+    expect(phone!.x + phone!.width).toBeLessThanOrEqual(390);
+    expect(844 - phone!.y - phone!.height).toBeLessThan(32);
+    await capture("undo-send-phone");
+    await tab.setViewportSize(viewport);
     await undo.click();
     await expect(composer.getByRole("textbox", { name: "Message", exact: true })).toBeFocused();
     await expect(composer.getByRole("textbox", { name: "Message", exact: true })).toHaveValue("First version");

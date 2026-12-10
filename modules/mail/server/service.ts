@@ -892,6 +892,10 @@ export function createMail(deps: {
         }
       }
     } catch (error) {
+      // A lost final SMTP reply leaves no proof of rejection. Preserve the ledger even for a raw socket error.
+      if (options.dispatch && (await repository.hold(context.workspace, id))?.smtpStarted) {
+        throw new WorkspaceError("conflict", "The SMTP server may already have accepted this message. Its delivery could not be confirmed.", { detail: { send: id }, retryable: false });
+      }
       // Not answered in time, the message may have gone: the send stays, and trying it again looks for it first.
       if (error instanceof WorkspaceError && error.code === "unavailable") {
         throw new WorkspaceError("unavailable", `${error.message} The message may have been sent. Try again with the same send id (${id}): it is looked for first and never sent twice.`, { retryable: true, detail: { send: id } });

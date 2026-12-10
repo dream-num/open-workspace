@@ -417,8 +417,11 @@ export const office: ServerModule = {
           properties: { id, sheetId: { type: "string", minLength: 1 }, cell: { type: "string", pattern: "^[A-Z]{1,3}[1-9][0-9]{0,6}$" },
             expected: { type: ["number", "string", "boolean", "null"] }, value: { type: ["number", "string", "boolean", "null"] } } },
         output: { type: "object", required: ["value"], properties: { value: { type: ["number", "string", "boolean", "null"] } } },
-      }, ({ id, sheetId, cell, expected, value }, context) => inWorkbook(context, id, "office.sheet.cell.set",
-        (api, workbook) => setInputCell(api, workbook, sheetId, cell, expected, value))),
+      }, async ({ id, sheetId, cell, expected, value }, context) => {
+        const file = await fileOf(context, id, "sheet");
+        return kit.change(context, "office.sheet.cell.set", file, workbooks,
+          (api, workbook) => setInputCell(api, workbook, sheetId, cell, expected, value), "readRevision");
+      }),
       capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
         ...command, id: "office.sheet.reshape", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],

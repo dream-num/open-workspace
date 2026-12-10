@@ -70,6 +70,7 @@ test.describe("a workspace of one's own", () => {
     // The address as copied, reached on the server itself: the core tools, and a document made.
     for (const dimensions of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(dimensions);
+      await expect(page.locator("html")).toHaveAttribute("data-form-factor", dimensions.width === 390 ? "mobile" : "desktop");
       const box = await page.locator(".ca-page").evaluate((panel) => {
         const card = panel.querySelector(".ca-card")!;
         const title = panel.querySelector("h1")!;

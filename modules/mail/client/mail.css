@@ -119,11 +119,13 @@
 .ml-composer-bar h2 { flex: 1; margin: 0; overflow: hidden; color: var(--ow-color-on-surface); font: 500 14px/20px var(--ow-font-family-display); text-overflow: ellipsis; white-space: nowrap; }
 .ml-composer-bar button { display: grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
 .ml-composer-bar button:hover { background: var(--ow-color-state-hover-variant); }
-.ml-composer form { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
+.ml-compose-fields { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: auto; }
 .ml-field { display: flex; align-items: center; gap: 8px; min-height: 40px; margin: 0 16px; border-bottom: 1px solid var(--ow-color-divider-subtle); color: var(--ow-color-on-surface-variant); }
 .ml-field > span:first-child:not(.ml-visually-hidden) { flex: none; min-width: 32px; }
 .ml-field input { flex: 1; min-width: 0; height: 38px; border: 0; outline: 0; box-shadow: none; background: transparent; color: var(--ow-color-on-surface); font: 14px/20px var(--ow-font-family-body); }
-.ml-field output { flex: 1; color: var(--ow-color-on-surface); }
+.ml-field.from { flex: none; }
+.ml-field output { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ow-color-on-surface); }
+.ml-field > .ml-text-button { display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 6px; padding-inline: 8px; white-space: nowrap; }
 .ml-compose-text { flex: 1; min-height: 240px; margin: 8px 16px 0; padding: 0; border: 0; outline: 0; box-shadow: none; background: transparent; resize: none; color: var(--ow-color-on-surface); font: 14px/20px var(--ow-font-family-body); }
 .ml-compose-note { margin: 4px 16px; }
 .ml-composer-actions { display: flex; align-items: center; gap: 12px; flex: none; padding: 12px 16px; }
@@ -181,29 +183,35 @@
 .ml-picker button { display: flex; align-items: center; gap: 12px; width: 100%; height: 40px; padding: 0 12px; border: 0; border-radius: 20px; background: transparent; color: var(--ow-color-on-surface); font: 14px var(--ow-font-family-body); text-align: start; cursor: pointer; }
 .ml-picker button:hover, .ml-picker button:focus-visible { background: var(--ow-color-state-hover-variant); outline: 0; }
 .ml-picker svg { flex: none; color: var(--ow-color-success); }
-.ml-compose-cards { display: grid; gap: 8px; margin: 8px 16px; padding: 0; list-style: none; }
+.ml-compose-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin: 8px 16px; padding: 0; list-style: none; }
 .ml-compose-card { display: flex; align-items: center; gap: 8px; max-width: 320px; height: 36px; padding-block: 0; padding-inline: 12px 4px; border: 1px solid var(--ow-color-outline-variant); border-radius: 8px; }
 .ml-compose-card svg { flex: none; color: var(--ow-color-success); }
-.ml-card-warning { display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; color: var(--ow-color-warning); font-size: 12px; }
+.ml-card-warning { overflow-wrap: anywhere; display: flex; align-items: flex-start; gap: 6px; margin: 4px 0 0; color: var(--ow-color-warning); font-size: 12px; }
 .ml-card-warning svg { flex: none; margin-top: 2px; }
 
-/* A phone: the navigation over the list when opened, the search narrower, the composer the screen's width. */
+/* Give search its own row when the mailbox actions would squeeze its input. */
+@media (max-width: 960px) {
+  .ml-page { --ml-compact-bar: 108px; }
+  .ph-bar.ml-bar { z-index: 30; flex: none; height: var(--ml-compact-bar); grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 48px 48px; gap: 4px; padding: 0 8px 8px; }
+  .ml-bar .ph-bar-end { grid-column: 2; grid-row: 1; gap: 0; padding: 0; }
+  .ml-search-place { grid-column: 1 / -1; grid-row: 2; }
+  .ml-options { max-height: calc(100dvh - var(--ml-compact-bar)); overflow-y: auto; }
+}
+
+/* On phones the navigation opens over the list and the composer takes the screen's width. */
 @media (max-width: 720px) {
-  /* Above the navigation laid over the list, so that the mailboxes' menu opened from the bar is not under it. */
-  .ph-bar.ml-bar { z-index: 30; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; }
   .ml-bar .ph-logo span { display: none; }
   .ml-bar .ph-bar-end > :not(.ml-mailboxes):not(.account):not(.popover):not(.ml-ai-toggle) { display: none; }
   .ml-mailbox-address { display: none; }
   .ml-mailbox-menu { width: min(340px, calc(100vw - 16px)); }
-  .ml-nav { position: absolute; z-index: 25; top: 64px; bottom: 0; inset-inline-start: 0; background: var(--ow-color-page); box-shadow: var(--ow-elevation-drawer); }
+  .ml-nav { position: absolute; z-index: 25; top: var(--ml-compact-bar); bottom: 0; inset-inline-start: 0; background: var(--ow-color-page); box-shadow: var(--ow-elevation-drawer); }
   .ml-panel { margin: 0; border-radius: 0; }
   .ml-row-who { flex-basis: 120px; padding-inline-end: 8px; }
   .ml-subject, .ml-answers, .ml-thread > .ml-why, .ml-anchor-banner { margin-inline-start: 16px; }
   .ml-body-text, .ml-attachments, .ml-html, .ml-cards, .ml-delivery, .ml-protection, .ml-invite { margin-inline-start: 0; }
   .ml-invite-head { flex-wrap: wrap; }
-  .ml-merge-row { grid-template-columns: 1fr; }
   .ml-dialog { border-radius: 16px; }
-  .ml-composer { inset-inline: 0; width: auto; max-height: calc(100dvh - 64px); border-radius: 20px 20px 0 0; }
+  .ml-composer { inset-inline: 0; width: auto; max-height: calc(100dvh - var(--ml-compact-bar)); border-radius: 20px 20px 0 0; }
   .ml-option { grid-template-columns: 96px 1fr; }
   .ml-option-dates { grid-template-columns: 1fr; gap: 0; }
 }
@@ -220,6 +228,7 @@
 .ml-dialog { display: grid; gap: 12px; width: min(560px, 100%); max-height: calc(100dvh - 32px); overflow: auto; padding: 16px 24px 24px; border-radius: 28px; background: var(--ow-color-surface); color: var(--ow-color-on-surface);
   box-shadow: var(--ow-elevation-dialog); }
 .ml-dialog header { display: flex; align-items: center; justify-content: space-between; }
+.ml-file-picker-dialog { width: min(560px, calc(100vw - 32px)); }
 .ml-dialog h2 { margin: 0; font: 400 24px/32px var(--ow-font-family-display); color: var(--ow-color-on-surface); }
 .ml-providers { display: grid; gap: 12px; }
 .ml-providers .ml-outlined { width: 100%; justify-content: center; }
@@ -271,7 +280,7 @@
 .ml-legal-preview { margin: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--ow-color-surface-tonal); color: var(--ow-color-on-surface-variant); font-size: 12px; }
 .ml-legal-preview strong { display: block; margin-bottom: 2px; font-weight: 500; }
 .ml-legal-preview p { margin: 0; white-space: pre-wrap; }
-.ml-merge-box { margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-page); display: grid; gap: 8px; }
+.ml-merge-box { grid-template-columns: minmax(0, 1fr); margin: 8px 16px; padding: 10px 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-page); display: grid; gap: 8px; }
 .ml-merge-box > p { margin: 0; }
 .ml-merge-rows { display: grid; gap: 6px; }
 .ml-merge-row { display: grid; grid-template-columns: 1.4fr 1fr 1fr auto; gap: 6px; align-items: center; }
@@ -282,7 +291,17 @@
 .ml-merge-preview { padding: 8px 10px; border-radius: 8px; background: var(--ow-color-surface); border: 1px solid var(--ow-color-divider-soft); font-size: 12px; }
 .ml-merge-preview header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
 .ml-merge-preview p { margin: 2px 0; }
-.ml-merge-preview pre { margin: 4px 0 0; white-space: pre-wrap; font: 12px/18px var(--ow-font-family-body); }
+.ml-merge-preview pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/18px var(--ow-font-family-body); }
+
+@media (max-width: 720px) {
+  .ml-merge-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+  .ml-merge-row input:first-child { grid-column: 1 / -1; }
+  .ml-merge-preview header { flex-wrap: wrap; }
+  .ml-merge-preview select { max-width: 100%; }
+  .ml-composer-actions { flex-wrap: wrap; gap: 2px; padding: 8px; }
+  .ml-composer-actions .ml-send { padding-inline: 12px; }
+  .ml-composer-actions .ml-saved { flex-basis: 100%; order: -1; margin: 0; overflow-wrap: anywhere; }
+}
 .ml-access-sections { display: grid; gap: 12px; }
 .ml-access-card { padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: 12px; background: var(--ow-color-page); }
 .ml-access-card header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
@@ -362,7 +381,7 @@
 
 @media (max-width: 720px) {
   .ml-ai-zone { margin-inline: 16px; }
-  .ml-ai-panel { position: fixed; inset-block: 64px 0; inset-inline: 0; z-index: 35; width: 100%; margin: 0; border-radius: 0; border: 0; }
+  .ml-ai-panel { position: fixed; inset-block: var(--ml-compact-bar) 0; inset-inline: 0; z-index: 35; width: 100%; margin: 0; border-radius: 0; border: 0; }
 }
 
 /* BP40: unified inbox account badge and external account sync controls using GM3 tokens and logical properties. */

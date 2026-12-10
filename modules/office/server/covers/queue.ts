@@ -1,3 +1,4 @@
+import { WorkspaceError } from "@open-workspace/core/errors";
 import type { CoverSource } from "@open-workspace/server-core/documents";
 import type { RenderedCover } from "./client.ts";
 import type { CoverStore, StoredCover } from "./store.ts";
@@ -43,6 +44,8 @@ export interface CoverQueue {
   schedule(workspace: string, fileId: string, scene: CoverScene): void;
   /** Cancels any pending render and deletes the persisted cover for `(workspace, fileId)`. */
   remove(workspace: string, fileId: string): Promise<void>;
+  /** Bumps local epoch and cancels local timers/queued work without mutating shared storage (used on api nodes when worker purges). */
+  invalidate(workspace: string, fileId: string): void;
   /** Stops all pending timers during graceful shutdown. */
   close(): void;
 }
@@ -89,10 +92,17 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
     const startEpoch = epochOf(fKey);
     const work = (async (): Promise<StoredCover> => {
       const rendered = await renderSource(source);
-      // If `remove()` was called while Chromium was rendering (deleted/trashed/protected), never persist.
+      // If `remove()` / `invalidate()` was called locally while Chromium was rendering, never persist.
       if (epochOf(fKey) !== startEpoch) {
         await store.remove(workspace, fileId).catch(() => undefined);
         return { ...rendered, revision: source.revision };
+      }
+      // Re-verify live Drive/protection state right before writing so folder-level EN2 protection, label
+      // restrictions, or cross-node deletions that landed mid-render can never resurrect a forbidden cover.
+      const current = await loadSource(workspace, fileId).catch(() => undefined);
+      if (!current || current.inTrash || current.protected) {
+        await store.remove(workspace, fileId).catch(() => undefined);
+        throw new WorkspaceError(current?.protected ? "forbidden" : "not_found", current?.protected ? "This file is protected." : "File not found.");
       }
       await store.write(workspace, fileId, source.revision, rendered);
       return { ...rendered, revision: source.revision };
@@ -177,6 +187,16 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
       }).catch(() => {
         if (!closed) armTimer(workspace, fileId, debounceMs);
       });
+    },
+    invalidate(workspace, fileId) {
+      const key = fileKey(workspace, fileId);
+      epochs.set(key, epochOf(key) + 1);
+      cancelTimer(key);
+      if (bgQueuedKeys.delete(key)) {
+        for (let i = bgQueue.length - 1; i >= 0; i--) {
+          if (bgQueue[i]!.key === key) bgQueue.splice(i, 1);
+        }
+      }
     },
     async remove(workspace, fileId) {
       const key = fileKey(workspace, fileId);

@@ -33,6 +33,9 @@ let state: ScreenRecordingState = { phase: "idle" };
 let active: ActiveRecording | undefined;
 let pending: { picture: MediaStream; narration?: MediaStream; timer?: ReturnType<typeof setInterval> } | undefined;
 const listeners = new Set<() => void>();
+// The places a composer is shown for now: where the recording's own panel is in view (CAP-003).
+const shown: RecordingPlace[] = [];
+const tell = () => { for (const listener of listeners) listener(); };
 
 function set(next: ScreenRecordingState) {
   if (state.phase === "review" && (next.phase !== "review" || next.url !== state.url)) URL.revokeObjectURL(state.url);
@@ -116,7 +119,20 @@ export const screenRecording = {
     set({ phase: "idle" });
     return recording;
   },
+
+  /** A composer for `place` is shown until the function this answers is called. */
+  show(place: RecordingPlace): () => void {
+    shown.push(place);
+    tell();
+    return () => { const at = shown.indexOf(place); if (at >= 0) shown.splice(at, 1); tell(); };
+  },
+  /** Whether the composer the recording belongs to is shown, so that its panel is in view. */
+  inView(): boolean { return state.phase !== "idle" && shown.some((place) => sameRecordingPlace(place, state as RecordingPlace)); },
 };
+
+/** Where a recording's conversation, or its thread, is. */
+export const recordingHref = (place: RecordingPlace) =>
+  `#/chat/c/${encodeURIComponent(place.conversation)}${place.thread ? `/t/${encodeURIComponent(place.thread)}` : ""}`;
 
 /** 75 seconds as "1:15". */
 export function clock(seconds: number): string {

@@ -7,6 +7,24 @@ import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
 export function postgresMail(database: PostgresDatabase): MailRepository {
   return repositoryOf<MailRepository>(database, {
+    async hold(on, workspace, send) {
+      const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_send_holds WHERE workspace_id=$1 AND id=$2", [workspace, send]);
+      return rows[0] && JSON.parse(rows[0].record);
+    },
+    async holdByTask(on, workspace, task) {
+      const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_send_holds WHERE workspace_id=$1 AND task=$2", [workspace, task]);
+      return rows[0] && JSON.parse(rows[0].record);
+    },
+    async heldDraft(on, workspace, mailbox, draft) {
+      return (await on.query("SELECT 1 FROM mail_send_holds WHERE workspace_id=$1 AND mailbox=$2 AND draft=$3 AND state IN ('waiting','sending')", [workspace, mailbox, draft])).rowCount === 1;
+    },
+    async putHold(on, row, expected) {
+      const value = JSON.stringify(row);
+      const result = expected === null
+        ? await on.query("INSERT INTO mail_send_holds (workspace_id,id,mailbox,draft,state,record,task,undo_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", [row.workspace, row.send, row.mailbox, row.draft ?? null, row.state, value, row.task, row.undoUntil])
+        : await on.query("UPDATE mail_send_holds SET state=$1,record=$2 WHERE workspace_id=$3 AND id=$4 AND state=$5", [row.state, value, row.workspace, row.send, expected]);
+      return result.rowCount === 1;
+    },
     async starOperation(on, workspace, key) {
       const { rows } = await on.query<{ record: string }>("SELECT record FROM mail_star_operations WHERE workspace_id=$1 AND id=$2", [workspace, key]);
       return rows[0] && JSON.parse(rows[0].record);
@@ -98,8 +116,9 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       return (await on.query<MailSendRow>(sql.replace(/\?/g, () => `$${++index}`), values)).rows.map(sendRow);
     },
     async pruneSends(on, workspace, before) {
-      await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2)", [workspace, before]);
-      return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2", [workspace, before])).rowCount ?? 0;
+      await on.query("DELETE FROM mail_send_holds WHERE workspace_id=$1 AND undo_until < $2 AND state IN ('cancelled','finished')", [workspace, before]);
+      await on.query("DELETE FROM mail_delivery WHERE workspace_id = $1 AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = $1 AND created_at < $2 AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending'))", [workspace, before]);
+      return (await on.query("DELETE FROM mail_sends WHERE workspace_id = $1 AND created_at < $2 AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending')", [workspace, before])).rowCount ?? 0;
     },
     aliases: async (on, workspace, mailbox) => (mailbox === undefined
       ? await on.query<MailAliasRow>("SELECT * FROM mail_aliases WHERE workspace_id = $1 ORDER BY alias_address", [workspace])

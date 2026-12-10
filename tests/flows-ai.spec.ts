@@ -90,7 +90,7 @@ test("FAT-02: Ada describes a flow and its flowchart appears: the mail starter, 
   await expect(chart(page).getByRole("region", { name: "Otherwise" })).toBeVisible();
   // What the model could not know is flagged on its card, as on a flow made by hand, and the flow cannot be turned on yet.
   await expect(card(page, "/do/1/addRow")).toContainText("Add table row needs table. Fill in table.");
-  const power = page.getByRole("switch", { name: "Off" });
+  const power = page.getByRole("switch", { name: "Turn on" });
   await expect(power).toHaveAttribute("aria-checked", "false");
   await expect(power).toBeDisabled();
   const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
@@ -114,8 +114,30 @@ test("where no model serves it, describing a flow is shown disabled with the rea
   }
 });
 
+test("Create opens the new skill form or a blank flow from Discover", async ({ page }) => {
+  const rail = page.getByRole("navigation", { name: "Flows", exact: true });
+  await page.goto("/#/flows");
+  await rail.getByRole("button", { name: "Create", exact: true }).click();
+  await rail.getByRole("link", { name: "New skill" }).click();
+  await expect(page.getByRole("form", { name: "New skill" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("form", { name: "New skill" })).toBeVisible();
+  await page.goto("/#/flows");
+  await rail.getByRole("button", { name: "Create", exact: true }).click();
+  await rail.getByRole("button", { name: "New flow" }).click();
+  await expect(page.getByRole("button", { name: "Choose a step" })).toBeVisible();
+});
+
 test("a template becomes a flow that is off, opened as its flowchart", async ({ page, request }) => {
   await page.goto("/#/flows");
+  const featured = page.getByRole("region", { name: "Featured templates" });
+  const title = await featured.getByRole("heading").innerText();
+  await featured.getByRole("button", { name: "Next template" }).click();
+  await expect(featured.getByRole("heading")).not.toHaveText(title);
+  await featured.getByRole("button", { name: "Previous template" }).click();
+  await expect(featured.getByRole("heading")).toHaveText(title);
+  await page.getByRole("group", { name: "Template categories" }).getByRole("button", { name: "With AI" }).click();
+  await expect(page.getByRole("region", { name: "Files", exact: true })).toHaveCount(0);
   const withAi = page.getByRole("region", { name: "With AI" });
   await expect(withAi.getByRole("heading", { name: "Summarize a text into a document" })).toBeVisible();
   await expect(withAi.getByRole("listitem").filter({ hasText: "Write a one-page brief" }).first()).toContainText("Write the brief as a document");
@@ -210,4 +232,18 @@ test("FAT-09: in Copilot, Ada types @ and a flow's name; Copilot asks for the va
   await expect(panel.locator('.cp-step[data-capability="automation.flow.run"]')).toBeVisible({ timeout: 30_000 });
   await expect(panel.getByText("Weekly digest is running.")).toBeVisible({ timeout: 30_000 });
   await expect.poll(async () => (await capability<{ text: string }[]>(request, "flowsfixture.chat.message.list", { space: "team" })).map((message) => message.text), { timeout: 20_000 }).toEqual(["Digest: Budget"]);
+});
+
+test("the assistant panel opens the saved draft for review", async ({ page, request }) => {
+  const definition = { document: head("review", "Review draft"), do: [{ wait: { wait: { seconds: 1 } } }] };
+  await script([{ toolCalls: [{ name: "automation_flow_create", arguments: { definition } }] }, { say: "Your draft is ready." }]);
+  await page.goto("/#/flows/mine");
+  await page.locator('button[data-panel="copilot"]').click();
+  const panel = page.getByRole("complementary", { name: /^Ask / });
+  await panel.getByRole("textbox", { name: /^Ask / }).fill("Save a manual flow that waits one second for me to review.");
+  await panel.getByRole("button", { name: "Send", exact: true }).click();
+  await panel.getByRole("link", { name: "Preview Flow draft" }).click({ timeout: 30_000 });
+  await expect(page.getByRole("textbox", { name: "Flow name" })).toHaveValue("Review draft");
+  const [flow] = await capability<Flow[]>(request, "automation.flow.list", { format: "document" });
+  expect(flow.enabled).toBe(false);
 });

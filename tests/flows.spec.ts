@@ -59,12 +59,12 @@ test.describe("Flows in a workspace of one's own", () => {
 
   test("FAT-01: Flows opens from the launcher and from the Flows button in Docs, on Discover, My flows and Activity", async ({ page, request }) => {
     await openProduct(page, "Flows");
-    const nav = page.getByRole("navigation", { name: "Flows" });
+    const nav = page.getByRole("navigation", { name: "Flows", exact: true });
     await expect(nav.getByRole("link", { name: "Discover" })).toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("heading", { name: "Discover", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Automate your work", level: 1 })).toBeVisible();
     await nav.getByRole("link", { name: "My flows" }).click();
     await expect(page.getByRole("heading", { name: "My flows", level: 1 })).toBeVisible();
-    await nav.getByRole("link", { name: "Activity" }).click();
+    await page.getByRole("navigation", { name: "My flows" }).getByRole("link", { name: "Activity" }).click();
     await expect(page.getByRole("heading", { name: "Activity", level: 1 })).toBeVisible();
 
     // In Docs, the button beside the launcher opens the same app as a panel.
@@ -87,7 +87,7 @@ test.describe("Flows in a workspace of one's own", () => {
   test("My flows opens the first draft and Activity refreshes runs without losing its filters", async ({ page, request }) => {
     await page.setViewportSize({ width: 1440, height: 747 });
     await page.goto("/#/flows/mine");
-    const nav = page.getByRole("navigation", { name: "Flows" });
+    const nav = page.getByRole("navigation", { name: "Flows", exact: true });
     await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("width", "216px");
     await expect(nav.getByRole("link", { name: "My flows" })).toHaveCSS("height", "44px");
     await expect(page.getByRole("heading", { name: "No flows yet." })).toBeVisible();
@@ -176,6 +176,41 @@ test.describe("Flows in a workspace of one's own", () => {
       await page.getByRole("button", { name: "Start test run" }).click();
       await expect(page.locator(".fl-card.run.done").filter({ hasText: "List chat message" })).toBeVisible();
     }
+  });
+
+  test("the step picker restores keyboard focus and step menu edits persist through undo and redo", async ({ page, request }) => {
+    const flow = await capability<Flow>(request, "automation.flow.create", { definition: { document: head("history", "Edit history"), do: [] } });
+    await page.goto(`/#/flows/f/${flow.id}`);
+    const add = page.getByRole("button", { name: "Choose a step" });
+    await add.click();
+    const search = page.getByRole("searchbox", { name: "Search steps" });
+    await expect(search).toBeFocused();
+    await search.fill("unknown-step-xyz");
+    await expect(page.getByText("No matching steps")).toBeVisible();
+    await search.press("Escape");
+    await expect(add).toBeFocused();
+    await add.click();
+    await search.fill("wait");
+    await page.getByRole("dialog").getByRole("button", { name: /^Wait / }).first().click();
+    const action = page.locator(".fl-wait .fl-card-main");
+    await expect(action).toBeFocused();
+    await page.getByRole("button", { name: "Manage step" }).click();
+    const menu = page.getByRole("dialog", { name: "Manage step" });
+    await expect(menu.getByRole("button", { name: "Move down" })).toBeDisabled();
+    await menu.getByRole("button", { name: "Remove step" }).click();
+    await expect(add).toBeVisible();
+    await page.getByRole("button", { name: "Undo edit" }).click();
+    await expect(action).toBeVisible();
+    await action.press("Control+Shift+z");
+    await expect(add).toBeVisible();
+    await page.getByRole("button", { name: "Undo edit" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Checks pass" })).toBeVisible();
+    await page.reload();
+    await expect(action).toBeVisible();
+    await page.getByRole("button", { name: "Activity", exact: true }).click();
+    const history = page.getByRole("complementary", { name: "Activity" });
+    await expect(history.getByRole("combobox", { name: "Flow", exact: true })).toHaveCount(0);
+    await expect(history.getByRole("button", { name: "Refresh" })).toBeEnabled();
   });
 
   test("the variable picker searches and inserts only outputs available to the selected step", async ({ page, request }) => {

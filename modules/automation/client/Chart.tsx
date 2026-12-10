@@ -3,11 +3,11 @@ import { useState, type PointerEvent as ReactPointerEvent, type ReactNode } from
 import type { FlowDocument, FlowFinding, FlowFunction, FlowRunStep, FlowStarter } from "@open-workspace/automation-contracts";
 import { AI_STEP_PREFIX, isAiStep } from "@open-workspace/automation-contracts/ai";
 import { piecesOf, type Reference } from "@open-workspace/automation-contracts/expression";
-import { listFilterOf, readFlow, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
+import { listFilterOf, readFlow, slotOf, type FlowNode, type Slot } from "@open-workspace/automation-contracts/tree";
 import { appName, apps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
-import { ProductIcon } from "@open-workspace/client-core/shell";
-import { Bell, Bolt, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, Globe, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
+import { ProductIcon, Popover } from "@open-workspace/client-core/shell";
+import { ArrowDown, ArrowUp, Bell, Bolt, EllipsisVertical, Trash2, Sparkles, ChevronDown, ChevronRight, CircleAlert, Clock3, GitBranch, Globe, GripVertical, Hand, Info, Play, Plus, Repeat, ShieldCheck } from "@open-workspace/client-core/ui/icons";
 import { decisionSteps, durationParts, waitUntilStep } from "@open-workspace/automation-contracts/durable";
 import { ADD_RECORD, tableSteps } from "@open-workspace/automation-contracts/tables";
 import { agentSteps } from "@open-workspace/automation-contracts/agents";
@@ -31,6 +31,7 @@ export interface ChartProps {
   onSelect?(pointer: string): void;
   /** Where a step is added: shown as a + between cards when given. */
   onInsert?(slot: Slot): void;
+  onRemove?(pointer: string): void;
   onMove?(pointer: string, slot: Slot): void;
   findings?: FlowFinding[];
   /** A run's steps, by pointer, to show each card's state. */
@@ -174,7 +175,7 @@ export function Chart(props: ChartProps) {
     if (!props.onInsert) return null;
     const key = `${slot.sequence}#${slot.index}`;
     return <li role="none" key={`plus-${key}`} data-slot={key} className={`fl-plus ${last ? "last" : ""} ${over === key ? "over" : ""} ${dragging ? "dropping" : ""}`}>
-      <button type="button" aria-label={t("flows.chart.add")} title={t("flows.chart.add")} onClick={() => props.onInsert!(slot)}><Plus size={16}/></button>
+      <button type="button" aria-label={t("flows.chart.add")} title={t("flows.chart.add")} onClick={() => props.onInsert!(slot)}><Plus size={16}/>{last && slot.sequence === "/do" && <span>{t("flows.add.title")}</span>}</button>
     </li>;
   };
 
@@ -186,6 +187,16 @@ export function Chart(props: ChartProps) {
     return { label: t(`flows.state.${shown}`), className: shown, ...(runs.length > 1 ? { count: runs.length } : {}) };
   };
 
+  const sequenceLengths = new Map<string, number>();
+  const stepMenu = (node: FlowNode) => {
+    if (!props.onMove || !props.onRemove) return null;
+    const slot = slotOf(node.pointer);
+    return <Popover className="fl-step-menu" label={t("flows.chart.manage")} icon={<EllipsisVertical size={18}/>}>
+      <button type="button" disabled={!slot.index} onClick={() => props.onMove?.(node.pointer, { sequence: slot.sequence, index: slot.index - 1 })}><ArrowUp size={16}/>{t("flows.panel.moveUp")}</button>
+      <button type="button" disabled={slot.index + 1 === sequenceLengths.get(slot.sequence)} onClick={() => props.onMove?.(node.pointer, { sequence: slot.sequence, index: slot.index + 2 })}><ArrowDown size={16}/>{t("flows.panel.moveDown")}</button>
+      <button type="button" onClick={() => props.onRemove?.(node.pointer)}><Trash2 size={16}/>{t("flows.panel.remove")}</button>
+    </Popover>;
+  };
   const card = (node: FlowNode, icon: ReactNode, title: string, app: string | undefined, line: string) => {
     const problems = findings.get(node.pointer) ?? [];
     const errors = problems.filter((finding) => finding.severity === "error");
@@ -203,6 +214,7 @@ export function Chart(props: ChartProps) {
         {errors.length > 0 && <span className="fl-card-problem" title={errors[0].message}><CircleAlert size={18}/><span className="sr-only">{errors[0].message}</span></span>}
         {!errors.length && problems.length > 0 && <span className="fl-card-warning" title={problems[0].message}><Info size={18}/><span className="sr-only">{problems[0].message}</span></span>}
       </button>
+      {stepMenu(node)}
       {props.onMove && <span className="fl-grip" aria-hidden onPointerDown={(event) => drag(event, node.pointer)}><GripVertical size={16}/></span>}
       {errors.length > 0 && <p className="fl-card-finding" role="note">{errors[0].message} {errors[0].fix}</p>}
     </div>;
@@ -224,10 +236,13 @@ export function Chart(props: ChartProps) {
     return card(node, icon, stepName(fn?.name ?? node.function, t), ai ? t("flows.ai.group") : app ? appName(app) : module, line.slice(0, 120));
   };
 
-  const sequence = (list: FlowNode[], at: string): ReactNode[] => [
-    ...list.flatMap((node, index) => [plus({ sequence: at, index }), <li key={node.pointer} className={`fl-node fl-${node.kind}`}>{draw(node)}</li>]),
-    plus({ sequence: at, index: list.length }, true),
-  ];
+  const sequence = (list: FlowNode[], at: string): ReactNode[] => {
+    sequenceLengths.set(at, list.length);
+    return [
+      ...list.flatMap((node, index) => [plus({ sequence: at, index }), <li key={node.pointer} className={`fl-node fl-${node.kind}`}>{draw(node)}</li>]),
+      plus({ sequence: at, index: list.length }, true),
+    ];
+  };
 
   const draw = (node: FlowNode): ReactNode => {
     switch (node.kind) {
@@ -301,11 +316,12 @@ export function Chart(props: ChartProps) {
   const watched = ((schedule?.on as { any?: unknown[] } | undefined)?.any ?? []).length;
   return <ol className="fl-seq fl-root" aria-label={t("flows.chart.steps")}>
     <li className="fl-node fl-starter">
+      <span className="fl-chart-label">{t("flows.chart.starter")}</span>
       <div className={`fl-card starter ${props.selected === STARTER ? "selected" : ""} ${starterProblems.some((finding) => finding.severity === "error") ? "invalid" : ""}`}>
         <button type="button" className="fl-card-main" aria-pressed={props.selected === STARTER} onClick={() => props.onSelect?.(STARTER)} data-pointer={STARTER}>
           <span className="fl-card-icon" aria-hidden>{starterApp ? <ProductIcon kind={starterApp.id} size={24}/> : webhook ? <Globe size={20}/> : <Bolt size={20}/>}</span>
           <span className="fl-card-text">
-            <span className="fl-card-heading"><span className="fl-card-kicker">{t("flows.chart.starter")}</span>
+            <span className="fl-card-heading">
               <span className="fl-card-title">{judged ? t("flows.starter.agent") : webhook ? t("flows.starter.incomingWebhook") : timed ? t("flows.starter.schedule") : type ? starter?.description.split(". ")[0] ?? type : t("flows.starter.manual")}</span>
             </span>
             <span className="fl-card-line">{judged ? t("flows.starter.agentLine", { condition: judged.condition, count: String(watched) }) : webhook ? t("flows.starter.incomingWebhookLine") : timed ? scheduleLine(props.definition, t) : type ? `${type}${filter ? ` · ${filter}` : ""}` : t("flows.starter.manualLine")}</span>
@@ -314,6 +330,7 @@ export function Chart(props: ChartProps) {
         {starterProblems.filter((finding) => finding.severity === "error").slice(0, 1).map((finding) => <p key={finding.code} className="fl-card-finding" role="note">{finding.message} {finding.fix}</p>)}
       </div>
     </li>
+    <li role="none" className="fl-chart-label">{t("flows.chart.actions")}</li>
     {nodes.length ? sequence(nodes, "/do") : <li className="fl-node fl-empty-step">
       <div className={`fl-card ${findings.has("/do") ? "invalid" : ""}`}>
         {props.onInsert

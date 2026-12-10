@@ -1190,6 +1190,8 @@ async function seeded() {
   });
   await chat.putMember({ workspace: "default", conversation: "studio", user: "u-ada", role: "manager", state: "active", firstPosition: 1,
     history: { mode: "all" }, addedAt: now, notify: "default", muted: false, starred: false, changedAt: now });
+  await chat.putSection({ workspace: "default", id: "sec-move-1", user: "u-ada", name: "Core", position: 0, collapsed: false, createdAt: now, changedAt: now });
+  await chat.setSectionItem("default", "u-ada", "studio", "sec-move-1", now);
   await chat.putMessage({ workspace: "default", conversation: "studio", id: "report", eventId: "$report", position: await chat.nextPosition("default"),
     thread: "", sender: "u-ada", sentAt: now, mentions: ["u-grace"], everyone: false, files: ["sheet"] });
   const origin = { conversation: "source-room", message: "original", conversationName: "Planning", authorName: "Ada", sentAt: now };
@@ -1684,6 +1686,8 @@ function expectedTables() {
     { table: "chat_provider_media", rows: 1 },
     { table: "chat_link_previews", rows: 0 },
     { table: "chat_starred_messages", rows: 0 },
+    { table: "chat_sections", rows: 1 },
+    { table: "chat_section_items", rows: 1 },
     { table: "calendar_business_calendars", rows: 0 }, { table: "calendar_business_calendar_versions", rows: 0 },
     { table: "calendar_calendars", rows: 0 }, { table: "calendar_events", rows: 0 }, { table: "calendar_event_attendees", rows: 0 },
     { table: "calendar_appointment_schedules", rows: 0 }, { table: "calendar_guest_bookings", rows: 0 }, { table: "calendar_event_reminders", rows: 0 },

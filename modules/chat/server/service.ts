@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import {
-  CHAT_VOICE_MESSAGE_USE, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
-  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
+  CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CHAT_VOICE_MESSAGE_USE, chatRoute, chosenHistory, conversationKinds, CONVERSATION, CONVERSATION_SUBJECT, DEFAULT_QUICK_REACTIONS, defaultSpaceSettings, describeHistory, extractFirstOutsideUrl, INBOX, MESSAGE,
+  quoteOf, validateEphemeralTimers, type MessageQuote, type AnswerKept, type AgentAnswerState, type BridgeRecallWarning, type ChatApprovalCard, type ChatAuthor, type ChatConnector, type ChatInvitationView, type ChatSectionView, type ConversationAgent, type ChatMessage, type ChatNotification, type ChatPerson, type ConversationKind, type ConversationRole, type ConversationView,
   type EphemeralConversationView, type FileCard, type HistoryGrant, type MeetingCard, type Mention, type MessageEditDeletePolicy, type MessageTakeBackMode, type Notice, type NotifyLevel, type OutsideLinkPreview, type Permission, type RecalledText, type RemovalKind, type RemoveMessageResult, type RetentionSweepResult, type SharedRole, type SpaceSettings, type StarredMessageView, type TakeBackPolicy, type ThreadState, type TodoReminderCard,
 } from "@open-workspace/chat-contracts";
 import { MESSAGE_LIMIT, snippet } from "@open-workspace/chat-contracts/text";
@@ -2355,6 +2355,177 @@ export function createChat(deps: ChatDeps) {
         getQuickReactions(context),
       ]);
       return { pausedUntil: pausedUntil && pausedUntil > now() ? pausedUntil : null, outsideLinkPreviews: linkPref, quickReactions };
+    },
+
+    /** Lists the caller's personal custom sidebar sections in display order, filtering to active accessible conversations. */
+    async sections(context: ExecutionContext): Promise<ChatSectionView[]> {
+      const role = await callerRole(context);
+      const [sections, items, active] = await Promise.all([
+        repository.sections(context.workspace, context.actor.id),
+        repository.sectionItems(context.workspace, context.actor.id),
+        repository.activeConversations(context.workspace, context.actor.id),
+      ]);
+      const activeIds = new Set(
+        active
+          .filter((entry) => (role !== "guest" || admitsGuests(entry)) && (entry.kind !== "self" || entry.lastPosition > 0))
+          .map((entry) => entry.id),
+      );
+      const bySection = new Map<string, string[]>();
+      for (const item of items) {
+        if (!activeIds.has(item.conversation)) continue;
+        const list = bySection.get(item.section) ?? [];
+        list.push(item.conversation);
+        bySection.set(item.section, list);
+      }
+      return sections.map((entry) => ({
+        id: entry.id,
+        name: entry.name,
+        position: entry.position,
+        collapsed: entry.collapsed,
+        conversations: bySection.get(entry.id) ?? [],
+        createdAt: entry.createdAt,
+        changedAt: entry.changedAt,
+      }));
+    },
+
+    /** Creates a personal custom sidebar section for the caller (Google Chat / Slack style). */
+    async createSection(context: ExecutionContext, input: { name: string }): Promise<ChatSectionView> {
+      await callerRole(context);
+      const name = (input.name ?? "").trim();
+      if (!name || name.length > CHAT_SECTION_MAX_NAME) {
+        throw new WorkspaceError("invalid_input", `Section name must be between 1 and ${CHAT_SECTION_MAX_NAME} characters.`);
+      }
+      const at = now();
+      const created = await repository.atomically(context.workspace, async (store) => {
+        const existing = await store.sections(context.workspace, context.actor.id);
+        if (existing.length >= CHAT_SECTION_MAX_COUNT) {
+          throw new WorkspaceError("invalid_input", `You can create at most ${CHAT_SECTION_MAX_COUNT} custom sections.`);
+        }
+        const lower = name.toLowerCase();
+        if (existing.some((entry) => entry.name.toLowerCase() === lower)) {
+          throw new WorkspaceError("conflict", `A section named "${name}" already exists.`);
+        }
+        const position = existing.length ? Math.max(...existing.map((entry) => entry.position)) + 1 : 0;
+        const entry = {
+          workspace: context.workspace,
+          id: randomUUID(),
+          user: context.actor.id,
+          name,
+          position,
+          collapsed: false,
+          createdAt: at,
+          changedAt: at,
+        };
+        await store.putSection(entry);
+        await publish(context, "chat.section.changed", { action: "created", section: entry.id, conversation: null }, context.actor.id);
+        return entry;
+      });
+      return {
+        id: created.id,
+        name: created.name,
+        position: created.position,
+        collapsed: created.collapsed,
+        conversations: [],
+        createdAt: created.createdAt,
+        changedAt: created.changedAt,
+      };
+    },
+
+    /** Renames or collapses/expands one of the caller's personal custom sidebar sections. */
+    async updateSection(context: ExecutionContext, input: { section: string; name?: string; collapsed?: boolean }): Promise<ChatSectionView> {
+      await callerRole(context);
+      if (input.name === undefined && input.collapsed === undefined) {
+        throw new WorkspaceError("invalid_input", "Specify a new name or collapsed state.");
+      }
+      let nextName: string | undefined;
+      if (input.name !== undefined) {
+        nextName = input.name.trim();
+        if (!nextName || nextName.length > CHAT_SECTION_MAX_NAME) {
+          throw new WorkspaceError("invalid_input", `Section name must be between 1 and ${CHAT_SECTION_MAX_NAME} characters.`);
+        }
+      }
+      const at = now();
+      const updated = await repository.atomically(context.workspace, async (store) => {
+        const existing = await store.section(context.workspace, context.actor.id, input.section);
+        if (!existing) throw new WorkspaceError("not_found", "Section not found.");
+        if (nextName !== undefined) {
+          const all = await store.sections(context.workspace, context.actor.id);
+          const lower = nextName.toLowerCase();
+          if (all.some((entry) => entry.id !== existing.id && entry.name.toLowerCase() === lower)) {
+            throw new WorkspaceError("conflict", `A section named "${nextName}" already exists.`);
+          }
+        }
+        const next = {
+          ...existing,
+          ...(nextName !== undefined ? { name: nextName } : {}),
+          ...(input.collapsed !== undefined ? { collapsed: Boolean(input.collapsed) } : {}),
+          changedAt: at,
+        };
+        await store.putSection(next);
+        await publish(context, "chat.section.changed", { action: "updated", section: next.id, conversation: null }, context.actor.id);
+        return next;
+      });
+      const list = await this.sections(context);
+      return list.find((entry) => entry.id === updated.id) ?? {
+        id: updated.id, name: updated.name, position: updated.position, collapsed: updated.collapsed,
+        conversations: [], createdAt: updated.createdAt, changedAt: updated.changedAt,
+      };
+    },
+
+    /** Deletes a personal custom sidebar section; any assigned conversations return to their default section. */
+    async deleteSection(context: ExecutionContext, input: { section: string }): Promise<{ section: string; deleted: boolean }> {
+      await callerRole(context);
+      const at = now();
+      await repository.atomically(context.workspace, async (store) => {
+        const deleted = await store.deleteSection(context.workspace, context.actor.id, input.section);
+        if (!deleted) throw new WorkspaceError("not_found", "Section not found.");
+        const remaining = await store.sections(context.workspace, context.actor.id);
+        if (remaining.length) {
+          await store.reorderSections(context.workspace, context.actor.id, remaining.map((entry) => entry.id), at);
+        }
+        await publish(context, "chat.section.changed", { action: "deleted", section: input.section, conversation: null }, context.actor.id);
+      });
+      return { section: input.section, deleted: true };
+    },
+
+    /** Reorders the caller's personal custom sidebar sections. */
+    async reorderSections(context: ExecutionContext, input: { sections: string[] }): Promise<ChatSectionView[]> {
+      await callerRole(context);
+      const at = now();
+      await repository.atomically(context.workspace, async (store) => {
+        const existing = await store.sections(context.workspace, context.actor.id);
+        const byId = new Set(existing.map((entry) => entry.id));
+        const seen = new Set<string>();
+        const ordered: string[] = [];
+        for (const sectionId of input.sections) {
+          if (!byId.has(sectionId)) throw new WorkspaceError("not_found", "Section not found.");
+          if (!seen.has(sectionId)) {
+            seen.add(sectionId);
+            ordered.push(sectionId);
+          }
+        }
+        for (const entry of existing) {
+          if (!seen.has(entry.id)) ordered.push(entry.id);
+        }
+        await store.reorderSections(context.workspace, context.actor.id, ordered, at);
+        await publish(context, "chat.section.changed", { action: "reordered", section: null, conversation: null }, context.actor.id);
+      });
+      return this.sections(context);
+    },
+
+    /** Assigns an active conversation to a personal custom section, or moves it back to its default section (`null`). */
+    async assignSection(context: ExecutionContext, input: { conversation: string; section: string | null }): Promise<{ conversation: string; section: string | null }> {
+      const { conversation } = await within(context, input.conversation);
+      const at = now();
+      await repository.atomically(context.workspace, async (store) => {
+        if (input.section !== null) {
+          const target = await store.section(context.workspace, context.actor.id, input.section);
+          if (!target) throw new WorkspaceError("not_found", "Section not found.");
+        }
+        await store.setSectionItem(context.workspace, context.actor.id, conversation.id, input.section, at);
+        await publish(context, "chat.section.changed", { action: "assigned", section: input.section, conversation: conversation.id }, context.actor.id);
+      });
+      return { conversation: conversation.id, section: input.section };
     },
 
     /** Server-side personal history clear for the caller alone (CHAT-155): monotonic position floor + live inbox sync. */

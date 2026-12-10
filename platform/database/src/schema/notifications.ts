@@ -140,11 +140,11 @@ const pendingMentions = (big: string) => `
 export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration },
   { id: 229, name: "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail", sqlite: noticesAndMail("INTEGER"), postgres: noticesAndMail("BIGINT") },
-  { id: 828, name: "mentions held before their people are told", sqlite: pendingMentions("INTEGER"), postgres: pendingMentions("BIGINT") }];
+  { id: 829, name: "mentions held before their people are told", sqlite: pendingMentions("INTEGER"), postgres: pendingMentions("BIGINT") }];
 
 /** The tables migration 229 adds, in the order their references keep. */
 export const noticeTables = ["notification_notices", "notification_mail_state"];
-/** The table migration 828 adds. */
+/** The table migration 829 adds. */
 export const pendingMentionTables = ["notification_pending_mentions"];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);

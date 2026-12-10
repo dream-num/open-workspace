@@ -6,6 +6,7 @@ What the default suite does for a person and how its interface is built: Drive, 
 | --- | --- |
 | [drive.md](drive.md) | Drive: layout, behavior, uploads, Office files, projects |
 | [home.md](home.md) | The home page each product has |
+| [Google icon palette](google-icon-palette.md) | Action marks, native apps, uploaded file families and their light and dark colors in the Google skin |
 | [editor.md](editor.md) | The editor shell: title bar, menus, toolbar |
 | [covers.md](covers.md) | The picture of a file's first page on its card |
 | [menus/](menus/) | Each product's menus, entry by entry, against Google's |

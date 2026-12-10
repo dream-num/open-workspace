@@ -2,7 +2,7 @@ import { lazy, Suspense } from "react";
 import { describe } from "./apps";
 import type { DetailsDialogProps } from "./FileDetailsDialog";
 import { formatBytes, type WorkspaceFile } from "./model";
-import { extension, viewerFor } from "./uploads";
+import { extension, uploadFormatLabel, viewerFor } from "./uploads";
 
 /** Sizes from a gigabyte up are given in GB, as storage is; smaller ones as `formatBytes` gives them. */
 export const formatSize = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB` : formatBytes(bytes);
@@ -10,7 +10,7 @@ export const formatSize = (bytes: number) => bytes >= 1024 ** 3 ? `${(bytes / 10
 /** "PNG image" for an uploaded picture, the product's file name otherwise. */
 export function typeLabel(file: WorkspaceFile, t: (id: string, params?: Record<string, string>) => string) {
   if (file.kind !== "upload") return describe(file.kind).label;
-  const suffix = extension(file.name).toUpperCase();
+  const suffix = uploadFormatLabel(file) ?? extension(file.name).toUpperCase();
   const viewer = viewerFor(file);
   const id = viewer === "image" ? "workspace.upload.image" : viewer === "video" ? "workspace.upload.video" : viewer === "audio" ? "workspace.upload.audio" : "workspace.upload.file";
   return suffix ? t(id, { type: suffix }) : t("workspace.file");

@@ -282,7 +282,7 @@ export default function ProductHome({ app, files }: AppPageProps) {
             </button>)}
           </div> : <div className={`ph-template-row ${gallery ? "expanded" : ""}`} role="tabpanel">
             <button type="button" className="ph-template" disabled={!mayCreateHere} title={creationDisabledReason} onClick={() => void create()}>
-              <span className="ph-template-preview ph-template-blank"><NewMark size={72}/></span>
+              <span className="ph-template-preview ph-template-blank"><NewMark size={56}/></span>
               <span className="ph-template-caption"><strong>{t("workspace.blankKind", nounParams(label))}</strong></span>
             </button>
             {productTemplates.map((template) => <button type="button" className="ph-template" key={template.id}

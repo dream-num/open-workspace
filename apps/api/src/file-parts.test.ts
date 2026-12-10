@@ -146,6 +146,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(got.status, 200, JSON.stringify(got.body));
     assert.deepEqual(got.body, { ...part, url: routes.filePart(plan.id, name), data: picture.toString("base64") });
     assert.deepEqual((await tool(filePartOperations.get, { id: plan.id, name }, ada)).body, got.body);
+    // Two requests that bring the same new bytes at once name one part and keep its bytes once.
+    const twin = randomBytes(700);
+    const together = await Promise.all([add(plan.id, ada, twin), add(plan.id, ada, twin), tool(filePartOperations.put, { id: plan.id, data: twin.toString("base64"), mediaType: "image/png" }, ada)]);
+    // Whichever came first added it; the others are answered the same part.
+    assert.ok([together[0].status, together[1].status].every((status) => status === 200 || status === 201), JSON.stringify([together[0].body, together[1].body]));
+    assert.ok([together[0].status, together[1].status].filter((status) => status === 201).length <= 1);
+    assert.equal(together[2].refused, false, JSON.stringify(together[2].body));
+    assert.deepEqual(together[0].body, together[1].body);
+    assert.deepEqual(together[2].body, together[0].body);
+    assert.equal(((await send("GET", routes.fileParts(plan.id), ada)).body as FilePart[]).filter((entry) => entry.name === sha256(twin)).length, 1);
+    assert.equal((await stored()).length, 2);
+    assert.equal((await published(PART_ADDED)).filter((event) => event.name === sha256(twin)).length, 1);
+    // A picture is answered as what it is. What a page could load as its script or its stylesheet is answered as
+    // bytes of no stated kind, though the listing still says what it was stored as.
+    const script = Buffer.from("alert(1)");
+    assert.equal(((await add(plan.id, ada, script, "text/javascript")).body as FilePart).mediaType, "text/javascript");
+    const asBytes = await send("GET", routes.filePart(plan.id, sha256(script)), ada);
+    assert.equal(asBytes.headers["content-type"], "application/octet-stream");
+    assert.deepEqual(asBytes.raw, script);
+    assert.equal((await send("HEAD", routes.filePart(plan.id, sha256(script)), ada)).headers["content-type"], "application/octet-stream");
     // A part that could be run where it is opened is saved instead.
     const drawing = Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>");
     assert.equal((await add(plan.id, ada, drawing, "image/svg+xml")).status, 201);
@@ -172,12 +192,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     for (const [operation, input] of [[filePartOperations.list, { id: plan.id }], [filePartOperations.get, { id: plan.id, name }], [filePartOperations.put, { id: plan.id, data: "AAAA", mediaType: "image/png" }]] as const) {
       assert.equal((await tool(operation, input, grace)).refused, true, operation);
     }
+    // Nobody signed in reaches nothing, on each of the four routes.
     assert.equal((await send("GET", routes.fileParts(plan.id), {})).status, 401);
+    assert.equal((await send("GET", routes.filePart(plan.id, name), {})).status, 401);
+    assert.equal((await send("HEAD", routes.filePart(plan.id, name), {})).status, 401);
+    assert.equal((await add(plan.id, {}, randomBytes(10))).status, 401);
 
     // A viewer reads the parts and adds none; an editor adds one, which the owner reads.
     await share(plan.id, "grace", "viewer", ada);
     assert.deepEqual((await send("GET", routes.filePart(plan.id, name), grace)).raw, picture);
-    assert.equal(((await capability(filePartOperations.list, { id: plan.id }, grace)).body as FilePart[]).length, 2);
+    assert.equal(((await capability(filePartOperations.list, { id: plan.id }, grace)).body as FilePart[]).length, 4);
     assert.equal((await add(plan.id, grace, randomBytes(10))).status, 403);
     assert.equal((await tool(filePartOperations.put, { id: plan.id, data: "AAAA", mediaType: "image/png" }, grace)).refused, true);
     await share(plan.id, "lee", "editor", ada);
@@ -186,7 +210,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(byEditor.refused, false, JSON.stringify(byEditor.body));
     assert.equal((byEditor.body as FilePart).name, sha256(chart));
     assert.deepEqual((await send("GET", routes.filePart(plan.id, sha256(chart)), ada)).raw, chart);
-    assert.deepEqual((await published(PART_ADDED)).map((event) => event.name).sort(), [name, sha256(drawing), sha256(chart)].sort());
+    assert.deepEqual((await published(PART_ADDED)).map((event) => event.name).sort(), [name, sha256(twin), sha256(script), sha256(drawing), sha256(chart)].sort());
     // Access taken away is taken away from the parts at once.
     assert.equal((await capability("drive.access.revoke", { id: plan.id, subject: { kind: "user", id: "grace" } }, ada)).status, 200);
     refusedAsNoAccess((await send("GET", routes.filePart(plan.id, name), grace)).status);
@@ -246,6 +270,96 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(await used(ada), before + 3000 + 100 + 3000, "the same bytes in two files count for each");
   });
 
+  test(`OD1-AT-03 on ${where}: parts count where a file is moved to, where a draft is kept as a copy, and for a shared drive, whose readers read them only if they may take a copy`, async (context) => {
+    const { add, call, capability, file, person, send, tool, used } = await on(context, engine);
+    const ada = await person("ada", "member");
+    const grace = await person("grace", "member");
+    const hedy = await person("hedy", "admin");
+    const limit = async (limits: object) => {
+      const set = await capability("admin.storage.limits.set", limits, hedy);
+      assert.equal(set.status, 200, JSON.stringify(set.body));
+    };
+    const overQuota = (answer: { status: number; body: any }) => {
+      assert.equal(answer.status, 403, JSON.stringify(answer.body));
+      assert.equal(answer.body.detail?.reason, "STORAGE_QUOTA_EXCEEDED");
+    };
+    const driveUsed = async (id: string) => {
+      const report = await capability("drive.drive.storage.get", { id }, ada);
+      assert.equal(report.status, 200, JSON.stringify(report.body));
+      return (report.body as { usedBytes: number }).usedBytes;
+    };
+
+    // A document whose bytes are all in a part: nothing saved as content, 3,000 bytes beside it.
+    const assets = (await capability(teamDriveOperations.create.id, { name: "Assets" }, ada)).body as TeamDrive;
+    const poster = await file(ada, "Poster");
+    const picture = randomBytes(3000);
+    assert.equal((await add(poster.id, ada, picture)).status, 201);
+    const personal = await used(ada);
+
+    // Moved into a shared drive it does not fit, it is refused as the same bytes of content are; with room, it moves,
+    // and its part then counts for the drive and no longer for its person.
+    await limit({ driveLimit: { driveId: assets.id, limitBytes: 1000 } });
+    overQuota(await capability("drive.file.update", { id: poster.id, folder: assets.id }, ada));
+    assert.equal((await tool("drive.file.update", { id: poster.id, folder: assets.id }, ada)).refused, true);
+    assert.equal(await driveUsed(assets.id), 0);
+    await limit({ driveLimit: { driveId: assets.id, limitBytes: 5000 } });
+    assert.equal((await capability("drive.file.update", { id: poster.id, folder: assets.id }, ada)).status, 200);
+    assert.equal(await driveUsed(assets.id), 3000, "the drive's own report counts parts as its quota does");
+    assert.equal(await used(ada), personal - 3000);
+    // The drive is as full as its quota says: a second part that does not fit is refused there.
+    overQuota(await add(poster.id, ada, randomBytes(2500)));
+    // Moved back out into a person's storage that has no room for it, it is refused too.
+    await limit({ userLimit: { userId: "ada", limitBytes: personal - 3000 + 500 } });
+    overQuota(await capability("drive.file.update", { id: poster.id, folder: null }, ada));
+    assert.equal(await driveUsed(assets.id), 3000);
+    await limit({ userLimit: { userId: "ada", limitBytes: null } });
+    assert.equal((await capability("drive.file.update", { id: poster.id, folder: null }, ada)).status, 200);
+    assert.equal(await driveUsed(assets.id), 0);
+    assert.equal(await used(ada), personal);
+
+    // A draft kept as a copy takes the original's parts along, and asks the quota for them as a copy of the file does:
+    // with no room for the part, neither way makes a copy.
+    const plan = await file(ada, "Plan");
+    assert.equal((await call("PUT", routes.fileContent(plan.id), { content: { id: plan.id, body: { dataStream: "Plan\r\n" } }, preview: "Plan" }, ada)).status, 200);
+    const chart = randomBytes(3000);
+    assert.equal((await add(plan.id, ada, chart, "image/png", "chart.png")).status, 201);
+    assert.equal((await capability("drive.draft.keep", { id: plan.id, content: { id: plan.id, body: { dataStream: "Mine\r\n" } }, reason: "conflict" }, ada)).status, 200);
+    const before = await used(ada);
+    await limit({ userLimit: { userId: "ada", limitBytes: before + 500 } });
+    overQuota(await capability("drive.file.copy", { id: plan.id }, ada));
+    overQuota(await capability("drive.draft.copy", { id: plan.id }, ada));
+    assert.equal((await tool("drive.draft.copy", { id: plan.id }, ada)).refused, true);
+    assert.equal(await used(ada), before, "a refused copy leaves nothing");
+    assert.equal(((await capability("drive.draft.list", { id: plan.id }, ada)).body as unknown[]).length, 1, "and the draft is still kept");
+    await limit({ userLimit: { userId: "ada", limitBytes: null } });
+    const kept = await capability("drive.draft.copy", { id: plan.id }, ada);
+    assert.equal(kept.status, 200, JSON.stringify(kept.body));
+    const mine = kept.body as FileView;
+    assert.deepEqual(((await send("GET", routes.fileParts(mine.id), ada)).body as FilePart[]).map(({ name, size, mediaType, fileName }) => ({ name, size, mediaType, fileName })),
+      [{ name: sha256(chart), size: 3000, mediaType: "image/png", fileName: "chart.png" }]);
+    assert.deepEqual((await send("GET", routes.filePart(mine.id, sha256(chart)), ada)).raw, chart);
+    assert.ok(await used(ada) >= before + 3000, "the copy's part counts for the copy");
+
+    // In a shared drive a part counts for the drive, and a reader reads it only while readers may take a copy there,
+    // as the file's content is held (`drive.file.read`).
+    await limit({ driveLimit: { driveId: assets.id, limitBytes: null } });
+    const logo = await file(ada, "Logo", "doc", assets.id);
+    const mark = randomBytes(800);
+    const beforeDrive = await used(ada);
+    assert.equal((await add(logo.id, ada, mark)).status, 201);
+    assert.equal(await driveUsed(assets.id), 800);
+    assert.equal(await used(ada), beforeDrive, "what is in a shared drive counts for nobody's own storage");
+    assert.equal((await capability(teamDriveOperations.addMember.id, { id: assets.id, userId: "grace", role: "viewer" }, ada)).status, 200);
+    assert.deepEqual((await send("GET", routes.filePart(logo.id, sha256(mark)), grace)).raw, mark);
+    assert.equal((await add(logo.id, grace, randomBytes(10))).status, 403);
+    const settings = await capability("drive.access.settings.update", { id: logo.id, key: "take_out", value: "editor", expectedVersion: 0 }, ada);
+    assert.equal(settings.status, 200, JSON.stringify(settings.body));
+    assert.equal((await send("GET", routes.filePart(logo.id, sha256(mark)), grace)).status, 403);
+    assert.equal((await send("GET", routes.fileParts(logo.id), grace)).status, 403);
+    assert.equal((await tool(filePartOperations.get, { id: logo.id, name: sha256(mark) }, grace)).refused, true);
+    assert.deepEqual((await send("GET", routes.filePart(logo.id, sha256(mark)), ada)).raw, mark);
+  });
+
   test(`OD1-AT-02 on ${where}: a part is copied with its file and goes with it, and a file in Trash, a locked file and a protected place are respected`, async (context) => {
     const { add, bytesAt, call, capability, documents, file, person, send, stored, tool, used } = await on(context, engine);
     const ada = await person("ada", "member");
@@ -295,6 +409,9 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await port.putPart!(asAda, third.id, { bytes: source, mediaType: "image/png", name: "source" }), named);
     await assert.rejects(port.putPart!(asAda, third.id, { bytes: randomBytes(900), mediaType: "image/png", name: "source" }), /written once/);
     assert.deepEqual((await send("GET", routes.filePart(third.id, "source"), ada)).raw, source);
+    // A name of the shape of a hash is the hash of its bytes, whoever gives it: the page could otherwise never add those bytes.
+    await assert.rejects(port.putPart!(asAda, third.id, { bytes: source, mediaType: "image/png", name: "f".repeat(64) }), /SHA-256 of its bytes/);
+    assert.equal((await port.putPart!(asAda, third.id, { bytes: source, mediaType: "image/png", name: sha256(source) })).name, sha256(source));
 
     // A locked file takes no part and still shows the parts it has.
     assert.equal((await capability("drive.file.lock", { id: third.id, reason: "Final" }, ada)).status, 200);
@@ -302,7 +419,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal(locked.status, 409, JSON.stringify(locked.body));
     assert.equal(locked.body.detail?.reason, "file_locked");
     assert.equal((await tool(filePartOperations.put, { id: third.id, data: "AAAA", mediaType: "image/png" }, ada)).refused, true);
-    assert.equal(((await send("GET", routes.fileParts(third.id), ada)).body as FilePart[]).length, 3);
+    assert.equal(((await send("GET", routes.fileParts(third.id), ada)).body as FilePart[]).length, 4);
 
     // In Trash a file takes no part and shows none, on any way in; restored, it has them all.
     assert.equal((await capability("drive.file.trash", { id: plan.id }, ada)).status, 200);
@@ -314,7 +431,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await tool(filePartOperations.get, { id: plan.id, name: sha256(picture) }, ada)).refused, true);
     assert.deepEqual(await port.parts!(asAda, plan.id), []);
     assert.equal(await port.part!(asAda, plan.id, sha256(picture)), undefined);
-    assert.equal((await stored()).length, 8, "Trash keeps the bytes");
+    assert.equal((await stored()).length, 9, "Trash keeps the bytes");
     assert.equal((await capability("drive.file.restore", { id: plan.id }, ada)).status, 200);
     assert.deepEqual((await send("GET", routes.fileParts(plan.id), ada)).body, original);
 
@@ -323,7 +440,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await call("DELETE", routes.file(plan.id), undefined, ada)).status, 200);
     refusedAsNoAccess((await send("GET", routes.fileParts(plan.id), ada)).status);
     refusedAsNoAccess((await send("GET", routes.filePart(plan.id, sha256(picture)), ada)).status);
-    assert.equal((await stored()).length, 6);
+    assert.equal((await stored()).length, 7);
     assert.ok(!(await stored()).includes(found.key));
     assert.deepEqual((await send("GET", routes.filePart(second.id, sha256(chart)), ada)).raw, chart);
 

@@ -89,6 +89,12 @@ export function releasing(repository: FilesRepository, release: (keys: string[])
         await store.remove(workspace, ids);
         await settle(named);
       },
+      // Parts removed for being unused (OD2): their bytes go once the removal has committed.
+      async removeParts(workspace, fileId, names) {
+        const removed = await store.removeParts(workspace, fileId, names);
+        await settle(removed.map((part) => part.blob));
+        return removed;
+      },
       atomically: change => transaction(store.atomically.bind(store), change),
       checklistTransaction: store.checklistTransaction && (change => transaction(store.checklistTransaction!.bind(store), change)),
     };

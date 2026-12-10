@@ -131,6 +131,15 @@ const mailImports = `CREATE TABLE mail_imports (
 );`;
 export const mailImportMigration: Migration = { id: 285, name: "private per-workspace mail migration jobs", sqlite: mailImports, postgres: mailImports };
 
+const mailHolds = `CREATE TABLE mail_send_holds (
+  workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+  id TEXT NOT NULL, mailbox TEXT NOT NULL, draft TEXT, state TEXT NOT NULL, record TEXT NOT NULL, task TEXT NOT NULL UNIQUE, undo_until BIGINT NOT NULL,
+  PRIMARY KEY (workspace_id, id)
+);
+CREATE UNIQUE INDEX mail_send_holds_active_draft ON mail_send_holds(workspace_id, mailbox, draft)
+  WHERE draft IS NOT NULL AND state IN ('waiting','sending');`;
+export const mailHoldMigration: Migration = { id: 827, name: "hold outgoing mail during the undo window", sqlite: mailHolds, postgres: mailHolds };
+
 const mailStarOperations = `CREATE TABLE mail_star_operations (
   workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
   id TEXT NOT NULL, revision TEXT NOT NULL, record TEXT NOT NULL,
@@ -269,7 +278,7 @@ export const mailExternalSyncMigration: Migration = {
   sqlite: externalSync("INTEGER"), postgres: externalSync("BIGINT"),
 };
 
-export const mailTables = ["mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
+export const mailTables = ["mail_send_holds", "mail_star_operations", "mail_imports", "mail_bindings", "mail_shared", "mail_shared_members", "mail_sends", "mail_sign_ins", "mail_delivery", "mail_aliases", "mail_org_rules", "mail_blocked_senders", "mail_import_jobs", "mail_import_items", "mail_external_sync"] as const;
 
 type Big = number | string;
 export interface MailBindingRow {

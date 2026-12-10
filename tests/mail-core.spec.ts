@@ -290,7 +290,7 @@ test("BP22: Admin configures spam/malware protection, 25 MB/50 MB attachment lim
 
     await visit(hedy, `#/mail/${encodeURIComponent(BOB)}/inbox`);
     await expect(hedy.getByRole("list", { name: "Messages" })).toContainText(`[VENDOR] Invoice ${stamp}`, { timeout: 15_000 });
-    await hedy.getByRole("link", { name: new RegExp(`Policy verified ${stamp}`) }).click();
+    await hedy.getByRole("link", { name: new RegExp(`Policy verified ${stamp}`) }).click({ timeout: 35_000 });
     await expect(hedy.locator(".ml-thread")).toContainText(legalNotice, { timeout: 15_000 });
 
     // Spam folder shows the quarantined GTUBE message.

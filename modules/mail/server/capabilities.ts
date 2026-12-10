@@ -212,6 +212,10 @@ const outcomeSchema: JsonSchema = {
     envId: { type: "string", description: "The envelope id (ENVID, RFC 3461) the message was submitted with, where the mail server takes one: an opaque id by which its queue is read for delivery tracking. It comes back in delivery status notifications as Original-Envelope-Id." },
   },
 };
+const undoField = { type: "boolean", description: "Hold a member's outgoing mail for 15 seconds. Requires send. Organization workflows send immediately. Returns the server deadline and task instead of a delivery outcome." };
+const heldReceipt: JsonSchema = { type: "object", required: ["send", "task", "undoUntil", "remainingMs"],
+  properties: { send: { type: "string" }, task: { type: "string" }, undoUntil: { type: "integer" }, remainingMs: { type: "integer" } } };
+const heldOutcome: JsonSchema = { anyOf: [outcomeSchema, heldReceipt] };
 const writing: Record<string, JsonSchema> = {
   send: { type: "string", pattern: "^[A-Za-z0-9._:-]{1,128}$", description: "The send's id, chosen by the caller. Tried again with the same id after a timeout, the message is looked for first and never sent twice (MAIL-021). Left out, the workspace makes one." },
   cc: addresses("Copies."), bcc: addresses("Hidden copies."),
@@ -673,11 +677,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],
         description: "Sends a new message from one of the caller's mailboxes they may send as: their own or a shared one, whose address it then carries. Give recipients, a subject, the text and files in base64. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "to"], properties: { mailbox: mailboxField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "The subject." }, ...writing } },
-        output: outcomeSchema,
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "to"], properties: { undo: undoField, mailbox: mailboxField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "The subject." }, ...writing } },
+        output: heldOutcome,
       },
       confirmation: sending(mail, "mail.message.send"),
-      run: (input: Input, context: ExecutionContext) => mail.send(context, input as never),
+      run: (input: Input, context: ExecutionContext) => input.undo === true ? mail.schedule(context, "mail.message.send", input) : mail.send(context, input as never),
     },
     {
       definition: {
@@ -685,22 +689,45 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         // Whole messages attached go to the recipients as a forward does, so they need the forward act as well.
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }, { act: "forward", resource: "mail.message", when: "messages", reaches: ["people", "outside"] }],
         description: "Replies to a message of one of the caller's mailboxes, from that mailbox: to its sender, or with all to everyone on it but the mailbox itself, with Re: before the subject, the message quoted under the text and the conversation kept. Recipients may be given to replace those. Sent once, as mail.message.send is, and publishes mail.message.sent.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { mailbox: mailboxField, message: messageField, ifUnanswered: { type: "boolean", description: "Reply only if this inbox message is still the thread's latest delivered message. Checked when approval is prepared and at send time." }, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
-        output: outcomeSchema,
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message"], properties: { undo: undoField, mailbox: mailboxField, message: messageField, ifUnanswered: { type: "boolean", description: "Reply only if this inbox message is still the thread's latest delivered message. Checked when approval is prepared and at send time." }, all: { type: "boolean", description: "Reply to everyone on the message, not only its sender." }, to: addresses("Recipients in place of those worked out."), subject: { type: "string", maxLength: 998, description: "A subject in place of Re: and the message's." }, ...writing } },
+        output: heldOutcome,
       },
       confirmation: sending(mail, "mail.message.reply"),
-      run: (input: Input, context: ExecutionContext) => mail.reply(context, input as never),
+      run: (input: Input, context: ExecutionContext) => input.undo === true ? mail.schedule(context, "mail.message.reply", input) : mail.reply(context, input as never),
     },
     {
       definition: {
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.message.forward",
         acts: [{ act: "forward", resource: "mail.message", target: "message", reaches: ["people", "outside"] }],
         description: "Forwards a message of one of the caller's mailboxes, with its files, to other recipients, from that mailbox: Fwd: before the subject and the message under the caller's text. Sent once, as mail.message.send is, and publishes mail.message.sent.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "to"], properties: { mailbox: mailboxField, message: messageField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "A subject in place of Fwd: and the message's." }, ...writing } },
-        output: outcomeSchema,
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "message", "to"], properties: { undo: undoField, mailbox: mailboxField, message: messageField, to: addresses("The recipients."), subject: { type: "string", maxLength: 998, description: "A subject in place of Fwd: and the message's." }, ...writing } },
+        output: heldOutcome,
       },
       confirmation: sending(mail, "mail.message.forward"),
-      run: (input: Input, context: ExecutionContext) => mail.forward(context, input as never),
+      run: (input: Input, context: ExecutionContext) => input.undo === true ? mail.schedule(context, "mail.message.forward", input) : mail.forward(context, input as never),
+    },
+    {
+      definition: { ...base, id: "mail.outbox.undo", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "cancel", resource: "mail.mailbox", target: "mailbox" }],
+        description: "Cancel the caller's outgoing message before its 15-second deadline. Its draft remains editable.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "send"], properties: { mailbox: mailboxField, send: writing.send } },
+        output: { type: "object", required: ["cancelled"], properties: { cancelled: { type: "boolean" } } } },
+      run: (input: Input, context: ExecutionContext) => mail.undoSend(context, String(input.mailbox), String(input.send)),
+    },
+    {
+      definition: { ...base, id: "mail.outbox.retry", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
+        acts: [{ act: "edit", resource: "mail.mailbox", target: "mailbox" }],
+        description: "Check an uncertain submission with its original provider Message-ID and resume its original delivery task.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "send"], properties: { mailbox: mailboxField, send: writing.send } },
+        output: heldReceipt },
+      run: (input: Input, context: ExecutionContext) => mail.retryHeld(context, String(input.mailbox), String(input.send)),
+    },
+    {
+      definition: { ...base, id: "mail.outbox.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
+        acts: [{ act: "read", resource: "mail.mailbox", target: "mailbox" }], description: "Read the state of a send queued by the caller in this mailbox, with its final recipient outcomes or a worker failure.",
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "send"], properties: { mailbox: mailboxField, send: writing.send } },
+        output: { type: "object", required: ["state"], properties: { state: { type: "string" }, outcome: outcomeSchema, uncertain: { type: "boolean" }, error: { type: "string" } } } },
+      run: (input: Input, context: ExecutionContext) => mail.heldStatus(context, String(input.mailbox), String(input.send)),
     },
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
     {
@@ -760,11 +787,11 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         ...base, kind: "command", effect: "external", idempotent: true, openWorld: true, requires: { scopes: ["write"] }, id: "mail.draft.send",
         acts: [{ act: "send_as", resource: "mail.mailbox", target: "mailbox", reaches: ["people", "outside"] }],
         description: "Sends a draft of one of the caller's mailboxes as it is, from that mailbox, with its files; a reply draft keeps its conversation. It then leaves the Drafts. Sent once (MAIL-021): give send, an id of the caller's, and the same id again after a timeout looks for the message before sending, so it never goes twice. Answers each recipient as the mail server took them, and publishes mail.message.sent and mail.draft.changed.",
-        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { mailbox: mailboxField, draft: draftField, send: writing.send } },
-        output: outcomeSchema,
+        input: { type: "object", additionalProperties: false, required: ["mailbox", "draft"], properties: { undo: undoField, mailbox: mailboxField, draft: draftField, send: writing.send } },
+        output: heldOutcome,
       },
       confirmation: sending(mail, "mail.draft.send"),
-      run: (input: Input, context: ExecutionContext) => mail.draftSend(context, input as never),
+      run: (input: Input, context: ExecutionContext) => input.undo === true ? mail.schedule(context, "mail.draft.send", input) : mail.draftSend(context, input as never),
     },
     {
       definition: {

@@ -37,13 +37,19 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const putDelivery = sql(`INSERT INTO mail_delivery (workspace_id, send_id, recipient, status, reason, attempts, first_at, updated_at, tries, next_at, queue_id, host) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (workspace_id, send_id, recipient) DO UPDATE SET status = excluded.status, reason = excluded.reason, attempts = excluded.attempts, updated_at = excluded.updated_at,
       tries = excluded.tries, next_at = excluded.next_at, queue_id = excluded.queue_id, host = excluded.host`);
-  const pruneDeliveries = sql("DELETE FROM mail_delivery WHERE workspace_id = ? AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = ? AND created_at < ?)");
-  const pruneSends = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND created_at < ?");
+  const pruneHolds = sql("DELETE FROM mail_send_holds WHERE workspace_id=? AND undo_until < ? AND state IN ('cancelled','finished')");
+  const pruneDeliveries = sql("DELETE FROM mail_delivery WHERE workspace_id = ? AND send_id IN (SELECT id FROM mail_sends WHERE workspace_id = ? AND created_at < ? AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending'))");
+  const pruneSends = sql("DELETE FROM mail_sends WHERE workspace_id = ? AND created_at < ? AND NOT EXISTS (SELECT 1 FROM mail_send_holds h WHERE h.workspace_id=mail_sends.workspace_id AND h.id=mail_sends.id AND h.state='sending')");
   const oneImport = sql("SELECT record FROM mail_imports WHERE workspace_id=? AND id=?");
   const allImports = sql("SELECT record FROM mail_imports WHERE workspace_id=? ORDER BY id");
   const addImport = sql("INSERT INTO mail_imports(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
   const updateImport = sql("UPDATE mail_imports SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
   const star = sql("SELECT record FROM mail_star_operations WHERE workspace_id=? AND id=?");
+  const hold = sql("SELECT record FROM mail_send_holds WHERE workspace_id=? AND id=?");
+  const holdByTask = sql("SELECT record FROM mail_send_holds WHERE workspace_id=? AND task=?");
+  const heldDraft = sql("SELECT 1 FROM mail_send_holds WHERE workspace_id=? AND mailbox=? AND draft=? AND state IN ('waiting','sending')");
+  const insertHold = sql("INSERT INTO mail_send_holds (workspace_id,id,mailbox,draft,state,record,task,undo_until) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
+  const updateHold = sql("UPDATE mail_send_holds SET state=?,record=?,task=? WHERE workspace_id=? AND id=? AND state=?");
   const createStar = sql("INSERT INTO mail_star_operations(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
   const updateStar = sql("UPDATE mail_star_operations SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
   const deleteStar = sql("DELETE FROM mail_star_operations WHERE workspace_id=? AND id=? AND revision=?");
@@ -82,6 +88,20 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
       inbox_total = excluded.inbox_total, inbox_unread = excluded.inbox_unread, folder_count = excluded.folder_count, cursor = excluded.cursor, last_error = excluded.last_error, updated_at = excluded.updated_at`);
   const removeExternalSync = sql("DELETE FROM mail_external_sync WHERE workspace_id = ? AND user_id = ? AND address = ?");
   return repositoryOf<MailRepository>(database, {
+    hold(workspace, send) {
+      const row = hold.get(workspace, send) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    holdByTask(workspace, task) {
+      const row = holdByTask.get(workspace, task) as { record: string } | undefined;
+      return row && JSON.parse(row.record);
+    },
+    heldDraft: (workspace, mailbox, draft) => Boolean(heldDraft.get(workspace, mailbox, draft)),
+    putHold(row, expected) {
+      const value = JSON.stringify(row);
+      return (expected === null ? insertHold.run(row.workspace, row.send, row.mailbox, row.draft ?? null, row.state, value, row.task, row.undoUntil)
+        : updateHold.run(row.state, value, row.task, row.workspace, row.send, expected)).changes === 1;
+    },
     starOperation(workspace, key) {
       const row = star.get(workspace, key) as { record: string } | undefined;
       return row && JSON.parse(row.record);
@@ -124,7 +144,7 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
       const { sql: text, values } = deliverySearchSql(workspace, search);
       return (database.prepare(text).all(...values as (string | number)[]) as MailSendRow[]).map(sendRow);
     },
-    pruneSends: (workspace, before) => { pruneDeliveries.run(workspace, workspace, before); return pruneSends.run(workspace, before).changes; },
+    pruneSends: (workspace, before) => { pruneHolds.run(workspace, before); pruneDeliveries.run(workspace, workspace, before); return pruneSends.run(workspace, before).changes; },
     aliases: (workspace, mailbox) => ((mailbox === undefined ? allAliases.all(workspace) : aliasesOf.all(workspace, mailbox)) as MailAliasRow[]).map(aliasRow),
     alias: (workspace, aliasAddress) => { const row = oneAlias.get(workspace, aliasAddress) as MailAliasRow | undefined; return row && aliasRow(row); },
     addAlias: (record) => addAlias.run(...aliasValues(record)).changes > 0,

@@ -264,6 +264,15 @@ export async function qualifySharedMailbox(t: TestContext, engine: "sqlite" | "p
     if (web && origin) await web.inspect(origin, hedy.cookie, SUPPORT, deferred, missing);
   });
 
+  await t.test("an undoable send started over HTTP can be withdrawn over MCP by its owner", async () => {
+    const input = { mailbox: BOB, send: "undo-before-dispatch", to: [ALICE], subject: "Cancelled before dispatch", text: "Draft text", undo: true };
+    const queued = await ok<{ send: string; undoUntil: number }>("mail.message.send", input, grace);
+    assert.equal(queued.send, input.send);
+    assert.equal((await ok<{ state: string }>("mail.outbox.get", { mailbox: BOB, send: queued.send }, grace)).state, "waiting");
+    assert.equal((await tool<{ cancelled: boolean }>("mail_outbox_undo", { mailbox: BOB, send: queued.send }, grace)).cancelled, true);
+    assert.equal((await tool<{ state: string }>("mail_outbox_get", { mailbox: BOB, send: queued.send }, grace)).state, "cancelled");
+  });
+
   // Grace is taken off: after a refresh her list has no support@, and opening it directly is refused.
   await ok("mail.shared.member.set", { mailbox: SUPPORT, user: "grace", read: false, sendAs: false, manage: false });
   assert.deepEqual((await ok<{ mailboxes: { address: string }[] }>("mail.mailbox.list", {}, grace)).mailboxes.map((mailbox) => mailbox.address), [BOB]);

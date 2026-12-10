@@ -69,6 +69,7 @@
     "./uploads": "./src/uploads.ts",
     "./capture": "./src/capture/index.ts",
     "./clipboard": "./src/clipboard.ts",
+    "./recorder": "./src/recorder/index.ts",
     "./annotator": "./src/annotator/ImageAnnotator.tsx",
     "./annotator/model": "./src/annotator/model.ts",
     "./thumbnails": "./src/thumbnails.ts",

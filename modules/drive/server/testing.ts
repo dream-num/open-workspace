@@ -187,6 +187,60 @@ export function filesRepositoryContract(name: string, make: () => FilesRepositor
     assert.deepEqual(await store.referencedBlobs([]), []);
   });
 
+  test(`${name}: a part is its file's, written once under its name, named among the kept bytes, and goes with the file (OD1)`, async () => {
+    const store = await make();
+    await store.put(one, "ada", entry("p1", { kind: "doc" }));
+    await store.put(one, "ada", entry("p2", { kind: "doc" }));
+    await store.put(two, "grace", entry("pg", { kind: "doc" }));
+    const hash = (digit: string) => digit.repeat(64);
+    const picture = { fileId: "p1", name: hash("a"), sha256: hash("a"), size: 5, mediaType: "image/png", fileName: "logo.png", blob: "p1.k1", createdBy: "ada", createdAt: 20 };
+    assert.deepEqual(await store.parts(one, "p1"), []);
+    assert.equal(await store.part(one, "p1", hash("a")), undefined);
+    assert.deepEqual(await store.partTotals(one, "p1"), { count: 0, bytes: 0 });
+    assert.equal(await store.putPart(one, picture), true);
+    assert.deepEqual(plain(await store.part(one, "p1", hash("a"))), picture);
+    // Written once: the name again changes nothing, whatever comes with it.
+    assert.equal(await store.putPart(one, { ...picture, sha256: hash("f"), size: 9, blob: "p1.other", createdBy: "grace", createdAt: 99 }), false);
+    assert.deepEqual(plain(await store.part(one, "p1", hash("a"))), picture);
+    // A name a module gave, without a file name; sizes beyond 32 bits are kept as they are.
+    const named = { fileId: "p1", name: "4f0d9d0c-6d6b-4c53-9a0e-3d2f6f0a8a11", sha256: hash("b"), size: 5_000_000_000, mediaType: "application/octet-stream", blob: "p1.k2", createdBy: "ada", createdAt: 10 };
+    assert.equal(await store.putPart(one, named), true);
+    assert.deepEqual(plain(await store.part(one, "p1", named.name)), named);
+    // The oldest first, then by name.
+    const later = { ...picture, name: hash("0"), sha256: hash("0"), blob: "p1.k3", fileName: undefined };
+    assert.equal(await store.putPart(one, later), true);
+    assert.deepEqual((await store.parts(one, "p1")).map((part) => part.name), [named.name, hash("0"), hash("a")]);
+    assert.deepEqual(await store.partTotals(one, "p1"), { count: 3, bytes: 5_000_000_010 });
+    // The same name in another file is another part, with bytes of its own.
+    assert.equal(await store.putPart(one, { ...picture, fileId: "p2", blob: "p2.k1" }), true);
+    assert.deepEqual(await store.partSizes(one), { p1: 5_000_000_010, p2: 5 });
+    assert.deepEqual(await store.partSizes(two), {});
+    // A part stays in its organization: another one neither reads it nor adds to the file.
+    assert.deepEqual(await store.parts(two, "p1"), []);
+    assert.equal(await store.part(two, "p1", hash("a")), undefined);
+    assert.deepEqual(await store.partTotals(two, "p1"), { count: 0, bytes: 0 });
+    assert.equal(await store.putPart(two, { ...picture, name: hash("c"), blob: "forged.k1" }), false);
+    assert.equal(await store.putPart(one, { ...picture, fileId: "no-such-file", blob: "none.k1" }), false);
+    assert.equal(await store.putPart(two, { ...picture, fileId: "pg", blob: "pg.k1" }), true);
+    // The cleanup of the store of bytes keeps what a part names, as it keeps what content names.
+    assert.deepEqual((await store.referencedBlobs(["p1.k1", "p1.k2", "p1.k3", "p2.k1", "pg.k1", "p1.other", "forged.k1", "none.k1"])).sort(), ["p1.k1", "p1.k2", "p1.k3", "p2.k1", "pg.k1"]);
+    // A part added in a change that fails is not added.
+    await assert.rejects(store.atomically(async (inside) => {
+      assert.equal(await inside.putPart(one, { ...picture, name: hash("d"), blob: "p1.k4" }), true);
+      assert.equal((await inside.parts(one, "p1")).length, 4);
+      throw new Error("the change failed");
+    }), /the change failed/);
+    assert.equal(await store.part(one, "p1", hash("d")), undefined);
+    assert.deepEqual(await store.referencedBlobs(["p1.k4"]), []);
+    // Parts go with their file, and only with it.
+    await store.remove(two, ["p1"]);
+    assert.equal((await store.parts(one, "p1")).length, 3, "another organization does not remove them");
+    await store.remove(one, ["p1"]);
+    assert.deepEqual(await store.parts(one, "p1"), []);
+    assert.deepEqual(await store.partSizes(one), { p2: 5 });
+    assert.deepEqual((await store.referencedBlobs(["p1.k1", "p1.k2", "p1.k3", "p2.k1", "pg.k1"])).sort(), ["p2.k1", "pg.k1"]);
+  });
+
   test(`${name}: a change made atomically is kept whole or not at all`, async () => {
     const store = await make();
     await store.atomically(async (inside) => {

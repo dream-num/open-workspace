@@ -1100,13 +1100,41 @@ test("controlled publishing: N=2 approval creates org-owned locked read-only cop
     { name: "Template.txt", parentId: null, mediaType: "text/plain" },
     Buffer.from("Official Template Body", "utf8"),
   );
+  // A part the file owns beside its content is published with it (OD1), under a key of the published file's own.
+  const blobArea = storage.area("blobs");
+  const partAt = async (key: string, text: string) => {
+    const pending = await blobArea.begin(key);
+    await pending.write([Buffer.from(text)], { final: true });
+    await pending.commit();
+  };
+  await partAt(`${uploaded.id}.part-seal`, "seal");
+  const seal = { fileId: uploaded.id, name: "a".repeat(64), sha256: "a".repeat(64), size: 4, mediaType: "image/png", blob: `${uploaded.id}.part-seal`, createdBy: "alice", createdAt: 1 };
+  assert.equal(await repository.putPart("org-a", seal), true);
+  const firstSub = await execute(drivePublishOperations.request.id, {
+    sourceFileId: uploaded.id, targetDriveId: policies.id,
+  }, as("alice")) as DrivePublishSubmission;
+  await requests.decide(as("rev1"), firstSub.requestId, "approve");
+  // A part the source gains after it was submitted was seen by no approver: the publication is refused, nothing is published.
+  await partAt(`${uploaded.id}.part-late`, "late");
+  const late = { ...seal, name: "b".repeat(64), sha256: "b".repeat(64), blob: `${uploaded.id}.part-late`, createdAt: firstSub.createdAt + 1 };
+  assert.equal(await repository.putPart("org-a", late), true);
+  await assert.rejects(requests.decide(as("rev2"), firstSub.requestId, "approve"), isError("conflict"));
+  assert.equal((await execute(drivePublishOperations.get.id, { id: firstSub.id }, as("alice")) as DrivePublishSubmission).publishedFileId, null);
+  await requests.cancel(as("alice"), firstSub.requestId);
+  // Submitted again as it is now, it is published with both parts.
+  await new Promise((resolve) => setTimeout(resolve, 5));
   const uploadSub = await execute(drivePublishOperations.request.id, {
     sourceFileId: uploaded.id, targetDriveId: policies.id,
   }, as("alice")) as DrivePublishSubmission;
+  assert.ok(uploadSub.createdAt >= late.createdAt);
   await requests.decide(as("rev1"), uploadSub.requestId, "approve");
   await requests.decide(as("rev2"), uploadSub.requestId, "approve");
   const doneUpload = await execute(drivePublishOperations.get.id, { id: uploadSub.id }, as("alice")) as DrivePublishSubmission;
   assert.ok(doneUpload.publishedFileId);
+  const publishedParts = await repository.parts("org-a", doneUpload.publishedFileId!);
+  assert.deepEqual(publishedParts.map((part) => [part.name, part.size, part.mediaType]), [[seal.name, 4, "image/png"], [late.name, 4, "image/png"]]);
+  assert.ok(publishedParts.every((part) => part.blob !== seal.blob && part.blob !== late.blob), "the published file's parts have bytes of their own");
+  assert.ok(await blobArea.stat(publishedParts[0].blob));
   assert.equal(await execute("drive.file.read", { id: doneUpload.publishedFileId! }, as("bystander")), "Official Template Body");
   const srcContent = await repository.content("org-a", uploaded.id);
   const pubContent = await repository.content("org-a", doneUpload.publishedFileId!);

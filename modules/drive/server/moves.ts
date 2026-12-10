@@ -5,7 +5,7 @@ import type { Caller } from "@open-workspace/server-core/documents";
 import { driveIdOf, type FilesAccess } from "./access.ts";
 import { assertSharedDrivePlacementLimits, subtreeStats, type SharedDriveLimits } from "./limits.ts";
 import type { FilesRepository, OwnedFile, StoredTeamDrive } from "./repository.ts";
-import type { DriveQuotaCheck } from "./storage-quota.ts";
+import { countedBytes, type DriveQuotaCheck } from "./storage-quota.ts";
 
 export interface MovePolicyOptions {
   /** Enforces destination shared-drive or personal storage quota when moving across quota boundaries (BP26). */
@@ -130,13 +130,14 @@ export async function prepareMove(repository: FilesRepository, access: FilesAcce
   // Crossing a quota boundary (into a shared drive, between shared drives, or out of a shared drive to My Drive)
   // enforces the destination's storage limit without double-charging the organization pool (BP26).
   if (checkQuota && source !== target) {
-    const contentSizes = await repository.contentSizes(workspace);
+    // What moves counts where it lands as the usage counts it there: content and the parts files own (OD1).
+    const [contentSizes, partSizes] = await Promise.all([repository.contentSizes(workspace), repository.partSizes(workspace)]);
     const subtreeIds = descendants(catalog, id);
     let subtreeBytes = 0;
     for (const file of catalog) {
       if (!subtreeIds.has(file.id)) continue;
       if (file.kind === "folder" || file.kind === "project" || file.source) continue;
-      subtreeBytes += Math.max(0, Math.round(Math.max(file.size ?? 0, contentSizes[file.id] ?? 0)));
+      subtreeBytes += countedBytes(file, contentSizes, partSizes);
     }
     if (subtreeBytes > 0) {
       if (target) {

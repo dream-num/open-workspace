@@ -102,10 +102,18 @@ export function Modal(props: Omit<ModalProps, "place">) {
  */
 export function Popover(props: PopoverProps) {
   const [wanted, setWanted] = useState(false);
-  const { icon, label, className = "", title } = props;
+  const { icon, label, className = "", title, customTooltip } = props;
   return <Suspense fallback={<span className={`popover ${className}`}>
-    <button type="button" className="popover-trigger" aria-label={label} title={title ?? label} aria-haspopup="dialog" aria-expanded="false"
-      onClick={() => setWanted(true)}>{icon}</button>
+    <button
+      type="button"
+      className="popover-trigger"
+      aria-label={label}
+      title={customTooltip ? undefined : (title ?? label)}
+      data-ow-custom-tooltip={customTooltip ? "" : undefined}
+      aria-haspopup="dialog"
+      aria-expanded="false"
+      onClick={() => setWanted(true)}
+    >{icon}</button>
   </span>}>
     <PopoverMenu {...props} startOpen={wanted}/>
   </Suspense>;

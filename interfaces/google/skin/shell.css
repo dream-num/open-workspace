@@ -121,9 +121,35 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
   .account-brand-logo, .account-brand-name { display: none; }
   .account-brand-mark { display: block; }
 }
-.popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.popover.account > .popover-trigger { width: 40px; height: var(--ow-control-height-40); padding: 4px; border-radius: var(--ow-radius-circle); transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), box-shadow var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .popover.account > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 28%, transparent); }
 .popover.account.open > .popover-trigger { background: var(--ow-color-state-active); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ow-color-primary) 42%, transparent); }
+/* Named account pill (`Name + Avatar`), collapsing back to a bare avatar on narrow screens. */
+.popover.account.account-named > .popover-trigger { width: auto; max-width: 196px; gap: 8px; padding-block: 3px; padding-inline: 14px 3px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-pill); background: var(--ow-color-surface); color: var(--ow-color-on-surface); }
+:root[data-theme="dark"] .popover.account.account-named > .popover-trigger { border-color: color-mix(in srgb, var(--ow-color-on-surface) 18%, transparent); background: color-mix(in srgb, var(--ow-color-surface-tonal) 88%, transparent); }
+.popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-surface-hover); border-color: color-mix(in srgb, var(--ow-color-primary) 48%, var(--ow-color-outline-variant)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 20%, transparent); }
+.popover.account.account-named.open > .popover-trigger { background: color-mix(in srgb, var(--ow-color-primary) 10%, var(--ow-color-surface)); border-color: var(--ow-color-primary); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ow-color-primary) 38%, transparent); }
+.account-trigger-name { min-width: 0; max-width: 132px; overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 600px) {
+  .popover.account.account-named > .popover-trigger,
+  :root[data-theme="dark"] .popover.account.account-named > .popover-trigger { width: 40px; max-width: 40px; gap: 0; padding: 4px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
+  .popover.account.account-named > .popover-trigger:hover,
+  :root[data-theme="dark"] .popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+  .popover.account.account-named.open > .popover-trigger,
+  :root[data-theme="dark"] .popover.account.account-named.open > .popover-trigger { background: var(--ow-color-state-active); }
+  .account-trigger-name { display: none; }
+}
+:root[data-form-factor="mobile"] .popover.account.account-named > .popover-trigger { width: 40px; max-width: 40px; gap: 0; padding: 4px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; }
+:root[data-form-factor="mobile"] .popover.account.account-named > .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+:root[data-form-factor="mobile"] .popover.account.account-named.open > .popover-trigger { background: var(--ow-color-state-active); }
+:root[data-form-factor="mobile"] .account-trigger-name { display: none; }
+/* Rich multi-line hover/focus tooltip under the top-right account trigger. */
+.account-tooltip { position: fixed; z-index: 1100; pointer-events: none; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; min-width: 184px; max-width: min(300px, calc(100vw - 16px)); padding: 8px 12px; border-radius: var(--ow-radius-8);
+  background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-menu); text-align: start;
+  transition: opacity var(--ow-motion-duration-short) var(--ow-motion-easing); }
+.account-tooltip-org { overflow: hidden; font: var(--ow-font-weight-medium) var(--ow-font-size-13)/var(--ow-font-line-18) var(--ow-font-family-display); color: var(--ow-color-on-inverse-surface); text-overflow: ellipsis; white-space: nowrap; }
+.account-tooltip-person { overflow: hidden; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: color-mix(in srgb, var(--ow-color-on-inverse-surface) 92%, transparent); text-overflow: ellipsis; white-space: nowrap; }
+.account-tooltip-line { overflow: hidden; font: var(--ow-font-weight-regular) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-body); color: color-mix(in srgb, var(--ow-color-on-inverse-surface) 76%, transparent); text-overflow: ellipsis; white-space: nowrap; }
 .popover.account .popover-items { box-sizing: border-box; max-height: min(var(--available-height), calc(100dvh - 16px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; width: 380px; max-width: calc(100vw - 16px); min-width: 0; padding: 12px;
   border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 82%, transparent); border-radius: var(--ow-radius-24);
   background: color-mix(in srgb, var(--ow-color-surface-tonal) 94%, transparent); backdrop-filter: blur(22px) saturate(1.15); box-shadow: var(--ow-elevation-popup); }
@@ -132,12 +158,13 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 .account-person { box-sizing: border-box; display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 62%, transparent); border-radius: var(--ow-radius-20); background: var(--ow-color-surface); }
 :root[data-theme="dark"] .account-person { border-color: color-mix(in srgb, var(--ow-color-on-surface) 9%, transparent); }
 .account-person-meta { flex: 1; display: grid; gap: 2px; min-width: 0; }
-.account-person-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.account-person-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; margin-top: 2px; }
 .account-person strong { overflow: hidden; font-weight: var(--ow-font-weight-medium); font-size: var(--ow-font-size-18); line-height: var(--ow-font-line-24); text-overflow: ellipsis; white-space: nowrap; }
 .account-person span:not(.avatar):not(.account-pill) { overflow: hidden; font-size: var(--ow-font-size-13); line-height: var(--ow-font-line-18, 18px); color: var(--ow-color-on-surface-variant); text-overflow: ellipsis; white-space: nowrap; }
+.account-person .account-person-details { margin-top: 2px; font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-surface-muted); white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .account-pill { flex: none; padding: 2px 8px; border-radius: var(--ow-radius-pill); background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); font-size: var(--ow-font-size-11); font-weight: var(--ow-font-weight-medium); line-height: var(--ow-font-line-16); white-space: nowrap; }
 .popover.account .popover-items .account-close { align-self: flex-start; flex: none; justify-content: center; width: 32px; height: var(--ow-control-height-32); min-height: var(--ow-control-height-32); margin-block: -4px 0; margin-inline: 0 -4px; padding: 0; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-surface-variant); }
-.account-person .account-organization { display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; }
+.account-person .account-organization { display: inline-flex; align-items: center; gap: 5px; }
 .account-quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 .popover.account .popover-items .account-quick-tile { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; width: 100%; min-width: 0; min-height: 68px; padding: 10px 8px; border: 1px solid color-mix(in srgb, var(--ow-color-outline-variant) 74%, transparent); border-radius: var(--ow-radius-16); background: var(--ow-color-surface);
   font: var(--ow-font-weight-medium) var(--ow-font-size-12)/var(--ow-font-line-16) var(--ow-font-family-display); color: var(--ow-color-on-surface); text-align: center; white-space: normal;
@@ -465,6 +492,6 @@ img.file-cover.whole { height: 100%; object-fit: contain; }
 /* Direction (GLB-044). Sides are named logically throughout, so a right-to-left language turns the layout by itself;
    the icons that point along the reading direction are turned by the client core's base.css. */
 @media (prefers-reduced-motion: reduce) {
-  .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .ow-tooltip, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
+  .primary, .secondary, .icon-button, .text-button, .ow-panel-button, .ow-tooltip, .account-tooltip, .popover > .popover-trigger, .popover-items button, .popover-items a, .popover.apps .apps-card a, .popover.apps .apps-links a, .sign-in-ways a, .sign-in-ways button, .sign-in-field input { transition: none; }
   .popover.apps .apps-card a:hover, .popover.apps .apps-links a:hover { transform: none; }
 }

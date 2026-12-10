@@ -6,6 +6,7 @@ import { filePartsRemovedEvent } from "@open-workspace/core/file-parts";
 import type { WorkspaceFile } from "@open-workspace/core/files";
 import { memoryBlobStores } from "@open-workspace/server-core/storage/memory";
 import type { Caller } from "@open-workspace/server-core/documents";
+import type { FilesRepository } from "./repository.ts";
 import { filesAccess } from "./access.ts";
 import { releasing } from "./blobs.ts";
 import { memoryFiles } from "./memory.ts";
@@ -57,8 +58,20 @@ async function setup() {
     approvals: { assertUnlocked: async () => { if (state.locked) throw new WorkspaceError("conflict", "The file is locked.", { detail: { reason: "file_locked" } }); } },
     onError: (_error, file) => { errors.push(file.id); },
   });
+  // What another request does right after a part was read outside a transaction, as the pass may.
+  const interleave = { afterPartRead: undefined as (() => Promise<unknown>) | undefined };
+  const racing: FilesRepository = {
+    ...repository,
+    async part(workspace, fileId, name) {
+      const found = await repository.part(workspace, fileId, name);
+      const then = interleave.afterPartRead;
+      interleave.afterPartRead = undefined;
+      await then?.();
+      return found;
+    },
+  };
   const parts = partsOf({
-    repository, access, blobs: memory, release, announce, arrived: unused.arrived, now: () => state.clock,
+    repository: racing, access, blobs: memory, release, announce, arrived: unused.arrived, now: () => state.clock,
     limits: async () => ({ maxBytes: 4096, maxCount: 20 }),
   });
   await base.put("default", "ada", entry("doc"));
@@ -80,7 +93,7 @@ async function setup() {
   const marks = async (id: string) => Object.fromEntries((await base.parts("default", id)).map((part) => [part.name, part.unusedSince]));
   const blobs = async () => { let count = 0; for await (const _object of memory.list()) count += 1; return count; };
   const removed = () => events.filter((event) => event.type === filePartsRemovedEvent.type);
-  return { base, repository, unused, parts, state, events, errors, save, put, marks, blobs, removed };
+  return { base, repository, unused, parts, state, events, errors, save, put, marks, blobs, removed, memory, interleave };
 }
 
 test("OD2: what a save declares is read whole or refused whole", async () => {
@@ -174,6 +187,33 @@ test("OD2: a part put and not yet named has the whole period from when it was pu
   const judged = await save("doc", [arriving.name]);
   assert.deepEqual((await unused.clean(ada, "doc")).removed.map((part) => part.name).sort(), [behind.name, never.name].sort());
   assert.ok(judged);
+});
+
+test("OD2: the same bytes handed in while the pass removes their part are added again, never answered as a part that is gone", async () => {
+  const { unused, state, save, parts, base, memory, interleave } = await setup();
+  for (const how of ["whole", "streamed"] as const) {
+    const id = `doc-${how}`;
+    await base.put("default", "ada", entry(id));
+    const bytes = randomBytes(80);
+    const first = (await parts.put(ada, id, { bytes, mediaType: "image/png" })).part;
+    await save(id, [first.name]);
+    const left = await save(id, []);
+    state.clock = left + GRACE + 10;
+    // The pass runs right after the part was read, outside any transaction, and removes it: the worst moment.
+    interleave.afterPartRead = async () => assert.deepEqual(await unused.sweep(state.clock), { files: 1, parts: 1, bytes: 80 }, how);
+    const input = how === "whole" ? { bytes, mediaType: "image/png" } : { bytes: (async function* () { yield bytes; })(), size: bytes.byteLength, mediaType: "image/png" };
+    const answer = await parts.put(ada, id, input);
+    assert.equal(interleave.afterPartRead, undefined, `${how}: the pass ran between the read and the answer`);
+    // The bytes were added again: the file has the part, unused from now until a save names it, with its bytes.
+    assert.equal(answer.added, true, how);
+    const there = await base.part("default", id, first.name);
+    assert.ok(there, how);
+    assert.deepEqual([there.blob, there.unusedSince], [answer.part.blob, state.clock], how);
+    const read: Buffer[] = [];
+    for await (const chunk of await memory.read(there.blob)) read.push(Buffer.from(chunk));
+    assert.deepEqual(Buffer.concat(read), bytes, how);
+    await save(id, [first.name]);
+  }
 });
 
 test("OD2: a kept version keeps its parts until the content's owner releases it, so no version that can be restored lacks a part", async () => {

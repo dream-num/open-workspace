@@ -184,12 +184,23 @@ export function partsOf(options: PartsOptions) {
   /**
    * Bytes handed in again for a part that is marked as unused are on their way back into the content, as a picture
    * pasted again is: the part is unused from now, not from when it was first left out (OD2), so the save that names
-   * it has the whole period of grace to arrive.
+   * it has the whole period of grace to arrive. The part is found and marked anew in one transaction, under the lock
+   * its removal is written in: answers `undefined` when it was removed since it was read, and the bytes are then
+   * added again, never answered as a part the file no longer has.
    */
-  async function again(workspace: string, answer: { part: StoredFilePart; added: boolean }, store: FilesRepository = repository) {
-    if (answer.part.unusedSince === undefined || !options.arrived) return answer;
-    await options.arrived(store, workspace, answer.part.fileId, answer.part.name);
-    return { part: await store.part(workspace, answer.part.fileId, answer.part.name) ?? answer.part, added: false };
+  async function again(workspace: string, answer: { part: StoredFilePart; added: boolean }, inside?: FilesRepository): Promise<{ part: StoredFilePart; added: boolean } | undefined> {
+    const { arrived } = options;
+    if (answer.part.unusedSince === undefined || !arrived) return answer;
+    const { fileId, name, sha256 } = answer.part;
+    const mark = async (store: FilesRepository) => {
+      const there = await store.part(workspace, fileId, name);
+      if (!there) return undefined;
+      // Removed and added again under its name meanwhile: a module's name may stand for other bytes.
+      if (there.sha256 !== sha256) throw otherBytes();
+      await arrived(store, workspace, fileId, name);
+      return { part: await store.part(workspace, fileId, name) ?? there, added: false };
+    };
+    return inside ? mark(inside) : repository.atomically(mark);
   }
 
   /**
@@ -232,7 +243,8 @@ export function partsOf(options: PartsOptions) {
       const sha256 = createHash("sha256").update(whole).digest("hex");
       if (misnamed(input.name, sha256)) throw notItsHash();
       const existing = await repository.part(workspace, id, input.name ?? sha256);
-      if (existing) return again(workspace, same(existing, sha256));
+      const kept = existing && await again(workspace, same(existing, sha256));
+      if (kept) return kept;
       if ((await repository.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
     }
     if (announced) {
@@ -246,7 +258,8 @@ export function partsOf(options: PartsOptions) {
         for await (const _chunk of capped(input.bytes as AsyncIterable<Uint8Array>, maxBytes, counted)) { /* unkept */ }
         const sha256 = counted.hash.digest("hex");
         const existing = counted.bytes <= maxBytes ? await repository.part(workspace, id, input.name ?? sha256) : undefined;
-        if (existing?.sha256 === sha256) return again(workspace, { part: existing, added: false });
+        const kept = existing?.sha256 === sha256 ? await again(workspace, { part: existing, added: false }) : undefined;
+        if (kept) return kept;
         throw error;
       }
     }
@@ -267,11 +280,12 @@ export function partsOf(options: PartsOptions) {
       if (misnamed(input.name, facts.sha256)) throw notItsHash();
       const name = input.name ?? facts.sha256;
       const before = await repository.part(workspace, id, name);
-      if (before) {
-        const answer = same(before, facts.sha256);
+      // The file has these bytes: those just written are not needed, unless the part was removed meanwhile.
+      const kept = before && await again(workspace, same(before, facts.sha256));
+      if (kept) {
         await release([key]);
         state = "named";
-        return again(workspace, answer);
+        return kept;
       }
       // Bytes that were not announced are asked of the quota now that they are counted.
       if (announced === undefined && facts.size > 0) await options.checkQuota?.(caller, quotaTarget, facts.size, "upload");
@@ -287,7 +301,8 @@ export function partsOf(options: PartsOptions) {
         if (isContainer(current.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
         if (current.file.source) throw mounted();
         const there = await store.part(workspace, id, name);
-        if (there) return again(workspace, same(there, facts.sha256), store);
+        // Read in this transaction, the part is there until it ends: `again` answers it.
+        if (there) return (await again(workspace, same(there, facts.sha256), store))!;
         if ((await store.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
         if (!await store.putPart(workspace, row)) throw noFile();
         // In a file whose content declares its parts, a part is unused until a save names it (OD2).

@@ -1,3 +1,4 @@
+import type { FilePart } from "@open-workspace/core/file-parts";
 import { draftOperations, type DraftReason, type FileDraft } from "@open-workspace/core/files";
 import { describe, kindById } from "./apps";
 import { callCapability } from "./capabilities";
@@ -5,6 +6,7 @@ import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
 import { moveIn, remote, remoteUpload, type NewIds } from "./storage/remote";
+import type { NewPartOptions } from "./storage/parts";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -119,6 +121,42 @@ export async function readUpload(id: string): Promise<Blob | undefined> {
   if (!(bytes instanceof Blob)) throw new Error("The uploaded file is unavailable.");
   return bytes;
 }
+
+/*
+ * The parts of a file (OD1, decision 0093): named bytes a file owns beside its content, such as a picture placed in a
+ * document or the source of an image file. They are read and written under the file's own access, written once under
+ * the SHA-256 of their bytes, copied with the file and gone with it. Only the workspace server keeps parts.
+ */
+
+/**
+ * Whether files own parts here: they are on the workspace server. A page without a server keeps such bytes in a
+ * file's content instead. Asked after the catalog was first read, which is when it is known.
+ */
+export const partsHere = () => onServer;
+
+async function partsStore() {
+  const parts = (await store()).parts;
+  if (!parts) throw new Error("Files own parts only on the workspace server.");
+  return parts;
+}
+
+/** The parts a file owns, the oldest first. */
+export const listFileParts = async (id: string): Promise<FilePart[]> => (await partsStore()).list(id);
+
+/** A part's bytes, with its media type. */
+export const readFilePart = async (id: string, name: string): Promise<Blob> => (await partsStore()).read(id, name);
+
+/**
+ * Adds bytes to a file as a part and answers it: its `name` is what the file's content keeps to find the bytes again.
+ * Bytes the file already has answer the part there is.
+ */
+export const putFilePart = async (id: string, bytes: Blob, options?: NewPartOptions): Promise<FilePart> => (await partsStore()).put(id, bytes, options);
+
+/**
+ * The address of a part's bytes, for an element that loads them itself, such as an image. The server answers it only
+ * to whoever may read the file, and no cache keeps the answer.
+ */
+export const filePartUrl = (id: string, name: string) => window.location.origin + routes.filePart(id, encodeURIComponent(name));
 
 export async function createFile(kind: Kind, parentId: string | null, options: {
   name?: string; templateId?: string; blob?: File; preview?: string;

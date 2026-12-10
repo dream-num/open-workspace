@@ -74,7 +74,7 @@ export interface StoredChatInvitation {
   respondedAt?: number;
 }
 
-/** A person's custom sidebar section in Chat (migration 826). */
+/** A person's custom sidebar section in Chat (migration 827). */
 export interface StoredChatSection {
   workspace: string;
   id: string;
@@ -86,7 +86,7 @@ export interface StoredChatSection {
   changedAt: number;
 }
 
-/** Single-membership mapping of one conversation into one personal custom section (migration 826). */
+/** Single-membership mapping of one conversation into one personal custom section (migration 827). */
 export interface StoredChatSectionItem {
   workspace: string;
   user: string;
@@ -897,7 +897,7 @@ export interface ChatRepository {
   deleteLinkPreviewCacheByImage(workspace: string, imageKey: string): Promise<void>;
   linkPreviewImageReferences(workspace: string, imageKey: string): Promise<number>;
 
-  /** Personal custom sidebar sections and conversation assignments (migration 826). */
+  /** Personal custom sidebar sections and conversation assignments (migration 827). */
   sections(workspace: string, user: string): Promise<StoredChatSection[]>;
   section(workspace: string, user: string, id: string): Promise<StoredChatSection | undefined>;
   putSection(entry: StoredChatSection): Promise<void>;

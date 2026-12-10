@@ -727,7 +727,7 @@ export const chatMigrations: Migration[] = [
   { id: 776, name: "chat: outside link preview cache and message preview storage (LK4; CHAT-131 to CHAT-133)", sqlite: chatOutsideLinkPreviews("INTEGER"), postgres: chatOutsideLinkPreviews("BIGINT") },
   { id: 777, name: "chat: private starred messages and explicit unread marks (CHAT-141, CHAT-142)", sqlite: chatStarredAndUnread("INTEGER"), postgres: chatStarredAndUnread("BIGINT") },
   { id: 800, name: "chat_lifecycle_and_ephemeral", sqlite: chatLifecycleAndEphemeral, postgres: chatLifecycleAndEphemeral },
-  { id: 826, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
+  { id: 827, name: "chat: personal custom sidebar sections and conversation assignments", sqlite: chatCustomSections("INTEGER"), postgres: chatCustomSections("BIGINT") },
 ];
 
 /** The tables, in an order that keeps their references, for moving an installation between databases. */

@@ -27,6 +27,7 @@ import {
 } from "@open-workspace/core/drive-ai";
 import { driveApprovalEvents } from "@open-workspace/core/drive-approvals";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
+import { filePartAddedEvent } from "@open-workspace/core/file-parts";
 import { agentCall } from "@open-workspace/server-core/agents";
 import { AUTHORIZATION, type AudienceGain } from "@open-workspace/server-core/authorization";
 import { REGION_POLICY } from "@open-workspace/server-core/region";
@@ -82,6 +83,7 @@ import { enrichViewsWithLabels, fileLabelSummarySchema, fileLabelsPort, labelCap
 import { FILES_REPOSITORY, type FilesRepository, type OwnedFile, type StoredContent } from "./repository.ts";
 import { directUpload, sweepUploads, uploadCapabilities, uploadRoutesOf, uploadsOf } from "./uploads.ts";
 import { moveVerification } from "./verify.ts";
+import { partCapabilities, partOf, partRoutesOf, partsOf, stageParts, type StagedParts } from "./parts.ts";
 import { createDriveQuotaCheck, driveStorageContributor, driveStorageSummaryCap } from "./storage-quota.ts";
 import { draftEvents, draftsOf } from "./drafts.ts";
 import driveSettingsZhCN from "./drive-settings.zh-CN.ts";
@@ -111,6 +113,10 @@ const statusOf: Record<ErrorCode, number> = {
 const READABLE = /^text\/|^application\/(json|xml|yaml|x-yaml|javascript)/;
 const READABLE_SIZE = 1024 * 1024;
 
+/** The largest part of a file, in megabytes, and the most parts of one file, unless a setting says otherwise (see `settings`). */
+const DEFAULT_MAX_PART_MEGABYTES = 50;
+const DEFAULT_MAX_PARTS_PER_FILE = 15_000;
+
 /** The settings of the files (architecture, section 12): the deployment sets the largest upload, an organization may lower it. */
 const fileEvent = (type: string, description: string, properties: Record<string, unknown>) =>
   ({ type, version: 1, description, resource: "drive.file", data: { type: "object" as const, required: Object.keys(properties), properties } });
@@ -124,6 +130,7 @@ const fileEvents = [
   fileEvent("files.file.changed", "A file was renamed, moved, starred, put in Trash or brought back. `fields` names what changed.",
     { id: { type: "string" }, kind: { type: "string" }, fields: { type: "array", items: { type: "string" } } }),
   fileSavedEvent,
+  filePartAddedEvent,
   fileEvent(folderItemAdded, "A file or subfolder was created in or moved directly into this folder.",
     { folder: { type: "string" }, item: { type: "string" }, kind: { type: "string" } }),
   fileEvent(folderItemEdited, "The content of a direct child of this folder was saved.",
@@ -165,6 +172,18 @@ const settings: ServerConfigDefinition[] = [{
   key: "files.maxUploadMegabytes", version: 1, type: "integer", label: "Largest upload",
   description: "The largest file a person can upload, in megabytes. An organization may set it lower than the deployment, never higher.",
   default: 1024, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  // The default is the largest image Google Sheets takes: "You can add images under 50 MB"
+  // (https://support.google.com/docs/answer/9224754, read 2026-12-10).
+  key: "files.maxPartMegabytes", version: 1, type: "integer", label: "Largest part of a file",
+  description: "The largest picture or other part a file can own beside its content, in megabytes. 50 by default, the largest image Google Sheets takes. An organization may set it lower than the deployment, never higher.",
+  default: DEFAULT_MAX_PART_MEGABYTES, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
+}, {
+  // The default is the most images one Google Site holds: "Up to 15,000 images per site"
+  // (https://support.google.com/drive/answer/37603, read 2026-12-10).
+  key: "files.maxPartsPerFile", version: 1, type: "integer", label: "Most parts of one file",
+  description: "How many pictures or other parts one file can own beside its content. 15,000 by default, the most images one Google Site holds. An organization may set it lower than the deployment, never higher.",
+  default: DEFAULT_MAX_PARTS_PER_FILE, minimum: 1, scopes: ["organization"], narrows: true, effect: "live",
 }, {
   key: "files.allowFileCreation", version: 1, type: "boolean", label: "Allow creating and uploading files",
   description: "Allow people in this organization or group to create new documents, spreadsheets, presentations, folders and uploads. Existing files stay accessible.",
@@ -408,11 +427,21 @@ export const files: ServerModule = {
       const [enriched] = await enrichViewsWithDisclosure(workspace, [view]);
       return enriched;
     };
+    // The parts files own (OD1): one set of rules for the page's routes, the capabilities and the documents port.
+    const parts = partsOf({
+      repository, access, blobs, announce, release, checkQuota, approvals, heldForReview,
+      limits: async ({ workspace, user }) => {
+        const places = placesOf(workspace, user);
+        const [megabytes, count] = await Promise.all([configuration.value<number>("files.maxPartMegabytes", places), configuration.value<number>("files.maxPartsPerFile", places)]);
+        return { maxBytes: (megabytes ?? DEFAULT_MAX_PART_MEGABYTES) * 1024 * 1024, maxCount: count ?? DEFAULT_MAX_PARTS_PER_FILE };
+      },
+    });
     const documentStore = (store: FilesRepository) => documentsOf(store, announce, access, putNewFile, {
       blobs, release, heldForReview, checkCreation, approvals, onFileBytesStored: inspectDriveBytes,
       // Quota checks query storage_quotas and cross-app repositories, so they must run outside an active
-      // Drive transaction (store !== repository); transactional publishers check quota before entering it.
-      ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits } : {}),
+      // Drive transaction (store !== repository); transactional publishers check quota before entering it. A part's
+      // bytes are written before its transaction too, so the documents handed out inside one offer no parts.
+      ...(store === repository ? { checkQuota, readSharedDriveLimits: readLimits, parts: parts.port } : {}),
       largest: async ({ workspace, user }) => (await configuration.value<number>("files.maxUploadMegabytes", placesOf(workspace, user)) ?? 1024) * 1024 * 1024,
     });
     const docsPort = documentStore(repository);
@@ -587,9 +616,12 @@ export const files: ServerModule = {
       const parentId = await besides(caller, original);
       const stored = await repository.content(workspace, source);
       if (bytesOnly && stored?.kind !== "bytes") throw new CatalogError("The uploaded file is unavailable.");
-      const copyBytes = stored?.kind === "bytes"
+      // The copy owns copies of the original's parts, which count for it as they count for the original (OD1).
+      const sourceParts = await repository.parts(workspace, source);
+      const copyBytes = (stored?.kind === "bytes"
         ? (stored.size ?? original.size ?? 0)
-        : stored?.kind === "snapshot" ? Buffer.byteLength(stored.body ?? "", "utf8") : (original.size ?? 0);
+        : stored?.kind === "snapshot" ? Buffer.byteLength(stored.body ?? "", "utf8") : (original.size ?? 0))
+        + sourceParts.reduce((sum, part) => sum + part.size, 0);
       if (copyBytes > 0) await checkQuota(caller, { parentId }, copyBytes, "copy");
       const driveLimits = parentId ? await readLimits(workspace) : undefined;
       const id = randomUUID();
@@ -601,7 +633,9 @@ export const files: ServerModule = {
         if (!copied) throw new CatalogError("The uploaded file is unavailable.");
         content = { ...stored!, blob: key, size: copied.size };
       }
+      let staged: StagedParts | undefined;
       try {
+        staged = await stageParts({ blobs, workspace, source: sourceParts, sourceId: source, target: id, by: caller.user });
         const made = await repository.atomically(async (store) => {
           await access.checkMove(store, caller, source, parentId, ["duplicate"]);
           if (!isDeepStrictEqual(await store.content(workspace, source), stored)) {
@@ -619,6 +653,7 @@ export const files: ServerModule = {
           await putNewFile(store, caller, entry);
           if (entry.kind === "project") await announce(caller, teamDriveEvents.created.type, { id }, id);
           if (content) await store.putContent(workspace, id, content);
+          await staged!.commit(store);
           await announce(caller, "files.file.created", { id, kind: entry.kind, name: entry.name, parentId: entry.parentId }, id);
           return entry;
         });
@@ -626,7 +661,7 @@ export const files: ServerModule = {
         await services.find(AI_DISCLOSURE_PORT)?.copyDisclosure(workspace, "drive.file", source, made.id).catch(() => undefined);
         return made;
       } catch (error) {
-        if (key) await release([key]);
+        await release([...(key ? [key] : []), ...(staged?.keys ?? [])]);
         throw error;
       }
     }
@@ -641,6 +676,7 @@ export const files: ServerModule = {
       scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
 
       uploadRoutesOf(scope, uploads, allow, me);
+      partRoutesOf(scope, parts, blobs, taken, allow, me);
 
       /*
        * What these routes are for a program (AGP-070, `ProgramRoute`). Bytes go in and out here, and the command
@@ -1368,6 +1404,7 @@ export const files: ServerModule = {
       }),
     ];
     capabilities.push(...uploadCapabilities(uploads, repository));
+    capabilities.push(...partCapabilities(parts, repository, blobs, taken));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));
     // Batch cross-drive / folder move capability (BP32; DRV-BP-005).
@@ -1473,7 +1510,7 @@ export const files: ServerModule = {
     // A move proved against what its source held (ENT-004).
     capabilities.push(moveVerification({ repository, access, blobs }).capability as Capability);
     // What a person changed, kept beside the file when a save was refused or kept failing (ENT-001, ENT-002).
-    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota }).capabilities);
+    capabilities.push(...draftsOf({ repository, putNewFile, access, announce, allowed, besides, taken, checkCreation, checkQuota, blobs, release }).capabilities);
     capabilities.push(...sources.capabilities({ repository, access, announce }));
     const requests = services.find(REQUESTS);
     if (authorization) {
@@ -1513,12 +1550,14 @@ export const files: ServerModule = {
     services.find(DATA_EXPORTERS)?.register({
       id: "drive",
       name: "Drive",
-      description: "Drive catalog metadata, shared drives with memberships, Office document snapshots and uploaded files.",
+      description: "Drive catalog metadata, shared drives with memberships, Office document snapshots, uploaded files and the parts files own.",
       moduleId: "files",
       async export(request, writer) {
         const userFilter = request.users ? new Set(request.users) : undefined;
         const allFiles = await repository.catalog(request.workspace);
         const exportedFiles = allFiles.filter((file) => !userFilter || userFilter.has(file.owner));
+        // Which files own parts at all, in one question, so that the many that own none are not asked one by one.
+        const withParts = await repository.partSizes(request.workspace);
         const catalogRows = [];
         for (const file of exportedFiles) {
           if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
@@ -1559,6 +1598,20 @@ export const files: ServerModule = {
               }
             }
           }
+          // The parts a file owns leave with it (OD1): each under the file's id and its own name, held to the same limit.
+          const exportedParts: (ReturnType<typeof partOf> & { path?: string; skipped?: string })[] = [];
+          for (const part of withParts[file.id] !== undefined ? await repository.parts(request.workspace, file.id) : []) {
+            if (request.signal?.aborted) throw new WorkspaceError("conflict", "Export was cancelled.");
+            if (part.size > MAX_EXPORT_FILE_BYTES) {
+              exportedParts.push({ ...partOf(part), skipped: `Part exceeds single-file export limit (${MAX_EXPORT_FILE_BYTES} bytes).` });
+              continue;
+            }
+            const buf = await streamToBuffer(await blobs.read(part.blob)).catch(() => undefined);
+            if (!buf) { exportedParts.push({ ...partOf(part), skipped: "The part's bytes are unavailable." }); continue; }
+            const rel = `parts/${file.id}/${part.name}`;
+            writer.add(rel, buf, part.mediaType);
+            exportedParts.push({ ...partOf(part), path: `drive/${rel}` });
+          }
           catalogRows.push({
             id: file.id, name: file.name, kind: file.kind, owner: file.owner, parentId: file.parentId,
             createdAt: file.createdAt, modifiedAt: file.modifiedAt,
@@ -1568,6 +1621,7 @@ export const files: ServerModule = {
             ...(file.size !== undefined ? { size: file.size } : {}),
             ...(contentPath ? { contentPath } : {}),
             ...(contentSkipped ? { contentSkipped } : {}),
+            ...(exportedParts.length ? { parts: exportedParts } : {}),
           });
         }
         writer.addJson("catalog.json", { workspace: request.workspace, count: catalogRows.length, files: catalogRows });

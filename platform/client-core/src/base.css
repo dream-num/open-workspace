@@ -3,6 +3,9 @@
  * application loads it after the pack's tokens and before the pack's skin (apps/web/src/main.tsx).
  */
 
+/* Keep a trackpad gesture at the scroll boundary from pulling the workspace out of view. */
+:root { overscroll-behavior: none; }
+
 /* Text for screen readers only, such as a label that a picture stands for on the screen. */
 .sr-only { position: absolute; overflow: hidden; width: 1px; height: 1px; padding: 0; clip-path: inset(50%); white-space: nowrap; }
 

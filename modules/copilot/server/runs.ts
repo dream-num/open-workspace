@@ -43,7 +43,7 @@ import type { AiFeedbackPort } from "@open-workspace/server-core/ai-feedback";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { AgentHooks, AgentProvider, AgentRun, AgentTool, GateAnswer } from "./agent.ts";
 import type { Contexts } from "./context.ts";
-import { flowProposal } from "./flow-proposal.ts";
+import { flowProposal, savedFlow } from "./flow-proposal.ts";
 import { chatConversation } from "./chat-conversation.ts";
 import { selectedSlide } from "./slide-selection.ts";
 import { selectedSheet, selectedSheetResult } from "./sheet-selection.ts";
@@ -882,7 +882,9 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
               if (!read.some(item => item.source?.connection === ref.source?.connection && item.source?.id === ref.source?.id)) read.push(ref);
             }
           }
-          const made = live.flowProposal?.record(entry.id, output, live.record.workspace) ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
+          const flow = live.flowProposal ? live.flowProposal.record(entry.id, output, live.record.workspace)
+            : live.conversation && !live.shared ? savedFlow(entry.id, output, live.record.workspace) : undefined;
+          const made = flow ?? (entry.kind === "command" ? fileIn(output, live.record.workspace) : undefined);
           if (made && !live.record.artifacts.some((ref) => ref.id === made.id)) live.record.artifacts.push(made);
           // V.4 mid-run DLP tracking: record any Drive file IDs, titles, and text returned by workspace tools
           // so a Confidential/Restricted file read on turn N cannot be exfiltrated via an outside connector on turn N+1.

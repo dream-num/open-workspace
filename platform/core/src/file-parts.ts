@@ -13,8 +13,9 @@ import { FILE_RESOURCE_TYPE } from "./files.ts";
 
 /**
  * What a part may be called: the SHA-256 of its bytes as 64 lower-case hexadecimal digits, which is what the page
- * and programs always get, or an id a server module gave through the documents port. It is one path segment of the
- * part's address and one name in its file, so it holds no slash and does not start with a dot.
+ * and programs always get, or an id a server module gave through the documents port, which is never of the shape of
+ * a hash unless it is the hash of the bytes. It is one path segment of the part's address and one name in its file,
+ * so it holds no slash and does not start with a dot.
  */
 export const FILE_PART_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 /** The same rule as text, for a route's parameters and a capability's input. */

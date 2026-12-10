@@ -130,7 +130,8 @@ export interface NewFilePart {
   mediaType: string;
   /**
    * The part's name, for a module whose content already names its parts by ids of its own; it must fit
-   * `FILE_PART_NAME`. Left out, the name is the SHA-256 of the bytes, which is what the page and programs always get.
+   * `FILE_PART_NAME`, and one of the shape of a SHA-256 must be the SHA-256 of the bytes. Left out, the name is the
+   * SHA-256 of the bytes, which is what the page and programs always get.
    */
   name?: string;
   /** The name of the file the bytes came from. */

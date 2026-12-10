@@ -41,8 +41,8 @@ test("draws a file's cover on the server once the file is left, not when it is o
   expect(drawn.length).toBeGreaterThan(0);
   expect(drawn.every((path) => /^\/workspace-api\/files\/[^/]+\/cover$/.test(path))).toBe(true);
   const requests = drawn.length;
-  // The stored cover is the top-left block of the sheet at the width covers are kept at.
-  expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(640);
+  // The stored cover is the top-left block of the sheet at the crisp 960px HiDPI width covers are kept at.
+  expect(await cover.evaluate((image: HTMLImageElement) => image.decode().then(() => image.naturalWidth))).toBe(960);
 
   // A cover belongs to the saved content: opening the file again and leaving it unchanged draws nothing.
   await cell(page, "Cover check").dblclick();

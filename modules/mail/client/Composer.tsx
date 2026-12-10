@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import type { AddressBookEntry } from "@open-workspace/core/address-book";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
@@ -7,13 +7,13 @@ import { WritingHelp } from "./WritingHelp";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { describe } from "@open-workspace/client-core/apps";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
+import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { MAIL_ATTACHMENTS_LIMIT, mailCardLink, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
+import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
-import type { Draft } from "./drafts";
+import { attachmentSize, draftText, type Draft } from "./drafts";
 
 /*
  * The composer, after Gmail's (docs/ui/mail.md): 600px wide at the bottom right, a 40px title bar with Minimize and
@@ -38,6 +38,7 @@ const SAVE_AFTER_MS = 1500;
 /** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
 function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
   const t = useT();
+  const search = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -45,22 +46,20 @@ function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void
       .sort((left, right) => (right.savedAt ?? right.modifiedAt ?? 0) - (left.savedAt ?? left.modifiedAt ?? 0))), () => setFiles([]));
   }, []);
   const shown = (files ?? []).filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
-  return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertFiles")}>
-      <header><h2>{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
-      <div className="ml-dialog-body">
-        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
-        {!files && <p role="status">{t("mail.web.loading")}</p>}
-        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
-        <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
-          {shown.map((file) => {
-            const Icon = kindIcon(file.kind);
-            return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
-          })}
-        </ul>
-      </div>
-    </section>
-  </div>;
+  return <Modal className="ml-dialog ml-file-picker-dialog" labelledBy="ml-file-picker-title" focus={search} onClose={onClose}>
+    <header><h2 id="ml-file-picker-title">{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
+    <div className="ml-dialog-body">
+      <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input ref={search} type="search" value={query} placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
+      {!files && <p role="status">{t("mail.web.loading")}</p>}
+      {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
+      <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
+        {shown.map((file) => {
+          const Icon = kindIcon(file.kind);
+          return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
+        })}
+      </ul>
+    </div>
+  </Modal>;
 }
 
 export interface ComposerHandle {
@@ -70,7 +69,7 @@ export interface ComposerHandle {
 export function Composer({ draft, mailbox, visible, writing, outboundLimit, legalSignature, ref, onChange, onClose, onSent, onBulkSent, recipients }: {
   draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability; outboundLimit?: number; legalSignature?: string;
   ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
-  onBulkSent?: (outcome: MailBulkSendOutcome) => void;
+  onBulkSent?: (outcome: MailBulkSendOutcome, draftId?: string) => void;
   recipients: (text: string) => string[];
 }) {
   // E2: whether this mailbox's provider keeps drafts, and how the last save went.
@@ -82,30 +81,40 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const done = useRef(false);
   const finishing = useRef<{ keep: boolean; result: Promise<boolean> } | undefined>(undefined);
   const [closing, setClosing] = useState(false);
-  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.id);
+  const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.messages?.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
   const save = () => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
       const now = latest.current;
-      if (!keeps || done.current || now.synced || !written(now)) return now;
+      if (!keeps || done.current || (now.synced && !now.messages?.length) || !written(now)) return now;
       setSaved("saving");
       try {
         const pending = now.attachments.filter((file) => file.content !== undefined && !file.blobId);
         const answer = await mailApi.saveDraft({
-          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: now.text,
+          mailbox: now.from, ...(now.id ? { draft: now.id } : {}), to: recipients(now.to), cc: recipients(now.cc), bcc: recipients(now.bcc), subject: now.subject, text: draftText(now, window.location.origin),
           attachments: pending.map(({ name, type, content }) => ({ name, type, content: content! })), keep: now.attachments.flatMap((file) => file.blobId ? [file.blobId] : []),
+          ...(now.messages?.length ? { messages: now.messages.map(entry => entry.id) } : {}),
           ...(!now.id && (now.mode === "reply" || now.mode === "replyAll") && now.message ? { reply: now.message } : {}),
         });
         // Replacing an IMAP or Gmail message gives every part a new provider ID, including retained files.
         const uploaded = [...now.attachments.filter(file => file.blobId), ...pending];
         const current = latest.current;
-        const next: Draft = { ...current, id: answer.draft.id, synced: current === now, attachments: current.attachments.map((file) => {
+        const attachments = current.attachments.map((file) => {
           const savedFile = answer.draft.attachments[uploaded.indexOf(file)];
           return savedFile ? { ...file, blobId: savedFile.blobId } : file;
-        }) };
+        });
+        // A forwarded original becomes a file of the provider draft on the first successful save.
+        const messages = [];
+        for (const entry of current.messages ?? []) {
+          const index = now.messages?.indexOf(entry) ?? -1;
+          const file = index < 0 ? undefined : answer.draft.attachments[uploaded.length + index];
+          if (file) attachments.push(file);
+          else messages.push(entry);
+        }
+        const next: Draft = { ...current, id: answer.draft.id, synced: current === now && !messages.length, attachments, messages: messages.length ? messages : undefined };
         latest.current = next;
         if (!done.current) onChange(next);
-        setSaved(current === now ? "saved" : undefined);
+        setSaved(next.synced ? "saved" : undefined);
         return next;
       } catch (failure) {
         setSaved({ problem: errorText(failure) });
@@ -121,7 +130,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     if (!keeps) return;
     const timer = window.setTimeout(() => { if (!finishing.current) void save(); }, SAVE_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [changed, keeps]);
+  }, [changed, draft.cards, draft.messages, keeps]);
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
@@ -134,7 +143,8 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [acActive, setAcActive] = useState(0);
   const acToken = acField ? (draft[acField].split(/[,;]/).at(-1) ?? "").trim() : "";
   useEffect(() => {
-    if (!acField || !acToken) { setAcResults([]); return; }
+    setAcResults([]);
+    if (!acField || !acToken) return;
     let live = true;
     const timer = window.setTimeout(() => {
       void searchAddressBook({ query: acToken, sources: ["directory", "contact", "other", "external", "group", "label"], limit: 10 })
@@ -155,6 +165,18 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     set({ [field]: next });
     setAcResults([]);
   }
+  function onAddressKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!acField || !acResults.length || event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setAcActive((acActive + (event.key === "ArrowDown" ? 1 : acResults.length - 1)) % acResults.length);
+    } else if (event.key === "Enter" && acResults[acActive]) {
+      event.preventDefault();
+      pickAddressEntry(acField, acResults[acActive] as PickerEntry);
+    } else if (event.key === "Escape") {
+      setAcResults([]);
+    }
+  }
   const picker = useRef<HTMLInputElement>(null);
   const [choosing, setChoosing] = useState(false);
   const [checks, setChecks] = useState<Record<string, MailCardCheck | string>>({});
@@ -165,7 +187,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [csvText, setCsvText] = useState("");
   const effectiveLimit = outboundLimit && outboundLimit > 0 ? outboundLimit : MAIL_ATTACHMENTS_LIMIT;
   const cards = draft.cards ?? [];
-  const everyone = [...recipients(draft.to), ...recipients(draft.cc), ...recipients(draft.bcc)];
+  const everyone = mergeMode ? mergeRows.map(row => row.address.trim()).filter(Boolean) : [...recipients(draft.to), ...recipients(draft.cc), ...recipients(draft.bcc)];
   const asked = `${cards.map((card) => card.file).join(",")}|${everyone.join(",")}`;
   // Who may open each card, asked again a moment after the recipients or the cards change (MAIL-050).
   useEffect(() => {
@@ -248,8 +270,22 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
 
   async function send() {
     if (finishing.current || sending || done.current) return;
+    const invalid = everyone.find(address => !MAIL_ADDRESS.test(address));
+    if (invalid) {
+      setProblem(t("mail.compose.invalidRecipient", { address: invalid }));
+      return;
+    }
     setSending(true);
     setProblem("");
+    // Wait for the provider's current attachment IDs before sending from either compose mode.
+    const kept = draft.mode === "draft" ? await save() : await saving.current;
+    if (draft.mode === "draft" && !kept) { setSending(false); return; }
+    const ready = latest.current;
+    const files = {
+      attachments: ready.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
+      ...(ready.messages?.length ? { messages: ready.messages.map((entry) => entry.id) } : {}),
+      ...(ready.id ? { draft: ready.id, keep: ready.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
+    };
     if (mergeMode) {
       const batch: MailBulkRecipient[] = mergeRows
         .map(row => ({
@@ -265,10 +301,11 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           send: draft.send,
           subject: draft.subject,
           text: draft.text,
+          ...(draft.cards?.length ? { textSuffix: draftText({ text: "", cards: draft.cards }, window.location.origin) } : {}),
           recipients: batch,
-          ...(draft.attachments.length ? { attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []) } : {}),
+          ...files,
         });
-        onBulkSent?.(outcome);
+        onBulkSent?.(outcome, ready.id);
       } catch (failure) {
         done.current = false;
         setProblem(errorText(failure));
@@ -277,20 +314,10 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       }
       return;
     }
-    // A card goes out as its title and its link, and nothing else of the file (MAIL-050).
-    const links = cards.map((card) => `${card.name}\n${mailCardLink(window.location.origin, card.file)}`);
-    // A draft opened again from the Drafts is sent as it is kept there, once it holds what is on screen; any other
-    // waits for a save under way, so that the draft it names is the one in the Drafts.
-    const kept = draft.mode === "draft" ? await save() : await saving.current;
-    if (draft.mode === "draft" && !kept) { setSending(false); return; }
     done.current = true;
     const message = {
       mailbox: draft.from, send: draft.send, to: recipients(draft.to), cc: recipients(draft.cc), bcc: recipients(draft.bcc), subject: draft.subject,
-      text: links.length ? `${draft.text.replace(/\s+$/, "")}\n\n${links.join("\n\n")}\n` : draft.text,
-      // Files the page holds go with the message; the draft's own, which only the provider holds, are kept by blobId.
-      attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
-      ...(draft.messages?.length ? { messages: draft.messages.map((entry) => entry.id) } : {}),
-      ...(latest.current.id ? { draft: latest.current.id, keep: draft.attachments.flatMap((file) => file.content === undefined && file.blobId ? [file.blobId] : []) } : {}),
+      text: draftText(draft, window.location.origin), ...files,
     };
     try {
       const outcome = draft.mode === "draft" && kept?.id ? await mailApi.sendDraft(draft.from, kept.id, draft.send)
@@ -317,10 +344,10 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       <button type="button" onClick={() => setSmall(!small)} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
       <button type="button" onClick={() => void finish(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
-    {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
+    {!small && <div className="ml-compose-fields">
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
-        {draft.mode === "new" && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
-          <Users size={16} aria-hidden="true"/> {t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
+        {(draft.mode === "new" || (draft.mode === "draft" && !draft.inReplyTo)) && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
+          <Users size={20} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
         </button>}
       </div>
       {!mergeMode && <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
@@ -328,12 +355,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           <input aria-label={t("mail.compose.to")} value={draft.to} autoComplete="off"
             onFocus={() => setAcField("to")} onBlur={() => setAcField(null)}
             onChange={(event) => { set({ to: event.target.value }); setAcField("to"); }}
-            onKeyDown={(event) => {
-              if (acField !== "to" || !acResults.length) return;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setAcActive((acActive + (event.key === "ArrowDown" ? 1 : acResults.length - 1)) % acResults.length); }
-              else if (event.key === "Enter" && acResults[acActive] && !event.nativeEvent.isComposing) { event.preventDefault(); pickAddressEntry("to", acResults[acActive] as PickerEntry); }
-              else if (event.key === "Escape") { setAcResults([]); }
-            }}
+            onKeyDown={onAddressKeyDown}
             autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
           {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
         </label>
@@ -344,14 +366,14 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       </div>}
       {!mergeMode && copies && <>
         <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
-          <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} autoComplete="off" onFocus={() => setAcField("cc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ cc: event.target.value }); setAcField("cc"); }}/></label>
+          <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} autoComplete="off" onKeyDown={onAddressKeyDown} onFocus={() => setAcField("cc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ cc: event.target.value }); setAcField("cc"); }}/></label>
           {acField === "cc" && acResults.length > 0 && <div className="pp-popup">
             <PeopleList id="ml-cc-ac" label={t("mail.compose.cc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
               onPick={(entry) => pickAddressEntry("cc", entry)} onActive={setAcActive}/>
           </div>}
         </div>
         <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
-          <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} autoComplete="off" onFocus={() => setAcField("bcc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ bcc: event.target.value }); setAcField("bcc"); }}/></label>
+          <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} autoComplete="off" onKeyDown={onAddressKeyDown} onFocus={() => setAcField("bcc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ bcc: event.target.value }); setAcField("bcc"); }}/></label>
           {acField === "bcc" && acResults.length > 0 && <div className="pp-popup">
             <PeopleList id="ml-bcc-ac" label={t("mail.compose.bcc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
               onPick={(entry) => pickAddressEntry("bcc", entry)} onActive={setAcActive}/>
@@ -387,21 +409,21 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
             </select>}
           </header>
           <p><strong>{t("mail.compose.subject")}:</strong> {renderMailMergeTemplate(draft.subject, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</p>
-          <pre>{renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</pre>
+          <pre>{draftText({ ...draft, text: renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company }) }, window.location.origin)}</pre>
         </div>}
       </section>}
       <label className="ml-field"><span className="ml-visually-hidden">{t("mail.compose.subject")}</span>
         <input value={draft.subject} placeholder={t("mail.compose.subject")} onChange={(event) => set({ subject: event.target.value })}/></label>
       <textarea className="ml-compose-text" aria-label={t("mail.compose.body")} value={draft.text} onChange={(event) => set({ text: event.target.value })}
         autoFocus={draft.mode === "reply" || draft.mode === "replyAll"}/>
-      {draft.mode !== "new" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
+      {draft.mode !== "new" && draft.mode !== "draft" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
       {legalSignature && <div className="ml-legal-preview" aria-label={t("mail.legal.noticeTitle")}>
         <strong>{t("mail.legal.noticeTitle")}</strong>
         <p>{legalSignature}</p>
       </div>}
       {draft.attachments.length > 0 && <ul className="ml-attachments composing" aria-label={t("mail.web.attachments")}>
         {draft.attachments.map((file, index) => <li key={`${file.name}-${index}`}>
-          <span className="ml-file-name">{file.name}</span><span className="ml-muted">{new Intl.NumberFormat(locale, { style: "unit", unit: "kilobyte", maximumFractionDigits: 0 }).format(Math.max(1, file.size / 1024))}</span>
+          <span className="ml-file-name">{file.name}</span><span className="ml-muted">{attachmentSize(file.size, locale)}</span>
           <button type="button" className="ml-round small" aria-label={t("mail.compose.removeFile", { name: file.name })} title={t("mail.compose.removeFile", { name: file.name })}
             onClick={() => set({ attachments: draft.attachments.filter((_file, at) => at !== index) })}><X size={16}/></button>
         </li>)}
@@ -430,21 +452,21 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           </li>;
         })}
       </ul>}
-      {problem && <p className="ml-problem" role="alert">{problem}</p>}
-      <footer className="ml-composer-actions">
-        <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
-        <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
-          availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
-          replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
-          insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
-        <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
-        <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
-        <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
-        <span className="ml-toolbar-gap"/>
-        {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
-        <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
-      </footer>
-    </form>}
+    </div>}
+    {!small && problem && <p className="ml-problem" role="alert">{problem}</p>}
+    {!small && <footer className="ml-composer-actions">
+      <button type="button" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
+      <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
+        availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
+        replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
+        insert={text => set({ text: draft.text ? text + (draft.text.startsWith("\n") ? "" : "\n\n") + draft.text : text })}/>
+      <input ref={picker} type="file" multiple hidden onChange={(event) => { void attach(event.target.files); event.target.value = ""; }}/>
+      <button type="button" className="ml-round" onClick={() => picker.current?.click()} aria-label={t("mail.compose.attach")} title={t("mail.compose.attach")}><Paperclip size={20}/></button>
+      <button type="button" className="ml-round" onClick={() => setChoosing(true)} aria-label={t("mail.compose.insertFiles")} title={t("mail.compose.insertFiles")}><HardDrive size={20}/></button>
+      <span className="ml-toolbar-gap"/>
+      {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
+      <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
+    </footer>}
     {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
       setChoosing(false);
       if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });

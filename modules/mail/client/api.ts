@@ -28,7 +28,7 @@ export interface Outgoing {
 /** E2: what a draft holds as it is saved; files without content are the draft's own, kept by blobId. */
 export interface DraftSave {
   mailbox: string; draft?: string; to: string[]; cc: string[]; bcc: string[]; subject: string; text: string;
-  attachments: { name: string; type: string; content: string }[]; keep: string[]; reply?: string;
+  attachments: { name: string; type: string; content: string }[]; keep: string[]; reply?: string; messages?: string[];
 }
 /** E4: what became of each recipient of a sent message, or why nothing is known. */
 export interface DeliveryAnswer { mailbox: string; available: boolean; reason?: string; recipients: DeliveryRecord[] }
@@ -116,7 +116,7 @@ export const mailApi = {
   blockSender: (sender: string, action: MailBlockedAction = "spam", mailbox?: string) =>
     callCapability<{ blocked: MailBlockedSender; moved: number }>("mail.sender.block", { sender, action, ...(mailbox ? { mailbox } : {}) }),
   unblockSender: (sender: string) => callCapability<{ sender: string; unblocked: boolean }>("mail.sender.unblock", { sender }),
-  bulkSend: (input: { mailbox: string; send?: string; subject: string; text: string; recipients: MailBulkRecipient[]; attachments?: { name: string; type: string; content: string }[] }) =>
+  bulkSend: (input: { mailbox: string; send?: string; subject: string; text: string; textSuffix?: string; recipients: MailBulkRecipient[] } & Partial<Pick<Outgoing, "attachments" | "draft" | "keep" | "messages">>) =>
     callCapability<MailBulkSendOutcome>("mail.bulk.send", input),
   createMailbox: (input: { user: string; address: string; name?: string; requireVerifiedDomain?: boolean }) =>
     callCapability<{ user: string; address: string; domain: string; verifiedDomain: boolean; bound: boolean }>("mail.admin.mailbox.create", input),

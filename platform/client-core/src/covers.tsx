@@ -25,16 +25,18 @@ export const hasCover = (kindOrFile: Kind | Pick<WorkspaceFile, "kind" | "name" 
     ? kindById(kindOrFile)?.cover !== undefined || coverTargetFor({ kind: kindOrFile }) !== undefined
     : coverOf(kindOrFile) !== undefined;
 
-/** Covers are stored at this width, twice a card's, so they stay sharp on a dense screen. */
-const WIDTH = 640;
+/** Covers are stored up to 960px wide so Drive cards and 412px Chat ResourceCards stay crisp on 2x Retina screens. */
+const WIDTH = 960;
 /** A cover taller than this many widths is cut off: no frame shows more of a page than that. */
 const TALLEST = 1.5;
+/** High-quality WebP keeps crisp typography and grid lines without JPEG ringing artifacts. */
+const WEBP_QUALITY = 0.88;
 /** A cover that is out of date is redrawn once its file has gone this long without another save. */
 const SETTLE = 4000;
 /** How long to wait before asking again for a cover the server could not draw because it was busy. */
 const RETRY = 5000;
 
-interface Shown { url: string; revision: number; edge: string }
+interface Shown { url: string; revision: number; edge: string; width: number; height: number }
 interface QueuedItem { revision: number; file: WorkspaceFile }
 const shown = new Map<string, Shown>();
 const listeners = new Map<string, Set<() => void>>();
@@ -81,7 +83,7 @@ async function load(id: string, refresh = false) {
   if (!cover) return undefined;
   const previous = shown.get(id);
   if (previous?.revision === cover.revision) return previous;
-  const next = { url: URL.createObjectURL(cover.blob), revision: cover.revision, edge: cover.edge };
+  const next = { url: URL.createObjectURL(cover.blob), revision: cover.revision, edge: cover.edge, width: cover.width, height: cover.height };
   shown.set(id, next);
   if (retries.get(id)?.revision === cover.revision) clearRetry(id);
   if (previous) window.setTimeout(() => URL.revokeObjectURL(previous.url), 1000);
@@ -90,11 +92,17 @@ async function load(id: string, refresh = false) {
 }
 
 /**
- * Turns the server's PNG into the stored cover: the part named by `crop` ("left,top,width,height"), scaled down
- * to the stored width and re-encoded, which makes it several times smaller.
+ * Turns the server's cover image into the locally cached cover: when the server already delivered a crisp WebP
+ * within bounds and no crop or edge-color sampling is needed, stores it directly without Canvas re-encoding;
+ * otherwise crops, scales to at most `WIDTH` (960px), and encodes high-quality WebP.
  */
-async function shrink(image: Blob, crop: string | null) {
+async function shrink(image: Blob, crop: string | null, needsEdge = false) {
   const bitmap = await createImageBitmap(image);
+  if (!crop && !needsEdge && image.type === "image/webp" && bitmap.width <= WIDTH && bitmap.height <= Math.ceil(bitmap.width * TALLEST)) {
+    const result = { blob: image, width: bitmap.width, height: bitmap.height, edge: "rgb(255 255 255)" };
+    bitmap.close();
+    return result;
+  }
   const [left = 0, top = 0, width = bitmap.width, height = bitmap.height] = crop?.split(",").map(Number).filter(Number.isFinite) ?? [];
   const scale = Math.min(1, WIDTH / width);
   const canvas = document.createElement("canvas");
@@ -110,7 +118,7 @@ async function shrink(image: Blob, crop: string | null) {
   // The color in the corner is what surrounds a cover that is shown whole in a frame of another shape.
   const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
   const edge = `rgb(${red} ${green} ${blue})`;
-  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", 0.82));
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/webp", WEBP_QUALITY));
   if (!blob) throw new Error("The cover could not be encoded.");
   return { blob, width: canvas.width, height: canvas.height, edge };
 }
@@ -130,7 +138,8 @@ async function draw(id: string, hintedFile: WorkspaceFile) {
       return void failed.set(id, revision);
     }
     if (!response.ok) throw new Error(`The cover could not be loaded (${response.status}).`);
-    await saveCover(id, { ...await shrink(await response.blob(), response.headers.get(COVER_CROP)), revision });
+    const target = coverOf(file);
+    await saveCover(id, { ...await shrink(await response.blob(), response.headers.get(COVER_CROP), Boolean(target?.ownBackground)), revision });
     await load(id, true);
     channel.postMessage(id);
     return;
@@ -245,9 +254,10 @@ export function Cover({ file, children }: { file: WorkspaceFile; children: React
     return <span className="file-cover-icon" aria-hidden="true" style={{ color: kind.color }}><Icon size={40}/></span>;
   }
   const drawn = coverOf(file);
-  // A cover fills the width of its frame from the top. One that is shown whole sits on the frame's white, or
-  // on the color of its own edge when the picture has a background that should carry on.
-  return drawn?.whole
-    ? <img className="file-cover whole" src={cover.url} alt="" draggable={false} style={drawn.ownBackground ? { background: cover.edge } : undefined}/>
+  // A slide/PPTX that is actually a tall portrait canvas/flowchart (`height > width * 1.15`) fills the card width
+  // from the top instead of shrinking into a thin centered vertical strip.
+  const whole = Boolean(drawn?.whole && !(drawn.unit === "slide" && cover.width > 0 && cover.height > cover.width * 1.15));
+  return whole
+    ? <img className="file-cover whole" src={cover.url} alt="" draggable={false} style={drawn?.ownBackground ? { background: cover.edge } : undefined}/>
     : <img className="file-cover" src={cover.url} alt="" draggable={false}/>;
 }

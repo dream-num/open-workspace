@@ -141,6 +141,7 @@ Decisions so far:
 | [0092](decisions/0092-image-editor-in-phase-1.md) | The image editor is built in Phase 1 after Google Pics, as a file of its own kind next to the upload that keeps the source and a frame over it; the video editor stays frozen. Amends 0084 |
 | [0093](decisions/0093-one-drive-file-parts-and-one-picker.md) | One Drive: a file owns its parts and a reference is a link to a file or a part a file owns; Office's pictures and the image editor's source move onto parts, and Univer's file store is not a second catalog; one picker with upload in the client core, uploads under `App/Place` in the uploader's Drive, where a file was sent recorded on the file; Meet's in-call chat takes Drive links and attachments, to-dos take links |
 | [0094](decisions/0094-mentions-held-then-told-and-in-the-editors.md) | Mentions: one panel and one person card in the editors too; told after a delay the organization sets and undoable before it, held by the notifications module for every app; in Office's text a `FIELD` with the person's id, in comments the comment's `MENTION` range; the server reads mentions from committed content; the card on a sent comment's mention waits for the SDK; delivery into Chat is open |
+| [0095](decisions/0095-protected-parts-in-the-authorization-service.md) | Protected parts of a document: the SDK keeps which part is protected, the grants live in the one authorization service as a narrowing under the file, asked per object, with people from the directory. Amends design/permissions.md, section 7 |
 
 ## Rules
 

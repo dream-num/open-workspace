@@ -33,6 +33,8 @@ export interface UploadBytes {
   approvals?: Pick<FileApprovalService, "assertUnlocked" | "lockSummary" | "onFileEditedInTransaction" | "syncAfterEditReset" | "onExternalEdit">;
   /** BP65 (W.4): inspects newly stored upload/export bytes for C2PA / GB 45438 AI provenance metadata. */
   onFileBytesStored?: (workspace: string, fileId: string, bytes: Uint8Array, mediaType: string | undefined, filename: string) => Promise<void>;
+  /** The parts files own, by the rules of parts.ts (OD1). Absent for the documents handed out inside a transaction. */
+  parts?: Pick<Documents, "parts" | "part" | "putPart">;
 }
 
 /**
@@ -220,6 +222,8 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       await uploads.approvals?.onExternalEdit(caller, id, collabRevision, contentHash);
     },
     protect: (caller, id, use) => access.guard(caller, id, use),
+    // Named bytes a file owns beside its content (OD1): the same rules as the page's routes and the capabilities.
+    ...uploads.parts,
     async coverSource(workspace, id) {
       const catalog = await repository.catalog(workspace, [id]);
       const file = catalog.find((entry) => entry.id === id);

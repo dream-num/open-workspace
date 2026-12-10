@@ -158,6 +158,8 @@ async function seeded() {
   await files.put("default", "u-ada", { id: "folder", name: "Studio", kind: "folder", parentId: null, createdAt: now, modifiedAt: now, starred: true });
   await files.put("default", "u-ada", { id: "sheet", name: "Budget", kind: "sheet", parentId: "folder", createdAt: now + 1, modifiedAt: now + 2, savedAt: now + 2, preview: "Item\tCost" });
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
+  // OD1: a part the sheet owns (migration 826), with a size past 32 bits.
+  await files.putPart("default", { fileId: "sheet", name: "c".repeat(64), sha256: "c".repeat(64), size: 5_000_000_000, mediaType: "image/png", fileName: "chart.png", blob: "sheet.part-1", createdBy: "u-ada", createdAt: now + 3 });
   // BP55 Step 1: Drive file version, approval lock, approval request, step and immutable history (migration 600).
   await files.putFileVersion("default", {
     id: "ver-move-1", fileId: "sheet", versionNumber: 1, contentRevision: now + 2,
@@ -1629,7 +1631,7 @@ function expectedTables() {
     { table: "subscriptions", rows: 0 }, { table: "subscription_deliveries", rows: 0 }, { table: "team_drives", rows: 1 }, { table: "team_drive_members", rows: 2 },
     { table: "drive_first_day_files", rows: 1 }, { table: "drive_first_day_withdrawals", rows: 1 }, { table: "drive_minutes_documents", rows: 1 }, { table: "drive_ai_organize_plans", rows: 0 }, { table: "drive_publish_submissions", rows: 1 },
     { table: "site_projects", rows: 1 }, { table: "site_versions", rows: 1 }, { table: "site_blobs", rows: 1 }, { table: "site_releases", rows: 1 },
-    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "embed_sessions", rows: 0 },
+    { table: "site_proposals", rows: 0 }, { table: "site_page_views", rows: 0 }, { table: "retained_file_blobs", rows: 1 }, { table: "file_uploads", rows: 0 }, { table: "file_drafts", rows: 0 }, { table: "file_parts", rows: 1 }, { table: "embed_sessions", rows: 0 },
     { table: "copilot_sessions", rows: 1 }, { table: "copilot_runs", rows: 1 }, { table: "agent_accounts", rows: 0 }, { table: "copilot_agents", rows: 0 }, { table: "copilot_agent_notes", rows: 0 }, { table: "copilot_place_memories", rows: 1 },
     { table: "copilot_agent_work", rows: 0 }, { table: "copilot_agent_inbox", rows: 0 }, { table: "copilot_activity", rows: 0 }, { table: "copilot_failures", rows: 0 }, { table: "copilot_thread_notices", rows: 0 },
     { table: "copilot_skills", rows: 0 }, { table: "copilot_skill_states", rows: 0 },
@@ -1894,6 +1896,11 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.equal((await todosMoved.todo("default", "todo-plain"))?.starred, false);
   const [before, moved] = [sqliteFiles(source), postgresFiles(target)];
   assert.equal(await moved.minutesDocument("default", "u-ada", "meeting-notes", 4), "deleted-minutes-doc");
+  // A file's parts move with it (OD1): the same rows, and their bytes still named for the cleanup.
+  assert.equal((await moved.parts("default", "sheet")).length, 1);
+  assert.deepEqual(await moved.parts("default", "sheet"), await before.parts("default", "sheet"));
+  assert.deepEqual(await moved.partTotals("default", "sheet"), { count: 1, bytes: 5_000_000_000 });
+  assert.deepEqual(await moved.referencedBlobs(["sheet.part-1"]), ["sheet.part-1"]);
   const movedSso = postgresSso(target);
   assert.deepEqual(await movedSso.list("default"), await sqliteSso(source).list("default"));
   assert.equal(await movedSso.claimAssertion("idp-move", "_moved-assertion", now + 60_000, now), false);

@@ -73,6 +73,17 @@ Needs: G1 and G3.
 
 `text.test.ts`, `names.test.ts`, `direction.test.ts` and `fonts.test.ts` run in Node, the last against a stand-in for the few things of a browser it touches. `tests/text.spec.ts` holds GAT-23 to GAT-26 and the fonts on the built page, in Drive: the GAT-32 case records the [system glyphs actually rendered offline](../../docs/parity/release-languages.md#offline-fonts-and-reconnection) and loads the recovered font without reopening the page. Composition is driven through Chrome's `Input.imeSetComposition`; a real input method on a real keyboard, Safari's order of events, and a screen in Arabic or Persian were not tried.
 
+## OD1: A file's parts for the page
+
+Needs: the contracts of `platform/core` (`file-parts.ts`); Drive's routes.
+
+1. `storage/parts.ts`: listing, reading and adding parts through the page's own way of asking the server, handed in so that the file is tested without a browser. Done
+2. `storage.ts`: `putFilePart`, `readFilePart`, `listFileParts`, `filePartUrl`, `partsHere`; `FileStore.parts` on the server's store alone. Done
+
+Proves: the requests the page makes and the refusals it passes on, in `src/storage/parts.test.ts`; the routes themselves in `apps/api/src/file-parts.test.ts`.
+
+Leaves for OD2: the editors and the image editor as the first callers.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

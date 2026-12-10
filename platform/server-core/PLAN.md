@@ -141,6 +141,16 @@ A narrowing definition opts in through `scopes: ["organization", "group", "user"
 - [x] Step 2. Support identity's consent lookup through the existing capability registry with the person's execution context (AGP-023).
 - [x] Step 3. Reject a missing or empty act list, unknown acts or resource kinds, and conditions on fields absent from the input schema at registration (AGP-024, AGP-025).
 
+## OD1: File parts on the documents port
+
+Needs: the contracts of `platform/core` (`file-parts.ts`).
+
+1. `Documents.parts`, `.part` and `.putPart` in `src/documents.ts`, optional as the port's newer methods are; `part` answers the key of the bytes, which stays inside the server. Done
+
+Proves: with `modules/drive`, OD1-AT-02 and OD1-AT-04 in `apps/api/src/file-parts.test.ts`, where a module that requires `DOCUMENTS` reads and adds parts.
+
+Leaves for OD2: Office and the image editor as the port's first users.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

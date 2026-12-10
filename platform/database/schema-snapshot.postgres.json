@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
   "lastMigrationId": 827,
-  "migrationCount": 326,
+  "migrationCount": 327,
   "migrations": {
     "1": {
       "name": "files",
@@ -1303,12 +1303,16 @@
       "name": "product_feedback_issues",
       "sha256": "74788a2604be1a16f953d491dfcd4e9e19ab3bd7ce5f6b000bf527323d7fe279"
     },
+    "826": {
+      "name": "parts a file owns",
+      "sha256": "5924593f969eb61a06d59c78bae195ecd454242caa2d9f1bf99ed9446ae7ec1a"
+    },
     "827": {
       "name": "mentions held before their people are told",
       "sha256": "3b12710c4cb9844b092ad181b11751fea2525f0a9537bdec7abc2777ee046679"
     }
   },
-  "migrationsHash": "f2ad9de0d90f445f8eab5c747ccdff600e1775bd51a1fbc409a2775553727224",
+  "migrationsHash": "a6b128bc09b57b33d602ba05bfbe74563bfec4004a15990d2393869f442ff8de",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -22912,6 +22916,118 @@
         "workspace_id",
         "file_id",
         "user_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "file_parts": {
+      "columns": {
+        "blob_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "file_name": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "media_type": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "sha256": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "size": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "file_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "files",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "file_parts_blob": {
+          "definition": "CREATE INDEX file_parts_blob ON public.file_parts USING btree (blob_key)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "file_id",
+        "name"
       ],
       "uniqueConstraints": []
     },

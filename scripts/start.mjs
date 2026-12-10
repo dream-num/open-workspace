@@ -1004,9 +1004,11 @@ async function main() {
       ? "ready"
       : coversCompanion.installing
         ? "installing browser"
-        : (args.minimal || args.noCovers)
-          ? "skipped"
-          : undefined;
+        : coversCompanion.managed
+          ? "Forms ready"
+          : (args.minimal || args.noCovers)
+            ? "skipped"
+            : undefined;
 
   const servicesSummary = formatServicesSummary({
     chatIncluded: !selectedFeatures || selectedFeatures.has("chat"),

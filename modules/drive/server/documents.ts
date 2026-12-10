@@ -42,7 +42,7 @@ export interface UploadBytes {
 export function documentsOf(repository: FilesRepository, announce: Announce, access: FilesAccess, putNewFile: PutNewFile, uploads: UploadBytes): Documents {
   async function find(caller: Caller, id: string) {
     if (!await access.may(caller, id, "read")) return undefined;
-    const all = await repository.catalog(caller.workspace);
+    const all = await repository.catalog(caller.workspace, [id]);
     const file = all.find((entry) => entry.id === id);
     if (!file || isTrashed(all, file)) return undefined;
     const { owner: _owner, ownerName: _name, ...entry } = file;
@@ -60,8 +60,18 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
     if (["read", "comment", "edit", "read_history", "restore_version"].includes(action)) return "collaborate";
     return undefined;
   };
+  async function permitsCover(workspace: string, id: string) {
+    if (await access.isProtected(workspace, id)) return false;
+    if (!repository.labelDefinitions || !repository.fileLabels) return true;
+    const assigned = await repository.fileLabels(workspace, id);
+    if (!assigned.length) return true;
+    const ids = new Set(assigned.map(row => row.labelId));
+    return !(await repository.labelDefinitions(workspace, false)).some(def =>
+      ids.has(def.id) && (def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview));
+  }
   return {
     find,
+    permitsCover,
     async metadata(caller, id) {
       if (!await access.may(caller, id, "read")) return undefined;
       const view = await access.view(caller, id, true);
@@ -225,21 +235,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
       const inTrash = isTrashed(catalog, file);
-      let isProtected = Boolean(file.protected) || await access.isProtected(workspace, id);
-      if (!isProtected && repository.labelDefinitions && repository.fileLabels) {
-        const [definitions, assigned] = await Promise.all([
-          repository.labelDefinitions(workspace, false),
-          repository.fileLabels(workspace, id),
-        ]);
-        if (assigned.length > 0) {
-          const forbidden = new Set(
-            definitions
-              .filter((def) => Boolean(def.rules?.noDownload || (def.rules as { noPreview?: boolean } | undefined)?.noPreview))
-              .map((def) => def.id),
-          );
-          if (assigned.some((row) => forbidden.has(row.labelId))) isProtected = true;
-        }
-      }
+      const isProtected = Boolean(file.protected) || !await permitsCover(workspace, id);
       const revision = contentRevision(file);
       if (inTrash || isProtected || file.source) {
         return { id: file.id, kind: file.kind, name: file.name, revision, protected: isProtected, inTrash };
@@ -258,7 +254,7 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
       return { id: file.id, kind: file.kind, name: file.name, revision, protected: false, inTrash: false, ...(file.mediaType ? { mediaType: file.mediaType } : {}) };
     },
     async entry(workspace, id) {
-      const catalog = await repository.catalog(workspace);
+      const catalog = await repository.catalog(workspace, [id]);
       const file = catalog.find((entry) => entry.id === id);
       if (!file) return undefined;
       const { owner, ownerName: _name, ...entry } = file;

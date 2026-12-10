@@ -1,5 +1,6 @@
 import fastify from "fastify";
-import { COVER_CROP, coverServiceRoutes, coverUnits } from "@open-workspace/core/api";
+import { COVER_CROP, coverServiceRoutes, coverUnits, type FormCoverContent } from "@open-workspace/core/api";
+import { drawFormCover, formCoverSchema } from "./form.ts";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
 /** Parses an HTTP Accept header to decide whether WebP is preferred over PNG (respecting q=0). */
@@ -32,13 +33,20 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
     done(null, body);
   });
   let pending = 0;
+  app.get("/health/live", async () => ({ live: true }));
   app.get("/" + coverServiceRoutes.ready, async (_request, reply) => {
     const state = await renderer.status();
     return reply.code(state.ready ? 200 : 503).send(state);
   });
-  for (const unit of coverUnits) {
+  for (const unit of [...coverUnits, "site"] as const) {
     app.post<{ Body: Record<string, unknown> }>("/" + coverServiceRoutes.render(unit), {
-      schema: { body: { type: "object", additionalProperties: true } },
+      schema: { body: unit === "site" ? {
+        type: "object", required: ["files"], properties: { files: { type: "array", minItems: 1, maxItems: 512, items: {
+          type: "object", required: ["path", "type", "content"], properties: {
+            path: { type: "string", maxLength: 512 }, type: { type: "string", maxLength: 128 }, content: { type: "string" },
+          },
+        } } },
+      } : { type: "object", additionalProperties: true } },
     }, async (request, reply) => {
       if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
       pending++;
@@ -48,12 +56,22 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
           const { left, top, width, height } = image.crop;
           reply.header(COVER_CROP, [left, top, width, height].join(","));
         }
-        return reply.type("image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
+        return reply.type(image.contentType ?? "image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
       } catch (error) {
         return reply.code(isContentError(error) ? 422 : 503).send({ message: "The cover could not be drawn." });
       } finally { pending--; }
     });
   }
+  app.post<{ Body: FormCoverContent }>("/" + coverServiceRoutes.render("form"), {
+    bodyLimit: 64 * 1024, schema: { body: formCoverSchema },
+  }, async (request, reply) => {
+    if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
+    pending++;
+    try {
+      const image = await drawFormCover(request.body);
+      return reply.type("image/webp").header("cache-control", "no-store").send(image);
+    } finally { pending--; }
+  });
   app.post<{ Body: Buffer }>("/" + coverServiceRoutes.renderPdf, async (request, reply) => {
     if (!Buffer.isBuffer(request.body) || !request.body.byteLength) {
       return reply.code(422).send({ message: "Expected PDF bytes." });

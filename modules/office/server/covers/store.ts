@@ -87,11 +87,11 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
   return {
     async has(workspace, fileId) {
       const hash = hashOf(workspace, fileId);
-      if (latestRev.has(hash)) return true;
       const prefix = prefixOf(hash);
       for await (const item of area.list()) {
         if (item.key.startsWith(prefix) && (item.key.endsWith(".webp") || item.key.endsWith(".png"))) return true;
       }
+      latestRev.delete(hash);
       return false;
     },
     async read(workspace, fileId, expectedRevision) {
@@ -166,8 +166,10 @@ export function createCoverStore(area?: BlobStorage): CoverStore {
       for (const entry of entries) {
         const latest = maxByHash.get(entry.hash);
         if (latest !== undefined && entry.rev < latest) {
-          await area.remove(entry.key).catch(() => undefined);
-          removed++;
+          try {
+            await area.remove(entry.key);
+            removed++;
+          } catch { /* ignore concurrent removal */ }
         }
       }
       return removed;

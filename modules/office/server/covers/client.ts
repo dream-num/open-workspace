@@ -54,6 +54,14 @@ async function readImageReply(reply: Response): Promise<RenderedCover> {
   if (!reply.ok || !contentType) {
     await reply.body?.cancel();
     if (reply.status === 422) throw new WorkspaceError("invalid_input", "This document cannot be drawn as a cover.");
+    if (reply.status === 429) {
+      const parsed = Number(reply.headers.get("retry-after"));
+      const retryAfter = Number.isFinite(parsed) && parsed > 0 ? Math.ceil(parsed) : undefined;
+      throw new WorkspaceError("rate_limited", "The cover renderer is busy.", {
+        retryable: true,
+        ...(retryAfter !== undefined ? { retryAfter } : {}),
+      });
+    }
     throw unavailable();
   }
   const bytes = await readBounded(reply, 50 * 1024 * 1024);

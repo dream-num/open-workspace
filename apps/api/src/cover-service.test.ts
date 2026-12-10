@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fastify from "fastify";
+import { localBlobStores } from "@open-workspace/connector-storage";
 import { COVER_CROP, COVER_REVISION, coverUnits, routes } from "@open-workspace/core/api";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
@@ -193,15 +194,15 @@ test("background cover rendering integrates with OWS TASKS covers queue and coal
   });
   const address = await provider.listen({ host: "127.0.0.1", port: 0 });
   const site = await accountsServer(context, {
-    WORKSPACE_MODULES: "files,covers",
     WORKSPACE_COVERS_URL: address,
-    WORKSPACE_COVERS_DEBOUNCE_SECONDS: "60",
+    WORKSPACE_COVERS_DEBOUNCE_SECONDS: "300",
     WORKSPACE_WORKER: "embedded",
     WORKSPACE_WORKER_INTERVAL: "50",
   });
   context.after(async () => { await provider.close(); });
 
   const owner = await site.person("worker-owner", "member");
+  const admin = await site.person("worker-admin", "admin");
 
   // 1. Uploaded PDF enqueues on OWS's `covers` worker queue, renders WebP via worker, and serves from cache with 0 extra renders.
   const pdfCreated = await site.call("POST", routes.files, { kind: "upload", name: "Cluster.pdf", parentId: null, mediaType: "application/pdf", size: 12 }, owner);
@@ -241,6 +242,8 @@ test("background cover rendering integrates with OWS TASKS covers queue and coal
   await new Promise((r) => setTimeout(r, 150));
   const rendersBeforeBurst = unitRenders;
 
+  // Avoid straddling the 300s debounce bucket boundary in wall-clock time.
+  if (Date.now() % 300_000 > 296_000) await new Promise((r) => setTimeout(r, 4_500));
   const s2 = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v2" }, preview: "v2", base: s1.body.savedAt }, owner);
   await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "v3" }, preview: "v3", base: s2.body.savedAt }, owner);
   const queuedBurst = async () => (await site.database.work.tasks.list({ workspace: "default", limit: 100 }))
@@ -250,4 +253,26 @@ test("background cover rendering integrates with OWS TASKS covers queue and coal
   const coverTasks = await queuedBurst();
   assert.equal(coverTasks.length, 1, "multiple saves within debounce window coalesced into one delayed OWS task");
   assert.equal(unitRenders, rendersBeforeBurst, "debounced task waits until runAfter before rendering");
+
+  // 3. Attaching a noDownload classification label emits `drive.file.label.changed` and purges persisted cover blobs.
+  const coversArea = localBlobStores(site.data).area("covers");
+  const countBlobs = async () => {
+    let n = 0;
+    for await (const _ of coversArea.list()) n++;
+    return n;
+  };
+  const beforeLabelPurge = await countBlobs();
+  assert.ok(beforeLabelPurge >= 2, "both pdf and doc covers persisted before label restriction");
+
+  const labelDef = await site.capability("drive.label.definition.create", {
+    name: "Worker No Download",
+    description: "Purges persisted covers via drive.file.label.changed",
+    rules: { noDownload: true },
+  }, admin);
+  assert.equal(labelDef.status, 200, JSON.stringify(labelDef.body));
+  const labelId = (labelDef.body.output ?? labelDef.body).id as string;
+  const assign = await site.capability("drive.file.label.set", { id: pdfId, labelId }, owner);
+  assert.equal(assign.status, 200, JSON.stringify(assign.body));
+  await waitFor(async () => (await countBlobs()) < beforeLabelPurge);
+  assert.ok((await countBlobs()) < beforeLabelPurge, "persisted cover blob purged when noDownload label applied");
 });

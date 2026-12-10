@@ -122,6 +122,33 @@ test("CoverQueue never persists a cover if remove() races with an in-flight rend
   queue.close();
 });
 
+test("CoverQueue never persists a cover if live source becomes protected mid-render (folder protection / cross-node)", async () => {
+  const area = memoryArea();
+  const store = createCoverStore(area);
+  let releaseRender!: () => void;
+  const renderBlocked = new Promise<void>((resolve) => { releaseRender = resolve; });
+  let protectedNow = false;
+  const source: CoverSource = { id: "race-2", kind: "doc", name: "FolderChild", revision: 1, protected: false, inTrash: false, snapshot: { body: "v1" } };
+
+  const queue = createCoverQueue({
+    store,
+    debounceMs: 50,
+    loadSource: async () => ({ ...source, protected: protectedNow }),
+    renderSource: async () => {
+      await renderBlocked;
+      return { bytes: PNG_A, contentType: "image/png" };
+    },
+  });
+
+  const pending = queue.getOrRender("ws1", "race-2", source);
+  await new Promise((r) => setTimeout(r, 15));
+  protectedNow = true;
+  releaseRender();
+  await assert.rejects(() => pending, /protected/i);
+  assert.equal(await store.has("ws1", "race-2"), false, "mid-render folder/cross-node protection must block persistence");
+  queue.close();
+});
+
 test("CoverQueue renders missing covers immediately, debounces continuous saves, and deduplicates concurrent requests", async () => {
   const store = createCoverStore(memoryArea());
   let renders = 0;

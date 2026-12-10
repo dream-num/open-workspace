@@ -235,6 +235,10 @@ export const covers: ServerModule = {
               if (error.code === "invalid_input" || error.code === "forbidden" || error.code === "not_found" || error.code === "not_configured") {
                 return { skipped: error.code };
               }
+              if (error.code === "rate_limited") {
+                const retryMs = Math.max(1_000, ((error.toBody().retryAfter ?? 2) * 1_000));
+                throw new RetryLater(error.message, retryMs, { unavailable: false });
+              }
               if (error.code === "unavailable") {
                 throw new RetryLater(error.message, 10_000, { unavailable: true });
               }
@@ -254,7 +258,7 @@ export const covers: ServerModule = {
         }
         const exists = await store.has(workspace, fileId).catch(() => false);
         if (!exists) {
-          const key = `cover:first:${workspace}:${fileId}`;
+          const key = `cover:first:${workspace}:${fileId}:${eventId}`;
           await tasks.enqueue(COVER_RENDER_TASK, { fileId }, systemContext(workspace, key), { idempotencyKey: key, priority: "batch" }).catch(() => undefined);
           return;
         }
@@ -272,7 +276,7 @@ export const covers: ServerModule = {
           "files.file.saved",
           "files.file.deleted",
           "files.file.changed",
-          "drive.label.file.changed",
+          "drive.file.label.changed",
           "authorization.protection.changed",
         ],
         wants(event) {
@@ -309,7 +313,7 @@ export const covers: ServerModule = {
             if (!source || source.inTrash || source.protected) await queue.remove(event.workspace, data.id);
             return;
           }
-          if (event.type === "drive.label.file.changed") {
+          if (event.type === "drive.file.label.changed") {
             const targetId = data.fileId ?? data.id;
             if (!targetId) return;
             const source = await documents.coverSource!(event.workspace, targetId);
@@ -336,7 +340,7 @@ export const covers: ServerModule = {
           queue.invalidate(event.workspace, data.id);
           return;
         }
-        if (event.type === "drive.label.file.changed") {
+        if (event.type === "drive.file.label.changed") {
           const targetId = data.fileId ?? data.id;
           if (targetId) queue.invalidate(event.workspace, targetId);
           return;
@@ -378,7 +382,7 @@ export const covers: ServerModule = {
           }).catch(() => undefined);
           return;
         }
-        if (event.type === "drive.label.file.changed") {
+        if (event.type === "drive.file.label.changed") {
           const targetId = data.fileId ?? data.id;
           if (!targetId) return;
           void documents.coverSource?.(event.workspace, targetId).then((source) => {

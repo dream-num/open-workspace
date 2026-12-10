@@ -72,6 +72,8 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await saved(ada, 60_000);
   await visit(grace, `#/file/${sheet}`);
   await expect(grace.getByText("View only", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await saved(grace, 60_000);
+  await expect(ada.getByRole("button", { name: "People in this file (1)", exact: true })).toBeVisible();
 
   // What Ada types reaches Grace while she reads.
   await typeInto(ada, A1, "Shared plan");
@@ -112,3 +114,97 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
 
   await remove(ada, sheet);
 });
+
+async function seeThread(page: Page, text: string) {
+  await page.bringToFront();
+  const panel = page.getByText("Comment Management", { exact: true });
+  if (!await panel.isVisible()) await page.getByRole("button", { name: "Comments", exact: true }).click();
+  await expect(panel).toBeVisible();
+  await expect(page.getByText(text, { exact: true }).filter({ visible: true }).first()).toBeVisible();
+}
+
+for (const kind of ["doc", "slide"] as const) {
+  test(`the ${kind} toolbar follows viewer, commenter and editor access in the open session`, async () => {
+    test.setTimeout(120_000);
+    const [, owner, reviewer] = accounts;
+    const { principal } = await (await reviewer.request.get(api("session"))).json();
+    const { id } = await call<{ id: string }>(owner, "office.document.create", {
+      kind, name: `Review ${kind}`, ...(kind === "doc" ? { text: "Office acceptance paragraph" } : {}),
+    });
+    const grant = (role: string) => call(owner, "drive.access.grant", { id, subject: { kind: "user", id: principal.user.id }, role });
+    try {
+      if (kind === "slide") await call(owner, "office.slide.add", { id, slides: [{ layout: "title", title: "Review" }] });
+      await grant("viewer");
+      await visit(owner, `#/file/${id}`);
+      await saved(owner, 30_000);
+      await visit(reviewer, `#/file/${id}`);
+      await saved(reviewer, 30_000);
+      const editing = reviewer.getByRole("button", { name: kind === "doc" ? "Bold" : "New slide", exact: true });
+      const addComment = reviewer.getByRole("button", { name: "Insert comment", exact: true });
+      await expect(reviewer.getByText("View only", { exact: true })).toBeVisible();
+      await expect(editing).toHaveCount(0);
+      await expect(addComment).toHaveCount(0);
+      const watermark = reviewer.getByRole("menuitem", { name: "Watermark", exact: true });
+      await menu(reviewer, "View");
+      await expect(watermark).toBeDisabled();
+      await reviewer.keyboard.press("Escape");
+      const print = reviewer.getByRole("button", { name: "Print", exact: true });
+      await expect(print).toBeEnabled();
+      if (kind === "slide") await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeHidden();
+      if (kind === "doc") await expect(reviewer.getByRole("button", { name: "Editing", exact: true })).toHaveCount(0);
+      await grant("commenter");
+      await expect(reviewer.getByText("Comment only", { exact: true })).toBeVisible();
+      await expect(addComment).toBeEnabled();
+      await expect(editing).toHaveCount(0);
+      await menu(reviewer, "View");
+      await expect(watermark).toBeDisabled();
+      await reviewer.keyboard.press("Escape");
+      if (kind === "doc") {
+        await reviewer.bringToFront();
+        const canvas = reviewer.locator(".univer-host canvas:visible").last();
+        await canvas.click({ position: { x: 550, y: 100 } });
+        await reviewer.keyboard.type("Unpermitted edit");
+        for (let i = 0; i < "Office acceptance paragraph".length; i++) await reviewer.keyboard.press("ArrowLeft");
+        // Docs opens the comment at the caret. Leave the initial caret outside the anchor when reopening the file.
+        for (const _ of "Office ") await reviewer.keyboard.press("ArrowRight");
+        for (const _ of "acceptance") await reviewer.keyboard.press("Shift+ArrowRight");
+        await addComment.click();
+        const submit = reviewer.getByRole("button", { name: "Add Comment", exact: true });
+        await expect(submit).toBeVisible();
+        await reviewer.keyboard.type("Please check this wording");
+        await submit.click();
+        const text = "Please check this wording";
+        await expect(reviewer.getByText(text, { exact: true }).first()).toBeVisible();
+        await seeThread(owner, text);
+        await owner.getByRole("button", { name: "Comments", exact: true }).click();
+        await expect(owner.getByText("Comment Management", { exact: true })).toBeHidden();
+        await owner.reload();
+        await saved(owner, 30_000);
+        await seeThread(owner, text);
+        await owner.reload();
+        await saved(owner, 30_000);
+        await seeThread(owner, text);
+        const body = (await downloadSnapshot(owner)).data.body;
+        expect(body.dataStream.trim()).toBe("Office acceptance paragraph");
+        expect(body.customDecorations).toContainEqual(expect.objectContaining({ startIndex: 7, endIndex: 16 }));
+      }
+      await grant("editor");
+      await expect(editing).toBeEnabled();
+      await menu(reviewer, "View", "Watermark", "Draft");
+      await expect.poll(async () => (await (await owner.request.get(api(`files/${id}`))).json()).watermark).toBe("Draft");
+      if (kind === "slide") await expect(reviewer.getByRole("button", { name: "+ Add slide", exact: true })).toBeVisible();
+      await grant("viewer");
+      await expect(editing).toHaveCount(0);
+      await expect(addComment).toHaveCount(0);
+      const { settings } = await call<{ settings: { key: string; version: number }[] }>(owner, "drive.access.get", { id });
+      await call(owner, "drive.access.settings.update", {
+        id, key: "take_out", value: "editor", expectedVersion: settings.find(setting => setting.key === "take_out")!.version,
+      });
+      await expect(print).toBeDisabled();
+    } finally {
+      await visit(reviewer, "#/files");
+      await visit(owner, "#/files");
+      await remove(owner, id);
+    }
+  });
+}

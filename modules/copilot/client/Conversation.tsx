@@ -132,7 +132,10 @@ function ContextChip({ resolved, selection }: ReturnType<typeof useActiveContext
   const pdfName = ((resolved?.viewState as { pdf?: { name?: string } } | undefined)?.pdf?.name ?? name).trim();
   const folderName = ((resolved?.viewState as { folder?: { name?: string } } | undefined)?.folder?.name ?? name).trim();
   const fileName = ((resolved?.viewState as { file?: { name?: string } } | undefined)?.file?.name ?? name).trim();
+  const part = (resolved?.viewState as { label?: string } | undefined)?.label;
   const text = !resolved ? t("copilot.sight.none")
+    : resolved.providerId === providerId("sites", "part") && typeof resolved.contentRefs[0]?.input.path === "string"
+      ? t("copilot.sitePart.selection", { label: part || resolved.contentRefs[0].input.path })
     : resolved.providerId === providerId("drive", "documents") ? t("copilot.sight.chooseDocuments")
     : resolved.providerId === providerId("drive", "document") ? (driveDocument(resolved) && name ? t("copilot.sight.driveDocument", { name }) : fallbackSight())
     : resolved.providerId === providerId("drive", "pdf") ? (pdfName ? t("copilot.sight.drivePdf", { name: pdfName }) : fallbackSight())
@@ -156,7 +159,9 @@ const outcomeIcon = (outcome: RunStep["outcome"]) => outcome === "done" ? <Circl
 
 function Step({ step, scoped = false }: { step: RunStep; scoped?: boolean }) {
   const t = useT();
-  const title = scoped && (step.capability === "automation.connection.read" ? t("copilot.source.read")
+  const title = step.capability === "sites.part.read" ? t("copilot.sitePart.read")
+    : step.capability === "sites.part.replace" ? t("copilot.sitePart.replace")
+    : scoped && (step.capability === "automation.connection.read" ? t("copilot.source.read")
     : step.capability === knowledgeCapabilities.search.id ? t("copilot.source.search") : undefined);
   return <li className={`cp-step cp-step-${step.outcome}`} data-capability={step.capability}>
     <Build size={18} className="cp-step-tool"/>
@@ -483,8 +488,8 @@ export function Conversation({ wide = false, onAgent: _onAgent, setupStore, priv
     if (setupStore || privateThread) return;
     const take = () => {
       const prompt = consumeSecretaryPrompt();
-      if (prompt) {
-        setDraft(prompt);
+      if (prompt !== undefined) {
+        if (prompt) setDraft(prompt);
         requestAnimationFrame(() => field.current?.focus());
       }
     };

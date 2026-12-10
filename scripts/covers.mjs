@@ -67,7 +67,7 @@ export function shouldStartCoversCompanion({ args = {}, env = {}, envFile = {}, 
   if (defined("WORKSPACE_COVERS_URL")) return false;
   const roles = defined("WORKSPACE_ROLES")?.split(",").map((r) => r.trim()).filter(Boolean);
   if (roles?.length && !roles.includes("api") && !roles.includes("worker")) return false;
-  if (selectedFeatures && !selectedFeatures.has("office") && !selectedFeatures.has("drive")) return false;
+  if (selectedFeatures && !selectedFeatures.has("office") && !selectedFeatures.has("drive") && !selectedFeatures.has("forms")) return false;
   return true;
 }
 
@@ -75,7 +75,7 @@ export function shouldStartCoversCompanion({ args = {}, env = {}, envFile = {}, 
 export function ensureCoversServiceInstalled(root, { quiet = false } = {}) {
   const serviceDir = join(root, "services", "covers");
   if (!existsSync(join(serviceDir, "package.json"))) return false;
-  if (existsSync(join(serviceDir, "node_modules", "pdfjs-dist")) && existsSync(join(serviceDir, "node_modules", "@univer-cli", "unit-screenshot"))) {
+  if (existsSync(join(serviceDir, "node_modules", "@napi-rs", "canvas")) && existsSync(join(serviceDir, "node_modules", "pdfjs-dist")) && existsSync(join(serviceDir, "node_modules", "@univer-cli", "unit-screenshot"))) {
     return true;
   }
   if (!quiet) console.log("Installing covers service dependencies (services/covers)...");
@@ -89,13 +89,13 @@ export function ensureCoversServiceInstalled(root, { quiet = false } = {}) {
   return result.status === 0;
 }
 
-/** Waits until the local covers companion answers `/health/ready` or exits. */
+/** Waits until the local covers companion answers `/health/live` or exits. */
 async function waitForCoversReady(url, child, timeoutMs = COVERS_READY_TIMEOUT_MS) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) return false;
     try {
-      const response = await fetch(`${url}/health/ready`, { signal: AbortSignal.timeout(1000) });
+      const response = await fetch(`${url}/health/live`, { signal: AbortSignal.timeout(1000) });
       if (response.ok) return true;
     } catch { /* retry until listening */ }
     await new Promise((r) => setTimeout(r, 200));
@@ -121,10 +121,8 @@ function spawnCoversProcess({ root, port, env, pageRoot }) {
 }
 
 /**
- * Starts the local covers companion when `dist-render` is built and a Chromium browser is present (reusing system
- * Chrome/Chromium/Edge or cached `chrome-headless-shell`). On a clean server with no browser installed, starts a
- * non-blocking background download of `chrome-headless-shell` into `.data/render-browser` and launches the covers
- * service once ready, so startup is never blocked and offline environments degrade cleanly.
+ * Native Form thumbnails are available as soon as the companion starts. Office rendering additionally
+ * needs its render page and Chromium; an optional background download populates the shared browser cache.
  */
 export async function startLocalCoversCompanion({
   root,
@@ -135,10 +133,7 @@ export async function startLocalCoversCompanion({
   log = (line) => console.log(line),
 } = {}) {
   const pageRoot = env.WORKSPACE_RENDER_PAGE?.trim() || envFile.WORKSPACE_RENDER_PAGE?.trim() || resolve(root, "dist-render");
-  if (!existsSync(join(pageRoot, "index.html"))) {
-    log('File covers: render page not built yet. Run "pnpm covers" to enable file covers.');
-    return { managed: false, ready: false, env: {}, children: [], stop() {} };
-  }
+  const pageReady = existsSync(join(pageRoot, "index.html"));
   if (!ensureCoversServiceInstalled(root, { quiet: true })) {
     log('File covers: could not install services/covers dependencies. Run "pnpm covers" to retry.');
     return { managed: false, ready: false, env: {}, children: [], stop() {} };
@@ -167,34 +162,19 @@ export async function startLocalCoversCompanion({
     }
   };
 
-  if (resolved.status === "found") {
-    const child = spawnCoversProcess({ root, port, env: browserEnv, pageRoot });
-    children.push(child);
-    const ready = await waitForCoversReady(url, child);
-    if (!ready) {
-      stop();
-      log('File covers: local cover service did not become ready. Run "pnpm covers" to diagnose.');
-      return { managed: false, ready: false, env: {}, children: [], stop() {} };
-    }
-    return {
-      managed: true,
-      ready: true,
-      url,
-      browserSource: resolved.source,
-      env: { WORKSPACE_COVERS_URL: url },
-      children,
-      stop,
-    };
-  }
-
-  if (!autoInstallBrowser) {
-    log('File covers: no browser found. Run "pnpm covers" to install chrome-headless-shell, or set UNIVER_RENDER_BROWSER.');
+  const child = spawnCoversProcess({ root, port, env: browserEnv, pageRoot });
+  children.push(child);
+  if (!await waitForCoversReady(url, child)) {
+    stop();
+    log('File covers: local cover service did not start. Run "pnpm covers" to diagnose.');
     return { managed: false, ready: false, env: {}, children: [], stop() {} };
   }
+  const companion = { managed: true, url, env: { WORKSPACE_COVERS_URL: url }, children, stop };
+  if (!pageReady || resolved.status === "found" || !autoInstallBrowser) {
+    return { ...companion, ready: pageReady && resolved.status === "found", browserSource: resolved.source };
+  }
 
-  // Bare-metal out-of-the-box path: return immediately so startup is never blocked, download `chrome-headless-shell`
-  // into `.data/render-browser` in the background, and launch the covers service on `port` once ready.
-  log('File covers: no local Chrome found; downloading chrome-headless-shell in the background (or run "pnpm covers" manually)...');
+  log("File covers: downloading a browser for Office previews in the background.");
   const cacheDir = browserEnv.UNIVER_RENDER_BROWSER_CACHE;
   mkdirSync(cacheDir, { recursive: true });
   void (async () => {
@@ -205,20 +185,7 @@ export async function startLocalCoversCompanion({
         env: browserEnv,
       });
       await runtime.probeUniverRenderBrowser({ executablePath: installed.executablePath });
-      if (stopped) return;
-      const child = spawnCoversProcess({
-        root,
-        port,
-        env: { ...browserEnv, UNIVER_RENDER_BROWSER: installed.executablePath },
-        pageRoot,
-      });
-      children.push(child);
-      const ready = await waitForCoversReady(url, child);
-      if (ready && !stopped) {
-        log(`File covers: ready (${installed.executablePath}).`);
-      } else {
-        if (child.exitCode === null) child.kill();
-      }
+      if (!stopped) log("File covers: browser ready for Office previews.");
     } catch (error) {
       if (!stopped) {
         log(`File covers: background browser setup skipped (${error instanceof Error ? error.message : String(error)}). Run "pnpm covers" when online, or set UNIVER_RENDER_BROWSER.`);
@@ -226,15 +193,7 @@ export async function startLocalCoversCompanion({
     }
   })();
 
-  return {
-    managed: true,
-    ready: false,
-    installing: true,
-    url,
-    env: { WORKSPACE_COVERS_URL: url },
-    children,
-    stop,
-  };
+  return { ...companion, ready: false, installing: true };
 }
 
 /** CLI entry point for `pnpm covers [install|status] [--download]`. */

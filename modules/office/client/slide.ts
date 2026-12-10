@@ -1,4 +1,4 @@
-import { ArrangeTypeEnum, HorizontalAlign, IAuthzIoService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
+import { ArrangeTypeEnum, CommandType, CustomCommandExecutionError, HorizontalAlign, IAuthzIoService, ICommandService, IImageIoService, IMentionIOService, IPermissionService, IUndoRedoService, mergeLocales, Univer, VerticalAlign } from "@univerjs/core";
 import { UnitAction } from "@univerjs/protocol";
 import { FUniver } from "@univerjs/core/facade";
 import { ShapeTypeEnum } from "@univerjs-pro/engine-shape";
@@ -34,6 +34,7 @@ import "@univerjs-pro/slides-chart-ui/lib/index.css";
 import "@univerjs-pro/slides-table-ui/lib/index.css";
 import "@univerjs-pro/slides-thread-comment-ui/lib/index.css";
 import "@univerjs-pro/slides-print/lib/index.css";
+import "./slide.css";
 import "@univerjs/ui/facade";
 import "@univerjs/watermark/facade";
 import "@univerjs-pro/engine-chart/facade";
@@ -205,14 +206,14 @@ export const phone = true;
 export const mount: MountEditor<SlideSession> = async (container, file, data, options) => {
   const { locale, formFactor } = options;
   const placed = editorLocale(locale);
-  const resolvedLicense = resolveLicense();
+  const resolvedLicense = resolveLicense(Boolean(options.collaboration));
   // The content's language is the document's own, set on it, not the reader's (GLB-035).
   if (options.collaboration && !options.presentation) markContentLanguage(container, file.id);
   // A document collaborated on through the workspace server (W8) is loaded from it instead of made here.
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const type = univerLocale(locale);
   const packs = await localePacks[packLanguage(locale)]();
-  const phone = await phoneFor(formFactor, () => import("./phone.slide"));
+  const phone = !options.readOnly && await phoneFor(formFactor, () => import("./phone.slide"));
   const joined = together && await together.collaborationPlugins("slide", container, true, file.protected, file.id, options.view, options.presentation, file.capabilities);
   const [resolvedLocale, editorLicense] = await Promise.all([placed, resolvedLicense]);
   const univer = new Univer({
@@ -237,7 +238,8 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     univer.registerPlugin(UniverDrawingPlugin, { override: together ? [[IImageIoService, null]] : [] });
     univer.registerPlugin(UniverDrawingUIPlugin);
     univer.registerPlugin(UniverSlidesPlugin);
-    univer.registerPlugin(UniverSlidesUIPlugin, { editor: { enabled: !options.readOnly } });
+    // Chart, table and shape renderers use the Slides UI services even when the original is read-only.
+    univer.registerPlugin(UniverSlidesUIPlugin);
     // The rest follows the Univer `all-unit` example: charts and tables, comments, then print.
     univer.registerPlugin(UniverSlidesChartPlugin);
     univer.registerPlugin(UniverSlidesChartUIPlugin);
@@ -341,7 +343,15 @@ export const mount: MountEditor<SlideSession> = async (container, file, data, op
     };
 
     const permissionService = injector.get(IPermissionService);
-    if (options.readOnly) setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
+    if (options.readOnly) {
+      setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Edit, false);
+      setSlidePermissionValue(permissionService, file.id, file.id, UnitAction.Comment, false);
+      injector.get(ICommandService).beforeCommandExecuted(command => {
+        if (command.type === CommandType.MUTATION && command.params && "unitId" in command.params && command.params.unitId === file.id) {
+          throw new CustomCommandExecutionError("This presentation is read-only.");
+        }
+      });
+    }
 
     return {
       api, commands: commandBridge(univer),

@@ -89,3 +89,43 @@ test("renders page 1 of a PDF and refuses invalid PDF bytes with 422", {
   });
   assert.equal(bad.statusCode, 422);
 });
+
+test("captures the saved Site home and stylesheet with scripts disabled", {
+  skip: !process.env.WORKSPACE_RENDER_PAGE,
+}, async (context) => {
+  const service = serveCovers({ pageRoot: process.env.WORKSPACE_RENDER_PAGE! });
+  context.after(() => service.close());
+  const draw = async (title: string, css: string, script = "") => {
+    const files = [
+      { path: "index.html", type: "text/html", content: '<link rel="stylesheet" href="style.css"><h1>' + title + "</h1>" + script },
+      { path: "style.css", type: "text/css", content: css },
+    ].map(file => ({ ...file, content: Buffer.from(file.content).toString("base64") }));
+    const reply = await service.inject({ method: "POST", url: "/cover/site", payload: { files } });
+    assert.equal(reply.statusCode, 200, reply.statusCode === 200 ? undefined : reply.body);
+    assert.equal(reply.headers["content-type"], "image/webp");
+    assert.equal(reply.rawPayload.toString("ascii", 8, 12), "WEBP");
+    return reply.rawPayload;
+  };
+  const before = await draw("First edition", "body { background: blue }");
+  assert.deepEqual(await draw("First edition", "body { background: blue }", "<script>document.body.remove()</script>"), before);
+  assert.notDeepEqual(await draw("First edition", "body { background: green }"), before);
+  assert.notDeepEqual(await draw("Second edition", "body { background: blue }"), before);
+});
+
+test("draws Form WebP covers without a render page or Chromium", async (context) => {
+  const service = serveCovers({ pageRoot: "/nonexistent/form-cover-page" });
+  context.after(() => service.close());
+  const draw = (title: string) => service.inject({ method: "POST", url: "/cover/form", payload: {
+    title: "Equipment request", accentColor: "#673ab7", backgroundColor: "#f0ebf8",
+    questions: [{ type: "short_answer", title, required: true }],
+  } });
+  assert.equal((await service.inject("/health/ready")).statusCode, 503);
+  const first = await draw("Contact");
+  const updated = await draw("Department and contact");
+  assert.equal(first.statusCode, 200);
+  assert.equal(updated.statusCode, 200);
+  assert.equal(updated.headers["content-type"], "image/webp");
+  assert.equal(updated.rawPayload.toString("ascii", 8, 12), "WEBP");
+  assert.notDeepEqual(first.rawPayload, updated.rawPayload);
+  assert.deepEqual(updated.rawPayload, (await draw("Department and contact")).rawPayload);
+});

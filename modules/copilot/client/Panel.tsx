@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useModelsConfigured } from "@open-workspace/client-core/account";
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
+import { watchSecretaryRequests } from "@open-workspace/client-core/surface";
 import { useT } from "@open-workspace/client-core/i18n";
 import {
   ArrowLeft,
@@ -45,6 +46,7 @@ export default function Panel({ close, expanded, toggleExpand }: SidePanelProps)
   const [toolsOpen, setToolsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<PersonalSettingsTab>();
   const toolsRef = useRef<HTMLDivElement>(null);
+  useEffect(() => watchSecretaryRequests(() => { setToolsOpen(false); setView("conversation"); }), []);
 
   useEffect(() => {
     if (!modelsConfigured && view === "briefing") setView("conversation");

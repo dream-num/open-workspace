@@ -182,8 +182,14 @@
 }
 
 .fm-form-card-top {
-  height: 8px;
-  background: var(--fm-card-accent, var(--ow-color-tertiary));
+  position: relative;
+  display: grid;
+  place-items: center;
+  color: var(--fm-card-accent, #673ab7);
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  text-decoration: none;
+  background: var(--ow-color-surface-container-low);
 }
 
 .fm-form-card-body {

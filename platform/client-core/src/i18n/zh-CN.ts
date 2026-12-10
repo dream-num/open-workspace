@@ -744,6 +744,8 @@ export default {
   "workspace.mention.willNotifyMany": "{count, plural, other {# 人}}将在 {seconds, plural, other {# 秒}}后收到通知",
   "workspace.mention.undo": "撤销",
   "workspace.mention.undone": "已撤销，未通知任何人。",
+  "workspace.mention.undoneDelivered": "{count, plural, one {已撤销。{name}不会收到提及通知，但仍可看到这条消息。} other {已撤销。不会发送提及通知，但对方仍可看到这条消息。}}",
+  "workspace.mention.undoKeys": "按 {keys} 撤销",
   "workspace.mention.tooLate": "来不及撤销：对方已收到通知。",
   "workspace.recipients.me": "我",
   "workspace.recipients.inside": "人员和对话",

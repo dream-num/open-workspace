@@ -30,9 +30,19 @@ const ASK_AFTER_MS = [300, 1000, 2500];
 /** How long the word after an Undo, or after one that came too late, stays. */
 const AFTERWORD_MS = 4000;
 
-export function MentionNotice({ app, resource, onUndone }: NoticeScope & {
+/** Undo from the keyboard, wherever the focus is, while the notice shows: the delay is short and the button far. */
+const UNDO_KEYS = "Alt+Shift+Z";
+
+export function MentionNotice({ app, resource, onUndone, delivered, above }: NoticeScope & {
   /** Called with the mentions an Undo took back, for an app that also takes the name out of what it shows. */
   onUndone?(mentions: PendingMention[]): void;
+  /**
+   * The app delivered what the mention is written in at once and holds only the mention's own alert, as Chat does
+   * with a message: after an Undo the notice then says so, instead of saying that nobody was notified.
+   */
+  delivered?: boolean;
+  /** Pixels from the bottom of the window, where the app keeps something of its own there, as Chat its composer. */
+  above?: number;
 }) {
   const t = useT();
   const signedIn = Boolean(useSession()?.principal);
@@ -41,7 +51,7 @@ export function MentionNotice({ app, resource, onUndone }: NoticeScope & {
   const [ahead, setAhead] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [afterword, setAfterword] = useState<"workspace.mention.undone" | "workspace.mention.tooLate">();
+  const [afterword, setAfterword] = useState<{ id: "workspace.mention.undone" | "workspace.mention.undoneDelivered" | "workspace.mention.tooLate"; params?: Record<string, string | number> }>();
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
 
@@ -97,17 +107,35 @@ export function MentionNotice({ app, resource, onUndone }: NoticeScope & {
     setHeld((current) => current.filter((mention) => !asked.some((one) => one.id === mention.id)));
     setBusy(false);
     // One the server had begun to tell, or had told, can no longer be taken back: say so instead of pretending.
-    setAfterword(undone.length === asked.length ? "workspace.mention.undone" : "workspace.mention.tooLate");
+    const people = new Map(undone.map((mention) => [mention.person.id, mention.person.name]));
+    setAfterword(undone.length !== asked.length ? { id: "workspace.mention.tooLate" }
+      : delivered ? { id: "workspace.mention.undoneDelivered", params: { count: people.size, name: [...people.values()][0] ?? "" } } : { id: "workspace.mention.undone" });
     if (undone.length) onUndone?.(undone);
   }
+  const undoNow = useRef(undo);
+  undoNow.current = undo;
+  useEffect(() => {
+    if (!waiting) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey || event.code !== "KeyZ") return;
+      event.preventDefault();
+      void undoNow.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [waiting]);
+  // What is read out names the people and the seconds left when they were first shown; it changes with the people, not with the clock.
+  const said = useRef<{ key: string; text: string }>({ key: "", text: "" });
 
-  if (!notice && !afterword) return null;
   const text = notice ? noticeText(notice) : undefined;
-  // Read out once per set of people, not once a second: the seconds that tick are for the eye.
-  const spoken = notice ? t(text!.id, { ...text!.params, seconds: Math.max(1, Math.ceil((notice.mentions[0].dueAt - notice.mentions[0].createdAt) / 1000)) }) : t(afterword!);
-  return <div className="mention-notice" data-testid="mention-notice">
-    <span className="sr-only" role="status" aria-live="polite">{spoken}</span>
-    <span className="mention-notice-text" aria-hidden="true">{notice ? t(text!.id, text!.params) : t(afterword!)}</span>
-    {notice && <button type="button" className="mention-notice-undo" disabled={busy} onClick={() => void undo()}>{t("workspace.mention.undo")}</button>}
-  </div>;
+  const spokenKey = notice ? notice.mentions.map((mention) => mention.id).join(" ") : afterword ? afterword.id : "";
+  if (said.current.key !== spokenKey) said.current = { key: spokenKey, text: notice ? `${t(text!.id, text!.params)}. ${t("workspace.mention.undoKeys", { keys: UNDO_KEYS })}` : afterword ? t(afterword.id, afterword.params) : "" };
+  // The live region stays in the page and only its text changes: a region made together with its text is often not read out.
+  return <>
+    <span className="sr-only" role="status" aria-live="polite" data-testid="mention-notice-status">{said.current.text}</span>
+    {(notice || afterword) && <div className="mention-notice" data-testid="mention-notice" style={above !== undefined ? { bottom: above } : undefined}>
+      <span className="mention-notice-text" aria-hidden="true">{notice ? t(text!.id, text!.params) : t(afterword!.id, afterword!.params)}</span>
+      {notice && <button type="button" className="mention-notice-undo" disabled={busy} aria-keyshortcuts={UNDO_KEYS} title={t("workspace.mention.undoKeys", { keys: UNDO_KEYS })} onClick={() => void undo()}>{t("workspace.mention.undo")}</button>}
+    </div>}
+  </>;
 }

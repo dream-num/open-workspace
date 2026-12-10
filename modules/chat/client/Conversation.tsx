@@ -1258,7 +1258,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
     {toast && <div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>}
-    <MentionNotice app="chat" resource={{ type: "chat.conversation", id }}/>
+    {/* The message is delivered at once and only the mention's own alert is held (the owner, 2026-12-10); above the composer. */}
+    <MentionNotice app="chat" resource={{ type: "chat.conversation", id }} delivered above={136}/>
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.remove(id); onLeft(); }}/>}
     {dialog === "ephemeralTimers" && ephemeralPolicy && <EphemeralTimerDialog conversation={view} policy={ephemeralPolicy} onClose={() => setDialog(undefined)}

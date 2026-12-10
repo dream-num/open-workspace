@@ -22,7 +22,7 @@ export function postgresMail(database: PostgresDatabase): MailRepository {
       const value = JSON.stringify(row);
       const result = expected === null
         ? await on.query("INSERT INTO mail_send_holds (workspace_id,id,mailbox,draft,state,record,task,undo_until) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING", [row.workspace, row.send, row.mailbox, row.draft ?? null, row.state, value, row.task, row.undoUntil])
-        : await on.query("UPDATE mail_send_holds SET state=$1,record=$2 WHERE workspace_id=$3 AND id=$4 AND state=$5", [row.state, value, row.workspace, row.send, expected]);
+        : await on.query("UPDATE mail_send_holds SET state=$1,record=$2,task=$3 WHERE workspace_id=$4 AND id=$5 AND state=$6", [row.state, value, row.task, row.workspace, row.send, expected]);
       return result.rowCount === 1;
     },
     async starOperation(on, workspace, key) {

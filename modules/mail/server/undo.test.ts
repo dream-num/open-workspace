@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
 import { MAIL_UNDO_MS } from "@open-workspace/mail-contracts";
 import { sealer } from "@open-workspace/server-core/config/sealer";
 import { createTasks } from "@open-workspace/server-core/tasks";
 import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
 import type { MailSendRecord } from "./repository.ts";
 import { memoryMail } from "./memory.ts";
-import { undoableMail, type HeldInput } from "./undo.ts";
+import { reserveSmtpData, sendVersion, undoableMail, type HeldInput } from "./undo.ts";
 
 const caller: ExecutionContext = { workspace: "home", actor: { kind: "person", id: "writer", name: "Writer" }, channel: "http", scopes: ["read", "write"], requestId: "request" };
 const mailbox = "writer@example.test";
@@ -53,5 +54,36 @@ test("undo permanently stops a queued send, and a restarted worker delivers an u
   await restart.tasks.tick();
   await restart.tasks.idle();
   assert.deepEqual(sent, ["second"]);
+  assert.equal((await outbox.replay(caller, mailbox, "second", sendVersion(["mail.draft.send", input("second").input])))?.task, second.task);
+  await assert.rejects(outbox.replay(caller, mailbox, "second", "different-request"), { code: "conflict" });
   assert.equal((await repository.hold("home", "second"))?.sealed, undefined);
+});
+
+test("reconciliation after a purged task never submits SMTP DATA twice", async () => {
+  const repository = memoryMail(), jobs = memoryTasks();
+  let clock = 1000, accepted = 0;
+  const now = () => clock;
+  const tasks = createTasks({ repository: jobs, now });
+  const send = "smtp-without-final-reply";
+  const outbox = undoableMail(repository, tasks, sealer(Buffer.alloc(32, 2)), undefined, now, async () => {
+    await repository.addSend({ workspace: caller.workspace, user: caller.actor.id, mailbox, from: mailbox, id: send,
+      messageId: "one@example.test", fingerprint: "body", kind: "new", state: "pending", createdAt: clock, updatedAt: clock });
+    await reserveSmtpData(repository, caller.workspace, send);
+    accepted++;
+    throw new WorkspaceError("conflict", "Final SMTP response unavailable.");
+  });
+  const held = await outbox.schedule(caller, mailbox, send, { capability: "mail.message.send", input: { mailbox, send }, version: "body" });
+  clock = held.undoUntil;
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await outbox.status(caller, mailbox, send)).uncertain, true);
+  await jobs.purge(++clock);
+  assert.equal(await tasks.get(held.task), undefined);
+  assert.equal((await outbox.status(caller, mailbox, send)).uncertain, true);
+  const resumed = await outbox.retry(caller, mailbox, send);
+  assert.notEqual(resumed.task, held.task);
+  await tasks.tick();
+  await tasks.idle();
+  assert.equal((await tasks.get(resumed.task))?.state, "failed");
+  assert.equal(accepted, 1);
 });

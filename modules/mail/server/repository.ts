@@ -266,6 +266,8 @@ export interface MailHold {
   state: "waiting" | "sending" | "cancelled" | "finished";
   /** Sealed private input, erased when cancelled or finished. */
   sealed?: string;
+  /** Set immediately before SMTP DATA leaves the process; a lost final reply cannot be retried safely. */
+  smtpStarted?: boolean;
 }
 
 export interface MailRepository {

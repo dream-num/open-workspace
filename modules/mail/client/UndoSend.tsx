@@ -6,7 +6,31 @@ import { X } from "@open-workspace/client-core/ui/icons";
 import { mailApi } from "./api";
 import type { Draft } from "./drafts";
 
-export interface PendingSend { receipt: HeldSend; draft: Draft }
+export interface PendingSend { receipt: HeldSend; mailbox: string; draft?: Draft }
+
+/** Only receipts survive a closed tab. Mail content stays in the provider draft. */
+export function pendingSends(storage: Storage, owner: string) {
+  const prefix = "ow-mail.outbox." + encodeURIComponent(owner) + ".";
+  return {
+    read(): PendingSend[] {
+      const found: PendingSend[] = [];
+      for (let index = 0; index < storage.length; index++) {
+        const key = storage.key(index);
+        if (!key?.startsWith(prefix)) continue;
+        try {
+          const { mailbox, receipt } = JSON.parse(storage.getItem(key) ?? "null");
+          if (typeof mailbox === "string" && typeof receipt?.send === "string" && key === prefix + receipt.send)
+            found.push({ mailbox, receipt: { ...receipt, remainingMs: 0 } });
+        } catch { /* Ignore an incomplete receipt from an older tab. */ }
+      }
+      return found;
+    },
+    put(mailbox: string, receipt: HeldSend) {
+      try { storage.setItem(prefix + receipt.send, JSON.stringify({ mailbox, receipt })); } catch { /* This tab still tracks delivery. */ }
+    },
+    remove(send: string) { storage.removeItem(prefix + send); },
+  };
+}
 
 export function UndoSend({ pending, visible, inMailbox, dismiss, restored, ended, problem }: {
   pending: PendingSend; visible: boolean; inMailbox: boolean; dismiss: () => void; restored: () => void;
@@ -18,7 +42,7 @@ export function UndoSend({ pending, visible, inMailbox, dismiss, restored, ended
   const [uncertain, setUncertain] = useState(false);
   const actions = useRef({ dismiss, restored, ended, problem });
   actions.current = { dismiss, restored, ended, problem };
-  const { draft, receipt } = pending;
+  const { mailbox, receipt } = pending;
   const expires = useRef(performance.now() + receipt.remainingMs);
   useEffect(() => {
     if (!visible) return;
@@ -46,7 +70,7 @@ export function UndoSend({ pending, visible, inMailbox, dismiss, restored, ended
     let timer: number;
     const check = async () => {
       try {
-        const result = await mailApi.heldStatus(draft.from, receipt.send);
+        const result = await mailApi.heldStatus(mailbox, receipt.send);
         if (!active) return;
         if (result.uncertain) { setUncertain(true); return; }
         if (result.outcome || result.error || result.state === "cancelled") {
@@ -55,24 +79,26 @@ export function UndoSend({ pending, visible, inMailbox, dismiss, restored, ended
         }
       } catch (failure) {
         if (!active) return;
-        if ((failure as { code?: string }).code === "forbidden") { actions.current.ended(undefined, errorText(failure)); return; }
+        const code = (failure as { code?: string }).code;
+        if (code === "not_found") { actions.current.ended(); return; }
+        if (code === "forbidden" || code === "unauthenticated") { actions.current.problem(errorText(failure)); return; }
       }
       if (active) timer = window.setTimeout(check, 1500);
     };
     timer = window.setTimeout(check, Math.max(0, expires.current - performance.now()));
     return () => { active = false; clearTimeout(timer); };
-  }, [draft.from, receipt, uncertain]);
+  }, [mailbox, receipt, uncertain]);
   async function undo() {
     if (busy) return;
     setBusy(true);
     try {
-      await mailApi.undo(draft.from, receipt.send);
+      await mailApi.undo(mailbox, receipt.send);
       actions.current.restored();
     } catch (failure) {
       actions.current.dismiss();
       // A lost cancellation response can still mean the worker was stopped.
       try {
-        const state = await mailApi.heldStatus(draft.from, receipt.send);
+        const state = await mailApi.heldStatus(mailbox, receipt.send);
         if (state.state === "cancelled") { actions.current.restored(); return; }
       } catch { /* The original refusal is the reason the user needs. */ }
       setBusy(false);
@@ -83,7 +109,7 @@ export function UndoSend({ pending, visible, inMailbox, dismiss, restored, ended
     <span role="status">{t("mail.web.checkDelivery")}</span>
     <button type="button" className="ml-text-button" disabled={busy} onClick={async () => {
       setBusy(true);
-      try { await mailApi.retryHeld(draft.from, receipt.send); setUncertain(false); }
+      try { await mailApi.retryHeld(mailbox, receipt.send); setUncertain(false); }
       catch (failure) { actions.current.problem(errorText(failure)); }
       finally { setBusy(false); }
     }}>{t("mail.compose.tryAgain")}</button>

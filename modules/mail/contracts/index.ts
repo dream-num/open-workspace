@@ -583,7 +583,7 @@ export interface MailProvider {
    * Sends as the mailbox. With `retry`, a send that timed out before is looked for by its Message-ID first: one
    * submitted already is answered as found and not submitted again; one left unsubmitted is discarded (MAIL-021).
    */
-  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean; authorize?: () => Promise<void> }): Promise<SendOutcome>;
+  send(workspace: string, mailbox: string | MailboxAccess, message: OutgoingMessage, options?: { retry?: boolean; authorize?: () => Promise<void>; beforeSmtpData?: () => Promise<void> }): Promise<SendOutcome>;
   /** Conditions the provider cannot answer on its server, each with why (MAIL-027). The rest it answers. */
   readonly unsupportedConditions?: Partial<Record<MailCondition, string>>;
   /** Finds mail in a folder or the whole mailbox, on the provider's server (MAIL-027), newest first. */

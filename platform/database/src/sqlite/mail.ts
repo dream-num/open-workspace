@@ -49,7 +49,7 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
   const holdByTask = sql("SELECT record FROM mail_send_holds WHERE workspace_id=? AND task=?");
   const heldDraft = sql("SELECT 1 FROM mail_send_holds WHERE workspace_id=? AND mailbox=? AND draft=? AND state IN ('waiting','sending')");
   const insertHold = sql("INSERT INTO mail_send_holds (workspace_id,id,mailbox,draft,state,record,task,undo_until) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
-  const updateHold = sql("UPDATE mail_send_holds SET state=?,record=? WHERE workspace_id=? AND id=? AND state=?");
+  const updateHold = sql("UPDATE mail_send_holds SET state=?,record=?,task=? WHERE workspace_id=? AND id=? AND state=?");
   const createStar = sql("INSERT INTO mail_star_operations(workspace_id,id,revision,record) VALUES (?,?,?,?) ON CONFLICT DO NOTHING");
   const updateStar = sql("UPDATE mail_star_operations SET revision=?,record=? WHERE workspace_id=? AND id=? AND revision=?");
   const deleteStar = sql("DELETE FROM mail_star_operations WHERE workspace_id=? AND id=? AND revision=?");
@@ -100,7 +100,7 @@ export function sqliteMail(database: SqliteDatabase): MailRepository {
     putHold(row, expected) {
       const value = JSON.stringify(row);
       return (expected === null ? insertHold.run(row.workspace, row.send, row.mailbox, row.draft ?? null, row.state, value, row.task, row.undoUntil)
-        : updateHold.run(row.state, value, row.workspace, row.send, expected)).changes === 1;
+        : updateHold.run(row.state, value, row.task, row.workspace, row.send, expected)).changes === 1;
     },
     starOperation(workspace, key) {
       const row = star.get(workspace, key) as { record: string } | undefined;

@@ -1,7 +1,7 @@
 import type { Tasks } from "@open-workspace/server-core/tasks";
 import type { Sealer } from "@open-workspace/server-core/config/sealer";
 import type { HeldSend } from "@open-workspace/mail-contracts";
-import { sendVersion, undoableMail, type SendCapability } from "./undo.ts";
+import { reserveSmtpData, sendVersion, undoableMail, type SendCapability } from "./undo.ts";
 import { proofreadingChanges } from "./proofreading.ts";
 import { messageStars } from "./stars.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -702,7 +702,7 @@ export function createMail(deps: {
             .replace(/'/g, "&#39;");
           effectiveHtml = `<p data-ai-disclosure="true"><strong>[${escapedLabel} — Sent by AI assistant]</strong></p>${effectiveHtml}`;
         }
-        await deps.aiDisclosure?.recordDisclosure({
+        if (!options.hold) await deps.aiDisclosure?.recordDisclosure({
           workspace: context.workspace,
           resourceType: "mail.message",
           resourceId: id,
@@ -843,6 +843,7 @@ export function createMail(deps: {
         holdToConfirmed(context, confirmedSend(from, message, current.senderGrant));
       } : undefined;
       // BP22: organization-wide outgoing SMTP gateway for external recipients when enabled on Stalwart.
+      const beforeSmtpData = options.dispatch ? () => reserveSmtpData(repository, context.workspace, id) : undefined;
       const gateway = target.mailbox.provider === "stalwart" ? await settings.gateway(context.workspace) : undefined;
       const allRecipients = [...new Set([...effectiveMessage.to, ...effectiveMessage.cc ?? [], ...effectiveMessage.bcc ?? []])];
       if (uniqueMatchedGroups.length > 0 && allRecipients.length === 0) {
@@ -860,7 +861,7 @@ export function createMail(deps: {
           const pinned = await resolveGatewayHost(gateway.host, { allowLoopback: await settings.mode(context.workspace) === "test" });
           const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw, beforeSmtpData);
           const accepted = gwOutcomes.filter((r) => r.state === "accepted").length;
           outcome = {
             send: id, messageId: record.messageId,
@@ -882,12 +883,12 @@ export function createMail(deps: {
           );
           const raw = writeMessage({ ...effectiveMessage, messageId: record.messageId, from }, await loadAttachments());
           const creds = gateway.user && gateway.secret ? { user: gateway.user, secret: gateway.secret } : undefined;
-          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw);
+          const gwOutcomes = await smtpGatewaySend({ host: pinned.host, port: gateway.port, security: gateway.security, lookup: pinned.lookup }, creds, from, routedExternal, raw, beforeSmtpData);
           const merged = [...localOutcome.recipients, ...gwOutcomes];
           const accepted = merged.filter((r) => r.state === "accepted").length;
           outcome = { ...localOutcome, recipients: merged, state: accepted === merged.length ? "submitted" : accepted ? "partial" : "refused" };
         } else {
-          outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...effectiveMessage, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize });
+          outcome = await providerFor(target.mailbox.provider).send(context.workspace, target.access, { ...effectiveMessage, send: id, messageId: record.messageId, from }, { retry: Boolean(kept), authorize, beforeSmtpData });
         }
       }
     } catch (error) {

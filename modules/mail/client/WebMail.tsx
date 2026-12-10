@@ -1,4 +1,4 @@
-import { UndoSend, type PendingSend } from "./UndoSend";
+import { UndoSend, pendingSends, type PendingSend } from "./UndoSend";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { AccountMenu } from "@open-workspace/client-core/AccountMenu";
 import { useSession } from "@open-workspace/client-core/account";
@@ -590,6 +590,9 @@ export default function WebMail({ app, route }: AppPageProps) {
   const [pending, setPending] = useState<PendingSend[]>([]);
   const [undoId, setUndoId] = useState<string>();
   const [restored, setRestored] = useState<{ send: string; error?: string }>();
+  const outboxOwner = JSON.stringify([who?.principal?.workspace?.id ?? DEFAULT_WORKSPACE, me]);
+  const savedReceipts = useMemo(() => pendingSends(localStorage, outboxOwner), [outboxOwner]);
+  useEffect(() => { setPending(savedReceipts.read()); setUndoId(undefined); }, [savedReceipts]);
   const openingDraft = useRef(0);
   const composer = useRef<ComposerHandle>(null);
   const [notice, setNotice] = useState("");
@@ -1179,10 +1182,14 @@ export default function WebMail({ app, route }: AppPageProps) {
       {aiPanel && address && <MailAiPanel mailbox={address} messageId={selectedMessage} subject={visibleThread?.subject} assistant={status?.assistant} onClose={() => setAiPanel(false)}/>}
     </div>
     {pending.map(entry => {
-      const { receipt, draft: original } = entry;
-      const remove = () => setPending(current => current.filter(item => item.receipt.send !== receipt.send));
+      const { receipt, mailbox, draft: original } = entry;
+      const remove = () => {
+        savedReceipts.remove(receipt.send);
+        setPending(current => current.filter(item => item.receipt.send !== receipt.send));
+      };
       const dismiss = () => setUndoId(current => current === receipt.send ? undefined : current);
       const restore = (error?: string) => {
+        if (!original) { if (error) setNotice(error); return; }
         const recovered = { ...original, send: newSend() };
         if (!drafts.get(original.from) && draft?.from !== original.from) drafts.put(recovered);
         if (!draft && original.from === address) {
@@ -1191,12 +1198,12 @@ export default function WebMail({ app, route }: AppPageProps) {
           setDraft(recovered);
         } else if (error) setNotice(error);
       };
-      return <UndoSend key={receipt.send} pending={entry} inMailbox={address === original.from} visible={undoId === receipt.send && address === original.from}
+      return <UndoSend key={receipt.send} pending={entry} inMailbox={address === mailbox} visible={Boolean(original) && undoId === receipt.send && address === mailbox}
         dismiss={dismiss} problem={setNotice} restored={() => { dismiss(); remove(); restore(); setFolderVersion(value => value + 1); }}
         ended={(outcome, failure) => {
           remove(); dismiss();
           if (failure) restore(failure);
-          if (original.from !== address) return;
+          if (mailbox !== address) return;
           const refused = outcome?.recipients.filter(recipient => recipient.state === "refused").map(recipient => recipient.address);
           if (refused?.length) setNotice(t("mail.web.sentExcept", { addresses: refused.join(", ") }));
           setThreadVersion(value => value + 1);
@@ -1215,7 +1222,8 @@ export default function WebMail({ app, route }: AppPageProps) {
       onSent={(receipt, submitted) => {
         if (drafts.get(submitted.from)?.send === submitted.send) drafts.remove(submitted.from);
         setDraft(current => current?.send === submitted.send ? undefined : current);
-        setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, draft: submitted }]);
+        savedReceipts.put(submitted.from, receipt);
+        setPending(list => [...list.filter(entry => entry.receipt.send !== receipt.send), { receipt, mailbox: submitted.from, draft: submitted }]);
         setUndoId(receipt.send);
         setNotice("");
       }}

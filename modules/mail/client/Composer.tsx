@@ -84,7 +84,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [closing, setClosing] = useState(false);
   const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.messages?.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
-  const save = () => {
+  const save = (reportFailure = false) => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
       const now = latest.current;
       if (!keeps || done.current || (now.synced && !now.messages?.length) || !written(now)) return now;
@@ -119,6 +119,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         return next;
       } catch (failure) {
         setSaved({ problem: errorText(failure) });
+        if (reportFailure) setProblem(errorText(failure));
         return undefined;
       }
     });
@@ -280,7 +281,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     setProblem("");
     // Wait for the provider's current attachment IDs before sending from either compose mode.
     const saveFirst = (keeps && !mergeMode) || draft.mode === "draft";
-    const kept = saveFirst ? await save() : await saving.current;
+    const kept = saveFirst ? await save(true) : await saving.current;
     if (saveFirst && !kept) { setSending(false); return; }
     const ready = latest.current;
     const files = {

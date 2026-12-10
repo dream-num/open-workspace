@@ -1141,6 +1141,8 @@ export default {
   "chat.capture.discard": "Discard",
   "chat.capture.rerecord": "Re-record",
   "chat.capture.review": "Your recording",
+  "chat.capture.back": "Back to conversation",
+  "chat.capture.ready": "Your recording is ready to add",
   "chat.capture.atLimit": "Recording stopped at the limit of {limit}.",
   "chat.capture.noMicrophone": "Recording without your microphone: the browser didn't allow it.",
   "chat.capture.inCall": "Use the meeting's recording, which tells everyone",

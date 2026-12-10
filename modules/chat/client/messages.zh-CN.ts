@@ -1144,6 +1144,8 @@ export default {
   "chat.capture.discard": "放弃",
   "chat.capture.rerecord": "重新录制",
   "chat.capture.review": "你的录屏",
+  "chat.capture.back": "返回会话",
+  "chat.capture.ready": "录屏已就绪，可以添加",
   "chat.capture.atLimit": "已达到 {limit} 的时长上限，录制已停止。",
   "chat.capture.noMicrophone": "浏览器未允许使用麦克风，本次录制没有讲解声音。",
   "chat.capture.inCall": "请使用会议录制，它会告知所有参会者",

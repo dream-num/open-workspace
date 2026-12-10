@@ -74,6 +74,27 @@ export interface StoredChatInvitation {
   respondedAt?: number;
 }
 
+/** A person's custom sidebar section in Chat (migration 828). */
+export interface StoredChatSection {
+  workspace: string;
+  id: string;
+  user: string;
+  name: string;
+  position: number;
+  collapsed: boolean;
+  createdAt: number;
+  changedAt: number;
+}
+
+/** Single-membership mapping of one conversation into one personal custom section (migration 828). */
+export interface StoredChatSectionItem {
+  workspace: string;
+  user: string;
+  conversation: string;
+  section: string;
+  assignedAt: number;
+}
+
 export interface StoredMember {
   workspace: string;
   conversation: string;
@@ -875,6 +896,15 @@ export interface ChatRepository {
   putLinkPreviewCache(entry: StoredLinkPreviewCache): Promise<void>;
   deleteLinkPreviewCacheByImage(workspace: string, imageKey: string): Promise<void>;
   linkPreviewImageReferences(workspace: string, imageKey: string): Promise<number>;
+
+  /** Personal custom sidebar sections and conversation assignments (migration 828). */
+  sections(workspace: string, user: string): Promise<StoredChatSection[]>;
+  section(workspace: string, user: string, id: string): Promise<StoredChatSection | undefined>;
+  putSection(entry: StoredChatSection): Promise<void>;
+  deleteSection(workspace: string, user: string, id: string): Promise<boolean>;
+  reorderSections(workspace: string, user: string, orderedIds: string[], changedAt: number): Promise<void>;
+  sectionItems(workspace: string, user: string): Promise<StoredChatSectionItem[]>;
+  setSectionItem(workspace: string, user: string, conversation: string, section: string | null, assignedAt: number): Promise<void>;
 }
 
 /** The database layer answers it, and the server entry binds it. */

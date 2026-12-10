@@ -9,13 +9,12 @@ import { test } from "node:test";
 
 const uploadsUrl = new URL("./uploads.ts", import.meta.url).href;
 
-// uploads.ts imports ./apps (bundler extensionless path) and ./ui/icons (TSX icon barrel).
-// Stub those two modules while loading uploads.ts so Node's test runner executes the real helpers.
+// Inject the installed kinds and visual marks so Node exercises the same classification as the client.
 const hooks = registerHooks({
   resolve(specifier, context, nextResolve) {
     if (context.parentURL === uploadsUrl) {
       if (specifier === "./apps") return { url: "mock:client-core-apps", shortCircuit: true };
-      if (specifier === "./ui/icons") return { url: "mock:client-core-icons", shortCircuit: true };
+      if (specifier === "./attachment-icons") return { url: "mock:client-core-icons", shortCircuit: true };
     }
     return nextResolve(specifier, context);
   },
@@ -38,10 +37,7 @@ const hooks = registerHooks({
       return {
         format: "module",
         shortCircuit: true,
-        source: [
-          "File", "FileArchive", "FileAudio", "FileCode", "FileImage",
-          "FileText", "FileVideo", "FileType", "Sheet", "Slideshow",
-        ].map((name) => `export function ${name}() { return null; }`).join("\n"),
+        source: 'export const attachmentIcons = Object.fromEntries("sheet doc slide md pdf txt image svg video audio code data archive email calendar contact unknown".split(" ").map(family => [family, { displayName: family }]));',
       };
     }
     return nextLoad(url, context);
@@ -55,6 +51,7 @@ const {
   isOfficePreviewable,
   officeFormatLabel,
   uploadIcon,
+  uploadFormatLabel,
   uploadTone,
   viewerFor,
 } = await import("./uploads.ts");
@@ -117,11 +114,23 @@ test("uploadTone and uploadIcon classify Office formats, PDFs, media and plain f
   assert.equal(uploadTone({ name: "photo.png" }), "media");
   assert.equal(uploadTone({ name: "notes.txt" }), "plain");
 
-  assert.equal(uploadIcon({ name: "prices.xlsx" }).name, "Sheet");
-  assert.equal(uploadIcon({ name: "proposal.docx" }).name, "FileText");
-  assert.equal(uploadIcon({ name: "deck.pptx" }).name, "Slideshow");
-  assert.equal(uploadIcon({ name: "bundle.zip" }).name, "FileArchive");
-  assert.equal(uploadIcon({ name: "contract.pdf" }).name, "FileType");
+  for (const [family, formats] of Object.entries({
+    sheet: ["xlsx", "xls", "csv", "tsv", "ods"], doc: ["docx", "doc", "odt", "rtf"], slide: ["pptx", "ppt", "odp", "key"],
+    md: ["md", "mdx"], pdf: ["pdf"], txt: ["txt"], image: ["png"], svg: ["svg"], video: ["mp4"], audio: ["mp3"],
+    code: ["ts"], data: ["json"], archive: ["zip", "tar.gz"], email: ["eml"], calendar: ["ics"], contact: ["vcf"],
+  })) {
+    for (const format of formats) {
+      const file = { name: `sample.${format}` };
+      assert.equal(uploadIcon(file).displayName, family, format);
+      assert.equal(uploadFormatLabel(file), format.toUpperCase());
+    }
+  }
+  const renamed = { name: "Quarterly budget", mediaType: "text/csv; charset=utf-8" };
+  assert.equal(uploadIcon(renamed), uploadIcon({ name: "budget.xlsx" }));
+  assert.equal(uploadFormatLabel(renamed), "CSV");
+  assert.equal(uploadFormatLabel({ name: "budget.tsv", mediaType: "text/plain" }), "TSV");
+  assert.equal(uploadIcon({ name: "Unidentified" }).displayName, "unknown");
+  assert.equal(uploadFormatLabel({ name: "Unidentified", mediaType: "application/octet-stream" }), undefined);
 });
 
 test("editorsFor and convertsOnUpload match Office files while keeping CSV and PDF unconverted by default", () => {

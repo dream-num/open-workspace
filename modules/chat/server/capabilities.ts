@@ -3,7 +3,7 @@ import type { chatForwardRules } from "./forward-rules.ts";
 import type { chatForwarding } from "./forward.ts";
 import { createHash } from "node:crypto";
 import {
-  CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
+  CHAT_SECTION_MAX_COUNT, CHAT_SECTION_MAX_NAME, CONVERSATION, MESSAGE, chatAuthorSchema, chatConnectorSchema, chatPersonSchema as person, conversationKinds,
   externalPolicies, fileSharingPolicies, historyDefaults, historyModes, historyToggleRoles, messageTakeBackModes, notifyLevels, outsideLinkPreviewSchema, removalKinds, searchMessageTypes, thirdPartyAppsPolicies, threadTaskSchema,
   transcriptStates, voiceMediaTypes, WAVEFORM_BARS, WAVEFORM_MAX, type ConversationKind, type EphemeralPolicy, type HistoryGrant, type MeetingCard, type Mention, type NotifyLevel, type OutsideLinkPreview, type SharedRole,
 } from "@open-workspace/chat-contracts";
@@ -52,6 +52,20 @@ const string = (description: string): JsonSchema => ({ type: "string", descripti
 const threadRoot = (description: string): JsonSchema => ({ type: "string", minLength: 1, description });
 const conversationId = string("The conversation, as chat.conversation.list or chat.conversation.create gives it.");
 const messageId = string("The message, as chat.message.list gives it.");
+const sectionId = string("A personal custom sidebar section id, as chat.section.list or chat.section.create gives it.");
+const chatSectionSchema: JsonSchema = {
+  type: "object",
+  required: ["id", "name", "position", "collapsed", "conversations", "createdAt", "changedAt"],
+  properties: {
+    id: { type: "string" },
+    name: { type: "string" },
+    position: { type: "integer", minimum: 0 },
+    collapsed: { type: "boolean" },
+    conversations: { type: "array", items: { type: "string" }, description: "Active conversation ids assigned to this section for the caller." },
+    createdAt: { type: "integer" },
+    changedAt: { type: "integer" },
+  },
+};
 const permission: JsonSchema = { type: "object", required: ["allowed"], properties: { allowed: { type: "boolean" }, reason: { type: "string" }, why: { type: "string" } } };
 const history: JsonSchema = {
   type: "object", required: ["mode"], description: "How much of what was written before someone added may read: none, the last `count` messages, or all.",
@@ -982,6 +996,65 @@ export function chatCapabilities(chat: Chat, deps: { search(context: ExecutionCo
         },
       },
     }, (input, context) => chat.starredMessages(context, input as { limit?: number; cursor?: string })),
+    query({
+      id: "chat.section.list",
+      acts: [{ act: "read", resource: "chat.preference" }],
+      description: "Lists the caller's personal custom Chat sidebar sections in order, with each section's active assigned conversation ids.",
+      input: object({}),
+      output: { type: "array", items: chatSectionSchema },
+    }, (_input, context) => chat.sections(context)),
+    command({
+      id: "chat.section.create", idempotent: false,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Creates a personal custom Chat sidebar section for the caller to group any mix of direct messages and spaces.",
+      input: object({
+        name: { type: "string", minLength: 1, maxLength: CHAT_SECTION_MAX_NAME, description: "Section display name." },
+      }, ["name"]),
+      output: chatSectionSchema,
+    }, (input, context) => chat.createSection(context, input as { name: string })),
+    command({
+      id: "chat.section.update", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Renames a personal custom Chat sidebar section or updates its collapsed state for the caller.",
+      input: object({
+        section: sectionId,
+        name: { type: "string", minLength: 1, maxLength: CHAT_SECTION_MAX_NAME, description: "New section name." },
+        collapsed: { type: "boolean", description: "Whether the section is collapsed in the sidebar." },
+      }, ["section"]),
+      output: chatSectionSchema,
+    }, (input, context) => chat.updateSection(context, input as { section: string; name?: string; collapsed?: boolean })),
+    command({
+      id: "chat.section.delete", effect: "destructive", idempotent: false,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Deletes one of the caller's personal custom Chat sidebar sections. Assigned conversations are never deleted and automatically return to Direct messages or Spaces.",
+      input: object({ section: sectionId }, ["section"]),
+      output: {
+        type: "object", required: ["section", "deleted"],
+        properties: { section: { type: "string" }, deleted: { type: "boolean" } },
+      },
+    }, (input, context) => chat.deleteSection(context, input as { section: string })),
+    command({
+      id: "chat.section.reorder", idempotent: true,
+      acts: [{ act: "edit", resource: "chat.preference" }],
+      description: "Reorders the caller's personal custom Chat sidebar sections by the given section id list and returns the updated ordered list with each section's active conversations.",
+      input: object({
+        sections: { type: "array", maxItems: CHAT_SECTION_MAX_COUNT, items: { type: "string" }, description: "Section ids in the desired display order." },
+      }, ["sections"]),
+      output: { type: "array", items: chatSectionSchema },
+    }, (input, context) => chat.reorderSections(context, input as { sections: string[] })),
+    command({
+      id: "chat.section.assign", idempotent: true,
+      acts: [{ act: "read", resource: "chat.conversation", target: "conversation" }, { act: "edit", resource: "chat.preference" }],
+      description: "Assigns a conversation the caller belongs to into a personal custom Chat sidebar section, or moves it back to its default Direct messages or Spaces section when section is null.",
+      input: object({
+        conversation: conversationId,
+        section: { type: ["string", "null"], description: "Target custom section id, or null to return the conversation to its default section." },
+      }, ["conversation", "section"]),
+      output: {
+        type: "object", required: ["conversation", "section"],
+        properties: { conversation: { type: "string" }, section: { type: ["string", "null"] } },
+      },
+    }, (input, context) => chat.assignSection(context, input as { conversation: string; section: string | null })),
     command({
       id: "chat.message.to.inbox", idempotent: false,
       acts: [{ act: "read", resource: "chat.message", target: "message" }],

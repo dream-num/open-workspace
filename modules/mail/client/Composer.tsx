@@ -7,7 +7,7 @@ import { WritingHelp } from "./WritingHelp";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { describe } from "@open-workspace/client-core/apps";
 import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/client-core/model";
-import { errorText, ShareDialog } from "@open-workspace/client-core/shell";
+import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
 import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
@@ -38,6 +38,7 @@ const SAVE_AFTER_MS = 1500;
 /** Drive's files the person may put in a message as cards (MAIL-050, MAIL-051), newest first, found by name. */
 function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void; onClose: () => void }) {
   const t = useT();
+  const search = useRef<HTMLInputElement>(null);
   const [files, setFiles] = useState<WorkspaceFile[]>();
   const [query, setQuery] = useState("");
   useEffect(() => {
@@ -45,22 +46,20 @@ function FilePicker({ onPick, onClose }: { onPick: (file: WorkspaceFile) => void
       .sort((left, right) => (right.savedAt ?? right.modifiedAt ?? 0) - (left.savedAt ?? left.modifiedAt ?? 0))), () => setFiles([]));
   }, []);
   const shown = (files ?? []).filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
-  return <div className="ml-scrim" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <section className="ml-dialog" role="dialog" aria-modal="true" aria-label={t("mail.compose.insertFiles")}>
-      <header><h2>{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
-      <div className="ml-dialog-body">
-        <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input type="search" value={query} autoFocus placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
-        {!files && <p role="status">{t("mail.web.loading")}</p>}
-        {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
-        <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
-          {shown.map((file) => {
-            const Icon = kindIcon(file.kind);
-            return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
-          })}
-        </ul>
-      </div>
-    </section>
-  </div>;
+  return <Modal className="ml-dialog ml-file-picker-dialog" labelledBy="ml-file-picker-title" focus={search} onClose={onClose}>
+    <header><h2 id="ml-file-picker-title">{t("mail.compose.insertFiles")}</h2><button type="button" className="ml-round" onClick={onClose} aria-label={t("mail.read.close")} title={t("mail.read.close")}><X size={20}/></button></header>
+    <div className="ml-dialog-body">
+      <label className="ml-picker-search"><Search size={18} aria-hidden="true"/><input ref={search} type="search" value={query} placeholder={t("mail.compose.findFile")} aria-label={t("mail.compose.findFile")} onChange={(event) => setQuery(event.target.value)}/></label>
+      {!files && <p role="status">{t("mail.web.loading")}</p>}
+      {files && !shown.length && <p className="ml-muted">{t("mail.compose.noFiles")}</p>}
+      <ul className="ml-picker" aria-label={t("mail.compose.driveFiles")}>
+        {shown.map((file) => {
+          const Icon = kindIcon(file.kind);
+          return <li key={file.id}><button type="button" onClick={() => onPick(file)}><Icon size={20} aria-hidden="true" style={{ color: describe(file.kind).color }}/><span>{file.name}</span></button></li>;
+        })}
+      </ul>
+    </div>
+  </Modal>;
 }
 
 export interface ComposerHandle {

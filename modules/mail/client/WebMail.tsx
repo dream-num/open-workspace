@@ -644,8 +644,8 @@ export default function WebMail({ app, route }: AppPageProps) {
     setThread(undefined);
     setAnchorResolution(undefined);
     setPosition(0);
-    setTyped(place.view === "search" ? place.query : "");
   }, [address]);
+  useEffect(() => { setTyped(place.view === "search" ? place.query : ""); }, [address, place.view, place.query]);
   useEffect(() => { setPosition(0); }, [place.view, place.query, place.label]);
 
   const loadList = useCallback(() => {

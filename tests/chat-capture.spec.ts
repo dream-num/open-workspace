@@ -364,6 +364,7 @@ test.describe("Captures from Chat's composer (CP1: CHAT-163 to CHAT-173)", () =>
       await expect(bar).toBeHidden();
       await expect(ada.getByTestId("chat-recording-review")).toHaveCount(0);
       await expect(ada.locator(".ch-queue-item")).toHaveCount(0);
+      // Discarding lets go of the screen in the same click, not when the recorder has finished with it.
       expect((await capturedStates(ada)).at(-1)).toBe("ended");
     } finally {
       await call(ada, "chat.conversation.delete", { conversation: room.id }).catch(() => {});

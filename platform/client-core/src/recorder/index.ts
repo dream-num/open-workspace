@@ -154,7 +154,9 @@ export function startRecording(picture: MediaStream, sounds: MediaStream[], opti
     paused: () => paused,
     seconds: () => milliseconds() / 1000,
     stop() { end("stopped"); return done; },
-    discard() { kept = false; end("stopped"); },
+    // Nothing is kept, so nothing waits for the recorder's last piece: what was captured is let go in this very call,
+    // and the browser's "sharing your screen" goes with it.
+    discard() { kept = false; release(); end("stopped"); },
     done,
   };
 }

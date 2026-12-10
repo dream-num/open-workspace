@@ -151,6 +151,16 @@ Proves: with `modules/drive`, OD1-AT-02 and OD1-AT-04 in `apps/api/src/file-part
 
 Leaves for OD2: Office and the image editor as the port's first users.
 
+## OD2, step 1: A save declares the parts its content uses
+
+Needs: OD1's port methods.
+
+1. `SavedContent.parts` (`UsedParts`), carried by `create`, `save` and `mirror`; `Documents.releasePartVersions`. Optional additions: a save without `parts` says nothing of parts. Done
+
+Proves: with `modules/drive`, OD2-AT-03 in `apps/api/src/file-parts-unused.test.ts`, where a module that requires `DOCUMENTS` saves with kept versions, restores one and releases them.
+
+Leaves for OD2's next steps: Office naming its pictures with every `mirror` and `save` and releasing the versions it prunes.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

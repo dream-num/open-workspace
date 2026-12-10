@@ -13,6 +13,7 @@ import { FEATURE_SUITES } from "@open-workspace/core/feature-suites";
 import type { PinnedAnchor } from "@open-workspace/core/anchors";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
+import { MentionNotice, mentionMade } from "@open-workspace/client-core/people/MentionNotice";
 import { deviceTimeZone, displayFormats } from "@open-workspace/client-core/localization";
 import { displayDate, displayDateFormatter, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Popover } from "@open-workspace/client-core/shell";
@@ -810,6 +811,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
       const sent = await chatApi.send(id, { ...rest, id: pending.id }, storage.workspace, storage.user);
       outbox.remove(pending.id);
       applyMessage(sent, true);
+      // Whoever it names is told after the organization's delay: the platform's notice offers Undo until then (MN1).
+      if (rest.mentions?.length || rest.everyone) mentionMade();
     } catch (failure) {
       if (retryable(failure) || (failure instanceof CapabilityRefusal && failure.code === "precondition_failed")) outbox.failed(pending.id);
       else { outbox.remove(pending.id); throw failure; }
@@ -1002,6 +1005,8 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
   async function edit(entry: ChatMessage, draft: Draft) {
     const fresh = await chatApi.edit(id, entry.id, draft.text, draft.mentions ?? [], Boolean(draft.everyone), draft.links, draft.linkPreview);
     applyMessage(fresh);
+    // An edit that takes a name out cancels what was held for it: the notice asks the server again.
+    mentionMade();
     if (!entry.thread) setEditing(undefined);
     else if (entry.thread === activeThread.current) setThreadEditing(undefined);
   }
@@ -1253,6 +1258,7 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
     {dialog === "leave" && <ConfirmDialog title={t("chat.leaveTitle", { name })} text={t("chat.leaveText")} action={t("chat.leave")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.leave(id); onLeft(); }}/>}
     {toast && <div className="ch-toast" role="status" aria-live="polite" data-testid="chat-toast">{toast}</div>}
+    <MentionNotice app="chat" resource={{ type: "chat.conversation", id }}/>
     {dialog === "delete" && <ConfirmDialog title={t("chat.deleteTitle", { name })} text={t("chat.deleteText")} action={t("chat.deleteSpace")} onClose={() => setDialog(undefined)}
       onConfirm={async () => { await chatApi.remove(id); onLeft(); }}/>}
     {dialog === "ephemeralTimers" && ephemeralPolicy && <EphemeralTimerDialog conversation={view} policy={ephemeralPolicy} onClose={() => setDialog(undefined)}

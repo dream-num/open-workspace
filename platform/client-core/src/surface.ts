@@ -146,7 +146,12 @@ export function askSecretary(options: (
   secretaryFocusRelease = "adminContext" in options
     ? provideAdminSurface(options.adminContext, options.surfaceId, "focus")
     : provideSurface(() => options.surface, "focus");
-  secretaryPrompt = options.prompt;
+  focusSecretaryComposer(options.prompt);
+}
+
+/** Brings the conversation to its composer while keeping any unfinished message. */
+export function focusSecretaryComposer(prompt = ""): void {
+  secretaryPrompt = prompt;
   for (const listener of secretaryListeners) listener();
   panelOpener?.("copilot");
 }

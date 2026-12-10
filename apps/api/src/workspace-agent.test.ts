@@ -211,7 +211,9 @@ copilotScenario("the administrator fixes the organization at Suggest: Ada's choi
   assert.deepEqual([explained.decision, explained.rule.key, explained.rule.level], ["ask", "copilot.agentAutonomy", "organization"]);
   await script([{ toolCalls: [{ name: "office_sheet_write", arguments: { id: sheet, cell: "A2", rows: [["Write the plan"]] } }] }, { text: "I proposed it." }]);
   const started = await ok<{ id: string }>("copilot.run.start", { prompt: "Add a task." }, bob);
-  const waiting = await server.until(started.id, bob, (view) => view.state === "waiting");
+  const waiting = await server.until(started.id, bob, view => view.state === "waiting" || server.ended(view));
+  assert.ok((await asked()).some(request => request.tools.includes("office_sheet_write")), "the workspace catalog offered the spreadsheet write");
+  assert.equal(waiting.state, "waiting", JSON.stringify(waiting.steps));
   assert.equal(waiting.ask!.capability, "office.sheet.write");
   assert.match(waiting.ask!.question, /^May .+ · bob's agent call office\.sheet\.write\? The agent asks first: copilot\.agentAutonomy is suggest, set by the organization\./);
   await ok("workspace.request.decide", { id: waiting.ask!.id, decision: "decline" }, bob);

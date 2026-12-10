@@ -95,6 +95,69 @@ async function budget(request: APIRequestContext, page: Page) {
 }
 const step = (page: Page, capabilityId: string) => panel(page).locator(`.cp-step[data-capability="${capabilityId}"]`);
 
+test("sending a selected Site heading revises only that element in the draft", async ({ page, request }) => {
+  const html = "<main><h1>Schedule</h1><p>Schedule</p></main>";
+  const { id: site, version } = await tool(request, "sites_project_create", { name: "Workshop", files: [{ path: "index.html", content: html }] });
+  const path = "index.html", start = html.indexOf("<h1>");
+  await script([
+    { toolCalls: [{ name: "sites_part_read", arguments: { site, path, version, start } }] },
+    { toolCalls: [{ name: "sites_part_replace", arguments: { site, path, baseVersion: version, start, html: "<h1>Agenda</h1>" } }] },
+    { text: "Updated the heading." },
+  ]);
+  await page.goto(`/#/file/${site}`);
+  await expect(panel(page)).toBeVisible();
+  await composer(page).fill("Change the selected heading to Agenda.");
+  await page.getByRole("button", { name: "Select an element" }).click();
+  const frame = page.frameLocator("iframe.ss-frame");
+  await frame.locator("h1[data-ow-site-part]").press("Enter");
+  await expect(panel(page).getByText("Selected element · Schedule")).toBeVisible();
+  await expect(composer(page)).toBeFocused();
+  await expect(composer(page)).toHaveValue("Change the selected heading to Agenda.");
+  await panel(page).getByRole("button", { name: "Send", exact: true }).click();
+  await expect(frame.locator("h1")).toHaveText("Agenda");
+  expect((await tool(request, "sites_file_read", { site, path })).content).toBe("<main><h1>Agenda</h1><p>Schedule</p></main>");
+});
+
+test("the phone Sites editor docks Copilot, selects a cell by its address and remembers closing the panel", async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const book = await tool(request, "office_document_create", { kind: "sheet", name: "Quote input", rows: [["Quantity"], [7]] });
+  const inventory = await tool(request, "office_range_list", { id: book.id });
+  const reference = [book.id, inventory.sheets[0].id, "A2"].map(encodeURIComponent).join(":");
+  const { id } = await tool(request, "sites_project_create", { name: "Quote", files: [
+    { path: "index.html", content: `<main><h1>Quote</h1><input type="number" data-univer-cell-model="${reference}"></main>` },
+    { path: "terms.html", content: "<h1>Terms</h1>" },
+  ] });
+  await page.goto(`/#/file/${id}`);
+  const side = panel(page);
+  const canvas = page.frameLocator("iframe.ss-frame");
+  await expect(side).toBeVisible();
+  const name = await page.getByRole("textbox", { name: "Site name" }).boundingBox();
+  expect(name!.width).toBeGreaterThan(80);
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Share with others", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(canvas.getByRole("heading", { name: "Quote" })).toBeInViewport();
+  const frameBox = await page.locator("iframe.ss-frame").boundingBox();
+  const panelBox = await side.boundingBox();
+  expect(frameBox!.y + frameBox!.height).toBeLessThanOrEqual(panelBox!.y + 1);
+  const pick = page.getByRole("button", { name: "Select an element" });
+  await pick.click();
+  await canvas.locator("input[data-ow-site-part]").click();
+  await expect(side.getByText("Selected element · Cell A2")).toBeVisible();
+  await expect(page.locator(".ss-selection")).toHaveText("Cell A2");
+  await expect(page.locator(".ss-editor")).not.toContainText(book.id);
+  await page.getByRole("combobox", { name: "Page", exact: true }).selectOption("terms.html");
+  await expect(side).toBeVisible();
+  await expect(side.getByText("Selected element · Cell A2")).toHaveCount(0);
+  await side.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(pick).toHaveCount(0);
+  await page.reload();
+  const toggle = page.getByRole("button", { name: "Copilot", exact: true });
+  await expect(toggle).toHaveAttribute("aria-pressed", "false");
+  await toggle.click();
+  await expect(pick).toBeVisible();
+});
+
 test("desktop Docs uses the measured Gemini panel and a narrow window keeps the full-width panel", async ({ page, request }) => {
   const doc = await tool(request, "office_document_create", { kind: "doc", name: "Meeting notes", text: "Plan the agenda." });
   await page.setViewportSize({ width: 1868, height: 1041 });

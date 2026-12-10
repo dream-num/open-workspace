@@ -214,7 +214,10 @@ test("BP38 ORG-BP-AT-04: Sites public publishing, custom domain, indexing, annou
     // Enable organization-level public publishing policy.
     await setOrgSetting(request, "sites.publicPublishing", true);
 
-    const created = await call<{ id: string }>(request, "sites.project.create", { name: "BP38 Public Portal" });
+    const created = await call<{ id: string }>(request, "sites.project.create", {
+      name: "BP38 Public Portal",
+      files: [{ path: "index.html", content: '<meta name="ai-generated-content" content="true"><h1>Public portal</h1>' }],
+    });
     siteId = created.id;
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -265,13 +268,17 @@ test("BP38 ORG-BP-AT-04: Sites public publishing, custom domain, indexing, annou
     expect(frameDoc.status()).toBe(200);
     expect(await frameDoc.text()).toContain('name="robots" content="noindex, nofollow"');
 
+    await expect(anonPage.getByRole("contentinfo")).toHaveText("Contains AI-generated content");
+    const publishedPage = anonPage.frameLocator("iframe.ss-frame");
+    await expect(publishedPage.getByRole("heading", { name: "Public portal" })).toBeVisible();
+    await expect(publishedPage.locator("[data-open-workspace-ai-banner]")).toHaveCount(0);
+
     // Announcement banner and sandboxed iframe render for anonymous visitor without signing in!
     const banner = anonPage.getByRole("region", { name: "Site announcement" });
     await expect(banner).toBeVisible();
     await expect(banner).toContainText("Welcome to BP38 Public Portal");
     const iframe = anonPage.locator("iframe.ss-frame");
     await expect(iframe).toHaveAttribute("sandbox", "allow-scripts");
-    await expect(iframe.contentFrame().locator("body")).toContainText("Your page title");
     await assertNoHorizontalOverflow(anonPage, "Public site desktop");
 
     // Mobile viewport check on anonymous public Site.

@@ -128,6 +128,8 @@ export default {
   "workspace.back": "Back",
   "workspace.backToConversation": "Back to conversation",
   "workspace.backToFiles": "Back to files",
+  "workspace.backToSite": "Back to site",
+  "workspace.returnFromProduct": "Return to the source from {product}",
   "workspace.backToThread": "Back to thread",
   "workspace.blankKind": "Blank {lowerNoun}",
   "workspace.cancel": "Cancel",

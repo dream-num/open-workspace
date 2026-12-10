@@ -128,6 +128,8 @@ export default {
   "workspace.back": "返回",
   "workspace.backToConversation": "返回对话",
   "workspace.backToFiles": "返回文件列表",
+  "workspace.backToSite": "返回网站",
+  "workspace.returnFromProduct": "从{product}返回来源页面",
   "workspace.backToThread": "返回话题",
   "workspace.blankKind": "空白{noun}",
   "workspace.cancel": "取消",

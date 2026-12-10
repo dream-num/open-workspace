@@ -1,3 +1,5 @@
+import { CELL_INPUT_TYPES } from "@open-workspace/sites-contracts";
+
 /*
  * The script every page of a Site is served with, from the Site's origin (docs/design/sites.md, section 4). It is the
  * page's half of the bridge: it asks the workspace's page around the frame, by `postMessage` to that origin alone, and
@@ -27,9 +29,51 @@ export const bridgeScript = String.raw`(() => {
   const site = script ? script.dataset.site : undefined;
   const host = script ? script.dataset.host : undefined;
   const BRIDGE = "open-workspace.sites/1";
-  const ACTIONS = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live"];
+  const ACTIONS = ["site.info", "binding.list", "binding.query", "binding.append", "binding.export", "binding.check", "binding.try", "binding.live", "binding.cell.read", "binding.cell.write"];
   const RECHECK = 4000;
   const ticket = window.location.pathname.split("/")[2];
+  const pickPage = script?.dataset.pickPage;
+  if (pickPage) {
+    const path = pickPage;
+    const selector = "[data-ow-site-part]";
+    const partOf = target => target instanceof Element ? target.closest(selector) : null;
+    let hovered, selected;
+    const hover = event => {
+      hovered?.removeAttribute("data-ow-hover");
+      hovered = partOf(event.target);
+      hovered?.setAttribute("data-ow-hover", "");
+    };
+    const pick = event => {
+      const part = partOf(event.target);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (!part) return;
+      selected?.removeAttribute("data-ow-selected");
+      selected = part;
+      part.setAttribute("data-ow-selected", "");
+      window.parent.postMessage({ bridge: BRIDGE, action: "part.pick", site, ticket, path, start: Number(part.dataset.owSitePart) }, host);
+    };
+    document.addEventListener("DOMContentLoaded", () => {
+      const style = document.createElement("style");
+      style.textContent = "[data-ow-site-part]{cursor:crosshair!important} [data-ow-hover]{outline:2px dashed #0b57d0!important;outline-offset:-2px} [data-ow-selected]{outline:3px solid #0b57d0!important;outline-offset:-3px;background-color:rgba(11,87,208,.08)!important}";
+      document.head.append(style);
+      // Native disabled controls swallow clicks and cannot receive focus. The inspection frame only selects them.
+      for (const part of document.querySelectorAll(selector)) {
+        if ("disabled" in part && part.disabled) part.disabled = false;
+        if (!part.hasAttribute("tabindex")) part.tabIndex = 0;
+      }
+    });
+    window.addEventListener("mouseover", hover, true);
+    window.addEventListener("mouseout", event => { if (!event.relatedTarget) hovered?.removeAttribute("data-ow-hover"); }, true);
+    window.addEventListener("focusin", hover, true);
+    window.addEventListener("click", pick, true);
+    window.addEventListener("beforeinput", event => event.preventDefault(), true);
+    window.addEventListener("submit", event => event.preventDefault(), true);
+    window.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") pick(event);
+      if (event.key === "Escape") window.parent.postMessage({ bridge: BRIDGE, action: "part.cancel", site, ticket }, host);
+    }, true);
+  }
   const refusal = (code, message) => Object.assign(new Error(message), { code });
   function request(action, input) {
     if (window.parent === window || !host || !site || !ticket) return Promise.reject(refusal("unavailable", "Open the Site from the workspace."));
@@ -146,7 +190,7 @@ export const bridgeScript = String.raw`(() => {
       const ask = () => {
         if (document.visibilityState === "hidden") return;
         bindings.check(name).then((access) => {
-          const now = JSON.stringify([access.read, access.append, access.download]);
+          const now = JSON.stringify([access.read, access.append, access.download, access.writeCell]);
           if (last !== undefined && last !== now) onChange(access);
           last = now;
         }, () => undefined);
@@ -364,6 +408,70 @@ export const bridgeScript = String.raw`(() => {
     form.addEventListener("submit", (event) => { event.preventDefault(); submit(); });
   }
 
+  function drawCell(element, texts) {
+    const model = element.hasAttribute("data-univer-cell-model");
+    const reference = element.getAttribute(model ? "data-univer-cell-model" : "data-univer-cell-text");
+    const control = model && (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement && !element.multiple ||
+      element instanceof HTMLInputElement && ${JSON.stringify(CELL_INPUT_TYPES)}.includes((element.getAttribute("type") || "text").toLowerCase()));
+    if (model && !control) { message(element, texts.unavailable, "unavailable"); return; }
+    const authoredDisabled = control && (element.disabled || element.hasAttribute("readonly"));
+    let writable = false, saving = false, dirty = false, sequence = 0, watched, saved;
+    const status = control ? make("span", "workspace-message") : null;
+    if (status) { status.setAttribute("role", "status"); element.after(status); element.disabled = !pickPage; }
+    function displayValue(value) {
+      if (!control) element.textContent = value === null ? "" : String(value);
+      else if (element.type === "checkbox") element.checked = value === true;
+      else element.value = value === null ? "" : String(value);
+    }
+    function refuse(why) {
+      saved = undefined;
+      writable = false;
+      dirty = false;
+      if (control) element.disabled = !pickPage;
+      displayValue(null);
+      if (status) status.textContent = why;
+      else message(element, why, "unavailable");
+    }
+    async function refresh() {
+      const current = ++sequence;
+      try {
+        const result = await request("binding.cell.read", { binding: reference });
+        if (current !== sequence) return;
+        if (!watched) {
+          watched = result.binding;
+          watch(watched, (access) => {
+            if (!access.read) { ++sequence; refuse(texts.noAccess); }
+            else { if (control && !access.writeCell) { dirty = false; element.disabled = true; } void refresh(); }
+          }, refresh);
+        }
+        if (!result.readable) { refuse(texts.noAccess); return; }
+        if (saved === undefined && status) status.textContent = "";
+        writable = result.writable && !authoredDisabled;
+        if (!writable) dirty = false;
+        if (!dirty && !saving) { saved = result.value; displayValue(saved); }
+        if (control) element.disabled = !pickPage && (!writable || saving);
+      } catch (error) { if (current === sequence) refuse(error.message); }
+    }
+    if (control && !pickPage) {
+      element.addEventListener("input", () => { if (writable) dirty = true; });
+      element.addEventListener("change", async () => {
+        if (!writable || saving) return;
+        const numeric = element.type === "number" || element.type === "range";
+        const value = element.type === "checkbox" ? element.checked : numeric ? (element.value === "" ? null : element.valueAsNumber) : element.value;
+        if (numeric && value !== null && !Number.isFinite(value)) return;
+        saving = true;
+        element.disabled = true;
+        status.textContent = texts.sending;
+        try {
+          await request("binding.cell.write", { binding: reference, expected: saved, value });
+          status.textContent = "";
+        } catch (error) { status.textContent = error.message; }
+        finally { saving = false; dirty = false; await refresh(); }
+      });
+    }
+    void refresh();
+  }
+
   function drawDownload(button, view, texts) {
     const name = view.name;
     const allow = (access) => {
@@ -380,11 +488,12 @@ export const bridgeScript = String.raw`(() => {
   }
 
   ready.then(() => {
-    const declared = document.querySelectorAll("[data-workspace-list], [data-workspace-form], [data-workspace-download]");
+    const declared = document.querySelectorAll("[data-workspace-list], [data-workspace-form], [data-workspace-download], [data-univer-cell-text], [data-univer-cell-model]");
     if (!declared.length) return;
     describe().then((found) => {
       const texts = found.texts || {};
       declared.forEach((element) => {
+        if (element.hasAttribute("data-univer-cell-text") || element.hasAttribute("data-univer-cell-model")) { drawCell(element, texts); return; }
         const kind = element.hasAttribute("data-workspace-list") ? "list" : element.hasAttribute("data-workspace-form") ? "form" : "download";
         const name = element.getAttribute("data-workspace-" + kind);
         const view = found.bindings.filter((binding) => binding.name === name || binding.id === name)[0];

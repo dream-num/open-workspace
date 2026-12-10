@@ -77,13 +77,15 @@ function confine(origin: string) {
   document.head.append(policy);
 }
 
-export function SiteFrame({ target, title, className, onOpened, reload = 0, ownNavigation = true }: {
+export function SiteFrame({ target, title, className, onOpened, onPick, reload = 0, ownNavigation = true }: {
   target: FrameTarget; title: string; className?: string; onOpened?: (frame: Frame) => void; reload?: number;
+  onPick?: (part?: { path: string; start: number }) => void;
   /** false where the workspace draws the navigation itself, around the frame, as it does for the company home. */
   ownNavigation?: boolean;
 }) {
   const t = useT();
   const frameName = useId();
+  const picking = Boolean(onPick);
   const [navigation, setNavigation] = useState<SiteNavigationItem[]>([]);
   const element = useRef<HTMLIFrameElement>(null);
   const [frame, setFrame] = useState<Frame>();
@@ -160,7 +162,7 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
         for (const { id, name, access, source } of answer.bindings) {
           now.add(id);
           const before = known.get(id);
-          const key = JSON.stringify([access.read, access.append, access.download]);
+          const key = JSON.stringify([access.read, access.append, access.download, access.writeCell]);
           known.set(id, { name, access: key, read: access.read, ...(source ? { source } : {}) });
           if (before && before.access !== key) notify({ notice: "binding.access", binding: id, name, access });
         }
@@ -199,6 +201,10 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
       };
       if (request.site !== site || !(bridgeActions as readonly string[]).includes(request.action ?? "")) {
         answer({ ok: false, error: { code: "forbidden", message: "This frame has no access to that action." } });
+        return;
+      }
+      if (picking && (request.action === "binding.cell.write" || request.action === "binding.append")) {
+        answer({ ok: false, error: { code: "forbidden", message: "The element picker is read-only." } });
         return;
       }
       if (request.action === "binding.live") {
@@ -245,11 +251,28 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
       listening.current = undefined;
       setLive(false);
     };
-  }, [frame]);
+  }, [frame, picking]);
+
+  useEffect(() => {
+    if (!onPick || !frame) return;
+    const ticket = new URL(frame.url).pathname.split("/")[2];
+    const listen = (event: MessageEvent) => {
+      const data = event.data;
+      if (!element.current || event.source !== element.current.contentWindow || event.origin !== "null" ||
+        data?.bridge !== BRIDGE || data.ticket !== ticket || data.site !== target.site) return;
+      if (data.action === "part.cancel") onPick();
+      const page = target.page ?? "index.html";
+      const localized = frame.info.language?.tag;
+      if (data.action === "part.pick" && (data.path === page || localized && data.path === `${localized}/${page}`) && Number.isSafeInteger(data.start) && data.start >= 0) onPick({ path: data.path, start: data.start });
+    };
+    window.addEventListener("message", listen);
+    return () => window.removeEventListener("message", listen);
+  }, [frame, onPick, target.site, target.page]);
 
   if (failure) return <div className={`ss-frame-message ${className ?? ""}`} role="alert"><p>{failure}</p></div>;
   if (!frame) return <div className={`ss-frame-message ${className ?? ""}`} role="status"><p>{t("sites.opening")}</p></div>;
   const root = new URL(frame.url);
+  if (picking) root.searchParams.set("pick", "1");
   confine(root.origin);
   const siteRoot = `${root.origin}/t/${root.pathname.split("/")[2]}/`;
   const language = frame.info.language;
@@ -282,7 +305,8 @@ export function SiteFrame({ target, title, className, onOpened, reload = 0, ownN
         return href ? <a key={index} href={href}>{label}</a> : null;
       })}
     </nav>}
-    <iframe ref={element} name={frameName} key={frame.url} className="ss-frame" title={title} src={frame.url} referrerPolicy="no-referrer"
-      sandbox="allow-scripts"/>
+    <iframe ref={element} name={frameName} key={frame.url} className="ss-frame" title={title} src={root.href} referrerPolicy="no-referrer"
+      onLoad={picking ? () => element.current?.focus() : undefined} sandbox="allow-scripts"/>
+    {frame.aiNotice && <footer className="ss-published-source">{frame.aiNotice}</footer>}
   </div>;
 }

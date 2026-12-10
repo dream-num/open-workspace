@@ -1833,3 +1833,26 @@ copilotScenario("a natural-language Flow draft preserves authorized worksheet re
   }
   assert.deepEqual(await ok("automation.run.list", { format: "document" }), []);
 });
+
+copilotScenario("the assistant revises only the selected Site element in its saved draft", async (context, db) => {
+  const server = await localServer(context, db, MODULES + ",sites");
+  await connect(server);
+  const html = "<main><p>Draft</p><p>Draft</p></main>";
+  const { body: project } = await server.capability("sites.project.create", { name: "Handbook", files: [{ path: "index.html", content: html }] });
+  const input = { site: project.id, path: "index.html", version: project.version, start: html.lastIndexOf("<p>") };
+  const selected = envelope("sites", "sites.part", [fileRef(project.id)], {
+    contentRefs: [{ resource: fileRef(project.id), capability: "sites.part.read", input, description: "Selected element" }],
+  });
+  const replacement = { site: input.site, path: input.path, baseVersion: input.version, start: input.start, html: "<p>Ready</p>" };
+  await script([
+    { toolCalls: [{ name: "sites_part_read", arguments: input }] },
+    { toolCalls: [{ name: "sites_part_replace", arguments: { ...replacement, start: html.indexOf("<p>") } }] },
+    { toolCalls: [{ name: "sites_part_replace", arguments: replacement }] },
+    { text: "Changed the selected paragraph." },
+  ]);
+  const started = await server.capability("copilot.run.start", { prompt: "Change this paragraph to Ready.", context: selected });
+  assert.equal(started.status, 200, JSON.stringify(started.body));
+  const run = await until(server, started.body.id, ended);
+  assert.equal(run.state, "done", JSON.stringify(run.steps));
+  assert.equal((await server.capability("sites.file.read", { site: input.site, path: input.path })).body.content, "<main><p>Draft</p><p>Ready</p></main>");
+});

@@ -112,7 +112,7 @@ export const routes = {
   importedSnapshot: (id: string) => `${API}/import/${id}/snapshot`,
   /** POST a file's saved content as JSON; answers with a PNG of its first page. */
   cover: (unit: CoverUnit | ":unit") => `${API}/cover/${unit}`,
-  /** GET the persisted PNG cover of an authorized Drive file (native Univer, Office original or PDF). */
+  /** GET the authorized file cover as WebP or PNG, including a Site home at its visible revision. */
   fileCover: (id: string) => `${API}/files/${id}/cover`,
   /** POST a whiteboard's content as JSON; answers with a PowerPoint file. */
   boardExport: `${API}/export/board`,
@@ -188,10 +188,18 @@ export function coverTargetFor(file: { kind: string; name?: string; mediaType?: 
   }
 }
 
+/** The only form content sent to the thumbnail renderer. */
+export interface FormCoverContent {
+  title: string;
+  accentColor: string;
+  backgroundColor: string;
+  questions: { title: string; type: string; required: boolean }[];
+}
+
 /** HTTP endpoints of the optional renderer, relative to WORKSPACE_COVERS_URL (T5). */
 export const coverServiceRoutes = {
   ready: "health/ready",
-  render: (unit: CoverUnit) => `cover/${unit}`,
+  render: (unit: CoverUnit | "site" | "form") => `cover/${unit}`,
   renderPdf: "cover/pdf",
 } as const;
 

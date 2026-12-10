@@ -1,38 +1,43 @@
 import { attribute } from "./html";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isPage, siteEventTypes, siteThemes, type SiteNavigationItem, type SiteTheme } from "@open-workspace/sites-contracts";
+import { CELL_ADDRESS, isPage, siteEventTypes, type SiteNavigationItem } from "@open-workspace/sites-contracts";
 import type { FileViewProps } from "@open-workspace/client-core/apps";
-import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
+import { capabilityCatalog, CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
 import { useLiveEvents } from "@open-workspace/client-core/live";
 import { appPath, errorText, Popover, ProductIcon } from "@open-workspace/client-core/shell";
 import { updateFile } from "@open-workspace/client-core/storage";
 import {
-  ChevronDown, CloudCheck, Eye, FileCode, FileText, Globe, History, Image, Link, Plus, Redo2, SeparatorHorizontal, Settings, Sparkles,
-  Table, Trash2, Type, Undo2, UserPlus, EllipsisVertical, House, Check, CalendarDays, Presentation, Video, ChartColumn,
+  ChevronDown, CloudCheck, Eye, FileCode, History, Image, Link, Plus, Settings, Sparkles,
+  Table, Trash2, UserPlus, EllipsisVertical, ArrowLeft, X, Video,
 } from "@open-workspace/client-core/ui/icons";
-import { appById } from "@open-workspace/client-core/apps";
-import { useSession } from "@open-workspace/client-core/account";
-import { capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
+import { appById, returnLabel } from "@open-workspace/client-core/apps";
+import { closePanel, ensurePanelOpen, useOpenPanel, usePanelApps } from "@open-workspace/client-core/panels";
+import { sessionScope, useSession } from "@open-workspace/client-core/account";
+import { focusSecretaryComposer, capability, provideSurface, providerId } from "@open-workspace/client-core/surface";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { FILE_RESOURCE } from "@open-workspace/core/surface";
 import { BindingDialog, BindingsPanel } from "./Bindings";
-import { getProject, readFile, updateDraft, type Project } from "./api";
+import { getProject, readFile, readPart, updateDraft, type Project } from "./api";
 import { DriveMediaDialog, EmbedDialog, NewPageDialog, PublishDialog, SettingsDialog, ShareSiteDialog } from "./Dialogs";
 import { HistoryPanel, ProposalsPanel } from "./History";
+import { MaterialButton } from "./MaterialButton";
 import { SiteFrame } from "./SiteFrame";
 import "./sites.css";
 
 /*
- * The Sites editor, after Google Sites' (docs/ui/sites.md): the page on the left, and on the right the panel with
- * Insert, Pages and Themes; across the top the Site's name, where the draft is saved, Preview, the link, Share, the
- * settings and Publish. A Site's pages are HTML, written by an agent or by a person: the canvas shows the draft as
- * visitors will see it, in a frame from the Site's origin, and a page's HTML can be edited as text. Every change is
+ * The editor keeps page controls beside the draft and uses the shared assistant panel for local edits. Every change is
  * saved at once as the draft's next version through sites.draft.update, the capability programs use, based on the
  * version this page read; when someone else changed the draft first, it says so and reads it again.
  */
 
-type Panel = "insert" | "pages" | "themes";
+interface SourceDraft {
+  path: string;
+  content: string;
+  version: number;
+  media: { path: string; driveFile: string }[];
+}
+
 type Status = "saved" | "saving" | "conflict" | "failed";
 type Dialog = "share" | "publish" | "embed" | "image" | "driveVideo" | "page" | "settings" | "history" | "proposals" | "bind" | "bindings" | undefined;
 
@@ -65,20 +70,91 @@ export const newPage = (title: string) => `<!doctype html>
 </html>
 `;
 
-export default function SiteEditor({ file }: FileViewProps) {
+export default function SiteEditor({ file, files, returnTo }: FileViewProps) {
   const t = useT();
   const site = file.id;
   const [project, setProject] = useState<Project>();
   const [failure, setFailure] = useState("");
   const [status, setStatus] = useState<Status>("saved");
-  const [panel, setPanel] = useState<Panel>("insert");
-  const [page, setPage] = useState("index.html");
+  const [page, setPage] = useState(() => new URLSearchParams(location.hash.split("?")[1]).get("page") || "index.html");
   const [dialog, setDialog] = useState<Dialog>();
-  const [source, setSource] = useState<string>();
+  const [sourceDraft, setSourceDraft] = useState<SourceDraft>();
+  const source = sourceDraft?.path === page ? sourceDraft : undefined;
   const [name, setName] = useState(file.name);
   const [notice, setNotice] = useState("");
   const [reload, setReload] = useState(0);
   const version = useRef(0);
+  const [picking, setPicking] = useState(false);
+  const [selection, setSelection] = useState<{ path: string; start: number; version: number; label: string }>();
+  const session = useSession();
+  const organization = session?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+  const assistantInstalled = usePanelApps().some(app => app.id === "copilot");
+  const openPanel = useOpenPanel();
+  const [availabilityVersion, refreshAvailability] = useState(0);
+  useLiveEvents(assistantInstalled ? ["models.use.*", "models.connection.*"] : [],
+    () => refreshAvailability(value => value + 1), () => refreshAvailability(value => value + 1));
+  const [ready, setReady] = useState<boolean>();
+  useEffect(() => {
+    if (!assistantInstalled) { setReady(false); return; }
+    let active = true;
+    const refresh = () => void capabilityCatalog().then(entries => {
+      if (active) setReady(entries.some(({ id: capability, availability }) => capability === "copilot.run.start" && availability.state === "ready"));
+    }, () => { if (active) setReady(false); });
+    refresh();
+    return () => { active = false; };
+  }, [assistantInstalled, organization, session?.principal?.user.id, availabilityVersion]);
+  const assistantReady = Boolean(assistantInstalled && ready);
+  const showingAssistant = assistantReady && openPanel === "copilot";
+  const scope = sessionScope(session);
+  const preference = scope ? `sites.copilot.closed:${scope}` : undefined;
+  const offered = useRef<{ key: string; visible: boolean } | undefined>(undefined);
+  useEffect(() => {
+    if (ready === undefined || !preference) return;
+    if (!assistantReady) {
+      offered.current = undefined;
+      if (openPanel === "copilot") closePanel();
+      return;
+    }
+    const visible = openPanel === "copilot";
+    if (offered.current?.key !== preference) {
+      offered.current = { key: preference, visible };
+      let closed = false;
+      try { closed = sessionStorage.getItem(preference) === "true"; } catch { /* Storage can be unavailable. */ }
+      if (!openPanel && !closed) ensurePanelOpen("copilot");
+    } else if (offered.current.visible !== visible) {
+      offered.current.visible = visible;
+      try {
+        if (visible) sessionStorage.removeItem(preference);
+        else sessionStorage.setItem(preference, "true");
+      } catch { /* The open panel still works for this visit. */ }
+    }
+  }, [assistantReady, ready, preference, openPanel]);
+
+  const pendingPick = useRef(0);
+  const pickButton = useRef<HTMLElement>(null);
+  const resetPick = useCallback(() => {
+    pendingPick.current++;
+    setSelection(undefined);
+  }, []);
+  useEffect(() => {
+    setPicking(false);
+    resetPick();
+    return () => { pendingPick.current++; };
+  }, [site, page, project?.version, project?.access.canEdit, showingAssistant, resetPick]);
+
+
+  useEffect(() => {
+    if (!picking) return;
+    const cancel = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      setPicking(false);
+      resetPick();
+      pickButton.current?.focus();
+    };
+    window.addEventListener("keydown", cancel, true);
+    return () => window.removeEventListener("keydown", cancel, true);
+  }, [picking, resetPick]);
 
   const load = useCallback(async () => {
     try {
@@ -100,7 +176,6 @@ export default function SiteEditor({ file }: FileViewProps) {
   }, () => void load());
   // What is open here, for a reader such as Copilot (COP-03): the Site, the draft's version and the page, and where to
   // read the page and the Site's bindings to sheets, each with the reader's own permission. Nothing of their content.
-  const organization = useSession()?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
   const draftVersion = project?.version;
   useEffect(() => draftVersion === undefined ? undefined : provideSurface(() => ({
     moduleId: "sites", surfaceId: `site:${site}`, resources: [{ workspace: organization, type: FILE_RESOURCE, id: site }], providerId: providerId("sites", "editor"),
@@ -111,6 +186,16 @@ export default function SiteEditor({ file }: FileViewProps) {
     ],
   }), "editor"), [site, page, draftVersion, organization]);
   useEffect(() => {
+    if (!showingAssistant || !project?.access.canEdit || !selection || selection.version !== draftVersion || (selection.path !== page && !selection.path.endsWith("/" + page))) return;
+    const resource = { workspace: organization, type: FILE_RESOURCE, id: site };
+    const input = { site, path: selection.path, version: selection.version, start: selection.start };
+    return provideSurface(() => ({
+      moduleId: "sites", surfaceId: `site:${site}`, providerId: providerId("sites", "part"),
+      resources: [resource], revision: String(selection.version), viewState: { ...input, label: selection.label },
+      contentRefs: [{ resource, ...capability("sites.part.read", input, "the selected HTML element") }],
+    }), "focus");
+  }, [showingAssistant, project?.access.canEdit, selection, page, draftVersion, organization, site]);
+  useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""), 4000);
     return () => window.clearTimeout(timer);
@@ -120,10 +205,10 @@ export default function SiteEditor({ file }: FileViewProps) {
   useEffect(() => { if (pages.length && !pages.includes(page)) setPage(pages.includes("index.html") ? "index.html" : pages[0]); }, [pages, page]);
 
   /** Saves a change as the draft's next version, based on the version this page read. */
-  async function save(change: object) {
+  async function save(change: object, baseVersion = version.current) {
     setStatus("saving");
     try {
-      const made = await updateDraft({ site, baseVersion: version.current, ...change });
+      const made = await updateDraft({ site, baseVersion, ...change });
       version.current = made.version;
       await load();
       setStatus("saved");
@@ -139,64 +224,88 @@ export default function SiteEditor({ file }: FileViewProps) {
       return false;
     }
   }
-  async function insert(piece: string, media?: { path: string; driveFile: string }) {
+  async function insertBinding(piece: string) {
     const current = await readFile(site, page).catch(() => undefined);
     if (!current) return;
-    await save({ put: [{ path: page, content: inserted(current.content, piece) }, ...(media ? [media] : [])] });
+    await save({ put: [{ path: page, content: inserted(current.content, piece) }] }, current.version);
+  }
+  async function pick(part?: { path: string; start: number }) {
+    resetPick();
+    if (!part) { setPicking(false); pickButton.current?.focus(); return; }
+    if (!project?.access.canEdit) return;
+    const pending = pendingPick.current;
+    try {
+      const { parts: [source] } = await readPart(site, project.version, part.path, part.start);
+      if (!source || pending !== pendingPick.current) return;
+      const fragment = document.createElement("template");
+      fragment.innerHTML = source.html;
+      const element = fragment.content.firstElementChild;
+      const cell = element?.matches("[data-univer-cell-text], [data-univer-cell-model]") ? source.binding?.split(":").at(-1) : undefined;
+      const text = element?.getAttribute("aria-label") || element?.getAttribute("alt") || element?.getAttribute("placeholder")
+        || fragment.content.textContent?.trim().replace(/\s+/g, " ").slice(0, 72);
+      const label = cell && CELL_ADDRESS.test(cell) ? t("sites.part.cell", { cell })
+        : text || t("sites.part.element", { tag: source.tag });
+      setSelection({ ...part, version: project.version, label });
+      setPicking(false);
+      focusSecretaryComposer();
+    } catch (error) { if (pending === pendingPick.current) setNotice(errorText(error)); }
+  }
+
+  function openPage(path: string) {
+    setPage(path);
+    setSourceDraft(undefined);
+    const [route, query] = location.hash.split("?");
+    const params = new URLSearchParams(query);
+    if (path === "index.html") params.delete("page");
+    else params.set("page", path);
+    history.replaceState(history.state, "", params.size ? `${route}?${params}` : route);
   }
   async function openSource() {
+    setPicking(false);
+    resetPick();
     const current = await readFile(site, page).catch((error: unknown) => { setNotice(errorText(error)); return undefined; });
-    if (current) setSource(current.content);
+    if (current) setSourceDraft({ path: page, content: current.content, version: current.version, media: [] });
   }
   const navigation = project?.navigation ?? [];
+  const multiplePages = pages.length > 1;
+  const canDeletePage = page !== "index.html" && pages.includes(page);
   const inNavigation = (path: string) => navigation.some((item) => "page" in item.target && item.target.page === path);
   const setNavigation = (items: SiteNavigationItem[]) => save({ settings: { navigation: items } });
-  const chooseTheme = (theme: SiteTheme) => save({ settings: { theme: { name: theme.name } } });
+  const pageTitle = (path: string) => navigation.find(item => "page" in item.target && item.target.page === path)?.label
+    || (path === "index.html" ? t("sites.homeLabel") : path);
 
   const statusText = status === "saving" ? t("sites.saving") : status === "conflict" ? t("sites.changedElsewhere")
     : status === "failed" ? t("sites.notSaved") : t("sites.savedInDrafts");
+  function copyPublishedLink() {
+    if (!project?.publishedUrl) return;
+    const url = new URL(project.publishedUrl, location.href).toString();
+    void navigator.clipboard?.writeText(url).then(() => setNotice(t("sites.linkCopied")), error => setNotice(errorText(error)));
+  }
   const access = project?.access;
-  const insertItems: { id: string; icon: typeof Type; piece?: string; open?: Dialog; unavailable?: string }[] = [
-    { id: "text", icon: Type, piece: `<section><p>${escaped(t("sites.insert.textPlaceholder"))}</p></section>` },
-    { id: "image", icon: Image, open: "image" },
-    { id: "driveVideo", icon: Video, open: "driveVideo" },
-    { id: "embed", icon: FileCode, open: "embed" },
-    { id: "button", icon: Plus, piece: `<p><a class="button" href="index.html">${escaped(t("sites.insert.buttonLabel"))}</a></p>` },
-    { id: "divider", icon: SeparatorHorizontal, piece: "<hr>" },
-    { id: "sheets", icon: Table, open: "bind" },
-    { id: "docs", icon: FileText, unavailable: "sites.insert.driveLater" },
-    { id: "slides", icon: Presentation, unavailable: "sites.insert.driveLater" },
-    { id: "calendar", icon: CalendarDays, unavailable: "sites.insert.driveLater" },
-    { id: "charts", icon: ChartColumn, unavailable: "sites.insert.driveLater" },
-    { id: "video", icon: Video, unavailable: "sites.insert.outsideLater" },
-    { id: "map", icon: Globe, unavailable: "sites.insert.outsideLater" },
-  ];
-
   if (failure && !project) return <main className="message" role="alert"><h1>{t("sites.cannotOpen")}</h1><p>{failure}</p><a href={appPath(appById("sites")!)}>{t("sites.backToSites")}</a></main>;
   if (!project) return <main className="message" role="status">{t("sites.opening")}</main>;
 
   return <div className="ss-editor">
     <header className="ss-bar">
-      <a className="ss-logo" href="#/sites" title={t("sites.sitesHome")} aria-label={t("sites.sitesHome")}><ProductIcon kind="sites" size={40}/></a>
+      <a className="ss-logo" href={returnTo ? `#${returnTo.route}` : "#/sites"} title={t(returnTo ? returnLabel(returnTo) : "sites.sitesHome")} aria-label={returnTo ? t("workspace.returnFromProduct", { product: t("sites.sitesHome") }) : t("sites.sitesHome")}><ProductIcon kind="sites" size={40}/></a>
       <input className="ss-name" value={name} aria-label={t("sites.siteName")} disabled={!access?.canEdit} onChange={(event) => setName(event.target.value)}
         onBlur={() => { if (name.trim() && name !== file.name) void updateFile(site, { name: name.trim() }).catch((error: unknown) => setNotice(errorText(error))); }}
         onKeyDown={(event) => { if (event.key === "Enter") (event.target as HTMLInputElement).blur(); }}/>
       <span className="ss-status" role="status">{status === "saved" && <CloudCheck size={18}/>}{statusText}</span>
       <span className="ss-bar-gap"/>
-      {/* Every change is its own version of the draft; there is no undo yet, and version history brings an earlier one back. */}
-      <button type="button" className="ss-icon" disabled aria-label={t("sites.undo")} title={t("sites.undoUnavailable")}><Undo2 size={24}/></button>
-      <button type="button" className="ss-icon" disabled aria-label={t("sites.redo")} title={t("sites.undoUnavailable")}><Redo2 size={24}/></button>
+      {returnTo && <MaterialButton icon={ArrowLeft} href={`#${returnTo.route}`}>{t(returnLabel(returnTo))}</MaterialButton>}
+      {assistantReady && <button type="button" className="ss-icon" aria-label={t("sites.assistant")} title={t("sites.assistant")} aria-pressed={showingAssistant}
+        onClick={() => showingAssistant ? closePanel() : ensurePanelOpen("copilot")}><Sparkles size={24}/></button>}
       <a className="ss-icon" href={`#/sites/preview/${site}/${project.version}`} aria-label={t("sites.preview")} title={t("sites.preview")}
         aria-disabled={project.version < 1}><Eye size={24}/></a>
-      <button type="button" className="ss-icon" aria-label={t("sites.copyPublishedLink")} title={project.publishedUrl ? t("sites.copyPublishedLink") : t("sites.notPublishedYet")}
-        disabled={!project.publishedUrl} onClick={() => {
-          const url = new URL(project.publishedUrl!, location.href).toString();
-          void navigator.clipboard?.writeText(url).catch(() => undefined);
-          setNotice(t("sites.linkCopied"));
-        }}><Link size={24}/></button>
-      <button type="button" className="ss-icon" aria-label={t("sites.share")} title={t("sites.share")} onClick={() => setDialog("share")}><UserPlus size={24}/></button>
-      <button type="button" className="ss-icon" aria-label={t("sites.settings")} title={t("sites.settings")} disabled={!access?.canEdit} onClick={() => setDialog("settings")}><Settings size={24}/></button>
+      <button type="button" className="ss-icon ss-desktop-action" aria-label={t("sites.copyPublishedLink")} title={project.publishedUrl ? t("sites.copyPublishedLink") : t("sites.notPublishedYet")}
+        disabled={!project.publishedUrl} onClick={copyPublishedLink}><Link size={24}/></button>
+      <button type="button" className="ss-icon ss-desktop-action" aria-label={t("sites.share")} title={t("sites.share")} onClick={() => setDialog("share")}><UserPlus size={24}/></button>
+      <button type="button" className="ss-icon ss-desktop-action" aria-label={t("sites.settings")} title={t("sites.settings")} disabled={!access?.canEdit} onClick={() => setDialog("settings")}><Settings size={24}/></button>
       <Popover className="ss-more" label={t("sites.moreActions")} icon={<EllipsisVertical size={24}/>}>
+        <button type="button" className="ss-mobile-action" onClick={() => setDialog("share")}><UserPlus size={20}/>{t("sites.share")}</button>
+        <button type="button" className="ss-mobile-action" disabled={!access?.canEdit} onClick={() => setDialog("settings")}><Settings size={20}/>{t("sites.settings")}</button>
+        <button type="button" className="ss-mobile-action" disabled={!project.publishedUrl} onClick={copyPublishedLink}><Link size={20}/>{t("sites.copyPublishedLink")}</button>
         <button type="button" onClick={() => setDialog("history")}><History size={20}/>{t("sites.versionHistory")}</button>
         <button type="button" onClick={() => setDialog("proposals")}><Sparkles size={20}/>{t("sites.proposals")}</button>
         <button type="button" onClick={() => setDialog("bindings")}><Table size={20}/>{t("sites.bound.manage")}</button>
@@ -216,95 +325,81 @@ export default function SiteEditor({ file }: FileViewProps) {
       <section className="ss-canvas" aria-label={t("sites.page")}>
         <div className="ss-canvas-bar">
           <label className="ss-page-pick">{t("sites.pageLabel")}
-            <select value={page} onChange={(event) => { setPage(event.target.value); setSource(undefined); }}>
-              {pages.map((path) => <option key={path} value={path}>{path}</option>)}
+            <select value={page} onChange={(event) => openPage(event.target.value)}>
+              {pages.map((path) => <option key={path} value={path}>{pageTitle(path)}</option>)}
             </select>
           </label>
-          <button type="button" className={`ss-chip ${source !== undefined ? "on" : ""}`} aria-pressed={source !== undefined} disabled={!access?.canEdit || !pages.length}
-            onClick={() => source !== undefined ? setSource(undefined) : void openSource()}><FileCode size={18} filled={source !== undefined}/>{t("sites.editHtml")}</button>
+          {access?.canEdit && <>
+            <MaterialButton variant="filled-tonal" icon={Plus} onClick={() => setDialog("page")}>{t("sites.newPage")}</MaterialButton>
+            {(multiplePages || canDeletePage) && <Popover className="ss-page-menu" label={t("sites.pageActions", { page: pageTitle(page) })} icon={<EllipsisVertical size={18}/>} align="start">
+              {multiplePages && <button type="button" onClick={() => void setNavigation(inNavigation(page)
+                ? navigation.filter(item => !("page" in item.target && item.target.page === page))
+                : [...navigation, { label: pageTitle(page), target: { page } }])}>{t(inNavigation(page) ? "sites.hideFromNavigation" : "sites.showInNavigation")}</button>}
+              {canDeletePage && <button type="button"
+                onClick={() => void save({ remove: [page], settings: { navigation: navigation.filter(item => !("page" in item.target && item.target.page === page)) } })}>
+                <Trash2 size={18}/>{t("sites.deletePage")}</button>}
+            </Popover>}
+          </>}
+          {Boolean(project.pendingBindings) && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("proposals")}>
+            {t("sites.bound.pending", { count: project.pendingBindings! })}</MaterialButton>}
+          {!project.linkedSheets && access?.canEdit && pages.length > 0 && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("bind")}>{t("sites.bound.linkSheet")}</MaterialButton>}
+          {Boolean(project.linkedSheets) && <MaterialButton variant="outlined" icon={Table} onClick={() => setDialog("bindings")}>
+            {t("sites.bound.linked", { count: project.linkedSheets! })}</MaterialButton>}
+          {access?.canEdit && pages.length > 0 && source === undefined && showingAssistant && <MaterialButton ref={pickButton} icon={Sparkles} active={picking}
+            onClick={() => { resetPick(); setPicking(!picking); }}>{t(picking ? "sites.part.cancel" : "sites.part.select")}</MaterialButton>}
+          {showingAssistant && selection && <div className="ss-selection ss-part-chip">
+            <span>{selection.label}</span>
+            <button type="button" className="ss-clear" aria-label={t("sites.part.clear")} title={t("sites.part.clear")} onClick={resetPick}><X size={16}/></button>
+          </div>}
+          <MaterialButton icon={FileCode} active={source !== undefined} expanded={source !== undefined} disabled={!access?.canEdit || !pages.length}
+            onClick={() => source !== undefined ? setSourceDraft(undefined) : void openSource()}>{t("sites.editHtml")}</MaterialButton>
         </div>
+        {picking && <div className="ss-selection" role="status">{t("sites.part.hint")}</div>}
         {source !== undefined ? <div className="ss-source">
-          <textarea value={source} spellCheck={false} aria-label={t("sites.htmlOf", { page })} onChange={(event) => setSource(event.target.value)}/>
+          <div className="ss-canvas-bar">
+            <MaterialButton icon={Image} onClick={() => setDialog("image")}>{t("sites.insert.image")}</MaterialButton>
+            <MaterialButton icon={Video} onClick={() => setDialog("driveVideo")}>{t("sites.insert.driveVideo")}</MaterialButton>
+            <MaterialButton icon={FileCode} onClick={() => setDialog("embed")}>{t("sites.insert.embed")}</MaterialButton>
+          </div>
+          <textarea value={source.content} spellCheck={false} aria-label={t("sites.htmlOf", { page })} onChange={(event) => setSourceDraft({ ...source, content: event.target.value })}/>
           <div className="dialog-actions">
-            <button type="button" className="text-button" onClick={() => setSource(undefined)}>{t("sites.cancel")}</button>
-            <button type="button" className="primary" onClick={() => void save({ put: [{ path: page, content: source }] }).then((done) => { if (done) setSource(undefined); })}>{t("sites.saveHtml")}</button>
+            <button type="button" className="text-button" onClick={() => setSourceDraft(undefined)}>{t("sites.cancel")}</button>
+            <button type="button" className="primary" onClick={() => void save({ put: [{ path: source.path, content: source.content }, ...source.media] }, source.version).then((done) => { if (done) setSourceDraft(undefined); })}>{t("sites.saveHtml")}</button>
           </div>
         </div> : project.version < 1 || !pages.length ? <div className="ss-frame-message"><p>{t("sites.emptyDraft")}</p></div>
-          : <SiteFrame key={`${project.version}:${page}`} target={{ site, version: project.version, page }} title={t("sites.draftOf", { name: file.name })} className="ss-canvas-frame" reload={reload}/>}
+          : <SiteFrame key={`${project.version}:${page}`} target={{ site, version: project.version, page }} title={t("sites.draftOf", { name: file.name })} className="ss-canvas-frame" reload={reload} onPick={picking ? pick : undefined}/>}
       </section>
 
-      <aside className="ss-panel" aria-label={t("sites.panel")}>
-        <div className="ss-tabs" role="tablist">
-          {(["insert", "pages", "themes"] as Panel[]).map((tab) => <button key={tab} type="button" role="tab" aria-selected={panel === tab} onClick={() => setPanel(tab)}>{t(`sites.tab.${tab}`)}</button>)}
-        </div>
-        {panel === "insert" && <div className="ss-insert" role="tabpanel">
-          {insertItems.map((item) => <button key={item.id} type="button" disabled={!access?.canEdit || Boolean(item.unavailable)}
-            title={item.unavailable ? t(item.unavailable) : undefined}
-            onClick={() => item.open ? setDialog(item.open) : item.piece && void insert(item.piece)}>
-            <item.icon size={28}/><span>{t(`sites.insert.${item.id}`)}</span>
-          </button>)}
-        </div>}
-        {panel === "pages" && <div className="ss-pages" role="tabpanel">
-          <ul>
-            {pages.map((path) => <li key={path} className={path === page ? "current" : undefined}>
-              <button type="button" className="ss-page-open" onClick={() => { setPage(path); setSource(undefined); }}>
-                {path === "index.html" ? <House size={20} filled={path === page}/> : <FileText size={20} filled={path === page}/>}<span>{path}</span>
-                {inNavigation(path) && <small>{t("sites.inNavigation")}</small>}
-              </button>
-              <Popover className="ss-page-menu" label={t("sites.pageActions", { page: path })} icon={<EllipsisVertical size={20}/>}>
-                <button type="button" disabled={!access?.canEdit} onClick={() => void setNavigation(inNavigation(path)
-                  ? navigation.filter((item) => !("page" in item.target && item.target.page === path))
-                  : [...navigation, { label: path === "index.html" ? t("sites.homeLabel") : path.replace(/\.html?$/, ""), target: { page: path } }])}>
-                  {inNavigation(path) ? t("sites.hideFromNavigation") : t("sites.showInNavigation")}</button>
-                <button type="button" disabled={!access?.canEdit || path === "index.html"} title={path === "index.html" ? t("sites.homeStays") : undefined}
-                  onClick={() => void save({ remove: [path], ...(inNavigation(path) ? { settings: { navigation: navigation.filter((item) => !("page" in item.target && item.target.page === path)) } } : {}) })}>
-                  <Trash2 size={18}/>{t("sites.deletePage")}</button>
-              </Popover>
-            </li>)}
-          </ul>
-          <button type="button" className="ss-add" disabled={!access?.canEdit} onClick={() => setDialog("page")}><Plus size={20}/>{t("sites.newPage")}</button>
-        </div>}
-        {panel === "themes" && <div className="ss-themes" role="tabpanel">
-          {siteThemes.map((theme) => <button key={theme.name} type="button" disabled={!access?.canEdit} aria-pressed={project.theme.name === theme.name}
-            onClick={() => void chooseTheme(theme)}>
-            <span className="ss-swatch" style={{ background: theme.surface, color: theme.text, fontFamily: theme.font }}>
-              <span style={{ background: theme.primary }}/>
-              <em>{t(`sites.theme.${theme.name.toLowerCase()}`)}</em>
-            </span>
-            {project.theme.name === theme.name && <Check size={18}/>}
-          </button>)}
-          <label className="ss-color">{t("sites.themeColor")}
-            <input type="color" value={project.theme.primary} disabled={!access?.canEdit}
-              onChange={(event) => void save({ settings: { theme: { name: project.theme.name, primary: event.target.value } } })}/>
-          </label>
-        </div>}
-      </aside>
     </div>
 
     {dialog === "share" && <ShareSiteDialog file={file} project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
     {dialog === "publish" && <PublishDialog project={project} onClose={() => setDialog(undefined)} onPublished={(url) => { setDialog(undefined); void load(); setNotice(t("sites.publishedAt", { url })); }} onUnpublished={() => { setDialog(undefined); void load(); setNotice(t("sites.unpublishedNotice")); }}/>}
-    {(dialog === "image" || dialog === "driveVideo") && <DriveMediaDialog kind={dialog === "image" ? "image" : "video"} onClose={() => setDialog(undefined)} onSelect={(id, extension, label) => {
+    {source && (dialog === "image" || dialog === "driveVideo") && <DriveMediaDialog kind={dialog === "image" ? "image" : "video"} onClose={() => setDialog(undefined)} onSelect={(id, extension, label) => {
       setDialog(undefined);
-      const path = project?.files.find((file) => file.driveFile === id)?.path ?? `assets/${crypto.randomUUID()}${extension}`;
+      const existing = [...source.media, ...project.files].find(file => file.driveFile === id);
+      const path = existing?.path ?? `assets/${crypto.randomUUID()}${extension}`;
       const relative = "../".repeat(page.split("/").length - 1) + path.split("/").map(encodeURIComponent).join("/");
       const element = dialog === "image" ? `<img ${attribute("src", relative)} ${attribute("alt", label)} style="max-width:100%">`
         : `<video controls playsinline preload="metadata" ${attribute("src", relative)} ${attribute("aria-label", label)} style="max-width:100%"></video>`;
-      void insert(`<p>${element}</p>`, { path, driveFile: id });
+      setSourceDraft({ ...source, content: inserted(source.content, `<p>${element}</p>`), media: existing ? source.media : [...source.media, { path, driveFile: id }] });
     }}/>}
-    {dialog === "embed" && <EmbedDialog onClose={() => setDialog(undefined)} onInsert={(piece) => { setDialog(undefined); void insert(piece); }}/>}
+    {source && dialog === "embed" && <EmbedDialog onClose={() => setDialog(undefined)} onInsert={(piece) => {
+      setDialog(undefined);
+      setSourceDraft({ ...source, content: inserted(source.content, piece) });
+    }}/>}
     {dialog === "page" && <NewPageDialog taken={pages} onClose={() => setDialog(undefined)} onCreate={(path, title) => {
       setDialog(undefined);
-      void save({ put: [{ path, content: newPage(title) }], settings: { navigation: [...navigation, { label: title, target: { page: path } }] } }).then((done) => { if (done) setPage(path); });
+      void save({ put: [{ path, content: newPage(title) }], settings: { navigation: [...navigation, { label: title, target: { page: path } }] } }).then((done) => { if (done) openPage(path); });
     }}/>}
     {dialog === "settings" && <SettingsDialog project={project} onClose={() => setDialog(undefined)} onProjectChanged={() => void load()} onSave={async (settings) => { if (await save({ settings })) setDialog(undefined); }}/>}
     {dialog === "history" && <HistoryPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
-    {dialog === "proposals" && <ProposalsPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
+    {dialog === "proposals" && <ProposalsPanel project={project} files={files} onClose={() => setDialog(undefined)} onChanged={() => void load()}/>}
     {dialog === "bind" && <BindingDialog project={project} onClose={() => setDialog(undefined)} onBound={(piece, made) => {
       // The binding is the draft's next version; the page then declares its list and form, as one more.
       setDialog(undefined);
       version.current = made;
-      void insert(piece);
+      void insertBinding(piece);
     }}/>}
-    {dialog === "bindings" && <BindingsPanel project={project} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
+    {dialog === "bindings" && <BindingsPanel project={project} page={page} files={files} onAdd={() => setDialog("bind")} onClose={() => setDialog(undefined)} onChanged={() => { void load(); setReload((count) => count + 1); }}/>}
   </div>;
 }

@@ -1,9 +1,10 @@
 import { useEffect, useId, useState } from "react";
-import { BINDING_NAME, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
+import { BINDING_NAME, CELL_ADDRESS, cellReference, type BindingFieldType, type BindingState, type DataBinding } from "@open-workspace/sites-contracts";
 import { useT } from "@open-workspace/client-core/i18n";
 import type { WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
+import { documentRoute, withReturn } from "@open-workspace/core/navigation";
 import { Table, Trash2 } from "@open-workspace/client-core/ui/icons";
 import { createBinding, listBindings, listRanges, readHeaders, removeBinding, validateBindings, type Project, type SheetRanges } from "./api";
 
@@ -41,6 +42,7 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
   const [sheet, setSheet] = useState("");
   const [range, setRange] = useState("");
   const [name, setName] = useState("");
+  const [cellMode, setCellMode] = useState("output");
   const [columns, setColumns] = useState<Column[]>([]);
   const [list, setList] = useState(true);
   const [form, setForm] = useState(false);
@@ -87,12 +89,24 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
   }
   const change = (header: string, part: Partial<Column>) => setColumns(columns.map((column) => column.header === header ? { ...column, ...part } : column));
 
-  const ready = Boolean(book && columns.length && BINDING_NAME.test(name) && (list || form) && (target === RANGE ? range.trim() : chosen)
+  const worksheet = ranges?.sheets.find((entry) => entry.name === sheet);
+  const cellTarget = target === "cell";
+  const ready = cellTarget ? Boolean(worksheet && BINDING_NAME.test(name) && CELL_ADDRESS.test(range)) : Boolean(book && columns.length && BINDING_NAME.test(name) && (list || form) && (target === RANGE ? range.trim() : chosen)
     && (!list || columns.some((column) => column.visible)) && (!form || columns.some((column) => column.role === "visitor" || column.role === "required")));
   async function bind() {
     setBusy(true);
     setFailure("");
     try {
+      if (cellTarget && worksheet) {
+        const editable = cellMode !== "output";
+        const made = await createBinding({ site: project.id, baseVersion: project.version, binding: {
+          name, source: book, sheet: worksheet.id, target: { cell: range }, direction: editable ? "readwrite" : "read",
+        } });
+        const ref = cellReference(book, worksheet.id, range);
+        onBound(editable ? `<label>${name} <input type="${cellMode}" data-univer-cell-model="${ref}"></label>`
+          : `<p>${name} <output data-univer-cell-text="${ref}"></output></p>`, made.version);
+        return;
+      }
       const made = await createBinding({ site: project.id, baseVersion: project.version, binding: {
         name, source: book, ...(chosen ? { sheet: chosen.sheet, target: chosen.pick } : { target: { range: range.trim(), sheet } }),
         operations: [...(list ? ["list"] : []), ...(form ? ["append"] : [])], allow: { download: list && download },
@@ -125,17 +139,23 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
         <option value="">{t("sites.bound.selectTarget")}</option>
         {offered.map((entry) => <option key={entry.key} value={entry.key}>{entry.label}</option>)}
         <option value={RANGE}>{t("sites.bound.pickRange")}</option>
+        <option value="cell">{t("sites.bound.cell")}</option>
       </select>
     </>}
-    {ranges && target === RANGE && <div className="ss-bind-range">
+    {ranges && (target === RANGE || cellTarget) && <div className="ss-bind-range">
       <label>{t("sites.bound.worksheet")}
         <select className="ss-input" value={sheet} onChange={(event) => { setSheet(event.target.value); setColumns([]); }}>
           {ranges.sheets.map((entry) => <option key={entry.id} value={entry.name}>{entry.name}</option>)}
         </select></label>
-      <label>{t("sites.bound.range")}
-        <input className="ss-input" value={range} placeholder={EXAMPLE_RANGE} onChange={(event) => { setRange(event.target.value.toUpperCase()); setColumns([]); }}/></label>
-      <button type="button" className="text-button" disabled={!range.trim()} onClick={() => readColumns({ sheetName: sheet, range: range.trim() }, sheet)}>{t("sites.bound.readColumns")}</button>
-      <small className="ss-note">{t("sites.bound.rangeHint")}</small>
+      <label>{t(cellTarget ? "sites.bound.cell" : "sites.bound.range")}
+        <input className="ss-input" value={range} placeholder={cellTarget ? "B2" : EXAMPLE_RANGE} onChange={(event) => { setRange(event.target.value.toUpperCase()); setColumns([]); }}/></label>
+      {cellTarget ? <>
+        <label>{t("sites.bound.name")}<input className="ss-input" value={name} onChange={(event) => setName(event.target.value.toLowerCase())}/></label>
+        <label>{t("sites.bound.cellMode")}<select className="ss-input" value={cellMode} onChange={(event) => setCellMode(event.target.value)}>
+          {["output", "text", "number", "checkbox"].map((mode) => <option key={mode} value={mode}>{t(`sites.bound.cellMode.${mode}`)}</option>)}
+        </select></label>
+      </> : <><button type="button" className="text-button" disabled={!range.trim()} onClick={() => readColumns({ sheetName: sheet, range: range.trim() }, sheet)}>{t("sites.bound.readColumns")}</button>
+      <small className="ss-note">{t("sites.bound.rangeHint")}</small></>}
     </div>}
     {columns.length > 0 && <>
       <label className="ss-label" htmlFor={`${title}-name`}>{t("sites.bound.name")}</label>
@@ -166,7 +186,7 @@ export function BindingDialog({ project, onClose, onBound }: { project: Project;
 }
 
 /** The Site's bindings, each with whether it still resolves, and the way to take one off the draft. */
-export function BindingsPanel({ project, onClose, onChanged }: { project: Project; onClose: () => void; onChanged: () => void }) {
+export function BindingsPanel({ project, page, files, onAdd, onClose, onChanged }: { project: Project; page: string; files: WorkspaceFile[]; onAdd: () => void; onClose: () => void; onChanged: () => void }) {
   const t = useT();
   const title = useId();
   const [bindings, setBindings] = useState<DataBinding[]>();
@@ -190,10 +210,14 @@ export function BindingsPanel({ project, onClose, onChanged }: { project: Projec
       {bindings?.length === 0 && <li className="ss-note">{t("sites.bound.none")}</li>}
       {(bindings ?? []).map((binding) => {
         const state = states.find((entry) => entry.binding === binding.id);
-        const does = [...binding.operations.map((operation) => t(`sites.bound.does.${operation}`)), ...(binding.allow.download ? [t("sites.bound.does.download")] : [])];
+        const source = files.find(file => file.id === binding.source.id && file.kind === "sheet" && !file.trashedAt);
+        const canOpen = source && (state?.state === "ready" || state?.state === "repair");
+        const does = [...binding.operations.map((operation) => operation === "cell" ? t(binding.direction === "readwrite" ? "sites.bound.cellInput" : "sites.bound.cellMode.output") : t(`sites.bound.does.${operation}`)), ...(binding.allow.download ? [t("sites.bound.does.download")] : [])];
         return <li key={binding.id}>
-          <span className="ss-who"><strong>{binding.name}</strong>
-            <small>{does.join(" · ")} · {binding.fields.map((field) => field.header).join(", ")}</small>
+          <span className="ss-who"><strong>{canOpen ? <a className="ss-source-link" href={`#${withReturn(documentRoute(source.id), { route: page === "index.html" ? documentRoute(project.id) : `${documentRoute(project.id)}?page=${encodeURIComponent(page)}`, label: "site" })}`}>
+              <Table size={18}/>{source.name}</a> : t("sites.bound.sourceUnavailable")}</strong>
+            <small>{t("sites.bound.bindingName", { name: binding.name })}</small>
+            <small>{does.join(" · ")} · {"cell" in binding.target ? binding.target.cell : binding.fields.map((field) => field.header).join(", ")}</small>
             {state?.state === "repair" && <small className="ss-error">{t(`sites.bound.problem.${state.problem ?? "name"}`)}</small>}</span>
           {state && <span className={state.state === "repair" ? "ss-error" : "ss-fixed"}>{t(`sites.bound.state.${state.state}`)}</span>}
           <button type="button" className="ss-icon" disabled={!project.access.canEdit} aria-label={t("sites.bound.removeName", { name: binding.name })} title={t("sites.bound.removeName", { name: binding.name })}
@@ -201,7 +225,7 @@ export function BindingsPanel({ project, onClose, onChanged }: { project: Projec
         </li>;
       })}
     </ul>
-    <div className="dialog-actions"><button type="button" className="primary" onClick={onClose}>{t("sites.done")}</button></div>
+    <div className="dialog-actions">{project.access.canEdit && <button type="button" className="text-button" onClick={onAdd}>{t("sites.bound.addSource")}</button>}<button type="button" className="primary" onClick={onClose}>{t("sites.done")}</button></div>
   </Modal>;
 }
 

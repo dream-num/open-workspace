@@ -1,5 +1,6 @@
+import { readFile } from "node:fs/promises";
 import { expect, test, type Request } from "@playwright/test";
-import { cell, downloadSnapshot, firstSheet, saved, SERVER, startEmpty } from "./support/workspace";
+import { cell, downloadSnapshot, firstSheet, menu, openProduct, saved, SERVER, startEmpty } from "./support/workspace";
 
 /*
  * Google Drive standard Office original preview + Edit-copy confirmation flow:
@@ -116,4 +117,43 @@ test("uploads Office original, previews read-only without duplicating, confirms 
   await expect(page.getByTestId("drive-edit-copy-dialog")).toHaveCount(0);
   await expect(page.getByTestId("drive-preview-original-badge")).toHaveCount(0);
   await saved(page, 30_000);
+});
+
+test("previews an exported PowerPoint original and keeps its bytes when opening an editable copy", async ({ page, request }) => {
+  test.setTimeout(120_000);
+  await openProduct(page, "Slides");
+  await page.getByRole("button", { name: /^Launch review/ }).click();
+  await saved(page);
+  const pending = page.waitForEvent("download");
+  await menu(page, "File", "Download", "Microsoft PowerPoint (.pptx)");
+  const file = await pending;
+  const bytes = await readFile((await file.path())!);
+  const name = "Review.pptx";
+  await page.goto("/#/files");
+  await page.getByLabel("File upload").setInputFiles({ name, buffer: bytes, mimeType: "application/vnd.openxmlformats-officedocument.presentationml.presentation" });
+  const renderErrors: string[] = [];
+  page.on("pageerror", error => renderErrors.push(error.message));
+  await cell(page, name).dblclick();
+  const host = page.getByTestId("drive-office-preview-host");
+  await expect(host).toHaveAttribute("data-state", "ready", { timeout: 30_000 });
+  await expect(host.locator("canvas:visible").first()).toBeVisible();
+  const thumbnails = host.locator('[data-u-comp="slide-thumbnail-item"]');
+  await expect(thumbnails.nth(1)).toBeVisible();
+  await thumbnails.nth(1).click();
+  await expect(thumbnails.nth(1)).toHaveAttribute("aria-current", "page");
+  await thumbnails.nth(1).press("Delete");
+  await expect(thumbnails).toHaveCount(2);
+  await expect(thumbnails.nth(1)).toHaveAttribute("aria-current", "page");
+  await expect(host.getByRole("button", { name: "+ Add slide", exact: true })).toBeHidden();
+  expect(renderErrors).toEqual([]);
+  await expect(host).toHaveAttribute("data-readonly", "true");
+  await expect(page.getByRole("menubar")).toHaveCount(0);
+  const files = await (await request.get(`${SERVER}/workspace-api/files`)).json() as { id: string; name: string }[];
+  const originals = files.filter(file => file.name === name);
+  expect(originals).toHaveLength(1);
+  await page.getByTestId("drive-preview-edit-btn").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Create copy & edit" }).click();
+  await saved(page);
+  expect(JSON.stringify((await downloadSnapshot(page)).data)).toContain("Release plan");
+  expect(await (await request.get(`${SERVER}/workspace-api/files/${originals[0].id}/content`)).body()).toEqual(bytes);
 });

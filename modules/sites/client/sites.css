@@ -1,8 +1,4 @@
-/*
- * The Sites app (class prefix `ss-`): the editor, the preview and the published site, after Google Sites. Its sizes
- * are Google Sites' as measured on 2026-11-23 and 2026-11-24 (docs/ui/sites.md): the 64px bar, the page on the left and
- * a 256px panel on the right with Insert, Pages and Themes. Colors and shapes come from the workspace's tokens.
- */
+/* The editor retains the measured Sites header. The draft shares its canvas with the workspace assistant. */
 .ss-editor { display: flex; flex-direction: column; height: 100dvh; background: var(--ow-color-page); color: var(--ow-color-on-surface); font: var(--ow-font-size-14) var(--ow-font-family-body); }
 .ss-editor *, .ss-editor *::before, .ss-editor *::after, .ss-preview *, .ss-published * { box-sizing: border-box; }
 .ss-bar { display: flex; align-items: center; gap: 4px; height: 64px; padding-block: 0; padding-inline: 8px 12px; background: var(--ow-color-surface); border-bottom: 1px solid var(--ow-color-outline-variant); }
@@ -16,7 +12,8 @@
 .ss-icon:hover:not(:disabled) { background: var(--ow-color-state-hover-variant); }
 .ss-icon:disabled, .ss-icon[aria-disabled="true"] { opacity: .38; cursor: default; pointer-events: none; }
 .ss-more .popover-trigger { width: 40px; height: 40px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
-.ss-publish { display: inline-flex; margin-inline-start: 8px; }
+.ss-more .popover-items .ss-mobile-action { display: none; }
+.ss-publish { display: inline-flex; flex: none; white-space: nowrap; margin-inline-start: 8px; }
 .ss-publish-main { height: 36px; padding-block: 0; padding-inline: 24px 16px; border: 0; border-start-start-radius: var(--ow-radius-4); border-end-start-radius: var(--ow-radius-4); border-start-end-radius: 0; border-end-end-radius: 0; background: var(--ow-color-primary); color: var(--ow-color-on-primary);
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/36px var(--ow-font-family-display); cursor: pointer; }
 .ss-publish-main:disabled { opacity: .5; cursor: default; }
@@ -25,51 +22,37 @@
 .ss-toast { position: fixed; inset-inline-start: 24px; bottom: 24px; z-index: 50; margin: 0; padding: 14px 16px; border-radius: var(--ow-radius-4); background: var(--ow-color-inverse-surface); color: var(--ow-color-on-inverse-surface); box-shadow: var(--ow-elevation-popup); }
 .ss-body { display: flex; flex: 1; min-height: 0; }
 .ss-canvas { display: flex; flex-direction: column; flex: 1; min-width: 0; padding: 16px 24px 24px; }
-.ss-canvas-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+.ss-canvas-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
 .ss-page-pick { display: inline-flex; align-items: center; gap: 8px; color: var(--ow-color-on-surface-variant); }
-.ss-page-pick select { height: 32px; padding-block: 0; padding-inline: 10px 30px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); }
+.ss-page-pick select { height: var(--ow-control-height-40); padding-block: 0; padding-inline: 10px 30px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); }
 @supports (appearance: base-select) {
   .ss-page-pick select { padding-inline: 10px; }
 }
-.ss-chip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); cursor: pointer; }
-.ss-chip.on { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); border-color: transparent; }
-.ss-chip:disabled { opacity: .5; cursor: default; }
+/* Material Web draws each button, its state layer and focus ring. Map its theme to the active interface pack. */
+.ss-editor {
+  --md-sys-color-primary: var(--ow-color-primary);
+  --md-sys-color-secondary-container: var(--ow-color-secondary-container);
+  --md-sys-color-on-secondary-container: var(--ow-color-on-secondary-container);
+  --md-sys-color-outline: var(--ow-color-outline);
+  --md-sys-color-on-surface: var(--ow-color-on-surface);
+  --md-sys-typescale-label-large-font: var(--ow-font-family-display);
+}
+.ss-canvas-bar md-text-button[data-active] { background: var(--ow-color-secondary-container); border-radius: var(--ow-radius-full); }
 .ss-canvas-frame, .ss-source, .ss-frame-message { flex: 1; width: 100%; border: 0; border-radius: var(--ow-radius-8); background: var(--ow-color-surface); box-shadow: var(--ow-elevation-control); }
 .ss-frame-message { display: grid; place-items: center; color: var(--ow-color-on-surface-muted); padding: 24px; text-align: center; }
 .ss-source { display: flex; flex-direction: column; padding: 12px; }
 .ss-source textarea { flex: 1; width: 100%; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4); background-color: var(--ow-color-surface); color: var(--ow-color-on-surface); font: 13px/20px var(--ow-font-family-mono); resize: none; }
-.ss-panel { display: flex; flex-direction: column; width: 256px; flex: 0 0 256px; background: var(--ow-color-surface); border-inline-start: 1px solid var(--ow-color-outline-variant); overflow: auto; }
 .ss-tabs { display: flex; border-bottom: 1px solid var(--ow-color-outline-variant); }
 .ss-tabs button { flex: 1; height: 48px; border: 0; border-bottom: 3px solid transparent; background: transparent; color: var(--ow-color-on-surface-variant);
   font: var(--ow-font-weight-medium) var(--ow-font-size-14)/20px var(--ow-font-family-display); cursor: pointer; }
 .ss-tabs button[aria-selected="true"] { color: var(--ow-color-primary); border-bottom-color: var(--ow-color-primary); }
 .ss-tabs.small { margin-bottom: 16px; }
-.ss-insert { display: grid; grid-template-columns: repeat(2, 88px); justify-content: center; gap: 8px; padding: 16px; }
-.ss-insert button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; height: 66px; padding: 0; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-4);
-  background: var(--ow-color-surface); color: var(--ow-color-on-surface); cursor: pointer; }
-.ss-insert button:hover:not(:disabled) { background: var(--ow-color-state-hover); }
-.ss-insert button:disabled { opacity: .45; cursor: default; }
-.ss-pages ul, .ss-people, .ss-versions, .ss-navigation { list-style: none; margin: 0; padding: 0; }
-.ss-pages { display: flex; flex-direction: column; flex: 1; padding: 8px 0; }
-.ss-pages li { display: flex; align-items: center; padding-inline-end: 8px; }
-.ss-pages li.current { color: var(--ow-color-primary); }
-.ss-page-open { display: flex; align-items: center; gap: 12px; flex: 1; height: 45px; padding: 0 16px; border: 0; background: transparent; color: inherit; text-align: start; cursor: pointer; }
-.ss-page-open small { margin-inline-start: auto; color: var(--ow-color-on-surface-muted); }
+.ss-people, .ss-versions, .ss-navigation { list-style: none; margin: 0; padding: 0; }
 .ss-add { display: inline-flex; align-items: center; gap: 8px; margin: 12px 16px; height: 36px; padding: 0 16px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-20); background: transparent; color: var(--ow-color-primary); cursor: pointer; }
-/* New page, as Google Sites has it: a round button at the foot of the list. Its name stays for assistive technology. */
-.ss-pages > .ss-add { align-self: center; justify-content: center; gap: 0; width: 56px; height: 56px; margin: auto 0 40px; padding: 0; border: 0; border-radius: var(--ow-radius-circle);
-  background: var(--ow-color-surface); box-shadow: var(--ow-elevation-popup); font-size: 0; }
-.ss-themes { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
-.ss-themes > button { position: relative; display: flex; align-items: center; gap: 8px; padding: 0; border: 0; background: transparent; cursor: pointer; text-align: start; }
-.ss-themes > button > svg { position: absolute; top: 8px; inset-inline-end: 16px; padding: 2px; border-radius: var(--ow-radius-circle); background: var(--ow-color-surface); color: var(--ow-color-primary); }
-.ss-themes > button[aria-pressed="true"] .ss-swatch { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
-.ss-swatch { display: flex; flex-direction: column; width: 215px; height: 122px; border: 1px solid var(--ow-color-outline-variant); border-radius: 10px; overflow: hidden; }
-.ss-swatch > span { height: 60px; }
-.ss-swatch em { padding: 10px 12px; font-style: normal; font-size: 16px; }
-.ss-color { display: flex; align-items: center; justify-content: space-between; color: var(--ow-color-on-surface-variant); }
 .ss-frame-shell { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
 .ss-site-navigation { display: flex; flex-wrap: wrap; gap: 16px; padding: 12px 24px; border-bottom: 1px solid var(--ow-color-outline-variant); background: var(--ow-color-surface); }
 .ss-site-navigation a { color: var(--ow-color-primary); }
+.ss-published-source { flex: none; padding: 4px 16px; background: var(--ow-color-surface); color: var(--ow-color-on-surface-variant); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
 .ss-frame { flex: 1; min-height: 0; width: 100%; display: block; border: 0; background: var(--ow-color-paper); }
 
 /* Preview: the Site across the window, Google Sites' bar of device sizes at the bottom right. */
@@ -147,10 +130,15 @@
 }
 
 @media (max-width: 760px) {
-  .ss-body { flex-direction: column; }
-  .ss-pages > .ss-add { margin: 12px 0; }
-  .ss-panel { width: 100%; flex: 0 0 auto; max-height: 45vh; border-inline-start: 0; border-top: 1px solid var(--ow-color-outline-variant); }
-  .ss-status, .ss-bar .ss-icon:nth-of-type(1), .ss-bar .ss-icon:nth-of-type(2) { display: none; }
+  .ss-bar { gap: 2px; padding-inline: 4px; }
+  .ss-bar .ss-name { flex: 1; min-width: 0; width: 0; text-overflow: ellipsis; }
+  .ss-bar-gap, .ss-bar .ss-desktop-action { display: none; }
+  .ss-more .popover-items .ss-mobile-action { display: flex; }
+  .ss-status { display: none; }
+  .ss-bar .ss-icon, .ss-bar .popover-trigger { flex-shrink: 0; }
+  .ss-canvas-bar { gap: 6px; }
+  .ss-publish { margin-inline-start: 2px; }
+  .ss-publish-main { padding-inline: 10px; }
   .ss-canvas { padding: 8px; }
 }
 
@@ -203,3 +191,19 @@
 .ss-announcement-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; padding: 10px 16px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); font-size: var(--ow-font-size-14); line-height: var(--ow-font-line-20); }
 .ss-announcement-banner a { color: var(--ow-color-on-primary); font-weight: var(--ow-font-weight-medium); text-decoration: underline; }
 .ss-analytics-card { display: grid; gap: 8px; margin-top: 12px; padding: 12px; border: 1px solid var(--ow-color-outline-variant); border-radius: var(--ow-radius-8); background: var(--ow-color-surface-container-low); }
+
+.ss-source-link { display: inline-flex; align-items: center; gap: 6px; color: var(--ow-color-primary); }
+.ss-selection { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-block-end: 10px; font-size: 14px; }
+.ss-selection span { overflow-wrap: anywhere; }
+.ss-part-chip { flex-wrap: nowrap; gap: 2px; max-width: min(230px, 70vw); margin: 0; padding-inline-start: 10px; border-radius: var(--ow-radius-8); background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+.ss-part-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ss-part-chip .ss-clear { flex: none; }
+.ss-page-menu .popover-trigger, .ss-clear { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: var(--ow-radius-circle); background: transparent; color: var(--ow-color-on-surface-variant); cursor: pointer; }
+.ss-page-menu .popover-trigger:hover, .ss-clear:hover, .ss-logo:hover { background: var(--ow-color-state-hover-variant); }
+.ss-page-pick select { max-width: min(35vw, 240px); }
+.ss-logo { border-radius: var(--ow-radius-circle); }
+.ss-icon[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
+@media (max-width: 599px) {
+  body.panel-open:not(.panel-expanded):has(.ss-editor) .side-panel[data-panel="copilot"] { top: auto; height: 45dvh; border-top: 1px solid var(--ow-color-outline-variant); }
+  body.panel-open:not(.panel-expanded):has(.side-panel[data-panel="copilot"]) .ss-editor { height: 55dvh; }
+}

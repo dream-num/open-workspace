@@ -160,7 +160,7 @@ async function seeded() {
   await files.putContent("default", "sheet", { kind: "snapshot", body: '{"id":"sheet"}' });
   // OD1: a part the sheet owns (migration 826), with a size past 32 bits.
   await files.putPart("default", { fileId: "sheet", name: "c".repeat(64), sha256: "c".repeat(64), size: 5_000_000_000, mediaType: "image/png", fileName: "chart.png", blob: "sheet.part-1", createdBy: "u-ada", createdAt: now + 3 });
-  // OD2: what the sheet's content declared of its parts (migration 827): a name in use, and a part marked as unused.
+  // OD2: what the sheet's content declared of its parts (migration 831): a name in use, and a part marked as unused.
   await files.putPart("default", { fileId: "sheet", name: "d".repeat(64), sha256: "d".repeat(64), size: 7, mediaType: "image/png", blob: "sheet.part-2", createdBy: "u-ada", createdAt: now + 4 });
   await files.putPartDeclaration("default", { fileId: "sheet", revision: now + 2, keptFrom: now + 1, keepsVersions: true, declaredBy: "u-ada", declaredAt: now + 5 });
   await files.usePartNames("default", "sheet", now + 2, ["c".repeat(64)]);

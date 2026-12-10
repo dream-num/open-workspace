@@ -97,7 +97,7 @@ Proves: the files repository's contract on both databases; a moved installation 
 
 Needs: migration 826; the repository's interface is Drive's.
 
-1. Migration 827, the same statement on SQLite and PostgreSQL but for the integer type: `file_part_declarations` (one row per file that ever declared), `file_part_uses` (the names kept versions use), `file_parts.unused_since` with an index over the marked rows. Forward only; no existing row changes, no part is marked and no file has a declaration, so nothing stored is removed until its file's content declares. Both tables go with their file and their organization by foreign key. Done
+1. Migration 831, the same statement on SQLite and PostgreSQL but for the integer type: `file_part_declarations` (one row per file that ever declared), `file_part_uses` (the names kept versions use), `file_parts.unused_since` with an index over the marked rows. Forward only; no existing row changes, no part is marked and no file has a declaration, so nothing stored is removed until its file's content declares. Both tables go with their file and their organization by foreign key. Done
 2. The files repositories' `partDeclaration`, `putPartDeclaration`, `partUses`, `usePartNames`, `releasePartUses`, `markUnusedParts`, `removeParts`, `workspacesWithUnusedParts` and `filesWithUnusedParts`. Done
 3. The schema snapshots rewritten; the two tables among `workspaceTables`, after `file_parts`. Done
 

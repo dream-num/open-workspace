@@ -251,7 +251,7 @@ export const filesMigrations: Migration[] = [{
 }, { id: 180, name: "resumable uploads", sqlite: uploadsTable("INTEGER"), postgres: uploadsTable("BIGINT") },
 { id: 219, name: "drafts kept on a conflict", sqlite: draftsTable("INTEGER"), postgres: draftsTable("BIGINT") },
 { id: 826, name: "parts a file owns", sqlite: partsTable("INTEGER"), postgres: partsTable("BIGINT") },
-{ id: 827, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") }];
+{ id: 831, name: "the parts a file's content uses", sqlite: partUsesTables("INTEGER"), postgres: partUsesTables("BIGINT") }];
 
 /** A row of `file_contents`, as both databases hand it back. */
 export interface ContentRow { kind: StoredContent["kind"]; body: string | null; media_type: string | null; blob_key: string | null; size: number | null; sha256: string | null }

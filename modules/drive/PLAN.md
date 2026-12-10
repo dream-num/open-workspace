@@ -116,7 +116,7 @@ Needs: OD1. The owner's decision of 2026-12-10 on [#1287](https://github.com/dre
 
 1. The contracts in `platform/core/src/file-parts.ts`: `FilePart.unusedSince`, `filePartOperations.clean`, `filePartsRemovedEvent`, `FILE_PARTS_USED_FIELD`. Done
 2. The documents port: `SavedContent.parts` (`UsedParts`) and `releasePartVersions`. Done
-3. `file_part_declarations`, `file_part_uses` and `file_parts.unused_since` on both databases (migration 827), the repository's methods with their contract, the tables copied by a move to PostgreSQL. Done
+3. `file_part_declarations`, `file_part_uses` and `file_parts.unused_since` on both databases (migration 831), the repository's methods with their contract, the tables copied by a move to PostgreSQL. Done
 4. `server/unused-parts.ts`: what a save declares, read and kept in the save's transaction on the page's route and on the port's `create`, `save` and `mirror`; marks; the worker's hourly pass; `drive.file.part.clean`; `files.file.part.removed`; a copy starting with what its source declared; `files.unusedPartDays`. Done
 5. The page's `saveContent(id, snapshot, preview, { parts })` in `platform/client-core`. Done
 

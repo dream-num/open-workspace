@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
-  "lastMigrationId": 828,
-  "migrationCount": 328,
+  "lastMigrationId": 831,
+  "migrationCount": 329,
   "migrations": {
     "1": {
       "name": "files",
@@ -1314,9 +1314,13 @@
     "828": {
       "name": "chat: personal custom sidebar sections and conversation assignments",
       "sha256": "6cd203db08dc7ae9655137f1a61769fd3e24ee77bc6965267c8cd230ce01d292"
+    },
+    "831": {
+      "name": "the parts a file's content uses",
+      "sha256": "4cc8bc3d6c20bf6b1a0b4ac41da0b09e920809986c1d075b9090dfb0b2e2dbfc"
     }
   },
-  "migrationsHash": "5f8448803b2d6a9c87cb8f3df35d0ae96ea1302fd9fdc8a988c6b438afe89d95",
+  "migrationsHash": "63760b6daef0fb6202971c65b47f3a3a0c1492741a87126bb6ebba4e0593b354",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -23084,6 +23088,156 @@
       ],
       "uniqueConstraints": []
     },
+    "file_part_declarations": {
+      "columns": {
+        "declared_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "declared_by": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "keeps_versions": {
+          "default": "0",
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "kept_from": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "revision": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "file_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "files",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "file_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "file_part_uses": {
+      "columns": {
+        "file_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "name": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "revision": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id",
+            "file_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "files",
+          "to": [
+            "workspace_id",
+            "id"
+          ]
+        },
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "file_id",
+        "name"
+      ],
+      "uniqueConstraints": []
+    },
     "file_parts": {
       "columns": {
         "blob_key": {
@@ -23149,6 +23303,13 @@
           "primaryKey": 0,
           "type": "bigint"
         },
+        "unused_since": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
         "workspace_id": {
           "default": null,
           "generated": false,
@@ -23186,6 +23347,10 @@
       "indexes": {
         "file_parts_blob": {
           "definition": "CREATE INDEX file_parts_blob ON public.file_parts USING btree (blob_key)",
+          "unique": false
+        },
+        "file_parts_unused": {
+          "definition": "CREATE INDEX file_parts_unused ON public.file_parts USING btree (workspace_id, unused_since) WHERE (unused_since IS NOT NULL)",
           "unique": false
         }
       },

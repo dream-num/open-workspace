@@ -335,6 +335,25 @@ Rendered inside `ChatPolicyPanel` (`Admin › Apps › Chat`) with the existing 
 - **Phone long-press bottom sheet (`390 × 844`, `CHAT-146`)**: long-pressing a message opens `.ch-message-sheet` (`border-radius: 24px 24px 0 0`) with the 3 quick reactions + Add reaction (`48 × 48px` targets) on top, followed by inline actions and all three More menu groups in the same order (`48px` minimum row height).
 - **Starred messages view**: `#/chat/starred` adds a dedicated **Starred messages** section (`chat.starred.list`, newest first) above starred conversations, each clicking through to its message and offering an inline Unstar button. Verified at `1440 × 900` and `390 × 844` in `tests/chat-toolbar.spec.ts`.
 
+## Capture: screenshots and screen recordings (CP1)
+
+An extension beyond Google Chat ([decision 0093](../decisions/0093-chat-captures-beyond-google-chat.md)): Google Chat's composer has no screenshot tool and no screen recorder. The button is drawn after Lark's composer, whose scissors with an arrow open the same two choices. **Lark's own sizes have not been measured**: no Lark account is part of the test set-up, so the values below are the workspace's own, taken in Chrome at `1440 × 900` through `tests/chat-capture.spec.ts`; the comparison with Lark is open.
+
+| Part | As built |
+| --- | --- |
+| Place | In the composer's row after Formatting, Emoji, Upload and Add from Drive, which keep Google Chat's measured order, and before the microphone |
+| The split button | Main part 32 × 36 with the scissors at 20px, rounded on its leading side; arrow part 20 × 36 with a 16px chevron, rounded on its trailing side; both take the row's hover background. The main part's tooltip is "Screenshot: pick a window or screen, then crop"; the arrow's name is "More ways to capture" |
+| The menu | The workspace's popover, aligned to the arrow's start: "Screenshot" with the scissors and "Screen recording" with the record mark, each 20px icon and label. Screen recording is shown disabled with its reason while the person is in a call ("Use the meeting's recording, which tells everyone") |
+| With one offer off | A single round 36 × 36 button for the other, without an arrow; with both off, on a phone, while editing and in an ephemeral conversation, nothing |
+| Narrow composer | Under 420px of field width the button is hidden and both entries stand in the "+" menu after Video meeting |
+| The annotator | A dark stage over the whole page (`#202124`, bar `#2d2e30`): the title "Edit picture", six tools in 36px round buttons (Crop first and selected), five colour swatches (`#d93025`, `#f9ab00`, `#188038`, `#1a73e8`, `#202124`), Thin and Thick, Undo and Redo, then Cancel and the confirming button ("Add to message" for a capture, "Done" for an edit) as 36px pills; a hint for the tool in hand and the kept size in pixels under the bar; the picture fitted to the window. What a crop leaves out is dimmed by half; a mosaic's blocks are 1/96 of the picture's longer side and at least 12px |
+| After a screenshot | The picture stands in the upload queue of CL2 with a crop mark ("Edit <name>") before its remove mark, and the conversation's toast says "Added to your message and copied" |
+| Recording options | A panel in the field above the row: the record mark, "Narrate with your microphone" and "Include the sound of what you share" as checkboxes, then Cancel and "Start recording" |
+| Countdown | The same panel: a 28px red disc with 3, 2, 1 and "Recording starts in 3", with Cancel |
+| While recording | The panel shows a pulsing 10px red dot, "0:07 of 3:00", "Without your microphone" when there is none, then Pause or Resume, Discard and a "Stop" pill; the capture button becomes a red dot with the time and stops the recording. The dot does not pulse under `prefers-reduced-motion` |
+| Review | The recording in a 240px-wide player with the browser's controls, "Your recording", its length and size in pixels, "Recording stopped at the limit of 3:00." when it did, then "Add to message", "Re-record" and "Discard" |
+| After a recording | The video stands in the queue with its thumbnail and a copy mark ("Copy the link of <name>"); the toast says "Added to your message. Link copied", or "Added to your message. Couldn't copy." when the browser refused |
+
 ## Lifecycle, inline media, controls and ephemeral chat (CL0–CL5)
 
 References and layout specifications for `CHAT-042`, `CHAT-043`, `CHAT-070`, `CHAT-071`, and `CHAT-150` to `CHAT-162` (measured in real Chrome at `1440 × 900` and `390 × 844`):

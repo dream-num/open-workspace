@@ -26,8 +26,8 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | Step | Delivers | State |
 | --- | --- | --- |
-| P1.1 | The image editor on uploaded pictures, in the page: the `image` kind, the frame, PNG and JPEG export in the browser | in progress (`wp/p1-image-editor`): built; [tests/image-editor.spec.ts](../../tests/image-editor.spec.ts) passes in Chrome against the development page, and has not run on the production build or with the whole suite yet |
-| P1.2 | The image file for programs: `media.image.get`, `media.image.transform` and `media.image.reset` over HTTP, MCP, the command line and flows; the server module started | in progress (`wp/p1-image-editor`): built; [media-image.test.ts](../../apps/api/src/media-image.test.ts) passes over HTTP and MCP on SQLite and PostgreSQL |
+| P1.1 | The image editor on uploaded pictures, in the page: the `image` kind, the frame, PNG and JPEG export in the browser | done: [tests/image-editor.spec.ts](../../tests/image-editor.spec.ts) passes in Chrome on the production build |
+| P1.2 | The image file for programs: `media.image.get`, `media.image.transform` and `media.image.reset` over HTTP, MCP, the command line and flows; the server module started | done: [media-image.test.ts](../../apps/api/src/media-image.test.ts) passes over HTTP and MCP on SQLite and PostgreSQL |
 | P1.3 | Export on the server, as a task: the decoder chosen by the license rule, or the first engine | planned |
 | P1.4 | What asks a model: removing the background, a prompt for the picture or a part of it | planned |
 | P1.5 | The video editor; a media engine on the worker | frozen by [decision 0092](../../docs/decisions/0092-image-editor-in-phase-1.md) |

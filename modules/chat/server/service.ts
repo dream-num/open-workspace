@@ -57,6 +57,8 @@ import { readRecording, recordingName, type Recording, type RecordingInput } fro
  */
 
 export interface ChatDeps {
+  /** How long the organization holds a mention before its person is told, in seconds; absent or 0, mentions alert at once (MN1). */
+  mentionDelay?(workspace: string): Promise<number>;
   repository: ChatRepository;
   provider: ChatProvider;
   settings: ChatSettings;
@@ -1187,6 +1189,10 @@ export function createChat(deps: ChatDeps) {
       && conversation.historyEnabled === false
       ? await settings.historyOffExpiryHours(workspace)
       : undefined;
+    // Only a message that names someone asks how long the organization holds a mention (MN1).
+    const mentionDelaySeconds = event.type === "message" && (event.message.mentions.length > 0 || event.message.everyone) && deps.mentionDelay
+      ? await deps.mentionDelay(workspace)
+      : undefined;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
       return project(store, {
@@ -1194,6 +1200,7 @@ export function createChat(deps: ChatDeps) {
         roles,
         ...(fileMeta ? { fileMeta } : {}),
         now,
+        ...(mentionDelaySeconds ? { mentionDelaySeconds } : {}),
         ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}),
       }, fresh, event, context, removal, kind, mode);
     });
@@ -2637,7 +2644,9 @@ export function createChat(deps: ChatDeps) {
         if (input.forAssistant && !latest.removedAt && !latest.app && !latest.notice && latest.sender !== reader.actor.id && !current.member.muted && current.member.notify !== "none") {
           const root = latest.thread || latest.id;
           const follows = latest.thread && (await repository.follows(reader.workspace, reader.actor.id, conversation.id)).some(follow => follow.thread === root && follow.following);
-          const kind = current.conversation.kind === "direct" ? "direct" : latest.mentions.includes(reader.actor.id) ? "mention" : follows ? "thread" : undefined;
+          // A mention whose marks are still held is no mention for them yet (MN1).
+          const named = current.conversation.kind !== "direct" && latest.mentions.includes(reader.actor.id) && !await repository.mentionMarkHeld(reader.workspace, latest.id, reader.actor.id);
+          const kind = current.conversation.kind === "direct" ? "direct" : named ? "mention" : follows ? "thread" : undefined;
           if (kind) {
             const replied = async (thread: string) => (await repository.timeline(reader.workspace, conversation.id, {
               thread, from: readableFloor(current.member), after: latest.position, author: reader.actor.id, limit: 1, order: "desc", now: now(),

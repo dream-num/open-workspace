@@ -16,6 +16,16 @@ test.beforeAll(async () => { standIn = await startPushServices(); });
 test.afterAll(async () => { await standIn?.close(); });
 test.beforeEach(() => standIn.reset());
 
+const MENTION_DELAY = "notifications.mention.delaySeconds";
+// The organization's own delay is given up again, so that the files after this one meet the default.
+test.afterAll(async ({ browser }) => {
+  const [hedy] = await prepareAccounts(browser);
+  try {
+    const own = (await call<{ key: string; own?: { version: number } }[]>(hedy, "admin.setting.list", { scope: "organization" })).find((setting) => setting.key === MENTION_DELAY)?.own;
+    if (own) await call(hedy, "admin.setting.change", { key: MENTION_DELAY, expectedVersion: own.version });
+  } finally { await closeAccounts([hedy]); }
+});
+
 const userId = async (page: Page): Promise<string> => (await (await page.request.get(api("session"))).json()).principal.user.id;
 /** A native app signs in through the device grant and can close after its token is registered. */
 async function registerPhone(page: Page, input: { service: string; token: string; appId: string; name: string }) {
@@ -51,6 +61,9 @@ async function connectPhones(hedy: Page) {
     await call(hedy, "admin.setting.change", { key, value, expectedVersion: kept.find((setting) => setting.key === key)?.own?.version ?? 0 });
   }
   await call(hedy, "notificationsfixture.push.point", { endpoints });
+  // These cases are about what is told and to which phone, not when: the organization tells a mention at once here.
+  // The delay before a mention is told, its notice and its Undo are in tests/mention-delay.spec.ts (MN1).
+  await call(hedy, "admin.setting.change", { key: MENTION_DELAY, value: 0, expectedVersion: kept.find((setting) => setting.key === MENTION_DELAY)?.own?.version ?? 0 });
 }
 /** Removes what a case left: the person's notifications, and their phones. */
 async function clear(page: Page) {

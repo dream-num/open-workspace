@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { attentionEvents } from "@open-workspace/core/attention";
 import { translateSettings } from "@open-workspace/core/configuration";
+import { mentionHoldEvents } from "@open-workspace/core/mention";
 import { NOTIFICATION_INBOX, noticeEvents, notificationEvents } from "@open-workspace/core/notification";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
@@ -15,12 +16,13 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, MENTION_DELAY, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { TASKS } from "@open-workspace/server-core/tasks";
 import { attentionCapabilities, createAttentionEngine } from "./attention.ts";
 import { notificationCapabilities } from "./capabilities.ts";
+import { createMentionHolds } from "./mentions.ts";
 import english from "./messages.ts";
 import chinese from "./messages.zh-CN.ts";
 import { createApns } from "./push/apns.ts";
@@ -45,7 +47,8 @@ import settingsZhCN from "./settings.zh-CN.ts";
  * Other modules reach it two ways. One that publishes `<module>.mention.created`, and Chat and calls with their own
  * events, are listened to through the event registry (sources.ts). Any module may also hand over a notification
  * directly through the `NOTIFICATIONS` port, with texts from its own catalog. Either way a notification is kept as
- * what happened and rendered per reader (GLB-025), and each person is told once (PEO-006).
+ * what happened and rendered per reader (GLB-025), and each person is told once (PEO-006). A mention is told after
+ * the delay the organization sets, and not at all when it is taken back first (MN1, decision 0094; mentions.ts).
  */
 export const notifications: ServerModule = {
   manifest: {
@@ -59,7 +62,7 @@ export const notifications: ServerModule = {
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
     ],
-    provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...noticeEvents, ...attentionEvents],
+    provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT, MENTION_DELAY], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...mentionHoldEvents, ...noticeEvents, ...attentionEvents],
     privileges: [
       {
         id: "notifications.gateway.read",
@@ -186,6 +189,14 @@ export const notifications: ServerModule = {
     services.provide(ATTENTION_METRICS_PORT, {
       guardrailSummary: (input) => attention.guardrailSummary(input),
     });
+    // A mention is held for the organization's delay before its person is told, for every app alike (MN1).
+    const holds = createMentionHolds({
+      repository: services.get(NOTIFICATIONS_REPOSITORY), tasks: services.get(TASKS), configuration, events, memberships: services.find(MEMBERSHIPS),
+      notify: (context, request) => service.notify(context, request), authorization: () => services.find(AUTHORIZATION), isOn,
+      log: (error) => app.log.error(error),
+    });
+    // A module with marks of its own for a mention asks how long it is held: nothing where notifications are off.
+    services.provide(MENTION_DELAY, { seconds: async (workspace) => !isOn || await isOn(workspace) ? holds.delay(workspace) : 0 });
     // Requests are told to whoever may decide them and to whoever asked, under an app of their own (AP3).
     if (requests) {
       service.source(REQUEST_APP);
@@ -203,7 +214,11 @@ export const notifications: ServerModule = {
     // The events listened to, by the types the loaded modules declare: mentions of any module, Chat's, calls'.
     const listened = listenedTypes(modules.flatMap((manifest) => manifest.events ?? []));
     for (const type of listened) service.source(appOf(type.split(".")[0]));
-    if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: (event) => handleEvent(event, service) });
+    if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: async (event) => {
+      // An event's place in the outbox orders it among the others, however late or often it is handed on.
+      const position = Number(await events.position(event.workspace, event.id));
+      await handleEvent(event, service, holds, Number.isFinite(position) && position > 0 ? position : Date.parse(event.time));
+    } });
 
     const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
     const notices = noticeCapabilities({
@@ -218,7 +233,7 @@ export const notifications: ServerModule = {
       : undefined;
     sweepTimer?.unref();
     return {
-      capabilities: [...notificationCapabilities(service, pushAllowed), ...notices, ...attentionCapabilities(attention)],
+      capabilities: [...notificationCapabilities(service, pushAllowed, holds), ...notices, ...attentionCapabilities(attention)],
       close() {
         if (sweepTimer) clearInterval(sweepTimer);
         for (const provider of providers) provider.close?.();

@@ -38,6 +38,10 @@ export const notificationsFixture: ServerModule = {
           author: { type: "object", description: "Who wrote it." }, readable: { type: "boolean" },
         },
       },
+    }, {
+      type: `${MODULE}.mention.removed`, version: 1, resource: "drive.file",
+      description: "A mention the test fixture pretends was written is no longer in its comment. Declared by the notifications module's test fixture.",
+      data: { type: "object", required: ["mention"], properties: { mention: { type: "object", description: "Who was named, by id, and the resource and anchor where." } } },
     }],
   },
   start(_context, services) {
@@ -73,6 +77,17 @@ export const notificationsFixture: ServerModule = {
           const event = await events.publish(context, `${MODULE}.mention.created`, {
             mention: { kind: "person", id: user, resource: { workspace: context.workspace, type: "drive.file", id: file }, anchor: { kind: "comment", id: comment } },
             author: { id: context.actor.id, kind: "person" }, readable,
+          }, { subject: file });
+          return { event: event.id };
+        },
+      }, {
+        definition: definition(`${MODULE}.mention.remove`, "edit", "Publishes that a mention of a person is no longer in a comment of a file, as a module with mentions does when it is edited out, so that the notifications module drops what it still holds. A fixture of the tests.",
+          { type: "object", required: ["user", "file", "comment"], additionalProperties: false, properties: { user: { type: "string" }, file: { type: "string" }, comment: { type: "string" } } },
+          { type: "object", required: ["event"], properties: { event: { type: "string" } } }),
+        async run(input, context) {
+          const { user, file, comment } = input as { user: string; file: string; comment: string };
+          const event = await events.publish(context, `${MODULE}.mention.removed`, {
+            mention: { kind: "person", id: user, resource: { workspace: context.workspace, type: "drive.file", id: file }, anchor: { kind: "comment", id: comment } },
           }, { subject: file });
           return { event: event.id };
         },

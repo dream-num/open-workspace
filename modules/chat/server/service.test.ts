@@ -9,6 +9,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import type { ResourceResolver } from "@open-workspace/server-core/authorization";
 import { registerChatAccess } from "./access.ts";
 import { as, chatFor, startHomeserver } from "./testing-setup.ts";
+import { raiseMentionAlert, systemContext } from "./projection.ts";
 
 /*
  * Chat's service through its capabilities, against the Matrix stand-in (tests/support/matrix-homeserver.mjs): the
@@ -277,6 +278,108 @@ test("CHAT-032: one mention in a space checks only the recipient's pause", async
   assert.equal(await refusal(setup.call("chat.message.send", { ...draft, mentions: [{ ...mention, ref: { ...mention.ref, kind: "connector" } }] }, as("ada"))), "invalid_input");
   assert.deepEqual(lookups, ["grace"]);
   assert.deepEqual(setup.of("chat.notification.created").map((event) => event.subject), ["grace"]);
+});
+
+test("MN1: an edit that no longer names someone publishes the mention's removal, for that person and that message alone", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace", "bob"]);
+  const sent = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, text: "@Grace @Bob hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }, { ref: personRef("bob", room.id), start: 7, length: 4 }],
+  }, as("ada"));
+  assert.deepEqual(setup.of("chat.mention.created").map((event) => (event.data as { mention: { id: string } }).mention.id).sort(), ["bob", "grace"]);
+  assert.deepEqual(setup.of("chat.mention.removed"), []);
+  // Ada takes Bob's name out; Grace's stays picked.
+  await setup.call("chat.message.edit", { conversation: room.id, message: sent.id, text: "@Grace hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
+  assert.deepEqual(setup.of("chat.mention.removed").map((event) => [event.subject, event.data]), [[room.id, {
+    mention: { kind: "person", id: "bob", resource: { workspace: "acme", type: "chat.conversation", id: room.id }, anchor: { kind: "message", id: sent.id } },
+  }]]);
+  // An edit that changes no name publishes nothing more.
+  await setup.call("chat.message.edit", { conversation: room.id, message: sent.id, text: "@Grace hello again", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
+  assert.equal(setup.of("chat.mention.removed").length, 1);
+});
+
+test("MN1: where mentions are held, the message is delivered at once and only the mention's own alert waits, for a name and for everyone", async () => {
+  const setup = chatFor(homeserver.url, {}, { mentionDelaySeconds: 5 });
+  const room = await space(setup, ["grace", "bob"]);
+  // Bob hears of every message in the space; Grace of mentions only, as a space is by default.
+  await setup.call("chat.preference.update", { conversation: room.id, notify: "all" }, as("bob"));
+  const unread = (who: string) => setup.call<{ conversations: number; mentions: number }>("chat.unread.get", {}, as(who));
+  const mentioning = async (who: string) => (await setup.call<ChatMessage[]>("chat.mention.list", {}, as(who))).map((entry) => entry.id);
+  const told = () => setup.of("chat.notification.created").map((event) => [event.subject, (event.data as { reason: string }).reason]);
+  const sent = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, text: "@Grace @Bob hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }, { ref: personRef("bob", room.id), start: 7, length: 4 }],
+  }, as("ada"));
+  // At once: the message is unread for both, Bob is told of it as of any message, Grace of nothing; nobody's mention count moves.
+  assert.deepEqual(told(), [["bob", "all"]]);
+  assert.deepEqual(setup.of("chat.alert.requested").map((event) => [(event.data as { person: string }).person, (event.data as { message: string }).message]).sort(), [["bob", sent.id], ["grace", sent.id]]);
+  assert.deepEqual([await unread("grace"), await unread("bob")].map((entry) => [entry.conversations, entry.mentions]), [[1, 0], [1, 0]]);
+  assert.deepEqual([await mentioning("grace"), await mentioning("bob")], [[], []]);
+  // The delay ends for Grace: the notifications module says she was told, and Chat raises what marks the mention.
+  const raise = (who: string, message: string) => setup.repository.atomically("acme", (store) => raiseMentionAlert(store, { events: setup.events, now: Date.now }, systemContext("acme"), message, who));
+  assert.equal(await raise("grace", sent.id), true);
+  assert.deepEqual(told(), [["bob", "all"], ["grace", "mention"]]);
+  assert.deepEqual([(await unread("grace")).mentions, await mentioning("grace")], [1, [sent.id]]);
+  // Raised once; and for Bob, whose mention was undone, never: his row stays held, and the message stays an ordinary unread.
+  assert.equal(await raise("grace", sent.id), false);
+  assert.deepEqual([(await unread("bob")).mentions, await mentioning("bob")], [0, []]);
+
+  // Everyone: each member's alert is asked for apart, and taking "everyone" out again publishes the removal for each.
+  const all = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@all hello", everyone: true }, as("ada"));
+  assert.deepEqual(setup.of("chat.alert.requested").filter((event) => (event.data as { message: string }).message === all.id).map((event) => (event.data as { person: string }).person).sort(), ["bob", "grace"]);
+  assert.deepEqual((await unread("grace")).mentions, 1);
+  await setup.call("chat.message.edit", { conversation: room.id, message: all.id, text: "hello", everyone: false }, as("ada"));
+  assert.deepEqual(setup.of("chat.mention.removed").map((event) => [(event.data as { mention: { id: string; anchor: { id: string } } }).mention.id, (event.data as { mention: { anchor: { id: string } } }).mention.anchor.id]).sort(),
+    [["bob", all.id], ["grace", all.id]]);
+  // Told all the same, as when the edit is handled after the delay ended: the message no longer names her, nothing is raised.
+  assert.equal(await raise("grace", all.id), false);
+  assert.equal((await unread("grace")).mentions, 1);
+});
+
+test("MN1: following a thread because one is named, and the marks of one told of nothing, wait with the mention", async () => {
+  const setup = chatFor(homeserver.url, {}, { mentionDelaySeconds: 5 });
+  const room = await space(setup, ["grace", "bob", "mei", "lee"]);
+  // Grace and Bob hear of mentions only; Mei muted the space; Lee paused every notification.
+  await setup.call("chat.preference.update", { conversation: room.id, muted: true }, as("mei"));
+  await setup.call("chat.preference.update", { pausedUntil: Date.now() + 3_600_000 }, as("lee"));
+  const root = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "the plan" }, as("ada"));
+  // Bob replied in the thread before, so he follows it.
+  await setup.call("chat.message.send", { conversation: room.id, thread: root.id, text: "noted" }, as("bob"));
+  const named = ["grace", "bob", "mei", "lee"];
+  const reply = await setup.call<ChatMessage>("chat.message.send", {
+    conversation: room.id, thread: root.id, text: "@Grace @Bob @Mei @Lee see this",
+    mentions: [[0, 6], [7, 4], [12, 4], [17, 4]].map(([start, length], index) => ({ ref: personRef(named[index], room.id), start, length })),
+  }, as("ada"));
+  const told = () => setup.of("chat.notification.created").filter((event) => (event.data as { message: string }).message === reply.id)
+    .map((event) => [event.subject, (event.data as { reason: string }).reason]);
+  const follows = async (who: string) => (await setup.repository.follows("acme", who, room.id)).filter((follow) => follow.thread === root.id && follow.following).length;
+  const counts = async (who: string) => (await setup.call<{ mentions: number }>("chat.unread.get", {}, as(who))).mentions;
+  const awaiting = async (who: string) => (await setup.call<ChatMessage[]>("chat.thread.list", { filter: "awaitingReply" }, as(who))).length;
+  // At once: Bob, who followed the thread before, is told of the reply as a follower; Grace of nothing, and she does
+  // not follow the thread yet. Nobody's mention is marked, and the muted and paused are asked a quiet alert.
+  assert.deepEqual(told(), [["bob", "thread"]]);
+  assert.deepEqual([await follows("grace"), await follows("bob"), await follows("mei")], [0, 1, 0]);
+  assert.deepEqual(await Promise.all(named.map(counts)), [0, 0, 0, 0]);
+  assert.deepEqual([await awaiting("grace"), await awaiting("mei")], [0, 0]);
+  assert.deepEqual(setup.of("chat.alert.requested").filter((event) => (event.data as { message: string }).message === reply.id)
+    .map((event) => [(event.data as { person: string }).person, (event.data as { quiet?: boolean }).quiet ?? false]).sort(), [["bob", false], ["grace", false], ["lee", true], ["mei", true]]);
+  // The delay ends for Grace and Mei; Lee's mention was undone, so hers is never raised.
+  const raise = (who: string) => setup.repository.atomically("acme", (store) => raiseMentionAlert(store, { events: setup.events, now: Date.now }, systemContext("acme"), reply.id, who));
+  assert.deepEqual([await raise("grace"), await raise("mei")], [true, true]);
+  // Grace follows the thread now and is told of the mention; Mei has the marks and, muted, no notification.
+  assert.deepEqual(told(), [["bob", "thread"], ["grace", "mention"]]);
+  assert.deepEqual([await follows("grace"), await follows("mei"), await follows("lee")], [1, 1, 0]);
+  assert.deepEqual([await counts("grace"), await counts("mei"), await counts("lee")], [1, 1, 0]);
+  assert.deepEqual([await awaiting("mei"), await awaiting("lee")], [0, 0]);
+});
+
+test("MN1: without a delay a mention alerts with the message, as before", async () => {
+  const setup = chatFor(homeserver.url);
+  const room = await space(setup, ["grace"]);
+  const sent = await setup.call<ChatMessage>("chat.message.send", { conversation: room.id, text: "@Grace hello", mentions: [{ ref: personRef("grace", room.id), start: 0, length: 6 }] }, as("ada"));
+  assert.deepEqual(setup.of("chat.notification.created").map((event) => [event.subject, (event.data as { reason: string }).reason]), [["grace", "mention"]]);
+  assert.deepEqual(setup.of("chat.alert.requested"), []);
+  assert.equal((await setup.call<{ mentions: number }>("chat.unread.get", {}, as("grace"))).mentions, 1);
+  assert.deepEqual((await setup.call<ChatMessage[]>("chat.mention.list", {}, as("grace"))).map((entry) => entry.id), [sent.id]);
 });
 
 test("PEO-004: group and agent references resolve for the reader and keep their UTF-16 ranges after a rename", async () => {

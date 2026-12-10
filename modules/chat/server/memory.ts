@@ -28,6 +28,8 @@ interface Tables {
   reads: Map<string, ReadPosition>;
   follows: Map<string, Follow>;
   notifications: Map<string, StoredNotification>;
+  /** Organization, message and person: what marks the message as a mention for them is held back (MN1). */
+  mentionHolds: Set<string>;
   pauses: Map<string, number>;
   streams: Map<string, string>;
   folders: Map<string, string>;
@@ -84,7 +86,7 @@ export function memoryChat(): ChatRepository {
   let tables: Tables = {
     rules: new Map(), forwardBindings: new Map(), forwards: new Map(),
     conversations: new Map(), members: new Map(), messages: new Map(), edits: new Map(), reactions: new Map(), reads: new Map(), follows: new Map(),
-    notifications: new Map(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
+    notifications: new Map(), mentionHolds: new Set(), pauses: new Map(), streams: new Map(), folders: new Map(), counters: new Map(), spaceAgents: new Map(), unprompted: new Map(), resolutions: new Map(), faqs: new Map(), feedback: new Map(),
     subscribers: new Map(), digests: new Map(), decisions: new Map(),
     todoReminders: new Map(), todoPrefs: new Map(), todoWeeklies: new Map(), spaceMeetings: new Map(),
     pins: new Map(), welcomes: new Map(), flags: new Map(), inactive: new Map(),
@@ -106,7 +108,7 @@ export function memoryChat(): ChatRepository {
     };
     const readEntryOf = (workspace: string, user: string, conversation: string, thread: string) => t().reads.get(key(workspace, conversation, user, thread));
     const readOf = (workspace: string, user: string, conversation: string, thread: string) => readEntryOf(workspace, user, conversation, thread)?.position ?? 0;
-    const mentionsOf = (message: StoredMessage, user: string) => message.mentions.includes(user) || message.everyone;
+    const mentionsOf = (message: StoredMessage, user: string) => (message.mentions.includes(user) || message.everyone) && !t().mentionHolds.has(key(message.workspace, message.id, user));
     const unreadFor = (message: StoredMessage, user: string, read: number, markedUnread = false) =>
       message.position > read && (markedUnread || message.app !== undefined || message.sender !== user) && !message.removedAt && !message.notice;
     const agentsOf = (workspace: string) => [...t().spaceAgents.values()].filter((entry) => entry.workspace === workspace);
@@ -525,6 +527,7 @@ export function memoryChat(): ChatRepository {
           t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+          for (const held of t().mentionHolds) if (held.startsWith(key(workspace, id, ""))) t().mentionHolds.delete(held);
           t().resolutions.delete(key(workspace, id));
           for (const [name, entry] of t().faqs) if (entry.workspace === workspace && entry.thread === id) t().faqs.delete(name);
           for (const [name, entry] of t().feedback) if (entry.workspace === workspace && entry.message === id) t().feedback.delete(name);
@@ -644,7 +647,7 @@ export function memoryChat(): ChatRepository {
           if (now !== undefined && (isMessageExpired(message, now) || isMessageExpired(visibleRoot, now))) continue;
           if (message.removedAt || message.notice || message.app || message.sender === user) continue;
           const direct = room.kind === "direct";
-          if (!direct && !message.mentions.includes(user) && !(message.thread && t().follows.get(key(workspace, room.id, root, user))?.following)) continue;
+          if (!direct && !(message.mentions.includes(user) && !t().mentionHolds.has(key(workspace, message.id, user))) && !(message.thread && t().follows.get(key(workspace, room.id, root, user))?.following)) continue;
           const bucket = key(room.id, direct && !message.thread ? "" : root);
           if (pending.has(bucket) || messages.some(a => a.conversation === room.id && a.sender === user && !a.app && !a.notice && !a.removedAt
             && a.position > message.position && (a.thread === root || direct && !message.thread && !a.thread))) continue;
@@ -676,6 +679,9 @@ export function memoryChat(): ChatRepository {
         t().reactions.set(key(entry.workspace, entry.eventId), copy(entry));
       },
       async removeReaction(workspace, eventId) { t().reactions.delete(key(workspace, eventId)); },
+      async holdMentionMarks(workspace, _conversation, message, users) { for (const user of users) t().mentionHolds.add(key(workspace, message, user)); },
+      async liftMentionMark(workspace, message, user) { return t().mentionHolds.delete(key(workspace, message, user)); },
+      async mentionMarkHeld(workspace, message, user) { return t().mentionHolds.has(key(workspace, message, user)); },
       async putNotification(entry) { t().notifications.set(key(entry.workspace, entry.id), copy(entry)); },
       notification: async (workspace, id) => copy(t().notifications.get(key(workspace, id))),
       notifications: async (workspace, user, { before, limit }) => copy([...t().notifications.values()]

@@ -184,7 +184,11 @@ export default function Chat({ app, route, files }: AppPageProps) {
     reloadSoon();
   });
 
-  /** The browser's notification, where the person allowed them and is not reading that conversation now (CHAT-033). */
+  /**
+   * The browser's notification, where the person allowed them and is not reading that conversation now (CHAT-033).
+   * One per message: a mention's own alert comes after the organization's delay (MN1) and takes the place of what was
+   * shown of the message before, instead of standing beside it.
+   */
   async function notify(event: EventEnvelope) {
     const data = event.data as { conversation: string; thread: string | null; message: string; reason: string };
     if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
@@ -193,7 +197,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
     if (!view) return;
     // Ephemeral notifications are strictly content-free and never fetch message text (CHAT-161).
     if (view.kind === "ephemeral") {
-      const shown = new Notification(nameOf(view, me, t), { body: t("chat.ephemeral.notificationBody"), tag: event.id });
+      const shown = new Notification(nameOf(view, me, t), { body: t("chat.ephemeral.notificationBody"), tag: `chat:${data.message}` });
       shown.onclick = () => {
         window.focus();
         location.hash = `#${chatRoute({ conversation: data.conversation })}`;
@@ -214,7 +218,7 @@ export default function Chat({ app, route, files }: AppPageProps) {
           : t("chat.preview.sharedFile"))
       : undefined;
     const shown = new Notification(view.kind === "space" ? `${sender} · ${nameOf(view, me, t)}` : sender, {
-      body: cardBody ?? (snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment"))), tag: event.id,
+      body: cardBody ?? (snippet(message.text) || (message.voice ? t("chat.voice.message") : t("chat.attachment"))), tag: `chat:${data.message}`,
     });
     shown.onclick = () => {
       window.focus();

@@ -233,7 +233,7 @@ const notificationId = { type: "string", description: "The notification, as noti
 /** The events of the notifications module. Those about a notification are about its reader's inbox, which only they read. */
 export const notificationEvents: EventDefinition[] = [{
   type: "notifications.notification.created", version: 1, resource: NOTIFICATION_INBOX,
-  description: "Someone was told something: a notification was added to their list. Its subject is the person; read it with notifications.notification.list.",
+  description: "Someone was told something: a notification was added to their list. Its subject is the person; read it with notifications.notification.list. A mention (category `mention`) is told when the organization's delay ends (notifications.mention.delaySeconds), or never when it was undone or taken out first; another notification of the same place, such as Chat's of the message, may come before it and is then replaced by it.",
   data: notificationData({ notification: notificationId, app: { type: "string" }, category: { type: "string" }, urgency: { type: "string", enum: ["normal", "high"] } }, ["notification", "app", "category"]),
 }, {
   type: "notifications.notification.read", version: 1, resource: NOTIFICATION_INBOX,

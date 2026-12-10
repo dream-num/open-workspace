@@ -51,6 +51,7 @@
     "./people/actions": "./src/people/actions.ts",
     "./people/directory": "./src/people/directory.ts",
     "./people/mentions": "./src/people/mentions.ts",
+    "./people/MentionNotice": "./src/people/MentionNotice.tsx",
     "./people/PeoplePicker": "./src/people/PeoplePicker.tsx",
     "./people/RecipientPicker": "./src/people/RecipientPicker.tsx",
     "./people/PersonCard": "./src/people/PersonCard.tsx",

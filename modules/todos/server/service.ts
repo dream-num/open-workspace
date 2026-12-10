@@ -4,7 +4,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import type { Instant, LocalDateTime, PlainDate, TimeZoneId } from "@open-workspace/core/localization";
-import type { MentionCreated } from "@open-workspace/core/mention";
+import type { MentionCreated, MentionRemoved } from "@open-workspace/core/mention";
 import type { ResolvedCard, ResolvedCardReader } from "@open-workspace/core/resource-links";
 import { administers } from "@open-workspace/core/organization";
 import { spaceIdOfTodoList, spaceTodoListId, type TodoListSubject } from "@open-workspace/core/space-todos";
@@ -402,6 +402,16 @@ export function todoService(options: {
       await events.publish(context, todoEvents.mention.type, data, { subject: record.id });
     }
   }
+  /**
+   * Whoever is no longer related, or was related to a to-do that is deleted: one who was not told of being added yet
+   * is not told any more, since the notifications module holds a mention for the organization's delay (MN1).
+   */
+  async function unmentioned(context: ExecutionContext, record: TodoRecord, removed: string[]) {
+    for (const person of removed) {
+      const data: MentionRemoved = { mention: { kind: "person", id: person, resource: ref(context.workspace, TODO, record.id) } };
+      await events.publish(context, todoEvents.mentionRemoved.type, data, { subject: record.id });
+    }
+  }
   async function remindLater(context: ExecutionContext, before: TodoRecord | undefined, after: TodoRecord) {
     const due = after.state === "open" ? dueAt(after.due) : undefined;
     if (schedule && due !== undefined && !(before && before.state === "open" && dueAt(before.due) === due)) {
@@ -663,9 +673,11 @@ export function todoService(options: {
     if (input.position !== undefined) { changes.position = input.position; fields.push("position"); }
     if (input.membersCanEdit !== undefined) { changes.membersCanEdit = input.membersCanEdit; fields.push("membersCanEdit"); }
     let added: string[] = [];
+    let dropped: string[] = [];
     if (input.related !== undefined) {
       const related = (await members(context.workspace, input.related)).filter((id) => id !== record.owner);
       added = related.filter((id) => !record.related.includes(id));
+      dropped = record.related.filter((id) => !related.includes(id));
       changes.related = related;
       fields.push("related");
     }
@@ -706,6 +718,7 @@ export function todoService(options: {
       await store.putTodo(next);
       await publish(context, todoEvents.changed.type, next, { fields });
       await mentioned(context, next, added);
+      await unmentioned(context, next, dropped);
       if (fields.includes("due")) await tell(store, context, next, "dates");
       return next;
     });
@@ -1016,6 +1029,7 @@ export function todoService(options: {
         await store.removeTodo(context.workspace, record.id);
         // About the list, so those who read it hear of it: the to-do itself is gone.
         await events.publish(context, todoEvents.deleted.type, { item: record.id, list: record.list }, { subject: record.list });
+        await unmentioned(context, record, record.related);
       });
       return { item: record.id, deleted: true };
     }),

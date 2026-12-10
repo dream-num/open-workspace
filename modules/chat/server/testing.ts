@@ -488,6 +488,44 @@ export function chatRepositoryContract(name: string, make: () => ChatRepository 
     await counts(0, 0, 0);
   });
 
+  test(`${name}: a mention whose marks are held back is an ordinary unread message until they are lifted (MN1)`, async () => {
+    const store = await make();
+    await store.putConversation(conversation("c1"));
+    await store.putMember(member("c1", "ada"));
+    await store.putMember(member("c1", "grace"));
+    await store.putMessage(message("m1", 1, { mentions: ["grace"] }));
+    await store.putMessage(message("m2", 2, { everyone: true }));
+    await store.putMessage(message("r1", 3, { thread: "m1", mentions: ["grace"] }));
+    await store.holdMentionMarks("default", "c1", "m1", ["grace"], 10);
+    await store.holdMentionMarks("default", "c1", "m2", ["grace"], 10);
+    await store.holdMentionMarks("default", "c1", "r1", ["grace"], 10);
+    await store.holdMentionMarks("default", "c1", "r1", ["grace"], 11);
+    // Held: unread at once, and a mention nowhere: not counted, not in the Mentions view, not awaiting her reply.
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 2, mentions: 0, threadUnread: 0 }]);
+    assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m1"], 0), [{ root: "m1", unread: 1, mentions: 0 }]);
+    assert.deepEqual(await store.mentioning("default", "grace", { limit: 10 }), []);
+    assert.deepEqual(await store.awaitingReply("default", "grace", undefined, 10), []);
+    assert.deepEqual(await store.awaitingReply("default", "grace", "c1", 10), []);
+    // Lifted one by one, each is a mention from then on; a mark lifted once is not lifted again.
+    assert.equal(await store.liftMentionMark("default", "m1", "grace"), true);
+    assert.equal(await store.liftMentionMark("default", "m1", "grace"), false);
+    assert.equal(await store.liftMentionMark("default", "m1", "ada"), false);
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 2, mentions: 1, threadUnread: 0 }]);
+    assert.deepEqual((await store.mentioning("default", "grace", { limit: 10 })).map((entry) => entry.id), ["m1"]);
+    assert.deepEqual(await store.awaitingReply("default", "grace", undefined, 10), [{ conversation: "c1", source: "m1", root: "m1" }]);
+    assert.equal(await store.liftMentionMark("default", "m2", "grace"), true);
+    assert.equal(await store.liftMentionMark("default", "r1", "grace"), true);
+    assert.deepEqual(await store.unread("default", "grace"), [{ conversation: "c1", unread: 2, mentions: 3, threadUnread: 0 }]);
+    assert.deepEqual(await store.threadUnread("default", "grace", "c1", ["m1"], 0), [{ root: "m1", unread: 1, mentions: 1 }]);
+    assert.deepEqual((await store.mentioning("default", "grace", { limit: 10 })).map((entry) => entry.id), ["r1", "m2", "m1"]);
+    assert.deepEqual(await store.awaitingReply("default", "grace", undefined, 10), [{ conversation: "c1", source: "r1", root: "m1" }]);
+    // A held mark goes with its message.
+    await store.putMessage(message("m4", 4, { mentions: ["grace"] }));
+    await store.holdMentionMarks("default", "c1", "m4", ["grace"], 12);
+    await store.deleteMessages("default", ["m4"]);
+    assert.equal(await store.liftMentionMark("default", "m4", "grace"), false);
+  });
+
   test(`${name}: reactions, notifications, pauses, the provider's place and upload folders are kept`, async () => {
     const store = await make();
     await store.putConversation(conversation("c1"));

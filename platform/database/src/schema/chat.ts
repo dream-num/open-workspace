@@ -1830,7 +1830,7 @@ export const chatStatements: ChatStatements = {
         AND r.removed_at IS NULL AND m.sender<>cm.user_id AND m.app IS NULL AND m.notice IS NULL AND m.removed_at IS NULL
         ${now !== undefined ? "AND (m.expires_at IS NULL OR m.expires_at > ?) AND (r.expires_at IS NULL OR r.expires_at > ?)" : ""}
         ${conversation ? "AND m.conversation_id=?" : ""}
-        AND (c.kind='direct' OR EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id)
+        AND (c.kind='direct' OR (EXISTS (SELECT 1 FROM chat_mentions x WHERE x.workspace_id=m.workspace_id AND x.message_id=m.id AND x.user_id=cm.user_id) AND ${markShown("cm.user_id")})
           OR EXISTS (SELECT 1 FROM chat_follows f WHERE f.workspace_id=m.workspace_id AND f.conversation_id=m.conversation_id AND f.user_id=cm.user_id AND f.thread_id=m.thread_id AND f.following=1))
         AND NOT EXISTS (SELECT 1 FROM chat_messages a WHERE a.workspace_id=m.workspace_id AND a.conversation_id=m.conversation_id
           AND a.sender=cm.user_id AND a.app IS NULL AND a.notice IS NULL AND a.removed_at IS NULL AND a.position>m.position

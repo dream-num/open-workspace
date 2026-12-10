@@ -527,6 +527,7 @@ export function memoryChat(): ChatRepository {
           t().edits.delete(key(workspace, id));
           for (const [name, reaction] of t().reactions) if (reaction.workspace === workspace && reaction.message === id) t().reactions.delete(name);
           for (const [name, notification] of t().notifications) if (notification.workspace === workspace && notification.message === id) t().notifications.delete(name);
+          for (const held of t().mentionHolds) if (held.startsWith(key(workspace, id, ""))) t().mentionHolds.delete(held);
           t().resolutions.delete(key(workspace, id));
           for (const [name, entry] of t().faqs) if (entry.workspace === workspace && entry.thread === id) t().faqs.delete(name);
           for (const [name, entry] of t().feedback) if (entry.workspace === workspace && entry.message === id) t().feedback.delete(name);

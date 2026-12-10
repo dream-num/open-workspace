@@ -38,7 +38,7 @@ Read from Gmail on 2026-11-20 in a window 2560×1313 CSS pixels, light theme, de
 | Fields | To: a row with the recipients field (14px/20px), Cc and Bcc at its right. Subject: 14px/20px. Body: from +16, 568px wide |
 | Bottom bar | Send 72×36 on `#0b57d0`, white 14px/500, radius 18px 0 0 18px, joined to a 33px arrow for send options. Then 20px icons 32px apart: formatting, Help me write, attach, link, emoji, Drive, photo, confidential mode, signature, more. Discard at the right |
 
-In Open Workspace, the Mail merge action uses a 20px Material group symbol with a 6px gap to its label. Mail merge and Cc Bcc share an 8px trailing inset inside their buttons. In English and Simplified Chinese at 320, 390 and 1440 CSS px, the sender address can wrap while both actions stay on one line.
+In Open Workspace, the Mail merge action uses a 20px Material group symbol with a 6px gap to its label. Mail merge and Cc Bcc share an 8px trailing inset inside their buttons. In English and Simplified Chinese at 320, 390 and 1440 CSS px, the sender address can wrap while both actions stay on one line. In To, Cc and Bcc, Enter accepts the highlighted address when one is available. Enter in a text field keeps the composer open. Enter on the Send button sends the message.
 
 At 1440×900 in desktop Chrome, Open Workspace places Help me write between Send and Attach. The 20px symbol sits in the same 40×40px button as Attach. The review panel measured 568px wide inside the 600px composer. Its height follows the proposed text. Gmail’s toolbar measurements above and its [documented draft and insert interaction](https://support.google.com/mail/answer/13955415) are the comparison.
 

@@ -414,6 +414,7 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(`Hello Bob ${stamp}`);
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText("Welcome Bob from Northwind!");
 
+    await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
     await composer.getByRole("button", { name: "Send individually" }).click();
     await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
 

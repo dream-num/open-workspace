@@ -511,9 +511,26 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
     await ada.getByRole("button", { name: "Compose" }).click();
     // The composer is named by its subject once one is typed, as Gmail's is.
     const composer = ada.getByRole("dialog", { name: "The plan" });
-    await ada.getByRole("dialog", { name: "New Message" }).getByLabel("To", { exact: true }).fill(BOB);
-    await ada.getByRole("dialog", { name: "New Message" }).getByPlaceholder("Subject").fill("The plan");
-    await composer.getByRole("textbox", { name: "Message", exact: true }).fill("Please review the plan.");
+    const fields = ada.getByRole("dialog", { name: "New Message" });
+    const to = fields.getByLabel("To", { exact: true });
+    await to.fill(BOB);
+    await to.press("Enter");
+    await fields.getByRole("button", { name: "Cc Bcc" }).click();
+    for (const name of ["Cc", "Bcc"]) {
+      const copy = fields.getByRole("textbox", { name, exact: true });
+      await copy.press("Enter");
+      await copy.fill("Grace Hopper");
+      await expect(fields.getByRole("listbox", { name, exact: true }).getByRole("option").first()).toContainText("Grace Hopper");
+      await copy.press("Enter");
+      await expect(copy).toHaveValue(/@/);
+      await copy.fill("");
+    }
+    await fields.getByPlaceholder("Subject").fill("The plan");
+    await composer.getByPlaceholder("Subject").press("Enter");
+    const messageBody = composer.getByRole("textbox", { name: "Message", exact: true });
+    await messageBody.fill("Please review the plan.");
+    await messageBody.press("Enter");
+    await expect(messageBody).toHaveValue("Please review the plan.\n");
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = ada.getByRole("dialog", { name: "Insert files using Drive" });
     await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(plan);
@@ -535,7 +552,7 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
       const reopened = draftsTab.getByRole("dialog", { name: "The plan" });
       await expect(reopened.getByRole("list", { name: "Drive files in this message" })).toContainText(plan);
       await expect(reopened.getByText("agenda.txt", { exact: true })).toBeVisible();
-      await reopened.getByRole("button", { name: "Send", exact: true }).click();
+      await reopened.getByRole("button", { name: "Send", exact: true }).press("Enter");
       await expect(draftsTab.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
 
       await test.step("Compose in the original tab starts a new message after the other tab sends its draft", async () => {

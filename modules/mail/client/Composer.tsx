@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from "react";
 import type { Availability } from "@open-workspace/core/capability";
 import type { AddressBookEntry } from "@open-workspace/core/address-book";
 import { PeopleList, type PickerEntry } from "@open-workspace/client-core/people/PeoplePicker";
@@ -134,7 +134,8 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [acActive, setAcActive] = useState(0);
   const acToken = acField ? (draft[acField].split(/[,;]/).at(-1) ?? "").trim() : "";
   useEffect(() => {
-    if (!acField || !acToken) { setAcResults([]); return; }
+    setAcResults([]);
+    if (!acField || !acToken) return;
     let live = true;
     const timer = window.setTimeout(() => {
       void searchAddressBook({ query: acToken, sources: ["directory", "contact", "other", "external", "group", "label"], limit: 10 })
@@ -154,6 +155,18 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     const next = [...parts, ...added].join(", ");
     set({ [field]: next });
     setAcResults([]);
+  }
+  function onAddressKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (!acField || !acResults.length || event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setAcActive((acActive + (event.key === "ArrowDown" ? 1 : acResults.length - 1)) % acResults.length);
+    } else if (event.key === "Enter" && acResults[acActive]) {
+      event.preventDefault();
+      pickAddressEntry(acField, acResults[acActive] as PickerEntry);
+    } else if (event.key === "Escape") {
+      setAcResults([]);
+    }
   }
   const picker = useRef<HTMLInputElement>(null);
   const [choosing, setChoosing] = useState(false);
@@ -315,7 +328,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       <button type="button" onClick={() => setSmall(!small)} aria-label={t(small ? "mail.compose.restore" : "mail.compose.minimize")} title={t(small ? "mail.compose.restore" : "mail.compose.minimize")}><Minus size={18}/></button>
       <button type="button" onClick={() => void finish(true)} aria-label={t("mail.compose.saveClose")} title={t("mail.compose.saveClose")}><X size={18}/></button>
     </header>
-    {!small && <form onSubmit={(event) => { event.preventDefault(); void send(); }}>
+    {!small && <div className="ml-compose-fields">
       <div className="ml-field from"><span>{t("mail.compose.from")}</span><output aria-label={t("mail.compose.from")}>{mailbox.name ? `${mailbox.name} <${mailbox.address}>` : mailbox.address}</output>
         {draft.mode === "new" && <button type="button" className="ml-text-button" aria-pressed={mergeMode} onClick={() => setMergeMode(value => !value)}>
           <Users size={20} aria-hidden="true"/>{t(mergeMode ? "mail.merge.standardMode" : "mail.merge.toggle")}
@@ -326,12 +339,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           <input aria-label={t("mail.compose.to")} value={draft.to} autoComplete="off"
             onFocus={() => setAcField("to")} onBlur={() => setAcField(null)}
             onChange={(event) => { set({ to: event.target.value }); setAcField("to"); }}
-            onKeyDown={(event) => {
-              if (acField !== "to" || !acResults.length) return;
-              if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setAcActive((acActive + (event.key === "ArrowDown" ? 1 : acResults.length - 1)) % acResults.length); }
-              else if (event.key === "Enter" && acResults[acActive] && !event.nativeEvent.isComposing) { event.preventDefault(); pickAddressEntry("to", acResults[acActive] as PickerEntry); }
-              else if (event.key === "Escape") { setAcResults([]); }
-            }}
+            onKeyDown={onAddressKeyDown}
             autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
           {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
         </label>
@@ -342,14 +350,14 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       </div>}
       {!mergeMode && copies && <>
         <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
-          <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} autoComplete="off" onFocus={() => setAcField("cc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ cc: event.target.value }); setAcField("cc"); }}/></label>
+          <label className="ml-field"><span>{t("mail.compose.cc")}</span><input value={draft.cc} autoComplete="off" onKeyDown={onAddressKeyDown} onFocus={() => setAcField("cc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ cc: event.target.value }); setAcField("cc"); }}/></label>
           {acField === "cc" && acResults.length > 0 && <div className="pp-popup">
             <PeopleList id="ml-cc-ac" label={t("mail.compose.cc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
               onPick={(entry) => pickAddressEntry("cc", entry)} onActive={setAcActive}/>
           </div>}
         </div>
         <div className="pp-field" style={{ display: "block", minWidth: 0 }}>
-          <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} autoComplete="off" onFocus={() => setAcField("bcc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ bcc: event.target.value }); setAcField("bcc"); }}/></label>
+          <label className="ml-field"><span>{t("mail.compose.bcc")}</span><input value={draft.bcc} autoComplete="off" onKeyDown={onAddressKeyDown} onFocus={() => setAcField("bcc")} onBlur={() => setAcField(null)} onChange={(event) => { set({ bcc: event.target.value }); setAcField("bcc"); }}/></label>
           {acField === "bcc" && acResults.length > 0 && <div className="pp-popup">
             <PeopleList id="ml-bcc-ac" label={t("mail.compose.bcc")} results={acResults as PickerEntry[]} active={acActive} showSourceBadge
               onPick={(entry) => pickAddressEntry("bcc", entry)} onActive={setAcActive}/>
@@ -430,7 +438,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       </ul>}
       {problem && <p className="ml-problem" role="alert">{problem}</p>}
       <footer className="ml-composer-actions">
-        <button type="submit" className="ml-send" disabled={sending}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
+        <button type="button" className="ml-send" disabled={sending} onClick={() => void send()}>{t(sending ? "mail.compose.sending" : retry ? "mail.compose.tryAgain" : mergeMode ? "mail.merge.sendAll" : "mail.compose.send")}</button>
         <WritingHelp key={JSON.stringify([draft.send, draft.from, draft.text, changed, writing?.state])}
           availability={writing} mailbox={draft.from} body={draft.text} subject={draft.subject} recipients={everyone}
           replace={text => { if (latest.current.send === draft.send && latest.current.text === draft.text) set({ text }); }}
@@ -442,7 +450,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         {saved && <span className="ml-muted ml-saved" role="status">{saved === "saving" ? t("mail.compose.saving") : saved === "saved" ? t("mail.compose.saved") : t("mail.compose.notSaved", { reason: saved.problem })}</span>}
         <button type="button" className="ml-round" onClick={() => void finish(false)} aria-label={t("mail.compose.discard")} title={t("mail.compose.discard")}><Trash2 size={20}/></button>
       </footer>
-    </form>}
+    </div>}
     {choosing && <FilePicker onClose={() => setChoosing(false)} onPick={(file) => {
       setChoosing(false);
       if (!cards.some((card) => card.file === file.id)) set({ cards: [...cards, { file: file.id, name: file.name, kind: file.kind }] });

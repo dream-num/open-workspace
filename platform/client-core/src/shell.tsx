@@ -1,7 +1,7 @@
 import { documentRoute } from "@open-workspace/core/navigation";
 import { isPanelPinned, PanelButtons, togglePanel, togglePanelPinned, useOpenPanel, usePanelApps, usePinnedPanels } from "./panels";
 import { ArrowLeft, ChevronRight, CircleHelp, ExternalLink, File, FolderClosed, FolderKanban, Grip, HardDrive, Pin, PinOff } from "./ui/icons";
-import { lazy, Suspense, useEffect, useId, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ModalProps, PopoverProps } from "./overlays";
 import { isSuiteEnabled, sessionScope, useSession } from "./account";
 import { useDelegatedAdminScopes } from "./admin";
@@ -34,20 +34,13 @@ export function WorkspaceMark({ size = 28 }: { size?: number }) {
   </span>;
 }
 
-/**
- * The "new" plus of this workspace: one rounded plus, running from the teal of the Univer mark through its
- * blue to its indigo. One shape and one blend, so it stays a plus at 16 pixels.
- */
+/** The four workspace colors meet at the cut in the center of the create mark. */
 export function NewMark({ size }: { size: number }) {
-  // Each drawing names its own blend: one in a drawing that is not shown paints nothing for the others.
-  const blend = useId();
-  return <svg className="new-mark" width={size} height={size} viewBox="0 0 72 72" aria-hidden>
-    <defs>
-      <linearGradient id={blend} x1="14" y1="14" x2="58" y2="58" gradientUnits="userSpaceOnUse">
-        <stop stopColor="#00B197"/><stop offset=".5" stopColor="#0492ED"/><stop offset="1" stopColor="#0B00D0"/>
-      </linearGradient>
-    </defs>
-    <path fill={`url(#${blend})`} d="M36 12a5.5 5.5 0 0 1 5.5 5.5v13h13a5.5 5.5 0 0 1 0 11h-13v13a5.5 5.5 0 0 1-11 0v-13h-13a5.5 5.5 0 0 1 0-11h13v-13A5.5 5.5 0 0 1 36 12z"/>
+  return <svg className="new-mark" width={size} height={size} viewBox="0 0 56 56" aria-hidden>
+    <path fill="#fd8b3f" d="M0 23.5h24v9H0z"/>
+    <path fill="#02b6ca" d="M23.5 32h9v24h-9z"/>
+    <path fill="#5c99ff" d="M23.5 23.5H56v9H23.5z"/>
+    <path fill="#b37af6" d="M23.5 0h9v23.5l-9 9Z"/>
   </svg>;
 }
 

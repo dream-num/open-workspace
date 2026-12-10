@@ -31,7 +31,7 @@ import { Composer, type ComposerHandle } from "./Composer";
 import { parseMailPartAnchorQuery, resolveMailPartTarget } from "./knowledge-navigation";
 import { MailAiPanel } from "./MailAiPanel";
 import { ThreadAiTools } from "./MailAiWidgets";
-import { CalendarInviteCard, Delivery, FileCard, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
+import { CalendarInviteCard, Delivery, FileCard, MailAttachmentName, MessageBody, MessagePreview, Original, type MailAnchorHighlight } from "./Reading";
 import { buildMailParagraphEvidenceTarget } from "./evidence-anchor";
 import { addressList, attachmentSize, draftsOf, reopenDraftBody, type Draft } from "./drafts";
 import { mailboxAnswers } from "./scope";
@@ -547,7 +547,7 @@ function Conversation({ thread, mailbox, locale, assistant, timeZone, aiPanelOpe
       {message.folders.includes("sent") && <Delivery mailbox={mailbox.address} message={message.id}/>}
       {message.attachments.some((file) => !shownInline(message, file)) && <ul className="ml-attachments" aria-label={t("mail.web.attachments")}>
         {message.attachments.filter((file) => !shownInline(message, file)).map((file) => <li key={file.blobId}>
-          <FileText size={20} aria-hidden="true"/><span className="ml-file-name">{file.name}</span>
+          <MailAttachmentName file={file}/>
           {file.aiDisclosure?.containsAiGenerated && <span className="ml-ai-badge" data-testid="mail-attachment-ai-badge">{t("mail.aiDisclosure.containsAi")}</span>}
           <span className="ml-muted">{attachmentSize(file.size, locale)}</span>
           {opensInPlace(file) && <button type="button" className="ml-round small" onClick={() => setOpened({ message: message.id, attachment: file.blobId, name: file.name })} aria-label={t("mail.read.openMessage", { name: file.name })} title={t("mail.read.openMessage", { name: file.name })}><Eye size={18}/></button>}

@@ -165,7 +165,9 @@ for (const kind of ["doc", "slide"] as const) {
         await canvas.click({ position: { x: 550, y: 100 } });
         await reviewer.keyboard.type("Unpermitted edit");
         for (let i = 0; i < "Office acceptance paragraph".length; i++) await reviewer.keyboard.press("ArrowLeft");
-        for (let i = 0; i < 6; i++) await reviewer.keyboard.press("Shift+ArrowRight");
+        // Docs opens the comment at the caret. Leave the initial caret outside the anchor when reopening the file.
+        for (const _ of "Office ") await reviewer.keyboard.press("ArrowRight");
+        for (const _ of "acceptance") await reviewer.keyboard.press("Shift+ArrowRight");
         await addComment.click();
         const submit = reviewer.getByRole("button", { name: "Add Comment", exact: true });
         await expect(submit).toBeVisible();
@@ -184,7 +186,7 @@ for (const kind of ["doc", "slide"] as const) {
         await seeThread(owner, text);
         const body = (await downloadSnapshot(owner)).data.body;
         expect(body.dataStream.trim()).toBe("Office acceptance paragraph");
-        expect(body.customDecorations).toContainEqual(expect.objectContaining({ startIndex: 0, endIndex: 5 }));
+        expect(body.customDecorations).toContainEqual(expect.objectContaining({ startIndex: 7, endIndex: 16 }));
       }
       await grant("editor");
       await expect(editing).toBeEnabled();

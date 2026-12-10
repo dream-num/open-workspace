@@ -23,7 +23,7 @@
 .ow-annot-holder { position: relative; display: inline-block; max-width: 100%; max-height: 100%; min-height: 0; line-height: 0; }
 .ow-annot-holder canvas { display: block; max-width: 100%; max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); cursor: crosshair; touch-action: none; }
 .ow-annot-holder[data-tool="text"] canvas { cursor: text; }
-.ow-annot-text { position: absolute; min-width: 120px; margin: 0; padding: 0 2px; border: 1px dashed #8ab4f8; border-radius: 2px; background: rgba(255, 255, 255, 0.85); font-family: "Google Sans", Roboto, "Noto Sans SC", system-ui, sans-serif; font-weight: 500; resize: none; overflow: hidden; white-space: pre; }
+.ow-annot-text { position: absolute; box-sizing: content-box; min-width: 120px; min-height: 0; height: auto; field-sizing: content; margin: 0; padding: 0 2px; border: 1px dashed #8ab4f8; border-radius: 2px; background: rgba(255, 255, 255, 0.85); font-family: "Google Sans", Roboto, "Noto Sans SC", system-ui, sans-serif; font-weight: 500; resize: none; overflow: hidden; white-space: pre; }
 @media (max-width: 640px) {
   .ow-annot-bar { padding: 8px; gap: 4px 6px; }
   .ow-annot-bar h2 { display: none; }

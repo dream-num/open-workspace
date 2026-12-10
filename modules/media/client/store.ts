@@ -1,4 +1,4 @@
-import { identity, imageDocument, turned, type ImageDocument, type ImageTransform } from "@open-workspace/media-contracts/image";
+import { identity, imageDocument, isInline, turned, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
 import type { EditorEvents } from "@open-workspace/client-core/editor/session";
 import { decoded, exported, thumbnail } from "./render";
 
@@ -10,7 +10,7 @@ import { decoded, exported, thumbnail } from "./render";
 const same = (one: ImageTransform, other: ImageTransform) => JSON.stringify(one) === JSON.stringify(other);
 
 export class ImageStore {
-  document: ImageDocument | undefined;
+  document: ImageContent | undefined;
   picture: ImageBitmap | undefined;
   mode: "view" | "transform" = "view";
   zoom = 1;
@@ -36,7 +36,7 @@ export class ImageStore {
   /** Takes a saved content. One of another shape leaves the store empty, and the interface says so. */
   async open(saved: unknown) {
     const document = imageDocument(saved);
-    if (!document) return;
+    if (!document || !isInline(document)) return;
     this.picture = await decoded(document.source);
     this.document = document;
     this.changed();

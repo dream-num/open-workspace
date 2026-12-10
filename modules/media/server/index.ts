@@ -3,7 +3,7 @@ import { WorkspaceError } from "@open-workspace/core/errors";
 import { CatalogError } from "@open-workspace/core/files";
 import {
   ANGLE_LIMIT, checkedTransform, identity, IMAGE_KIND, imageDocument, largest, outputSize, shrunk, turned, turnedSize,
-  type ImageDocument, type ImageFrame, type ImageTransform,
+  type ImageContent, type ImageFrame, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
 import type { Capability } from "@open-workspace/server-core/capabilities";
 import { callerOf, DOCUMENTS, type Documents } from "@open-workspace/server-core/documents";
@@ -61,7 +61,7 @@ interface State {
   source: { type: string; width: number; height: number };
   transform: ImageTransform; output: { width: number; height: number };
 }
-const stateOf = (id: string, name: string, document: ImageDocument, revision: number): State => ({
+const stateOf = (id: string, name: string, document: ImageContent, revision: number): State => ({
   id, name, revision,
   source: { type: document.source.type, width: document.source.width, height: document.source.height },
   transform: document.transform, output: outputSize(document.transform),
@@ -84,7 +84,7 @@ async function opened(documents: Documents, context: ExecutionContext, id: strin
 /** Keeps a transform as the file's content, over the revision it was made from. */
 async function kept(documents: Documents, file: Awaited<ReturnType<typeof opened>>, transform: ImageTransform, base: number | undefined) {
   const { caller, entry, document, revision } = file;
-  const next: ImageDocument = { ...document, transform };
+  const next: ImageContent = { ...document, transform };
   try {
     // The small picture a file list shows is drawn by a browser, so it stays as it was until the file is next opened.
     await documents.save(caller, entry.id, { snapshot: next, preview: entry.preview ?? "" }, base ?? revision);

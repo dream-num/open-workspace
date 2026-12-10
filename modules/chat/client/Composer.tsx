@@ -1,5 +1,5 @@
 import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
-import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
+import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, SCREEN_RECORDING_SECONDS, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { captureFileName } from "@open-workspace/client-core/annotator/model";
 import { appById } from "@open-workspace/client-core/apps";
@@ -447,9 +447,11 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const [recordingOptions, setRecordingOptions] = useState(false);
   const capturable = canAttachFiles && postPermission.allowed && form !== "mobile" && canCapture();
   const recordingReason = calling ? t("chat.capture.inCall") : recordingState.phase !== "idle" && !recordingHere ? t("chat.capture.elsewhere") : undefined;
+  // A page newer than its server, during an upgrade, is told nothing about captures: then none is offered.
+  const allowed = conversation.capture as ConversationView["capture"] | undefined;
   const offer: CaptureOffer = {
-    screenshot: capturable && conversation.capture.screenshots,
-    recording: capturable && conversation.capture.screenRecording && canRecord(),
+    screenshot: capturable && Boolean(allowed?.screenshots),
+    recording: capturable && Boolean(allowed?.screenRecording) && canRecord(),
     ...(recordingReason ? { recordingReason } : {}),
   };
   const fileLink = (id: string) => new URL(`/#/file/${encodeURIComponent(id)}`, window.location.origin).href;
@@ -505,7 +507,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   async function startScreenRecording(options: { narrate: boolean; sound: boolean }) {
     setRecordingOptions(false);
     setError("");
-    const outcome = await screenRecording.start({ ...place, ...options, maxSeconds: conversation.capture.screenRecordingSeconds });
+    const outcome = await screenRecording.start({ ...place, ...options, maxSeconds: allowed?.screenRecordingSeconds ?? SCREEN_RECORDING_SECONDS });
     if (!outcome.started) {
       if (outcome.problem && outcome.problem !== "recording") setError(t(`chat.capture.problem.${outcome.problem}`));
       return;

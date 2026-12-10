@@ -114,9 +114,41 @@ export interface Documents {
    * locked; the bytes count in the file's quota and are held to the organization's limits for one part and for the
    * parts of one file. Without `name` the part is named by the SHA-256 of its bytes. A name the file already has
    * answers that part when its bytes are the same, and is refused with `conflict` when they are not: a part is never
-   * rewritten. Nothing removes a part but the removal of its file.
+   * rewritten. A part is removed with its file, or once no kept version of the file's content names it any more
+   * (OD2): a module whose content uses parts says which with every save (`SavedContent.parts`), and a part it adds
+   * is counted as unused from the moment it is added until a save names it.
    */
   putPart?(caller: Caller, id: string, part: NewFilePart): Promise<FilePart>;
+  /**
+   * Says that the module no longer keeps the versions of a file's content it saved before `before`, a content
+   * revision as `read` and `save` give it: the time of a save, in milliseconds (OD2). The parts only those versions
+   * named become unused and are removed after the organization's period of grace. For a module that said
+   * `earlierVersions: "kept"` when it saved and has since pruned its history; the current content is always kept,
+   * whatever `before` is. A file the organization does not have, or whose content never declared its parts, is left
+   * as it is. Like `mirror`, this is the content's owner speaking of what it keeps, not a person's change.
+   */
+  releasePartVersions?(workspace: string, id: string, before: number): Promise<void>;
+}
+
+/**
+ * Which parts a version of a file's content uses, as the module that owns the content says it when it saves (OD2,
+ * the owner's decision of 2026-12-10 on issue #1287). Drive never reads content: this list is all it knows of what
+ * a version names. A part that neither the current content nor a kept version names is unused, and is removed after
+ * the organization's period of grace.
+ */
+export interface UsedParts {
+  /**
+   * The names of the parts this version of the content uses, each as `putPart` answered it; none is an empty list.
+   * A name the file has no part for is kept all the same, so that a part added under it later is in use at once.
+   */
+  names: readonly string[];
+  /**
+   * `kept` when the module can still restore the versions it saved before this one, as Office can from its history:
+   * Drive then keeps what those versions named beside what this one names, until `releasePartVersions` says they
+   * are gone. Left out, only this version's names are kept, which is right for content whose earlier versions
+   * nothing can bring back; a file whose earlier versions were kept until now stops keeping them.
+   */
+  earlierVersions?: "kept";
 }
 
 /** A part with the key of its bytes in the `blobs` area of the store of bytes. The key never leaves the server. */
@@ -153,8 +185,12 @@ export interface CoverSource {
   mediaType?: string;
 }
 
-/** An editor's snapshot, and the few lines of text a file list shows of it. */
-export interface SavedContent { snapshot: unknown; preview: string }
+/**
+ * An editor's snapshot, the few lines of text a file list shows of it and, for content that uses parts, which ones
+ * (OD2). A save that leaves `parts` out says nothing of parts: what Drive knows of the file's parts stays as it is,
+ * and nothing is removed from the file until a save says which parts its content uses.
+ */
+export interface SavedContent { snapshot: unknown; preview: string; parts?: UsedParts }
 
 /** The files for modules that work on what is inside them. The files module provides it. */
 export const DOCUMENTS = token<Documents>("workspace.documents", "the files, for the modules that work on what is inside them");

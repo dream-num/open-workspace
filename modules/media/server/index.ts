@@ -11,7 +11,7 @@ import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/mod
 
 /*
  * An image editor and a video editor, as ordinary apps that make files. Of the two the image editor is built
- * (decision 0091), and this is its side for programs: an image file's state, and its frame set or reset, by the same
+ * (decision 0092), and this is its side for programs: an image file's state, and its frame set or reset, by the same
  * rules the page checks a drag by (../contracts/image.ts). Nothing here reads or writes pixels: an image file keeps
  * its source as it arrived and a frame over it, so setting the frame is a save of the file, which Drive tells as
  * `files.file.saved`. Drawing the result on the server waits for the step that chooses a decoder (../PLAN.md, P1.3).

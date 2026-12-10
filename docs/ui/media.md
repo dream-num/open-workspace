@@ -28,14 +28,14 @@ The panels behind the rail (AI Video, Avatar, Voiceover, Music and the rest), a 
 
 ## The image editor, compared with Google Pics
 
-The image editor follows Google Pics ([decision 0091](../decisions/0091-image-editor-in-phase-1.md)). Read from Google Drive and Google Pics in the Business Plus test organization ([references.md](references.md), rule 7) on 2026-12-10, in a window 1440 CSS pixels wide, dark as Pics is. One test picture was uploaded and opened; nothing else in the account is recorded.
+The image editor follows Google Pics ([decision 0092](../decisions/0092-image-editor-in-phase-1.md)). Read from Google Drive and Google Pics in the Business Plus test organization ([references.md](references.md), rule 7) on 2026-12-10, in a window 1440 CSS pixels wide, dark as Pics is. One test picture was uploaded and opened; nothing else in the account is recorded.
 
 ### Where it starts: Drive's viewer
 
 | Part | Google Drive | Here |
 | --- | --- | --- |
 | The entry | At the top right of the viewer, before Share: an outlined split pill, "Edit with Google Pics" with the Pics mark, and a caret. The caret opens "Open in new tab", then "Connected apps" (Google Pics), "Suggested third-party apps" and "Connect more apps" | The viewer's primary "Edit" button, a split button when several apps can open the upload, as for Office and PDF uploads |
-| What a click does | Adds a Google Pics file next to the picture, named after it without its extension, and opens it in a new tab. Every click adds another file. The picture is not changed | Opens "Create editable copy?" first, then adds the image file next to the picture and opens it in the same tab. The owner kept the dialog (decision 0091) |
+| What a click does | Adds a Google Pics file next to the picture, named after it without its extension, and opens it in a new tab. Every click adds another file. The picture is not changed | Opens "Create editable copy?" first, then adds the image file next to the picture and opens it in the same tab. The owner kept the dialog (decision 0092) |
 | The viewer's own menus | File (Open, Share, Download, Approvals, Rename, Move, Add to starred, Details, Security limitations, Print), View (Comments, Zoom, Full screen), Insert (Add a comment), Tools (Ask Gemini, Manage notifications). Nothing changes the picture | Not compared here; the viewer is recorded in [drive.md](drive.md) |
 
 ### The editor

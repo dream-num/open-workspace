@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { cell, menu, saved, SERVER, startEmpty } from "./support/workspace";
 
 /*
- * The image editor (modules/media, P1.1; decision 0091), from Drive's viewer to a download:
+ * The image editor (modules/media, P1.1; decision 0092), from Drive's viewer to a download:
  *  1. "Edit" on an uploaded picture asks first, then adds an image file next to it and opens it; the upload stays as it is.
  *  2. "Crop and rotate" sets the frame: a proportion, a quarter turn, the rotation ruler, Reset.
  *  3. The frame is kept with the file, and the source inside it is the upload's bytes.

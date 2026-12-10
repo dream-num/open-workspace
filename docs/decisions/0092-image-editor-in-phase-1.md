@@ -1,4 +1,4 @@
-# 0091 The image editor is built in Phase 1, after Google Pics; the video editor stays frozen
+# 0092 The image editor is built in Phase 1, after Google Pics; the video editor stays frozen
 
 Date: 2026-12-10. Status: accepted, by the owner. Amends [decision 0084](0084-phase-1-boundary.md), section 3. Extends [decision 0003](0003-requirements-baseline.md) (media editors as ordinary modules) and [decision 0073](0073-business-plus-scope.md).
 

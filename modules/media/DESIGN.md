@@ -46,7 +46,7 @@ Three capabilities on the documents port ([server/index.ts](server/index.ts)), u
 
 ## Interface
 
-The video editor follows Google Vids; the image editor follows Google Pics ([decision 0091](../../docs/decisions/0091-image-editor-in-phase-1.md)). What was measured, and what differs and why, is in [docs/ui/media.md](../../docs/ui/media.md).
+The video editor follows Google Vids; the image editor follows Google Pics ([decision 0092](../../docs/decisions/0092-image-editor-in-phase-1.md)). What was measured, and what differs and why, is in [docs/ui/media.md](../../docs/ui/media.md).
 
 The rule for following a Google product, and the screens to capture, are in [docs/ui/references.md](../../docs/ui/references.md).
 

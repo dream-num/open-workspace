@@ -63,7 +63,7 @@ export function RecordingOptions({ canNarrate, onStart, onCancel }: { canNarrate
       <label><input type="checkbox" checked={sound} onChange={(event) => setSound(event.target.checked)}/><span>{t("chat.capture.sound")}</span></label>
     </div>
     <span className="ch-grow"/>
-    <button type="button" className="ch-capture-quiet" onClick={onCancel}>{t("chat.capture.cancel")}</button>
+    <button type="button" className="ch-capture-text" onClick={onCancel}>{t("chat.capture.cancel")}</button>
     <button type="button" className="ch-capture-go" autoFocus onClick={() => onStart({ narrate: narrate && canNarrate, sound })}>{t("chat.capture.start")}</button>
   </div>;
 }
@@ -77,13 +77,13 @@ export function RecordingPanel({ state, onPause, onResume, onStop, onDiscard, on
   if (state.phase === "starting") return <div className="ch-capture-panel" role="status" data-testid="chat-recording-starting">
     <ScreenRecord size={20} aria-hidden="true"/><span>{t("chat.capture.picking")}</span>
     <span className="ch-grow"/>
-    <button type="button" className="ch-capture-quiet" onClick={onDiscard}>{t("chat.capture.cancel")}</button>
+    <button type="button" className="ch-capture-text" onClick={onDiscard}>{t("chat.capture.cancel")}</button>
   </div>;
   if (state.phase === "countdown") return <div className="ch-capture-panel" role="status" data-testid="chat-recording-countdown">
     <span className="ch-capture-count" aria-hidden="true">{Math.min(COUNTDOWN_SECONDS, state.left)}</span>
     <span>{t("chat.capture.countdown", { seconds: state.left })}</span>
     <span className="ch-grow"/>
-    <button type="button" className="ch-capture-quiet" onClick={onDiscard}>{t("chat.capture.cancel")}</button>
+    <button type="button" className="ch-capture-text" onClick={onDiscard}>{t("chat.capture.cancel")}</button>
   </div>;
   if (state.phase === "recording") {
     const time = t("chat.capture.timer", { time: clock(state.seconds), limit: clock(state.maxSeconds) });
@@ -108,8 +108,8 @@ export function RecordingPanel({ state, onPause, onResume, onStop, onDiscard, on
       {state.atLimit && <small role="status">{t("chat.capture.atLimit", { limit: clock(recording.seconds) })}</small>}
       <span className="ch-capture-actions">
         <button type="button" className="ch-capture-go" data-testid="chat-recording-add" onClick={onAdd}>{t("chat.capture.addToMessage")}</button>
-        <button type="button" className="ch-capture-quiet" onClick={onAgain}>{t("chat.capture.rerecord")}</button>
-        <button type="button" className="ch-capture-quiet" onClick={onDiscard}>{t("chat.capture.discard")}</button>
+        <button type="button" className="ch-capture-outlined" onClick={onAgain}>{t("chat.capture.rerecord")}</button>
+        <button type="button" className="ch-capture-text" onClick={onDiscard}>{t("chat.capture.discard")}</button>
       </span>
     </div>
   </div>;

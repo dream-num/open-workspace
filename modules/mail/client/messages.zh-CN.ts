@@ -258,6 +258,8 @@ export default {
   "mail.web.compose": "写邮件",
   "mail.web.mailbox": "邮箱",
   "mail.web.mailboxOf": "{address} 的邮件",
+  "mail.web.checkDelivery": "邮箱服务尚未确认投递结果。可以用原邮件再次核对。",
+  "mail.web.undo": "撤销",
   "mail.web.dismiss": "关闭",
   "mail.web.refresh": "刷新",
   "mail.web.results": "“{query}”的搜索结果",

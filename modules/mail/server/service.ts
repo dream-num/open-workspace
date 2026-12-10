@@ -1,3 +1,7 @@
+import type { Tasks } from "@open-workspace/server-core/tasks";
+import type { Sealer } from "@open-workspace/server-core/config/sealer";
+import type { HeldSend } from "@open-workspace/mail-contracts";
+import { sendVersion, undoableMail, type SendCapability } from "./undo.ts";
 import { proofreadingChanges } from "./proofreading.ts";
 import { messageStars } from "./stars.ts";
 import { createHash, randomUUID } from "node:crypto";
@@ -219,6 +223,7 @@ export const activeOrganizationSender = (binding: MailBindingRecord) =>
   binding.provider === "stalwart" && binding.kind === "organization-sender" && binding.state === "active" && !!binding.senderGrant;
 
 export function createMail(deps: {
+  undo?: { tasks: Tasks; cipher: Sealer };
   settings: MailSettings;
   configuration?: ConfigurationService;
   models?: Pick<ModelService, "generate" | "available">;
@@ -604,7 +609,9 @@ export function createMail(deps: {
    * submitted. The same id again answers the first outcome; after a timeout, the provider is asked for the message by
    * its Message-ID before anything is submitted again. The same id for another message is refused.
    */
-  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Omit<OutgoingMessage, "send" | "messageId" | "from">) {
+  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options?: { dispatch?: boolean }): Promise<SendOutcome>;
+  function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { hold: () => Promise<HeldSend> }): Promise<HeldSend>;
+  async function deliver(context: ExecutionContext, capability: string, kind: MailSendRecord["kind"], target: Target, input: SendInput, message: Composed, options: { dispatch?: boolean; hold?: () => Promise<HeldSend> } = {}): Promise<SendOutcome | HeldSend> {
     // A send its person confirmed sends what they approved or nothing (AGP-031, issue #479): the message compared is the
     // one handed to the mail server below, so a draft or a message read again after the approval cannot add anyone.
     holdToConfirmed(context, confirmedSend(target.mailbox.address, message, target.senderGrant));
@@ -808,7 +815,12 @@ export function createMail(deps: {
       workspace: context.workspace, id, user: context.actor.id, mailbox: from, from, messageId: `${randomUUID()}@${from.slice(from.lastIndexOf("@") + 1)}`,
       kind, fingerprint, state: "pending", createdAt: at, updatedAt: at,
     };
-    const kept = await repository.addSend(fresh) ? undefined : await repository.send(context.workspace, id);
+    if (options.hold) return options.hold();
+    const kept = await repository.atomically(async store => {
+      if (!options.dispatch && (await store.hold(context.workspace, id) || input.draft && await store.heldDraft(context.workspace, from, input.draft)))
+        throw new WorkspaceError("conflict", "This message has already been queued for sending.");
+      return await store.addSend(fresh) ? undefined : store.send(context.workspace, id);
+    });
     if (kept && (kept.user !== context.actor.id || kept.fingerprint !== fingerprint)) {
       throw new WorkspaceError("conflict", `The send id ${id} names another message. Give each message its own id, and the same id only to try the same message again.`);
     }
@@ -1369,6 +1381,42 @@ export function createMail(deps: {
   const writingAvailable = async (context: ExecutionContext): Promise<Availability> => deps.models
     ? deps.models.available(MAIL_WRITING_USE, context)
     : { state: "not_configured", reason: "Install AI models and enable writing in Mail." };
+  async function prepared(context: ExecutionContext, capability: SendCapability, input: Record<string, unknown>) {
+    const target: Target = capability === "mail.message.send" ? await newSender(context, input as unknown as SendInput) : await use(context, String(input.mailbox), "sendAs");
+    const message = capability === "mail.message.send" ? await composedNew(context, target, input as unknown as SendInput)
+      : capability === "mail.message.reply" ? await composedReply(context, target, input as unknown as ReplyInput)
+        : capability === "mail.message.forward" ? await composedForward(context, target, input as unknown as ForwardInput)
+          : (await composedDraft(context, target, String(input.draft))).message;
+    const kind = capability === "mail.message.forward" ? "forward" : capability === "mail.message.reply" || message.inReplyTo ? "reply" : "new";
+    return { target, message, kind } as const;
+  }
+  async function outgoing(context: ExecutionContext, capability: SendCapability, input: Record<string, unknown>) {
+    const { target, message } = await prepared(context, capability, input);
+    return { from: target.mailbox.address, message, senderGrant: target.senderGrant };
+  }
+  async function assertDraftAvailable(context: ExecutionContext, mailbox: string, draft: string) {
+    if (await repository.heldDraft(context.workspace, mailbox, draft)) throw new WorkspaceError("not_found", "This draft is already queued for sending.");
+  }
+  const outbox = deps.undo && undoableMail(repository, deps.undo.tasks, deps.undo.cipher, deps.events, now, async (context, call) => {
+    const again = await sentAlready(context, String(call.input.send));
+    if (again) {
+      if (typeof call.input.draft === "string" && again.state !== "refused") {
+        const target = await use(context, String(call.input.mailbox), "sendAs");
+        await providerFor(target.mailbox.provider).discardDraft?.(context.workspace, target.access, call.input.draft).catch(error => {
+          if (!(error instanceof WorkspaceError && error.code === "not_found")) throw error;
+        });
+      }
+      return again;
+    }
+    const { target, message, kind } = await prepared(context, call.capability, call.input);
+    if (sendVersion(confirmedSend(target.mailbox.address, message, target.senderGrant)) !== call.version)
+      throw new WorkspaceError("conflict", "The outgoing message changed. Open the draft and send it again.");
+    return deliver(context, call.capability, kind, target, call.input as unknown as SendInput, message, { dispatch: true });
+  });
+  function sendingQueue() {
+    if (!outbox) throw new WorkspaceError("not_configured", "The mail delivery worker is unavailable.");
+    return outbox;
+  }
   return {
     status,
     writingAvailable,
@@ -1655,6 +1703,32 @@ export function createMail(deps: {
       return { mailbox: mailbox.address, file: file.id, name: file.name, share: await documents.allowed(caller, file.id, "share"), recipients: answer };
     },
 
+    async schedule(context: ExecutionContext, capability: SendCapability, input: Record<string, unknown>) {
+      if (context.actor.kind === "service") throw new WorkspaceError("unsupported", "An organization workflow sends immediately under its current approval.");
+      const queue = sendingQueue();
+      if (typeof input.send !== "string") throw new WorkspaceError("invalid_input", "An undoable send requires a stable send ID.");
+      const send = input.send, mailbox = String(input.mailbox).trim().toLowerCase();
+      const request = sendVersion([capability, input]);
+      const prior = await queue.replay(context, mailbox, send, request);
+      if (prior) { await use(context, mailbox, "sendAs"); return prior; }
+      const { target, message, kind } = await prepared(context, capability, input);
+      const version = sendVersion(confirmedSend(mailbox, message, target.senderGrant));
+      return deliver(context, capability, kind, target, input as unknown as SendInput, message,
+        { hold: () => queue.schedule(context, mailbox, send, { capability, input, version }) });
+    },
+    async undoSend(context: ExecutionContext, mailbox: string, send: string) {
+      const target = await use(context, mailbox, "sendAs");
+      return sendingQueue().undo(context, target.mailbox.address, send);
+    },
+    async retryHeld(context: ExecutionContext, mailbox: string, send: string) {
+      const target = await use(context, mailbox, "sendAs");
+      return sendingQueue().retry(context, target.mailbox.address, send);
+    },
+    async heldStatus(context: ExecutionContext, mailbox: string, send: string) {
+      const target = await use(context, mailbox, "sendAs");
+      return sendingQueue().status(context, target.mailbox.address, send);
+    },
+
     async send(context: ExecutionContext, input: SendInput): Promise<SendOutcome> {
       if (context.actor.kind === "service" && !confirmedActOf(context)) throw new WorkspaceError("forbidden", "A current human approval is required to send organization mail.");
       const target = await newSender(context, input);
@@ -1686,14 +1760,7 @@ export function createMail(deps: {
      * What a send would send now, without sending it: the sender, every recipient, the subject, the text and the
      * files, as the capability's confirmation shows and binds them (AGP-031). A draft is read as it is at this moment.
      */
-    async outgoing(context: ExecutionContext, capability: "mail.message.send" | "mail.message.reply" | "mail.message.forward" | "mail.draft.send", input: Record<string, unknown>) {
-      const target: Target = capability === "mail.message.send" ? await newSender(context, input as unknown as SendInput) : await use(context, String(input.mailbox), "sendAs");
-      const message = capability === "mail.message.send" ? await composedNew(context, target, input as unknown as SendInput)
-        : capability === "mail.message.reply" ? await composedReply(context, target, input as unknown as ReplyInput)
-          : capability === "mail.message.forward" ? await composedForward(context, target, input as unknown as ForwardInput)
-            : (await composedDraft(context, target, String(input.draft))).message;
-      return { from: target.mailbox.address, message, senderGrant: target.senderGrant };
-    },
+    outgoing,
 
     // --- E2: drafts kept at the provider (MAIL-023) ---------------------------------------------------------------
 
@@ -1706,6 +1773,7 @@ export function createMail(deps: {
     async draftSave(context: ExecutionContext, input: DraftInput): Promise<{ mailbox: string; draft: MailDraft }> {
       const { mailbox, access } = await use(context, input.mailbox, "sendAs");
       const save = able(mailbox, "drafts", "saveDraft");
+      if (input.draft) await assertDraftAvailable(context, mailbox.address, input.draft);
       const before = input.draft ? await draftOf(context, mailbox, access, input.draft) : undefined;
       let to = valid(input.to);
       let subject = input.subject?.trim() ?? "";
@@ -1741,6 +1809,7 @@ export function createMail(deps: {
     async draftGet(context: ExecutionContext, input: { mailbox: string; draft: string }): Promise<{ mailbox: string; draft: MailDraft }> {
       const { mailbox, access } = await use(context, input.mailbox, "sendAs");
       able(mailbox, "drafts", "saveDraft");
+      await assertDraftAvailable(context, mailbox.address, input.draft);
       return { mailbox: mailbox.address, draft: await draftOf(context, mailbox, access, input.draft) };
     },
 
@@ -1756,6 +1825,7 @@ export function createMail(deps: {
 
     async draftDiscard(context: ExecutionContext, input: { mailbox: string; draft: string }) {
       const { mailbox, access } = await use(context, input.mailbox, "sendAs");
+      await assertDraftAvailable(context, mailbox.address, input.draft);
       await able(mailbox, "drafts", "discardDraft")(context.workspace, access, input.draft);
       await deps.events?.publish(context, "mail.draft.changed", { mailbox: mailbox.address, draft: input.draft, state: "discarded" }, { subject: mailbox.address });
       return { mailbox: mailbox.address, draft: input.draft, discarded: true };

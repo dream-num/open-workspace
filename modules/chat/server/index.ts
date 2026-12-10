@@ -57,7 +57,7 @@ import { SPACE_TODOS } from "@open-workspace/server-core/space-todos";
 import { INBOX_FORWARD } from "@open-workspace/server-core/inbox-forward";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { TIME } from "@open-workspace/server-core/time";
-import { createTimeService } from "@open-workspace/intl/time";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { mentionCreatedEvent, type MentionCreated } from "@open-workspace/core/mention";
 import { ADMIN_PRIVILEGES } from "@open-workspace/server-core/admin-roles";
 import { AUDIT_LOG } from "@open-workspace/server-core/audit";
@@ -759,6 +759,7 @@ export const chat: ServerModule = {
     services.provide(CHAT_PRIVATE_INBOX, privateInbox);
     services.provide(MEETING_CONVERSATION_POSTS, meetingConversationPosts({
       chat: service, repository, audiences: () => services.find(AUDIENCES), isOn: (workspace) => isOn(workspace, { fresh: true }),
+      now: () => epochMilliseconds(time.now()),
     }));
     services.provide(DEPARTMENT_CHAT_SPACES, {
       available: async (workspace) => (await isOn(workspace, { fresh: true })) && await settings.configured(workspace),

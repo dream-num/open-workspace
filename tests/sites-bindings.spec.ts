@@ -24,11 +24,10 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const site = await capability<{ id: string }>(request, "sites.project.create", { name: `Equipment Borrowing ${tag}`, files: [{ path: "index.html", content: "<!doctype html><html><head><title>Borrow</title></head><body><h1>Borrow equipment</h1><main></main></body></html>" }] });
 
     await page.goto(`/#/file/${site.id}`);
-    const panel = page.getByRole("complementary", { name: "Insert, pages and themes" });
     const canvas = page.locator("iframe.ss-frame").contentFrame();
 
     // The list: a range picked by its addresses, which the workspace keeps as a named range.
-    await panel.getByRole("button", { name: "Sheets", exact: true }).click();
+    await page.getByRole("button", { name: "Link a sheet" }).click();
     let bind = page.getByRole("dialog", { name: "Show data from a sheet" });
     await expect(bind.getByText("Sharing the Site does not share the spreadsheet.", { exact: false })).toBeVisible();
     await bind.getByLabel("Spreadsheet", { exact: true }).selectOption({ label: `Equipment Catalog ${tag}` });
@@ -47,7 +46,8 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect(ranges.names.map((name) => name.range)).toEqual(["A1:B3"]);
 
     // The form: who submitted and when are the workspace's to fill.
-    await panel.getByRole("button", { name: "Sheets", exact: true }).click();
+    await page.getByRole("button", { name: "Linked sheets · 1" }).click();
+    await page.getByRole("button", { name: "Link another sheet" }).click();
     bind = page.getByRole("dialog", { name: "Show data from a sheet" });
     await bind.getByLabel("Spreadsheet", { exact: true }).selectOption({ label: `Borrowing Requests ${tag}` });
     await bind.getByLabel("Data", { exact: true }).selectOption("range");
@@ -114,6 +114,18 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(again.getByRole("alert")).toContainText("equipment");
     await again.getByRole("button", { name: "Publish anyway" }).click();
     await expect(again).toBeHidden();
+    const linked = page.getByRole("button", { name: "Linked sheets · 2" });
+    await linked.click();
+    const sources = page.getByRole("dialog", { name: "Data from sheets" });
+    await sources.getByRole("link", { name: `Borrowing Requests ${tag}` }).click();
+    await expect(page).toHaveURL(new RegExp(requests.id));
+    const back = page.locator(".editor-header-actions").getByRole("link", { name: "Back to site", exact: true });
+    const logo = page.locator(".editor-home");
+    await expect(logo).toHaveAttribute("href", (await back.getAttribute("href"))!);
+    await expect(page.locator(".editor-header-actions > :first-child")).toHaveClass("editor-return");
+    await (viewport.width < 600 ? logo : back).click();
+    await expect(linked).toBeVisible();
+
     // The editor lists the Site's bindings with where each stands.
     await page.getByRole("button", { name: "More", exact: true }).click();
     await page.getByRole("button", { name: "Data from sheets" }).click();
@@ -156,6 +168,114 @@ test("a visitor sees bound data by their own access to the sheet, and it leaves 
     await expect(list.getByRole("table")).toHaveCount(0);
   } finally {
     if (made.length) await remove(ada, ...made).catch(() => undefined);
+    await closeAccounts(pages);
+  }
+});
+
+test("the draft uses the full canvas when Copilot is unavailable", async ({ page, request }) => {
+  const { id } = await capability<{ id: string }>(request, "sites.project.create", { name: "Static page", files: [{ path: "index.html", content: "<h1>Static page</h1>" }] });
+  await page.route("**/workspace-api/capabilities", async route => {
+    const response = await route.fetch();
+    const entries = await response.json();
+    for (const entry of entries) if (entry.id === "copilot.run.start") entry.availability = { state: "not_enabled" };
+    await route.fulfill({ response, json: entries });
+  });
+  await page.goto(`/#/file/${id}`);
+  await expect(page.frameLocator("iframe.ss-frame").getByRole("heading", { name: "Static page" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Select an element" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Copilot", exact: true })).toHaveCount(0);
+  await expect(page.locator(".side-panel")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Edit HTML" })).toBeEnabled();
+});
+
+test("two accounts see a bound input and a live formula result with their own spreadsheet permissions", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const pages = await prepareAccounts(browser, "Ada Lovelace", "Grace Hopper");
+  const [, ada, grace] = pages;
+  const made: string[] = [];
+  try {
+    const sheet = await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: "Live quote", rows: [["Quantity", "Total"], [3, "=A2*5"]] });
+    made.push(sheet.id);
+    const site = await call<{ id: string }>(ada, "sites.project.create", { name: "Quote calculator" });
+    made.push(site.id);
+    await ada.goto(PAGE + "/#/file/" + site.id);
+    for (const [cell, name, mode] of [["A2", "quantity", "number"], ["B2", "total", "output"]]) {
+      if (cell === "A2") await ada.getByRole("button", { name: "Link a sheet" }).click();
+      else {
+        await ada.getByRole("button", { name: "Linked sheets · 1" }).click();
+        await ada.getByRole("button", { name: "Link another sheet" }).click();
+      }
+      const bind = ada.getByRole("dialog", { name: "Show data from a sheet" });
+      await bind.getByLabel("Spreadsheet", { exact: true }).selectOption(sheet.id);
+      await bind.getByLabel("Data", { exact: true }).selectOption("cell");
+      await bind.getByLabel("Single cell", { exact: true }).fill(cell);
+      await bind.getByLabel("Name in the page").fill(name);
+      await bind.getByLabel("Display or input").selectOption(mode);
+      await bind.getByRole("button", { name: "Bind", exact: true }).click();
+      await expect(bind).toBeHidden();
+      await expect(ada.locator("iframe.ss-frame").contentFrame().locator(mode === "output" ? "[data-univer-cell-text]" : "[data-univer-cell-model]"))
+        .toBeVisible({ timeout: 10000 });
+    }
+    const address = "quote-" + site.id.slice(0, 12);
+    await call(ada, "sites.release.publish", { site: site.id, address });
+    const subject = { kind: "user", id: (await (await grace.request.get(api("session"))).json()).principal.user.id };
+    await call(ada, "sites.access.grant", { site: site.id, subject, role: "viewer" });
+    await call(ada, "drive.access.grant", { id: sheet.id, subject, role: "viewer" });
+    await grace.goto(PAGE + "/s/" + address);
+    const viewer = grace.locator("iframe.ss-frame").contentFrame();
+    const editor = ada.locator("iframe.ss-frame").contentFrame();
+    await expect(viewer.getByRole("spinbutton")).toBeDisabled();
+    await expect(viewer.locator("output")).toHaveText("15");
+    await expect(editor.getByRole("spinbutton")).toBeEnabled();
+    await editor.getByRole("spinbutton").fill("4");
+    await editor.getByRole("spinbutton").press("Tab");
+    await expect(viewer.locator("output")).toHaveText("20", { timeout: 12000 });
+    const read = await call<{ values: unknown[][] }>(ada, "office.sheet.read", { id: sheet.id, range: "A2:B2" });
+    expect(read.values).toEqual([[4, 20]]);
+    await call(ada, "office.sheet.write", { id: sheet.id, cell: "A2", rows: [[7]] });
+    await expect(viewer.getByRole("spinbutton")).toHaveValue("7", { timeout: 12000 });
+    await expect(editor.locator("output")).toHaveText("35");
+    await call(ada, "drive.access.revoke", { id: sheet.id, subject });
+    await expect(viewer.getByRole("spinbutton")).toHaveValue("", { timeout: 8000 });
+    await expect(viewer.locator("output")).not.toHaveText("35");
+    await call(ada, "drive.access.grant", { id: sheet.id, subject, role: "editor" });
+    await expect(viewer.getByRole("spinbutton")).toBeEnabled({ timeout: 8000 });
+    await expect(viewer.getByRole("spinbutton")).toHaveValue("7");
+    await expect(viewer.locator("output")).toHaveText("35");
+    await expect(viewer.locator("[data-univer-cell-model] + [role=status]")).toBeEmpty();
+  } finally {
+    for (const id of made.reverse()) await remove(ada, id);
+    await closeAccounts(pages);
+  }
+});
+
+test("an editor reviews declared cells before they can read a spreadsheet", async ({ browser }) => {
+  test.setTimeout(90000);
+  const pages = await prepareAccounts(browser, "Ada Lovelace");
+  const [, ada] = pages;
+  const made: string[] = [];
+  try {
+    const source = await call<{ id: string }>(ada, "office.document.create", { kind: "sheet", name: "Review quote", rows: [[28]] });
+    made.push(source.id);
+    const inventory = await call<{ sheets: { id: string }[] }>(ada, "office.range.list", { id: source.id });
+    const ref = [source.id, inventory.sheets[0].id, "A1"].map(encodeURIComponent).join(":");
+    const files = [{ path: "index.html", content: `<h1>Quote</h1><output data-univer-cell-text="${ref}"></output>` }];
+    const site = await call<{ id: string; pendingBindings: number }>(ada, "sites.project.create", { name: "Quote review", files });
+    made.push(site.id);
+    expect(site.pendingBindings).toBe(1);
+    await ada.goto(PAGE + "/#/file/" + site.id);
+    const frame = ada.locator("iframe.ss-frame").contentFrame();
+    await expect(frame.locator("output")).not.toHaveText("28");
+    await ada.getByRole("button", { name: "Review bindings · 1" }).click();
+    const proposal = ada.getByRole("dialog");
+    await expect(proposal).toContainText("Review quote");
+    await expect(proposal).toContainText("A1");
+    await proposal.getByRole("button", { name: "Accept", exact: true }).click();
+    await proposal.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(ada.getByRole("button", { name: "Linked sheets · 1" })).toBeVisible();
+    await expect(frame.locator("output")).toHaveText("28", { timeout: 10000 });
+  } finally {
+    for (const id of made.reverse()) await remove(ada, id);
     await closeAccounts(pages);
   }
 });

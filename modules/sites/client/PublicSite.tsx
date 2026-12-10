@@ -149,6 +149,7 @@ export default function PublicSite({ route }: { route: string }) {
       </nav>}
       <iframe ref={element} name={frameName} key={frame.url} className="ss-frame" title={frame.info.name || t("sites.publishedSite")}
         src={frame.url} referrerPolicy="no-referrer" sandbox="allow-scripts"/>
+      {frame.aiNotice && <footer className="ss-published-source">{frame.aiNotice}</footer>}
     </div>
   </div>;
 }

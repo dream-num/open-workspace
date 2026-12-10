@@ -42,8 +42,8 @@ test("Ada shares a file and a folder with Grace, who may do what her role says a
   const dialog = await shareDialog(ada, `Budget ${stamp}`);
   await expect(dialog.getByRole("heading", { name: "People with access" })).toBeVisible();
   await expect(dialog.getByRole("combobox", { name: "General access" })).toHaveValue("restricted");
-  await dialog.getByRole("combobox", { name: "Add people and groups" }).fill("Grace");
-  await dialog.getByRole("option", { name: /Grace Hopper/ }).click();
+  await dialog.getByRole("combobox", { name: "Add people and groups" }).fill("grace@example.com");
+  await dialog.getByRole("option", { name: /\bgrace@example\.com$/ }).click();
   await dialog.getByRole("combobox", { name: "Role for the people you add" }).selectOption("viewer");
   await expect(dialog.getByRole("checkbox", { name: "Notify people" })).toBeDisabled();
   await dialog.getByRole("button", { name: "Share", exact: true }).click();

@@ -321,6 +321,25 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
 type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string; shown?: unknown };
 /** Why a mention whose speaker the platform does not prove waits for its person, as the request tells them. */
 const UNSIGNED_SPEAKER = "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace.";
+function selectedSitePart(context?: ResolvedContext) {
+  const ref = context?.contentRefs[0];
+  const selected = ref?.input;
+  if (context?.moduleId !== "sites" || context.resources.length !== 1 || context.contentRefs.length !== 1 ||
+      ref?.capability !== "sites.part.read" || ref.resource.type !== FILE_RESOURCE ||
+      ref.resource.id !== context.resources[0].ref.id || selected?.site !== ref.resource.id ||
+      typeof selected.path !== "string" || !Number.isSafeInteger(selected.start) || !Number.isSafeInteger(selected.version))
+    throw new WorkspaceError("forbidden", "Select a saved element of this Site first.");
+  return {
+    allows(entry: CatalogEntry) { return entry.id === "sites.part.read" || entry.id === "sites.part.replace"; },
+    check(id: string, input: Record<string, unknown>) {
+      const version = id === "sites.part.read" ? input.version : id === "sites.part.replace" ? input.baseVersion : undefined;
+      if (version !== selected.version || input.site !== selected.site || input.path !== selected.path || input.start !== selected.start)
+        throw new WorkspaceError("forbidden", "This action applies only to the selected element and draft version.");
+      return input;
+    },
+  };
+}
+
 /**
  * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
  * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
@@ -767,6 +786,8 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       if (crowded && ((entry.id === "drive.file.search" && searchFiles) || (entry.id === "chat.message.search" && searchChat))) return 1;
       if (crowded && named(entry)) return 1;
       if (!crowded && entry.module === "drive") return 2;
+      // The fixed-cell accessors serve bound inputs. General prompts need the ordinary sheet read and write first.
+      if (crowded && entry.id.startsWith("office.sheet.cell.")) return 4;
       // Reading the inbox is ordinary work in every language. Device setup and test alerts can wait unless named.
       if (crowded && live.background && /^notifications\.(?:device\.|preference\.|status\.|notification\.test$)/.test(entry.id)) return 4;
       // Bulk archive migration, personal Takeout utilities, Drive file approval/lock workflows, Forms, Approvals, Decisions, decision-rights delegations & guidance, cross-system stage/outcome/trace/external-ref/driver telemetry, forward-only evidence extraction, external calendar coexistence setup, mail anchor resolution, personal learning & AI disclosure settings, bitemporal knowledge management, and attention-kind catalog wait behind daily app tools unless the prompt names them (keeps MAX_TOOLS=128 headroom for office.sheet.write etc.).
@@ -1686,6 +1707,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       else if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
       if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
+      if (input.context?.providerId === "sites.part") bounded = selectedSitePart(resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];

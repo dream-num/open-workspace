@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  BINDING_NAME, bindingFieldTypes, bindingOperations, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, SUBMISSION_ID,
+  BINDING_NAME, CELL_ADDRESS, cellReference, bindingFieldTypes, bindingOperations, filterOperators, MOST_PAGE_RECORDS, PAGE_RECORDS, SUBMISSION_ID,
   type BindingAccess, type BindingField, type BindingOperation, type BindingProblem, type BindingState, type BindingTarget, type BindingView,
   type BindingWatch, type BoundExport, type BoundFilter, type BoundFormat, type BoundQuery, type BoundRecords, type BoundSubmission, type BoundTrial, type BoundValue, type DataBinding,
 } from "@open-workspace/sites-contracts";
@@ -46,11 +46,19 @@ export interface BindingInput {
   /** The worksheet's id, with a target by id. */
   sheet?: string;
   /** A named range or a table by id, or a block picked by its addresses, which is kept as a named range. */
-  target?: { name?: string; table?: string; range?: string; sheet?: string; as?: string };
+  target?: { name?: string; table?: string; cell?: string; range?: string; sheet?: string; as?: string };
   direction?: "read" | "readwrite";
   allow?: { download?: boolean };
   fields?: Partial<BindingField>[];
   operations?: BindingOperation[];
+}
+
+export function checkedBindingTarget(target: BindingInput["target"]) {
+  const picked = target ?? {};
+  if ([picked.name, picked.table, picked.range, picked.cell].filter((part) => part !== undefined).length !== 1) {
+    throw new WorkspaceError("invalid_input", "Give the target as one of name, a named range's id; table, a table's id; range, a block such as A5:C20; or cell, a fixed address such as B2.");
+  }
+  return picked;
 }
 
 interface RangeFound { state: "found"; sheet: { id: string; name: string }; range: string; headers: string[]; rows: BoundValue[][] }
@@ -90,7 +98,7 @@ const repairText: Record<BindingProblem, string> = {
 const needsRepair = (binding: DataBinding, problem: BindingProblem, message = repairText[problem]) =>
   new WorkspaceError("precondition_failed", `This part of the page is unavailable: it needs repair by the Site's editors. ${message}`, { detail: { binding: binding.id, name: binding.name, problem }, retryable: false });
 
-const targetInput = (target: BindingTarget) => "table" in target ? { table: target.table.id } : { name: target.name.id };
+const targetInput = (target: BindingTarget) => "cell" in target ? { cell: target.cell } : "table" in target ? { table: target.table.id } : { name: target.name.id };
 
 /**
  * A date as a sheet keeps it, a serial number of days, as the date it is, by the workbook's own date system (G8,
@@ -215,7 +223,8 @@ export function bindings(options: BindingsOptions) {
     if (!append) reasons.append = appends ? noEdit : "This part of the page does not take new records.";
     const download = binding.allow.download && read && await may(context, binding, "export");
     if (!download) reasons.download = !binding.allow.download ? "Downloads are not offered for this data." : !read ? noAccess : "The owner of the sheet does not allow copies of it to be taken.";
-    return { read, append, download, reasons };
+    const cell = "cell" in binding.target;
+    return { read, append, download, reasons, ...(cell && { writeCell: read && binding.direction === "readwrite" && await may(context, binding, "edit") }) };
   }
 
   /** The target's headers and rows as the caller may read them, or a refusal: no access, or a binding to repair. */
@@ -228,6 +237,22 @@ export function bindings(options: BindingsOptions) {
     });
     if (found.state === "missing") throw needsRepair(binding, found.missing);
     return found;
+  }
+
+  async function readScalar(context: ExecutionContext, id: string, sheetId: string, address: string) {
+    return office<{ value: BoundValue; input: boolean }>(context, "office.sheet.cell.get", { id, sheetId, cell: address });
+  }
+
+  async function approvedCell(context: ExecutionContext, site: string, reference: string, version?: number) {
+    const snapshot = await versionFor(context, site, version);
+    for (const binding of bindingsOf(snapshot)) {
+      if (!("cell" in binding.target)) continue;
+      const address = binding.target.cell;
+      if (binding.id === reference || binding.name === reference || cellReference(binding.source.id, binding.sheet.id, address) === reference) {
+        return { binding, address, access: await accessTo(context, binding) };
+      }
+    }
+    throw new WorkspaceError("not_found", "This Site has no approved binding for that cell.");
   }
 
   /** Where each of these fields is in the target now, by its header. */
@@ -308,7 +333,7 @@ export function bindings(options: BindingsOptions) {
   /** A binding as given, checked in itself and against the workbook, as the person who makes the change. */
   async function checked(context: ExecutionContext, given: BindingInput, others: DataBinding[], id: string): Promise<DataBinding> {
     const invalid = (message: string) => new WorkspaceError("invalid_input", message);
-    // A proposal's content comes here as it was proposed, without a schema before it: its shape is checked first.
+    // Older saved proposals may predate the input schema. Check their shape again on acceptance.
     const object = (value: unknown) => value === undefined || (typeof value === "object" && value !== null && !Array.isArray(value));
     if (!object(given) || typeof (given.name ?? "") !== "string" || typeof (given.source ?? "") !== "string" || typeof (given.sheet ?? "") !== "string" || !object(given.target) || !object(given.allow)
       || (given.fields !== undefined && (!Array.isArray(given.fields) || given.fields.some((field) => !object(field) || field === undefined)))
@@ -320,7 +345,7 @@ export function bindings(options: BindingsOptions) {
     if (!BINDING_NAME.test(name)) throw invalid("A binding's name is what the page declares it by, such as equipment: lower-case letters, digits and hyphens, starting with a letter, at most 40 characters.");
     if (others.some((other) => other.name === name)) throw invalid(`This Site has a binding named ${name} already.`);
     if (!given.source) throw invalid("Name the spreadsheet to bind to in source, by its file id.");
-    const operations: BindingOperation[] = [...new Set<BindingOperation>(given.operations ?? ["list"])];
+    const operations: BindingOperation[] = [...new Set<BindingOperation>(given.operations ?? (given.target?.cell !== undefined ? ["cell"] : ["list"]))];
     if (!operations.length || operations.some((operation) => !(bindingOperations as readonly string[]).includes(operation))) throw invalid(`A binding's operations are ${bindingOperations.join(" and ")}.`);
     const direction = given.direction ?? (operations.includes("append") ? "readwrite" : "read");
     if (operations.includes("append") && direction !== "readwrite") throw invalid("A binding that adds records has the direction readwrite.");
@@ -341,8 +366,20 @@ export function bindings(options: BindingsOptions) {
     // everything else holds, so that a binding that is refused leaves no name behind in the workbook.
     let sheet = given.sheet;
     let target: BindingTarget | undefined;
-    const picked = given.target ?? {};
-    if ([picked.name, picked.table, picked.range].filter((part) => part !== undefined).length !== 1) throw invalid("Give the target as one of name, a named range's id; table, a table's id; or range, a block such as A5:C20, which is kept as a named range.");
+    const picked = checkedBindingTarget(given.target);
+    if (picked.cell !== undefined) {
+      if (!sheet || !CELL_ADDRESS.test(picked.cell) || operations.length !== 1 || operations[0] !== "cell" || given.fields?.length || given.allow?.download) {
+        throw invalid("A cell binding takes a worksheet id and one uppercase cell address. It has no record fields or download.");
+      }
+      if (others.some((other) => other.source.id === given.source && other.sheet.id === sheet && "cell" in other.target && other.target.cell === picked.cell)) {
+        throw invalid("This cell already has a binding in the Site.");
+      }
+      const current = await readScalar(context, given.source, sheet, picked.cell);
+      if (writes && !current.input) throw invalid("Bind a formula or rich-text cell for reading only.");
+      return { id, name, source: { workspace: context.workspace, type: "drive.file", id: given.source }, sheet: { id: sheet },
+        target: { cell: picked.cell }, direction, allow: { download: false }, fields: [], operations };
+    }
+    if (operations.includes("cell")) throw invalid("The cell operation needs a cell target.");
     let headers: string[];
     if (picked.range !== undefined) {
       const block = await office<{ values: BoundValue[][] }>(context, "office.sheet.read", { id: given.source, range: picked.range, ...(picked.sheet ? { sheet: picked.sheet } : {}) });
@@ -428,6 +465,11 @@ export function bindings(options: BindingsOptions) {
     const entry = binding.source.workspace === context.workspace ? await documents.entry(context.workspace, binding.source.id) : undefined;
     if (!entry || entry.trashedAt || entry.inTrash) return state("repair", "source");
     try {
+      if ("cell" in binding.target) {
+        if (!await may(context, binding, "read")) return state("unknown");
+        await readScalar(context, binding.source.id, binding.sheet.id, binding.target.cell);
+        return state("ready");
+      }
       const range = await rangeOf(context, binding);
       columnsOf(binding, range.headers, binding.fields);
       return state("ready");
@@ -492,6 +534,17 @@ export function bindings(options: BindingsOptions) {
 
     /* ---- the data, as whoever is looking ---- */
 
+    async readCell(context: ExecutionContext, site: string, reference: string, version?: number) {
+      const { binding, address, access } = await approvedCell(context, site, reference, version);
+      if (!access.read) return { binding: binding.id, readable: false, writable: false, value: null };
+      const result = await readScalar(context, binding.source.id, binding.sheet.id, address);
+      return { binding: binding.id, readable: true, writable: Boolean(access.writeCell && result.input), value: result.value };
+    },
+    async writeCell(context: ExecutionContext, site: string, reference: string, expected: BoundValue, value: BoundValue, version?: number) {
+      const { binding, address, access } = await approvedCell(context, site, reference, version);
+      if (!access.writeCell) throw new WorkspaceError("forbidden", "Writing this cell requires an editable cell binding and edit access to its spreadsheet.");
+      return office<{ value: BoundValue }>(context, "office.sheet.cell.set", { id: binding.source.id, sheetId: binding.sheet.id, cell: address, expected, value });
+    },
     /** The bindings of what the caller is shown, each with what they may do with it now. */
     async views(context: ExecutionContext, site: string, version?: number): Promise<BindingView[]> {
       const found = await versionFor(context, site, version);

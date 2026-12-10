@@ -37,7 +37,7 @@ export function registerExchangeClient(univer: Univer) {
  */
 export async function createProUniver(locale: Locale, packs: Promise<LocalePack[]>, phone?: PhonePlugins, collaborates = false) {
   const type = univerLocale(locale);
-  const [placed, loadedPacks, editorLicense] = await Promise.all([editorLocale(locale), packs, resolveLicense()]);
+  const [placed, loadedPacks, editorLicense] = await Promise.all([editorLocale(locale), packs, resolveLicense(collaborates)]);
   const univer = new Univer({
     ...editorTheme(),
     locale: type,

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createHash } from "node:crypto";
+import { embedHtmlAiDisclosure } from "@open-workspace/core/ai-disclosure";
 import { installed } from "./server.ts";
 import { SITES_REPOSITORY, type SitesRepository } from "@open-workspace/sites-server/repository";
 import type { Token } from "@open-workspace/server-core/module";
@@ -19,19 +20,23 @@ import { accountsServer, type Headers } from "./testing.ts";
 const ORIGIN = "http://sites.localhost:4998";
 const onOrigin = { host: "sites.localhost:4998" };
 
-async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>, policy?: AgentPolicy) {
+async function server(context: Parameters<typeof accountsServer>[0], database: "sqlite" | "postgres", beforeSiteWrite?: () => Promise<void>, policy?: AgentPolicy,
+  withRepository?: (repository: SitesRepository) => SitesRepository) {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let made: Awaited<ReturnType<typeof accountsServer>>;
   try {
-    const available = (beforeSiteWrite || policy) && installed.map((module) => module.manifest.id !== "sites" ? module : {
+    const available = (beforeSiteWrite || policy || withRepository) && installed.map((module) => module.manifest.id !== "sites" ? module : {
       ...module, manifest: { ...module.manifest, requires: [...module.manifest.requires ?? [], ...(policy ? [CAPABILITIES] : [])] },
       start(host: Parameters<typeof module.start>[0], services: Parameters<typeof module.start>[1]) {
         if (policy) services.get(CAPABILITIES).registerAgentPolicy(policy);
-        if (!beforeSiteWrite) return module.start(host, services);
+        if (!beforeSiteWrite && !withRepository) return module.start(host, services);
         const repository = services.get(SITES_REPOSITORY);
-        const gated: SitesRepository = { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } };
+        const gated: SitesRepository = beforeSiteWrite
+          ? { ...repository, async atomically(work) { await beforeSiteWrite(); return repository.atomically(work); } }
+          : repository;
+        const provided = withRepository?.(gated) ?? gated;
         return module.start(host, { ...services, get<T>(token: Token<T>): T {
-          return token.key === SITES_REPOSITORY.key ? gated as T : services.get(token);
+          return token.key === SITES_REPOSITORY.key ? provided as T : services.get(token);
         } });
       },
     });
@@ -61,6 +66,51 @@ async function server(context: Parameters<typeof accountsServer>[0], database: "
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: publishing imported disclosure without Models keeps the notice outside the page`, async (context) => {
+  const { capability, person, frame, fetchOnOrigin } = await server(context, database);
+  const owner = await person("ada", "member");
+  const source = "<main><p>Guide</p><div role='note'>Written by the editor</div></main>";
+  const imported = embedHtmlAiDisclosure(source, { modelUse: "import", contentKind: "published", generatedAt: "2026-12-07T06:00:00Z",
+    humanEdited: false, explicitBanner: true, implicitMetadata: false });
+  const created = await capability("sites.project.create", { name: "Guide", files: [
+    { path: "index.html", content: source }, { path: "details.html", content: imported },
+  ] }, owner);
+  assert.equal(created.status, 200);
+  const site = created.body.id;
+  const draft = await frame({ site, version: 1, page: "details.html" }, owner);
+  assert.equal(draft.status, 200);
+  assert.equal(draft.body.aiNotice, undefined);
+  assert.doesNotMatch((await fetchOnOrigin(draft.body.url)).body, /data-open-workspace-ai-banner/);
+  assert.equal((await capability("sites.release.publish", { site }, owner)).status, 200);
+  const released = await frame({ site, page: "details.html" }, owner);
+  assert.equal(released.status, 200);
+  assert.equal(released.body.aiNotice, "Contains AI-generated content");
+  const html = (await fetchOnOrigin(released.body.url)).body;
+  assert.doesNotMatch(html, /data-open-workspace-ai-banner/);
+  assert.match(html, /Written by the editor/);
+});
+
+test(`${database}: editors read and replace one authored Site element at a fixed revision over HTTP and MCP`, async (context) => {
+  const { capability, tool, person } = await server(context, database);
+  const owner = await person("ada", "admin"), other = await person("grace", "member");
+  const html = '<main><!-- 🪴 --><p>Same</p><p>Same</p><div data-workspace-list="stock"><p>Placeholder</p></div></main>';
+  const { body: site } = await capability("sites.project.create", { name: "Test site", files: [{ path: "index.html", content: html }] }, owner);
+  const page = { site: site.id, path: "index.html", version: site.version };
+  const parts = (await tool("sites_part_read", page, owner)).body.parts as { tag: string; start: number; binding?: string }[];
+  assert.deepEqual(parts.map(part => part.tag), ["main", "p", "p", "div"]);
+  assert.equal(parts[3].binding, "stock");
+  const start = parts[2].start;
+  const { body } = await capability("sites.part.read", { ...page, start }, owner);
+  assert.equal(body.parts[0].html, "<p>Same</p>");
+  const change = { site: site.id, path: page.path, baseVersion: page.version, start, html: "<p>Changed</p>" };
+  assert.equal((await tool("sites_part_replace", change, other)).error, true);
+  assert.equal((await capability("sites.part.read", page, other)).status >= 400, true);
+  assert.equal((await tool("sites_part_replace", change, owner)).error, false);
+  assert.equal((await capability("sites.part.replace", change, owner)).status, 409);
+  assert.equal((await capability("sites.file.read", { site: site.id, path: page.path }, owner)).body.content,
+    html.slice(0, start) + change.html + html.slice(start + "<p>Same</p>".length));
+});
+
 test(`${database}: a Site publisher confirms the exact draft, audience and address through Requests`, async (context) => {
   let beforeWrite: (() => Promise<void>) | undefined;
   const { capability, call, app, person } = await server(context, database, async () => { await beforeWrite?.(); }, { decide: async (context, op) => op.id === "sites.release.publish"
@@ -459,12 +509,68 @@ test(`${database}: resource links in released metadata follow the caller's curre
   assert.deepEqual((await capability("sites.project.get", { site }, reader)).body.navigation, navigation.slice(0, 1));
 });
 
+test(`${database}: saving cell markup keeps the draft when the agent cannot request a binding`, async (context) => {
+  const { capability, person, app, tool } = await server(context, database, undefined, {
+    decide: (caller, definition) => definition.id === "sites.proposal.create"
+      ? Promise.resolve({ decision: "forbidden", rule: { key: "proposals", level: "organization" }, because: "Binding proposals are disabled for this agent." })
+      : defaultAgentPolicy.decide(caller, definition),
+  });
+  const owner = await person("ada", "member");
+  const agent = await app("Builder", owner);
+  const draft = await tool("sites_project_create", { name: "Quote", files: [{ path: "index.html", content: '<output data-univer-cell-text="book:sheet:B3"></output>' }] }, agent.headers);
+  assert.equal(draft.error, false, String(draft.body));
+  assert.deepEqual(draft.body.cellProposals, { pending: 0, skipped: 1 });
+  assert.deepEqual((await capability("sites.proposal.list", { site: draft.body.id }, owner)).body, []);
+});
+
+test(`${database}: a proposal outage returns the committed Site and reports missing binding proposals`, async (context) => {
+  let fail: "list" | "write" | undefined = "list";
+  const { capability, person, app, tool } = await server(context, database, undefined, undefined, repository => ({
+    ...repository,
+    async proposals(workspace, site) {
+      if (fail === "list") throw new Error("Proposal storage unavailable");
+      return repository.proposals(workspace, site);
+    },
+    atomically(work) {
+      return repository.atomically(store => work({ ...store, async putProposal(proposal) {
+        if (fail === "write" && (proposal.content.target as { cell: string }).cell === "B4") throw new Error("Proposal write unavailable");
+        return store.putProposal(proposal);
+      } }));
+    },
+  }));
+  const owner = await person("ada", "member");
+  const agent = await app("Builder", owner);
+  const files = [{ path: "index.html", content: '<output data-univer-cell-text="book:sheet:B3"></output><output data-univer-cell-text="book:sheet:B4"></output>' }];
+  const draft = await tool("sites_project_create", { name: "Quote", files }, agent.headers);
+  assert.equal(draft.error, false, String(draft.body));
+  assert.equal(draft.body.version, 1);
+  assert.deepEqual(draft.body.cellProposals, { pending: 0, skipped: 2 });
+  assert.equal(draft.body.pendingBindings, undefined);
+  const site = draft.body.id;
+  fail = "write";
+  const updated = await capability("sites.draft.update", { site, baseVersion: 1, files }, owner);
+  assert.equal(updated.status, 200);
+  assert.equal(updated.body.version, 2);
+  assert.deepEqual(updated.body.cellProposals, { pending: 1, skipped: 1 });
+  fail = undefined;
+  assert.equal((await capability("sites.proposal.list", { site }, owner)).body.length, 1);
+  const retried = await capability("sites.draft.update", { site, baseVersion: updated.body.version, files }, owner);
+  assert.equal(retried.status, 200);
+  assert.deepEqual(retried.body.cellProposals, { pending: 2, skipped: 0 });
+  assert.equal((await capability("sites.proposal.list", { site }, owner)).body.length, 2);
+});
+
 test(`${database}: proposals from agents change nothing until a person accepts them (SAT-14 step 3)`, async (context) => {
-  const { capability, person, app, tool } = await server(context, database);
+  const { capability, person, app, tool, mcp } = await server(context, database);
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const site = (await capability("sites.project.create", { name: "Handbook" }, ada)).body.id as string;
   const agent = await app("Claude", ada);
+  const catalog = await mcp("tools/list", {}, agent.headers, "/workspace-api/mcp?toolsets=sites");
+  const proposalTool = catalog.body.result.tools.find((entry: { name: string }) => entry.name === "sites_proposal_create");
+  const bindingInput = proposalTool.inputSchema.properties.content.anyOf.find((variant: { title: string }) => variant.title === "binding");
+  assert.deepEqual(bindingInput.required, ["name", "source", "target"]);
+  assert.ok(bindingInput.properties.target.properties.range);
   const proposed = await tool("sites_proposal_create", {
     site, kind: "navigation", note: "Two pages people look for",
     content: { items: [{ label: "Home", target: { page: "index.html" } }, { label: "Policies", target: { url: "https://example.com/policies" } }] },
@@ -478,7 +584,11 @@ test(`${database}: proposals from agents change nothing until a person accepts t
   // (apps/api/src/sites-bindings.test.ts). One that points at a file the person cannot read is refused when accepted.
   assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { source: "catalog", sheet: "Inventory" } }, agent.headers)).error, true);
   assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", target: { name: "n" }, records: [["Laptop"]] } }, agent.headers)).error, true);
-  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", sheet: "Inventory", target: { name: "n" } } }, agent.headers);
+  const stock = { name: "stock", source: "catalog" };
+  for (const target of ["A1:B3", {}, { range: "A1:B3", table: "parts" }]) {
+    assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { ...stock, target } }, agent.headers)).error, true);
+  }
+  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { ...stock, target: { range: "A1:B3" } } }, agent.headers);
   assert.equal(binding.error, false);
   assert.equal((await capability("sites.proposal.accept", { proposal: binding.body.id }, ada)).status, 403);
   assert.equal((await capability("sites.proposal.reject", { proposal: binding.body.id }, ada)).status, 200);

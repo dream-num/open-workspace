@@ -1930,6 +1930,14 @@ function unescapeHtmlAttr(value: string): string {
     .replace(/&amp;/g, "&");
 }
 
+/** Removes only the notice inserted by this renderer, preserving authored notes. */
+export function withoutHtmlAiBanner(html: string): string {
+  return html.replace(
+    /<div\s+data-open-workspace-ai-banner="true"\s+data-testid="published-ai-disclosure-banner"[^>]*>[^<]*<\/div>\s*/gi,
+    "",
+  );
+}
+
 export function embedHtmlAiDisclosure(
   html: string,
   input: AiProvenanceMetadataInput & { explicitBanner?: boolean; explicitLabel?: string; implicitMetadata?: boolean },
@@ -1973,11 +1981,7 @@ export function embedHtmlAiDisclosure(
     }
   }
 
-  // Strip ONLY our exact server banner so re-injections are idempotent, and NEVER let an HTML comment suppress it.
-  output = output.replace(
-    /<div\s+data-open-workspace-ai-banner="true"\s+data-testid="published-ai-disclosure-banner"[^>]*>[^<]*<\/div>\s*/gi,
-    "",
-  );
+  output = withoutHtmlAiBanner(output);
 
   if (input.explicitBanner) {
     const label = escapeHtmlAttr(input.explicitLabel?.trim() || defaultExplicitLabel());

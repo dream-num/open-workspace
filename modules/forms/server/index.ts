@@ -14,7 +14,7 @@ import { sealer } from "@open-workspace/server-core/config/sealer";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 import { FILE_LABELS } from "@open-workspace/server-core/data-sync";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { DOCUMENTS, FORM_COVER_PAGES } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { MALWARE_SCANNER } from "@open-workspace/server-core/malware";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -156,7 +156,7 @@ export const forms: ServerModule = {
     id: "forms",
     version: "0.1.0",
     platform: PLATFORM_API,
-    provides: [BASE_RECORD_LOCKS, FORMS_RETENTION_SWEEP],
+    provides: [BASE_RECORD_LOCKS, FORMS_RETENTION_SWEEP, FORM_COVER_PAGES],
     requires: [FORMS_REPOSITORY, DOCUMENTS, OFFICE_FORMS_PORT, CONFIGURATION],
     optional: [
       AUTHORIZATION,
@@ -401,6 +401,7 @@ export const forms: ServerModule = {
       now: context.now,
     });
 
+    services.provide(FORM_COVER_PAGES, service.coverPages);
     services.provide(FORMS_RETENTION_SWEEP, (workspaceId, atMs) => service.sweepRetention(workspaceId, atMs));
     services.find(RESOURCE_LINKS)?.register(formsResourceLinkResolver({
       repository,

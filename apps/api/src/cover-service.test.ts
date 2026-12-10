@@ -4,7 +4,9 @@ import fastify from "fastify";
 import { localBlobStores } from "@open-workspace/connector-storage";
 import { COVER_CROP, COVER_REVISION, coverUnits, routes } from "@open-workspace/core/api";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
-import { accountsServer } from "./testing.ts";
+import { accountsServer, suiteDirectories } from "./testing.ts";
+
+const directory = suiteDirectories("workspace-file-covers-");
 
 for (const database of ["sqlite", "postgres"]) {
   test(`optional covers retain the authenticated routes when the service stops and recovers on ${database}`, async (context) => {
@@ -275,4 +277,155 @@ test("background cover rendering integrates with OWS TASKS covers queue and coal
   assert.equal(assign.status, 200, JSON.stringify(assign.body));
   await waitFor(async () => (await countBlobs()) < beforeLabelPurge);
   assert.ok((await countBlobs()) < beforeLabelPurge, "persisted cover blob purged when noDownload label applied");
+});
+
+test("Site covers follow the authorized draft or release and recheck grants before returning cached bytes", async (context) => {
+  const provider = fastify();
+  const homes: string[] = [];
+  const png = Buffer.from("89504e470d0a1a0a", "hex");
+  provider.post<{ Body: { files: { path: string; content: string }[] } }>("/cover/site", (request, reply) => {
+    assert.deepEqual(request.body.files.map(file => file.path), ["index.html", "style.css"]);
+    assert.equal(request.headers.cookie, undefined);
+    homes.push(Buffer.from(request.body.files[0].content, "base64").toString());
+    return reply.type("image/png").send(png);
+  });
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  context.after(() => provider.close());
+  const { capability, person, server } = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,drive,authorization,organization,admin,sites,covers", WORKSPACE_COVERS_URL: address,
+    WORKSPACE_SITES_ORIGIN: "http://sites.localhost:4998",
+  });
+  const owner = await person("ada", "admin");
+  const reader = await person("grace", "member");
+  const first = "<h1>Published home</h1>";
+  const second = "<h1>New draft</h1>";
+  const { body: { id: site } } = await capability("sites.project.create", { name: "Home", files: [
+    { path: "index.html", content: first }, { path: "style.css", content: "h1 { color: green }" },
+    { path: "other.html", content: "Other page" }, { path: "app.js", content: "void 0;" },
+  ] }, owner);
+  const url = routes.fileCover(site);
+  const image = (headers: Record<string, string>) => server.app.inject({ method: "GET", url, headers });
+  assert.equal((await image(reader)).statusCode, 404);
+  const subject = { kind: "user", id: "grace" };
+  assert.equal((await capability("sites.access.grant", { site, role: "viewer", subject }, owner)).status, 200);
+  assert.equal((await image(reader)).statusCode, 404);
+  const [one, other] = await Promise.all([image(owner), image(owner)]);
+  assert.equal(one.statusCode, 200, one.body);
+  assert.equal(other.statusCode, 200);
+  assert.deepEqual(homes, [first]);
+  const revision = one.headers["x-cover-revision"];
+  assert.equal(one.headers["cache-control"], "private, no-store");
+  assert.equal((await image(owner)).headers["x-cover-revision"], revision);
+  assert.equal((await capability("sites.release.publish", { site }, owner)).status, 200);
+  assert.equal((await capability("sites.draft.update", { site, baseVersion: 1, put: [{ path: "index.html", content: second }] }, owner)).status, 200);
+  assert.equal((await image(reader)).headers["x-cover-revision"], revision);
+  const updated = await image(owner);
+  assert.equal(updated.statusCode, 200);
+  assert.notEqual(updated.headers["x-cover-revision"], revision);
+  assert.deepEqual(homes, [first, second]);
+  assert.equal((await capability("sites.access.revoke", { site, subject }, owner)).status, 200);
+  assert.equal((await image(reader)).statusCode, 404);
+});
+
+test("the Forms worker persists each saved cover before it is opened and rechecks audience on cache hits", async (context) => {
+  const provider = fastify();
+  const titles: string[] = [];
+  const webp = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
+  provider.post<{ Body: { questions: { title: string }[] } }>("/cover/form", (request, reply) => {
+    assert.deepEqual(Object.keys(request.body).sort(), ["accentColor", "backgroundColor", "questions", "title"]);
+    assert.deepEqual(Object.keys(request.body.questions[0]).sort(), ["required", "title", "type"]);
+    titles.push(request.body.questions[0].title);
+    return reply.type("image/webp").send(webp);
+  });
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  context.after(() => provider.close());
+  const site = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,forms,covers",
+    WORKSPACE_COVERS_URL: address, WORKSPACE_COVERS_DEBOUNCE_SECONDS: "0",
+    WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50",
+  });
+  const owner = await site.person("form-owner", "admin");
+  const viewer = await site.person("form-viewer", "member");
+  const created = await site.capability("forms.form.create", { title: "Equipment", templateId: "event-registration" }, owner);
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const form = created.body;
+  const area = localBlobStores(site.data).area("covers");
+  const waitForStored = async (version?: number) => {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      const keys: string[] = [];
+      for await (const item of area.list()) if (item.key.endsWith(".webp")) keys.push(item.key);
+      if (version === undefined ? !keys.length : keys.some(key => key.endsWith("-" + version + ".webp"))) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    assert.fail(version === undefined ? "The worker did not purge the form cover" : "The worker did not persist form version " + version);
+  };
+  const read = (headers: Record<string, string>) => site.server.app.inject({ method: "GET", url: routes.fileCover(form.fileId), headers });
+  await waitForStored(form.version);
+  assert.equal((await read(viewer)).statusCode, 404);
+  const questions = form.questions.map((q: { title: string }, index: number) => index ? q : { ...q, title: "Department and contact" });
+  const updated = await site.capability("forms.form.update", { id: form.id, expectedVersion: form.version, questions }, owner);
+  assert.equal(updated.status, 200);
+  await waitForStored(updated.body.version);
+  assert.equal((await read(owner)).headers["x-cover-revision"], String(updated.body.version));
+  const tool = await site.mcp("tools/call", { name: "office_file_cover", arguments: { id: form.fileId } }, owner);
+  assert.equal(tool.body.result?.content?.[0]?.mimeType, "image/webp", JSON.stringify(tool.body));
+  assert.deepEqual(titles, [form.questions[0].title, "Department and contact"]);
+  const published = await site.capability("forms.form.publish", { id: form.id, audience: { kind: "organization" } }, owner);
+  assert.equal(published.status, 200);
+  await waitForStored(published.body.form.version);
+  assert.equal((await read(viewer)).statusCode, 200);
+  const label = await site.capability("drive.label.definition.create", { name: "Private responses", rules: { noDownload: true } }, owner);
+  assert.equal(label.status, 200);
+  const onBase = { id: form.baseFileId, labelId: label.body.id };
+  assert.equal((await site.capability("drive.file.label.set", { ...onBase, values: {} }, owner)).status, 200);
+  assert.equal((await read(viewer)).statusCode, 404);
+  await waitForStored();
+  assert.equal((await site.capability("drive.file.label.remove", onBase, owner)).status, 200);
+  assert.equal((await read(owner)).statusCode, 200);
+  const closed = await site.capability("forms.form.unpublish", { id: form.id }, owner);
+  assert.equal(closed.status, 200);
+  assert.equal((await read(viewer)).statusCode, 404);
+  const removed = await site.capability("forms.form.delete", { id: form.id }, owner);
+  assert.equal(removed.status, 200);
+  assert.equal((await read(owner)).statusCode, 404);
+  await waitForStored();
+});
+
+test("a restarted workspace serves the saved Form WebP with no renderer configured", async (context) => {
+  const config = { WORKSPACE_MODULES: "files,drive,office,admin,organization,authorization,forms,covers", WORKSPACE_DATA: directory("form-restart-") };
+  let fileId = "";
+  let revision: string | undefined;
+  let saved: Buffer | undefined;
+  await context.test("persist the updated question", async step => {
+    const provider = fastify();
+    const webp = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
+    provider.post<{ Body: { questions: { title: string }[] } }>("/cover/form", (request, reply) => {
+      assert.equal(request.body.questions[0].title, "Department");
+      return reply.type("image/webp").send(webp);
+    });
+    const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+    step.after(() => provider.close());
+    const site = await accountsServer(step, { ...config, WORKSPACE_COVERS_URL: address });
+    const owner = await site.person("form-owner", "admin");
+    const created = await site.capability("forms.form.create", { title: "Equipment", templateId: "event-registration" }, owner);
+    assert.equal(created.status, 200);
+    fileId = created.body.fileId;
+    const questions = created.body.questions.map((q: { title: string }, i: number) => i ? q : { ...q, title: "Department" });
+    const update = await site.capability("forms.form.update", { id: created.body.id, expectedVersion: created.body.version, questions }, owner);
+    assert.equal(update.status, 200);
+    const image = await site.server.app.inject({ method: "GET", url: routes.fileCover(fileId), headers: owner });
+    assert.equal(image.statusCode, 200);
+    assert.deepEqual(image.rawPayload, webp);
+    revision = String(update.body.version);
+    saved = image.rawPayload;
+  });
+  await context.test("read from disk after both services stopped", async step => {
+    const restarted = await accountsServer(step, config);
+    const owner = await restarted.person("form-owner", "admin");
+    const image = await restarted.server.app.inject({ method: "GET", url: routes.fileCover(fileId), headers: owner });
+    assert.equal(image.statusCode, 200);
+    assert.equal(image.headers["x-cover-revision"], revision);
+    assert.equal(image.headers["content-type"], "image/webp");
+    assert.deepEqual(image.rawPayload, saved);
+  });
 });

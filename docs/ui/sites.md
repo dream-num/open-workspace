@@ -43,19 +43,9 @@ Read in the Plus test organization at a viewport of 1440×747, light theme, in t
 
 ## The workspace beside Google Sites
 
-The Insert panel offers Drive video with the same picker and spacing as Images. The 500px Publish dialog lists the permitted audience and the reviewed revision of each Drive media file. Each list scrolls after nine lines of text to keep the action buttons reachable.
+The workspace keeps the 64px header, 707px settings dialog and 500px publish dialog measured above. Page navigation and New page sit together above the draft. The Sites toolbar uses Material Web’s filled tonal button for New page, outlined buttons for sheet connections and text buttons for page tools. Their colors follow the active interface pack. A marked page shows a short, leading-edge attribution; its wording follows the Site language, then the visitor’s workspace or browser language, unless the organization supplies its own label. A Site with only a home page has no page actions menu. With several pages, editors can add the current page to the visitor’s site menu or remove its link. Other pages can also be deleted. In Edit HTML, editors can add a Drive image, a Drive video or an embed, then save the changes together. Settings › Appearance holds the theme, its color and the logo.
 
-The workspace's editor takes the measures above and of the day before: the side panel 256px wide with tabs 48px high, Insert's tiles 88×66, pages in rows of 45px with the open one in the primary color, New page as a round 56px button at the foot of the list, theme cards 215×122 with radius 10px, the settings dialog 707px wide with a list of sections 256px wide in rows of 48px, the publish dialog 500px wide. A browser test holds them.
-
-It differs in these places, each on purpose:
-
-| Difference | Why |
-| --- | --- |
-| Colors and shapes come from the workspace's tokens: its blue where Google Sites has indigo `#3f51b5`, its 28px dialog corners where Sites has 8px | Google Sites is drawn in an older style than Drive and the editors. The workspace has one interface pack, so a Site's editor does not look like another product |
-| No "Custom" themes, no font style per theme, one "Theme color" instead of five swatches | A page of a workspace Site is HTML an agent writes; a theme sets its primary color, surface, text color and font as variables the page reads, and nothing more |
-| Settings has Navigation and Brand images; Custom domains and Analytics are shown disabled with their reason; no Viewer tools and no Announcement banner | Domains belong to the deployment and analytics are not part of a workspace Site, which the two entries say; viewer tools and a banner would be markup of the page itself |
-| No "Filter pages", and a page shows its file name | A Site's pages are its HTML files, few enough to read at once |
-| On a phone the editor stacks the panel under the page | Google Sites has no editor for a phone browser; the phone width follows the design standard ([decision 0062](../decisions/0062-phone-layouts-follow-the-design-standard.md)) |
+When the organization's Copilot chat is available, its conversation opens beside the draft and stays open while switching pages. Closing it returns the space to the canvas. On a phone the assistant docks below the canvas so the editor can still select an element. With chat off, Sites offers the page and HTML controls across the available width.
 
 ## The company home
 
@@ -82,7 +72,8 @@ Built with S2 on 2026-11-24. The reference named for it is Google Sites with an 
 
 | Part | The workspace | From |
 | --- | --- | --- |
-| Insert › Sheets | The tile that was disabled opens "Show data from a sheet", a dialog 640px wide with the workspace's dialog corners and type: the spreadsheet, a named range, a table or a range of cells, the name the page declares it by, a list, a download and a form, and a table of the columns with Show, Type and, for a form, who fills each | The editor's other dialogs (Embed, Insert image) above |
+| Link a sheet | Opens "Show data from a sheet", a dialog 640px wide with the workspace's dialog corners and type: the spreadsheet, a named range, a table or a range of cells, the name the page declares it by, a list, a download and a form, and a table of the columns with Show, Type and, for a form, who fills each | The editor's other dialogs (Embed, Insert image) above |
+| Link a sheet › Single cell | Pick a worksheet and address, then choose a display, text input, number input or checkbox. A Review bindings chip opens pending requests before they grant any access. The linked-sheets panel shows the address and whether it accepts edits. A viewer sees input disabled and keeps seeing updated formula results until their source access ends. | Workspace cell bindings, in the existing Sheets dialog. |
 | More › Data from sheets | The Site's bindings in the list the version history uses, each with List, Form, Download, its columns, and Ready or Needs repair with the reason; a bin removes one | Version history above |
 | Publish | A version with a binding to repair shows the reason as the dialog's alert, and the button becomes "Publish anyway" | Google Sites has no such state |
 | Preview | Bindings to repair are named in a notice at the top, in the preview bar's inverse colors | The preview bar above |
@@ -96,3 +87,7 @@ Not compared with a Google product: all of it. To compare when a Google account 
 
 
 In desktop Chrome at 1440 × 900, the GAT-23 visitor test chose Arabic, Persian and English on the same published Site. The bounding boxes of its two column headers reversed horizontally in the right-to-left languages. The first and last glyphs of a Latin-first reference stayed in left-to-right order and those of a Persian-first reference stayed in right-to-left order in all three presentations. The containing workspace remained left to right. [Release qualification](../parity/release-languages.md#mixed-text-in-a-published-site)
+
+In the editor, **Linked sheets** counts distinct source workbooks. Its dialog links each readable source to Sheets. The Sheets product mark and the first link in its header actions both return to the originating Site page. The same sheet manager is available in More. With Copilot open, **Select an element** attaches the clicked or keyboard-selected element directly to the conversation. The chip shows a short label or cell address. Choosing another page or clearing the selection removes the attachment. The composer keeps any text already entered. A generated list or form selects its authored binding container.
+
+The editor and draft preview show the authored page without a provenance label. For a marked release, the viewer displays the organization’s disclosure in a 12 px footer outside the page frame when its policy calls for a visible label.

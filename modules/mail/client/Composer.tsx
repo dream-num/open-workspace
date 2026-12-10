@@ -10,7 +10,7 @@ import { isContainer, isTrashed, type WorkspaceFile } from "@open-workspace/clie
 import { errorText, Modal, ShareDialog } from "@open-workspace/client-core/shell";
 import { listFiles } from "@open-workspace/client-core/storage";
 import { CircleAlert, HardDrive, Mail, Minus, Paperclip, Search, Trash2, Users, X } from "@open-workspace/client-core/ui/icons";
-import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type SendOutcome } from "@open-workspace/mail-contracts";
+import { MAIL_ADDRESS, MAIL_ATTACHMENTS_LIMIT, renderMailMergeTemplate, type Mailbox, type MailBulkRecipient, type MailBulkSendOutcome, type MailCardCheck, type HeldSend } from "@open-workspace/mail-contracts";
 import { base64Of, mailApi } from "./api";
 import { kindIcon } from "./cards";
 import { attachmentSize, draftText, type Draft } from "./drafts";
@@ -66,9 +66,10 @@ export interface ComposerHandle {
   saveAndClose(): Promise<boolean>;
 }
 
-export function Composer({ draft, mailbox, visible, writing, outboundLimit, legalSignature, ref, onChange, onClose, onSent, onBulkSent, recipients }: {
+export function Composer({ draft, mailbox, visible, writing, outboundLimit, legalSignature, ref, onChange, onClose, onSent, initialProblem, editingBody, onBulkSent, recipients }: {
   draft: Draft; mailbox: Mailbox; visible: boolean; writing?: Availability; outboundLimit?: number; legalSignature?: string;
-  ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (outcome: SendOutcome) => void;
+  ref: Ref<ComposerHandle>; onChange: (draft: Draft) => void; onClose: (keep: boolean, finished: Draft) => void; onSent: (receipt: HeldSend, submitted: Draft) => void;
+  initialProblem?: string; editingBody?: boolean;
   onBulkSent?: (outcome: MailBulkSendOutcome, draftId?: string) => void;
   recipients: (text: string) => string[];
 }) {
@@ -83,7 +84,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const [closing, setClosing] = useState(false);
   const written = (shown: Draft) => Boolean(shown.to.trim() || shown.cc.trim() || shown.bcc.trim() || shown.subject.trim() || shown.text.trim() || shown.attachments.length || shown.cards?.length || shown.messages?.length || shown.id);
   /** Writes the draft as it is now to the mailbox's Drafts, after any save under way; answers it with its new id and files. */
-  const save = () => {
+  const save = (reportFailure = false) => {
     saving.current = saving.current.catch(() => undefined).then(async () => {
       const now = latest.current;
       if (!keeps || done.current || (now.synced && !now.messages?.length) || !written(now)) return now;
@@ -118,6 +119,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         return next;
       } catch (failure) {
         setSaved({ problem: errorText(failure) });
+        if (reportFailure) setProblem(errorText(failure));
         return undefined;
       }
     });
@@ -134,7 +136,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
   const t = useT();
   const locale = useLocale();
   const [sending, setSending] = useState(false);
-  const [problem, setProblem] = useState("");
+  const [problem, setProblem] = useState(initialProblem ?? "");
   const [retry, setRetry] = useState(false);
   const [small, setSmall] = useState(false);
   const [copies, setCopies] = useState(Boolean(draft.cc || draft.bcc));
@@ -278,8 +280,9 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
     setSending(true);
     setProblem("");
     // Wait for the provider's current attachment IDs before sending from either compose mode.
-    const kept = draft.mode === "draft" ? await save() : await saving.current;
-    if (draft.mode === "draft" && !kept) { setSending(false); return; }
+    const saveFirst = (keeps && !mergeMode) || draft.mode === "draft";
+    const kept = saveFirst ? await save(true) : await saving.current;
+    if (saveFirst && !kept) { setSending(false); return; }
     const ready = latest.current;
     const files = {
       attachments: ready.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []),
@@ -324,7 +327,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
         : draft.mode === "new" || draft.mode === "draft" ? await mailApi.send(message)
         : draft.mode === "forward" ? await mailApi.forward({ ...message, message: draft.message! })
         : await mailApi.reply({ ...message, message: draft.message!, all: draft.mode === "replyAll" });
-      onSent(outcome);
+      onSent(outcome, ready);
     } catch (failure) {
       done.current = false;
       const code = (failure as { code?: string }).code;
@@ -356,7 +359,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
             onFocus={() => setAcField("to")} onBlur={() => setAcField(null)}
             onChange={(event) => { set({ to: event.target.value }); setAcField("to"); }}
             onKeyDown={onAddressKeyDown}
-            autoFocus={draft.mode !== "reply" && draft.mode !== "replyAll"}/>
+            autoFocus={!editingBody && draft.mode !== "reply" && draft.mode !== "replyAll"}/>
           {!copies && <button type="button" className="ml-text-button" onClick={() => setCopies(true)}>{t("mail.compose.ccBcc")}</button>}
         </label>
         {acField === "to" && acResults.length > 0 && <div className="pp-popup">
@@ -415,7 +418,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
       <label className="ml-field"><span className="ml-visually-hidden">{t("mail.compose.subject")}</span>
         <input value={draft.subject} placeholder={t("mail.compose.subject")} onChange={(event) => set({ subject: event.target.value })}/></label>
       <textarea className="ml-compose-text" aria-label={t("mail.compose.body")} value={draft.text} onChange={(event) => set({ text: event.target.value })}
-        autoFocus={draft.mode === "reply" || draft.mode === "replyAll"}/>
+        autoFocus={editingBody || draft.mode === "reply" || draft.mode === "replyAll"}/>
       {draft.mode !== "new" && draft.mode !== "draft" && <p className="ml-muted ml-compose-note">{t(draft.mode === "forward" ? "mail.compose.forwardNote" : "mail.compose.quoteNote")}</p>}
       {legalSignature && <div className="ml-legal-preview" aria-label={t("mail.legal.noticeTitle")}>
         <strong>{t("mail.legal.noticeTitle")}</strong>

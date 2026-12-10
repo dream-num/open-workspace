@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { signatureChanged } from "@open-workspace/mail-contracts/signature";
 import { vacationChanged } from "@open-workspace/mail-contracts/vacation";
 import { MAILBOX_RESOURCE, MAIL_ASSISTANT_USE, MAIL_WRITING_USE, mailEvents } from "@open-workspace/mail-contracts";
@@ -8,7 +9,7 @@ import { AUDIT_LOG } from "@open-workspace/server-core/audit";
 import { DATA_EXPORTERS } from "@open-workspace/server-core/data-export";
 import { AUTHORIZATION, type Placement } from "@open-workspace/server-core/authorization";
 import { CAPABILITIES, contextFor } from "@open-workspace/server-core/capabilities";
-import { SECRETS } from "@open-workspace/server-core/config/secrets";
+import { SECRETS, sealer, secretKey } from "@open-workspace/server-core/config/secrets";
 import { CONFIGURATION } from "@open-workspace/server-core/config/service";
 import { DOCUMENTS } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
@@ -233,7 +234,9 @@ export const mail = {
         return { totalBytes, byUser };
       },
     });
+    const tasks = services.find(TASKS);
     const service = createMail({
+      ...(tasks && { undo: { tasks, cipher: sealer(() => secretKey(context.config.secretKey, join(context.config.data, "secret.key"))) } }),
       memberships, adminPrivileges: services.find(ADMIN_PRIVILEGES), addressBook: () => services.find(ADDRESS_BOOK), trustedDomains: services.find(TRUSTED_DOMAINS), serviceAccounts: services.find(SERVICE_ACCOUNTS), reviewers: () => services.find(FLOW_TASK_REVIEWERS),
       settings, configuration: services.get(CONFIGURATION), provider, repository, events, audit, accounts, origin, registry, models: services.find(MODELS), documents: services.find(DOCUMENTS), regions, storageQuota,
       get aiDisclosure() { return services.find(AI_DISCLOSURE_PORT); },
@@ -247,7 +250,6 @@ export const mail = {
       } : {}),
     });
     const sender = services.find(OUTBOUND_MAIL);
-    const tasks = services.find(TASKS);
     if (context.config.url && events && memberships && tasks) {
       welcomeNewMailboxes(events, { page: origin(), memberships, repository, settings, tasks, sender, localize: services.find(LOCALIZATION)?.resolve,
         deliverLocal: async (workspace, address, id, message, retry) => (await provider.client(workspace)).welcomeLocal(address, id, message, retry),

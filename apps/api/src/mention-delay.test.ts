@@ -32,12 +32,12 @@ const pastTheDelay = () => new Promise((resolve) => setTimeout(resolve, DELAY_SE
 type Pending = PendingMentions;
 interface Held { type: string; subject?: string; data: Record<string, unknown> }
 
-async function workspace(context: TestContext, database: "sqlite" | "postgres") {
+async function workspace(context: TestContext, database: "sqlite" | "postgres", workerInterval = "50") {
   const pg = database === "postgres" ? await startTestPostgres() : undefined;
   let server: Awaited<ReturnType<typeof accountsServer>>;
   try {
     server = await accountsServer(context, {
-      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "50", WORKSPACE_TESTING: "1",
+      WORKSPACE_MODULES: MODULES, WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: workerInterval, WORKSPACE_TESTING: "1",
       ...(pg ? { WORKSPACE_DATABASE: "postgres", WORKSPACE_DATABASE_URL: await pg.database() } : {}),
     });
   } catch (error) {
@@ -98,7 +98,8 @@ test(database + ": a mention is told only after the organization's delay, and on
   assert.ok(told.notifications[0].at >= held.dueAt, "told no earlier than when the delay ended");
   await until(() => pending(ada), (answer) => answer.mentions.length === 0);
   assert.deepEqual((await events("notifications.mention.held")).map((event) => [event.subject, event.data.mention, event.data.person, event.data.dueAt]), [["ada", held.id, "bob", held.dueAt]]);
-  assert.deepEqual(await until(() => events("notifications.mention.told"), (found) => found.length === 1), [{ type: "notifications.mention.told", subject: "ada", data: { mention: held.id, person: "bob" } }]);
+  assert.deepEqual(await until(() => events("notifications.mention.told"), (found) => found.length === 1), [{ type: "notifications.mention.told", subject: "ada",
+    data: { mention: held.id, person: "bob", app: "notificationsfixture", resource: { type: "drive.file", id: folder.id }, anchor: { kind: "comment", id: "c1" } } }]);
   // Told, it is too late to undo: over HTTP and over MCP alike.
   assert.equal((await capability("notifications.mention.undo", { mention: held.id }, ada)).status, 404);
   assert.equal((await tool("notifications.mention.undo", { mention: held.id }, program.headers)).isError, true);
@@ -143,6 +144,29 @@ test(database + ": a mention is told only after the organization's delay, and on
   await until(() => list(bob), (page) => page.notifications.length === 2, 3_000);
   assert.deepEqual([(await pending(ada)).mentions, (await pending(ada)).delaySeconds], [[], 0]);
   assert.equal((await events("notifications.mention.held")).length, 5);
+});
+
+test(database + ": a mention made and taken out again at once is never told, in whatever order the worker hands the two events on", async (context) => {
+  // The worker's own pace, a second: a mention and its removal are handed on in one round, at once and in no order.
+  const { ok, ada, bob, pending, list, events, delay } = await workspace(context, database, "1000");
+  await delay(DELAY_SECONDS, 0);
+  const folder = await ok<{ id: string }>("drive.folder.create", { name: "Typing" }, ada);
+  await ok("drive.access.grant", { id: folder.id, subject: { kind: "user", id: "bob" }, role: "viewer" }, ada);
+  const comments = Array.from({ length: 10 }, (_, index) => `typed-${index}`);
+  for (const comment of comments) {
+    await ok("notificationsfixture.mention.create", { user: "bob", file: folder.id, comment }, ada);
+    await ok("notificationsfixture.mention.remove", { user: "bob", file: folder.id, comment }, ada);
+  }
+  // One left in place among them is told, so the wait below is long enough for the others to have been.
+  await ok("notificationsfixture.mention.create", { user: "bob", file: folder.id, comment: "kept" }, ada);
+  const told = await until(() => list(bob), (page) => page.notifications.length >= 1, 20_000);
+  await pastTheDelay();
+  assert.deepEqual((await list(bob)).notifications.map((entry) => entry.id), [told.notifications[0].id]);
+  assert.deepEqual((await events("notifications.mention.told")).map((event) => (event.data.anchor as { id: string }).id), ["kept"]);
+  assert.deepEqual((await pending(ada)).mentions, []);
+  // Put in again after that, the name is a newer mention and is told.
+  await ok("notificationsfixture.mention.create", { user: "bob", file: folder.id, comment: "typed-0" }, ada);
+  await until(() => list(bob), (page) => page.notifications.length === 2, 20_000);
 });
 
 test(database + ": To-dos gets the delay, the undo and the cancellation from its mention events alone", async (context) => {

@@ -59,12 +59,17 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,
       audience = excluded.audience, channels = excluded.channels, title = excluded.title, body = excluded.body, urgency = excluded.urgency`);
   const told = sql("SELECT 1 AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
-  const holdMention = sql(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})
-    ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`);
+  const mentionOf = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
+  const mentionsAt = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND notification_key = ? ORDER BY id");
+  const dropMention = sql("DELETE FROM notification_pending_mentions WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
+  const putMention = sql(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})`);
   const pendingMention = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND id = ?");
-  const pendingMentions = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND author_id = ? AND claimed_at IS NULL ORDER BY due_at, id");
-  const claimMention = sql("UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, ?) WHERE workspace_id = ? AND id = ?");
-  const finishMention = sql("DELETE FROM notification_pending_mentions WHERE workspace_id = ? AND id = ?");
+  const pendingMentions = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND author_id = ? AND user_id <> '' AND state = 'held' AND claimed_at IS NULL ORDER BY due_at, id");
+  const claimMention = sql("UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, ?) WHERE workspace_id = ? AND id = ? AND state = 'held'");
+  const settle = "UPDATE notification_pending_mentions SET state = ?, reason = ?, settled_at = ?, event_order = COALESCE(?, event_order) WHERE workspace_id = ? AND id = ? AND state = 'held'";
+  const settleMention = sql(settle);
+  const settleUnclaimed = sql(`${settle} AND claimed_at IS NULL`);
+  const sweepMentions = sql("DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < ?) OR (state <> 'held' AND COALESCE(settled_at, 0) < ?)");
   const notice = sql("SELECT * FROM notification_notices WHERE workspace_id = ? AND id = ?");
   const mailState = sql("SELECT * FROM notification_mail_state WHERE scope = ?");
   const mailSent = sql(`INSERT INTO notification_mail_state (scope, sent_at) VALUES (?, ?)
@@ -155,27 +160,21 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     deliveries: (notification) => (deliveries.all(notification) as DeliveryRow[]).map(deliveryRow),
     putDelivery: (entry) => void putDelivery.run(...deliveryValues(entry)),
     told: (workspace, user, key) => told.get(workspace, user, key) !== undefined,
-    holdMention: (entry) => holdMention.run(...pendingMentionValues(entry)).changes === 1,
+    mentionOf: (workspace, user, key) => { const row = mentionOf.get(workspace, user, key) as PendingMentionRow | undefined; return row && pendingMentionRow(row); },
+    mentionsAt: (workspace, key) => (mentionsAt.all(workspace, key) as PendingMentionRow[]).map(pendingMentionRow),
+    putMention: (entry) => {
+      dropMention.run(entry.workspace, entry.user, entry.key);
+      putMention.run(...pendingMentionValues(entry));
+    },
     pendingMention: (workspace, id) => { const row = pendingMention.get(workspace, id) as PendingMentionRow | undefined; return row && pendingMentionRow(row); },
     pendingMentions: (workspace, author) => (pendingMentions.all(workspace, author) as PendingMentionRow[]).map(pendingMentionRow),
     claimMention: (workspace, id, at) => {
       claimMention.run(at, workspace, id);
       const row = pendingMention.get(workspace, id) as PendingMentionRow | undefined;
-      return row && pendingMentionRow(row);
+      return row && row.state === "held" ? pendingMentionRow(row) : undefined;
     },
-    dropMentions: (workspace, match) => {
-      const where = ["workspace_id = ?", "claimed_at IS NULL"];
-      const values: string[] = [workspace];
-      for (const [column, value] of [["id", match.id], ["author_id", match.author], ["notification_key", match.key], ["user_id", match.user]] as const) {
-        if (value === undefined) continue;
-        where.push(`${column} = ?`);
-        values.push(value);
-      }
-      if (values.length === 1) return [];
-      return (sql(`DELETE FROM notification_pending_mentions WHERE ${where.join(" AND ")} RETURNING *`).all(...values) as PendingMentionRow[])
-        .map(pendingMentionRow).sort((left, right) => left.id.localeCompare(right.id));
-    },
-    finishMention: (workspace, id) => void finishMention.run(workspace, id),
+    settleMention: (workspace, id, end) => (end.unclaimed ? settleUnclaimed : settleMention).run(end.state, end.reason ?? null, end.at, end.order ?? null, workspace, id).changes === 1,
+    sweepMentions: (settledBefore, dueBefore) => sweepMentions.run(dueBefore, settledBefore).changes,
     putNotice: (entry) => void putNotice.run(...noticeValues(entry)),
     notice: (workspace, id) => { const row = notice.get(workspace, id) as NoticeRow | undefined; return row && noticeRow(row); },
     notices: (workspace, { before, limit }) => {

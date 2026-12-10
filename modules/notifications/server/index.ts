@@ -212,7 +212,11 @@ export const notifications: ServerModule = {
     // The events listened to, by the types the loaded modules declare: mentions of any module, Chat's, calls'.
     const listened = listenedTypes(modules.flatMap((manifest) => manifest.events ?? []));
     for (const type of listened) service.source(appOf(type.split(".")[0]));
-    if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: (event) => handleEvent(event, service, holds) });
+    if (events && listened.length) events.subscribe({ name: "notifications.sources", types: listened, handle: async (event) => {
+      // An event's place in the outbox orders it among the others, however late or often it is handed on.
+      const position = Number(await events.position(event.workspace, event.id));
+      await handleEvent(event, service, holds, Number.isFinite(position) && position > 0 ? position : Date.parse(event.time));
+    } });
 
     const pushAllowed = async (workspace: string) => await configuration.value<boolean>("notifications.push.enabled", placesOf(workspace)) ?? true;
     const notices = noticeCapabilities({

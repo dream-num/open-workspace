@@ -1360,10 +1360,10 @@ async function seeded() {
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
   // A mention of hers whose person is not told yet: it is still held, and still due, after the move (MN1).
-  await notifications.holdMention({
+  await notifications.putMention({
     id: "pm1", workspace: "default", user: "u-bob", author: "u-ada", key: "place:drive.file:f1:comment:c2", app: "office", resource: { type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: "c2" },
     readable: true, request: { recipients: ["u-bob"], app: "office", category: "mention", key: "place:drive.file:f1:comment:c2", title: { id: "notifications.mention.title", params: { actor: { person: "u-ada" }, where: "comment" } } },
-    origin: { actor: { id: "u-ada", name: "Ada", kind: "person" }, requestId: "r-move" }, createdAt: now, dueAt: now + 5_000,
+    origin: { actor: { id: "u-ada", name: "Ada", kind: "person" }, requestId: "r-move" }, state: "held", order: 7, createdAt: now, dueAt: now + 5_000,
   });
   await notifications.putAttentionItem({
     workspaceId: "default", id: "n1", userId: "u-ada", app: "office", kind: "notifications.mention",

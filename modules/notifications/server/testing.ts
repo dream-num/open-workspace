@@ -22,7 +22,7 @@ const pending = (id: string, change: Partial<StoredPendingMention> = {}): Stored
     recipients: ["bob"], app: "office", category: "mention", key: `place:drive.file:f1:comment:${id}`, actor: "ada", link: "/d/f1", resource: { type: "drive.file", id: "f1" },
     title: { id: "notifications.mention.title", params: { actor: { person: "ada" }, where: "comment" } },
   },
-  origin: { actor: { id: "ada", name: "Ada", kind: "person" }, requestId: "r1", correlationId: "c1", causationId: "e1" }, createdAt: 1000, dueAt: 6000, ...change,
+  origin: { actor: { id: "ada", name: "Ada", kind: "person" }, requestId: "r1", correlationId: "c1", causationId: "e1" }, state: "held", order: 10, createdAt: 1000, dueAt: 6000, ...change,
 });
 
 export function notificationsRepositoryContract(name: string, make: () => NotificationsRepository | Promise<NotificationsRepository>) {
@@ -192,41 +192,59 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     assert.deepEqual(await store.mailState(""), { scope: "", failedAt: 50, failure: "No route" });
   });
 
-  test(`${name}: a mention is held once per person and key, listed for its author by when it is due, and taken back until telling begins (MN1)`, async () => {
+  test(`${name}: a mention is kept once per person and key with its state and order, listed for its author while held, claimed once and settled (MN1)`, async () => {
     const store = await make();
-    const bare = pending("m2", { key: "place:todos.todo:t1", resource: { type: "todos.todo", id: "t1" }, anchor: undefined, readable: false, author: "", dueAt: 5000, origin: { actor: { id: "system", name: "system", kind: "system" }, requestId: "r2" } });
+    const key = pending("m1").key;
+    const bare = pending("m2", { key: "place:todos.todo:t1", resource: { type: "todos.todo", id: "t1" }, readable: false, author: "", dueAt: 5000, origin: { actor: { id: "system", name: "system", kind: "system" }, requestId: "r2", replaces: true } });
     delete bare.anchor;
-    assert.equal(await store.holdMention(pending("m1")), true);
-    assert.equal(await store.holdMention(bare), true);
-    assert.equal(await store.holdMention(pending("m3", { dueAt: 4000 })), true);
-    // The same person under the same key is held once; another person, or another organization, is another.
-    assert.equal(await store.holdMention(pending("m9", { key: pending("m1").key })), false);
-    assert.equal(await store.holdMention(pending("m4", { key: pending("m1").key, user: "carol" })), true);
-    assert.equal(await store.holdMention(pending("m5", { key: pending("m1").key, workspace: "other" })), true);
+    await store.putMention(pending("m1"));
+    await store.putMention(bare);
+    await store.putMention(pending("m3", { dueAt: 4000 }));
+    // Another person under the same key, and the same in another organization, are rows of their own.
+    await store.putMention(pending("m4", { key, user: "carol" }));
+    await store.putMention(pending("m5", { key, workspace: "other" }));
     assert.deepEqual(await store.pendingMention("default", "m1"), pending("m1"));
     assert.deepEqual(await store.pendingMention("default", "m2"), bare);
-    assert.equal(await store.pendingMention("default", "m9"), undefined);
+    assert.deepEqual(await store.mentionOf("default", "bob", key), pending("m1"));
+    assert.equal(await store.mentionOf("default", "bob", "nowhere"), undefined);
     assert.equal(await store.pendingMention("other", "m1"), undefined);
+    assert.deepEqual((await store.mentionsAt("default", key)).map((entry) => entry.id), ["m1", "m4"]);
     assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m3", "m1", "m4"]);
     assert.deepEqual((await store.pendingMentions("other", "ada")).map((entry) => entry.id), ["m5"]);
     assert.deepEqual(await store.pendingMentions("default", "bob"), []);
+    // A row put for a person under a key takes the place of what was kept there.
+    await store.putMention(pending("m9", { key, order: 12 }));
+    assert.equal(await store.pendingMention("default", "m1"), undefined);
+    assert.deepEqual(await store.mentionOf("default", "bob", key), pending("m9", { key, order: 12 }));
 
-    // Being told: marked once, from then on neither listed nor taken back, and the first mark stays.
+    // Being told: marked once, the first mark stays, and from then on it is neither listed nor taken back.
     assert.deepEqual(await store.claimMention("default", "m3", 4100), pending("m3", { dueAt: 4000, claimedAt: 4100 }));
     assert.deepEqual(await store.claimMention("default", "m3", 4900), pending("m3", { dueAt: 4000, claimedAt: 4100 }));
     assert.equal(await store.claimMention("default", "nowhere", 1), undefined);
-    assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m1", "m4"]);
-    assert.deepEqual(await store.dropMentions("default", { id: "m3" }), []);
-    await store.finishMention("default", "m3");
-    assert.equal(await store.pendingMention("default", "m3"), undefined);
+    assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m4", "m9"]);
+    assert.equal(await store.settleMention("default", "m3", { state: "dropped", reason: "undone", at: 4200, unclaimed: true }), false);
+    assert.equal(await store.settleMention("default", "m3", { state: "told", at: 4300 }), true);
+    assert.deepEqual(await store.pendingMention("default", "m3"), pending("m3", { dueAt: 4000, claimedAt: 4100, state: "told", settledAt: 4300 }));
+    // Settled once: neither claimed nor settled again.
+    assert.equal(await store.claimMention("default", "m3", 5000), undefined);
+    assert.equal(await store.settleMention("default", "m3", { state: "dropped", reason: "removed", at: 5000 }), false);
+    // Dropped while held, with why and the order of the event that dropped it.
+    assert.equal(await store.settleMention("default", "m4", { state: "dropped", reason: "removed", at: 4400, order: 15, unclaimed: true }), true);
+    assert.deepEqual(await store.pendingMention("default", "m4"), pending("m4", { key, user: "carol", state: "dropped", reason: "removed", order: 15, settledAt: 4400 }));
+    assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m9"]);
+    // What is known of everyone at a place is a row for no person, which no author's list shows.
+    const everyone = pending("m6", { key, user: "", author: "", state: "dropped", reason: "deleted", order: 20, settledAt: 4500, readable: true });
+    delete everyone.request;
+    await store.putMention(everyone);
+    assert.deepEqual(await store.mentionOf("default", "", key), everyone);
+    assert.deepEqual(await store.pendingMentions("default", ""), [bare]);
 
-    // Taking back: by id for its author alone, by place for one person, by place for everyone; never without a match.
-    assert.deepEqual(await store.dropMentions("default", {}), []);
-    assert.deepEqual(await store.dropMentions("default", { id: "m1", author: "bob" }), []);
-    assert.deepEqual(await store.dropMentions("default", { key: pending("m1").key, user: "carol" }), [pending("m4", { key: pending("m1").key, user: "carol" })]);
-    assert.deepEqual((await store.dropMentions("default", { key: pending("m1").key })).map((entry) => entry.id), ["m1"]);
-    assert.deepEqual((await store.dropMentions("default", { id: "m2", author: "" })).map((entry) => entry.id), ["m2"]);
-    assert.deepEqual((await store.pendingMentions("other", "ada")).map((entry) => entry.id), ["m5"]);
+    // The sweep forgets what ended long ago and what is still held though long due; the rest stays.
+    assert.equal(await store.sweepMentions(4350, 4500), 1);
+    assert.equal(await store.pendingMention("default", "m3"), undefined);
+    assert.deepEqual((await store.mentionsAt("default", key)).map((entry) => entry.id), ["m4", "m6", "m9"]);
+    assert.equal(await store.sweepMentions(0, 5500), 1);
+    assert.equal(await store.pendingMention("default", "m2"), undefined);
 
     // Told before under a key: a mention there has nothing more to tell.
     assert.equal(await store.told("default", "bob", "key-n1"), false);
@@ -235,8 +253,8 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     assert.equal(await store.told("default", "carol", "key-n1"), false);
     assert.equal(await store.told("other", "bob", "key-n1"), false);
 
-    // Held in a transaction that fails, it is not held.
-    await assert.rejects(store.atomically(async (inside) => { await inside.holdMention(pending("m7")); throw new Error("no"); }), /no/);
+    // Kept in a transaction that fails, it is not kept.
+    await assert.rejects(store.atomically(async (inside) => { await inside.putMention(pending("m7")); throw new Error("no"); }), /no/);
     assert.equal(await store.pendingMention("default", "m7"), undefined);
   });
 }

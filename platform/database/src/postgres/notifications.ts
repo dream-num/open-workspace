@@ -124,32 +124,33 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
     },
     told: async (on, workspace, user, key) =>
       (await on.query("SELECT 1 FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [workspace, user, key])).rows.length > 0,
-    holdMention: async (on, entry) => (await on.query(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})
-      ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`, pendingMentionValues(entry))).rowCount === 1,
+    mentionOf: async (on, workspace, user, key) => {
+      const row = (await on.query<PendingMentionRow>("SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [workspace, user, key])).rows[0];
+      return row && pendingMentionRow(row);
+    },
+    mentionsAt: async (on, workspace, key) => (await on.query<PendingMentionRow>(
+      "SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND notification_key = $2 ORDER BY id", [workspace, key])).rows.map(pendingMentionRow),
+    async putMention(on, entry) {
+      await on.query("DELETE FROM notification_pending_mentions WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [entry.workspace, entry.user, entry.key]);
+      await on.query(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})`, pendingMentionValues(entry));
+    },
     pendingMention: async (on, workspace, id) => {
       const row = (await on.query<PendingMentionRow>("SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
       return row && pendingMentionRow(row);
     },
     pendingMentions: async (on, workspace, author) => (await on.query<PendingMentionRow>(
-      "SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND author_id = $2 AND claimed_at IS NULL ORDER BY due_at, id", [workspace, author])).rows.map(pendingMentionRow),
+      "SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND author_id = $2 AND user_id <> '' AND state = 'held' AND claimed_at IS NULL ORDER BY due_at, id", [workspace, author])).rows.map(pendingMentionRow),
     claimMention: async (on, workspace, id, at) => {
       const row = (await on.query<PendingMentionRow>(
-        "UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, $3) WHERE workspace_id = $1 AND id = $2 RETURNING *", [workspace, id, at])).rows[0];
+        "UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, $3) WHERE workspace_id = $1 AND id = $2 AND state = 'held' RETURNING *", [workspace, id, at])).rows[0];
       return row && pendingMentionRow(row);
     },
-    dropMentions: async (on, workspace, match) => {
-      const where = ["workspace_id = $1", "claimed_at IS NULL"];
-      const values: string[] = [workspace];
-      for (const [column, value] of [["id", match.id], ["author_id", match.author], ["notification_key", match.key], ["user_id", match.user]] as const) {
-        if (value === undefined) continue;
-        values.push(value);
-        where.push(`${column} = $${values.length}`);
-      }
-      if (values.length === 1) return [];
-      return (await on.query<PendingMentionRow>(`DELETE FROM notification_pending_mentions WHERE ${where.join(" AND ")} RETURNING *`, values)).rows
-        .map(pendingMentionRow).sort((left, right) => left.id.localeCompare(right.id));
-    },
-    async finishMention(on, workspace, id) { await on.query("DELETE FROM notification_pending_mentions WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
+    settleMention: async (on, workspace, id, end) => (await on.query(
+      `UPDATE notification_pending_mentions SET state = $3, reason = $4, settled_at = $5, event_order = COALESCE($6::bigint, event_order)
+       WHERE workspace_id = $1 AND id = $2 AND state = 'held'${end.unclaimed ? " AND claimed_at IS NULL" : ""}`,
+      [workspace, id, end.state, end.reason ?? null, end.at, end.order ?? null])).rowCount === 1,
+    sweepMentions: async (on, settledBefore, dueBefore) => (await on.query(
+      "DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < $2) OR (state <> 'held' AND COALESCE(settled_at, 0) < $1)", [settledBefore, dueBefore])).rowCount ?? 0,
     async putNotice(on, entry) {
       await on.query(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
         ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,

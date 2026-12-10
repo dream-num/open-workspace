@@ -41,8 +41,9 @@ function linkOf(module: string, resource: { type: string; id: string }, anchor?:
 
 interface Mention {
   mention?: { kind?: string; id?: string; resource?: { type?: string; id?: string }; anchor?: { kind?: string; id?: string } };
-  author?: { id?: string };
+  author?: { id?: string; for?: string };
   readable?: boolean;
+  reason?: string;
 }
 interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
@@ -99,18 +100,23 @@ export function requestOf(event: EventEnvelope): NotificationRequest | undefined
   return undefined;
 }
 
-/** The mention a listened event is of, with what is told of it: a module's mention event, or Chat's notification of one. */
-export function mentionOf(event: EventEnvelope): MentionToHold | undefined {
+/**
+ * The mention a listened event is of, with what is told of it: a module's mention event, or Chat's notification of
+ * one. `order` is the event's place among the events, by which a removal handled first still wins.
+ */
+export function mentionOf(event: EventEnvelope, order: number): MentionToHold | undefined {
   const request = requestOf(event);
   if (!request) return undefined;
   if (MENTION.test(event.type)) {
     const { mention, author, readable } = event.data as Mention;
     const anchor = mention?.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
-    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : author?.id ? { author: author.id } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request };
+    // Whoever may take it back is the person: where an agent wrote it, the person it acted for (PEO-008).
+    const owner = author?.for ?? author?.id ?? request.actor;
+    return { person: request.recipients[0], ...(owner ? { author: owner } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request, order };
   }
   if (event.type === "chat.notification.created" && request.category === "mention") {
     const { message } = event.data as ChatNotice;
-    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request };
+    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, order };
   }
   return undefined;
 }
@@ -119,13 +125,13 @@ export function mentionOf(event: EventEnvelope): MentionToHold | undefined {
  * Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. A mention
  * goes to `holds`, which tells it at once or after the organization's delay.
  */
-export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds): Promise<void> {
+export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds, order = Date.parse(event.time)): Promise<void> {
   const context = contextOf(event);
   if (MENTION_REMOVED.test(event.type)) {
-    const { mention } = event.data as Mention;
+    const { mention, reason } = event.data as Mention;
     if (!mention?.id || mention.kind !== "person" || !mention.resource?.type || !mention.resource.id) return;
     const anchor = mention.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
-    await holds?.removed(context, placeKey(mention.resource.type, mention.resource.id, anchor), mention.id, "removed");
+    await holds?.removed(context, placeKey(mention.resource.type, mention.resource.id, anchor), mention.id, reason === "deleted" ? "deleted" : "removed", order);
     return;
   }
   if (event.type === "chat.message.removed") {
@@ -133,7 +139,7 @@ export async function handleEvent(event: EventEnvelope, service: NotificationsSe
     if (conversation && message) {
       const key = placeKey("chat.conversation", conversation, { kind: "message", id: message });
       // What is still held for the message tells nobody; what was told of it is taken back.
-      await holds?.removed(context, key, undefined, "deleted");
+      await holds?.removed(context, key, undefined, "deleted", order);
       await service.withdraw(context, key, "all");
     }
     return;
@@ -157,7 +163,7 @@ export async function handleEvent(event: EventEnvelope, service: NotificationsSe
     }
     return;
   }
-  const mention = holds && mentionOf(event);
+  const mention = holds && mentionOf(event, order);
   if (mention) {
     await holds.hold(context, mention);
     return;

@@ -1,5 +1,5 @@
 import {
-  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, VOICE_MESSAGE_SECONDS,
+  DEFAULT_HISTORY_OFF_EXPIRY_HOURS, DEFAULT_QUICK_REACTIONS, defaultEphemeralPolicy, forwardDestinationKey, forwardPolicySettings, forwardCopySettings, historyPolicy, SCREEN_RECORDING_SECONDS, SCREEN_RECORDING_SECONDS_LIMIT, VOICE_MESSAGE_SECONDS,
   historyDefaults, historyToggleRoles, externalPolicies, fileSharingPolicies, thirdPartyAppsPolicies, messageTakeBackModes,
   type ChatPolicyView, type EphemeralPolicy, type ExternalPolicy, type FileSharingPolicy, type HistoryDefault, type HistoryMode, type HistoryPolicy,
   type HistoryToggleRole, type MessageEditDeletePolicy, type MessageTakeBackMode, type TakeBackPolicy, type ThirdPartyAppsPolicy,
@@ -85,6 +85,14 @@ export const chatSettings: ConfigDefinition[] = [
     description: "Set a positive byte limit to allow file copies for the organization's selected targets. Zero keeps files as links." }),
   setting({ key: "chat.voiceMessages", type: "boolean", default: true, narrows: true, label: "Voice messages",
     description: "Whether people may send voice messages: a recording kept with its message, with its transcript as the message's text where a speech model is chosen for the use chat.voiceMessage (VOI-033). Apart from the composer's voice input, which is the switch of the use chat.voice in Admin › Apps › AI models. On by default, as in Google Chat." }),
+  // Captures from the composer (CHAT-163, CHAT-168, CHAT-169). Each is the composer's own offer: what it makes is an
+  // ordinary file in the sender's Drive, under the file-sharing policy like any upload.
+  setting({ key: "chat.screenshots.enabled", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Screenshots from the composer",
+    description: "Whether the composer offers Screenshot: a person picks a tab, a window or a screen, crops and marks one picture of it, and adds it to their message (CHAT-163). The picture is a file in the sender's Drive like a pasted one. On by default. Google Chat has no such button; this follows the chat tools people here know." }),
+  setting({ key: "chat.screenRecording.enabled", scopes: [...policyScopes], type: "boolean", default: true, narrows: true, label: "Screen recordings from the composer",
+    description: "Whether the composer offers Screen recording: a person records a tab, a window or a screen, with their voice if they choose, and adds the video to their message (CHAT-168). It is never offered while the person is in a call, where the meeting's own recording tells everyone. On by default." }),
+  setting({ key: "chat.screenRecording.maxSeconds", scopes: [...policyScopes], type: "integer", default: SCREEN_RECORDING_SECONDS, minimum: 10, maximum: SCREEN_RECORDING_SECONDS_LIMIT, label: "Longest screen recording (seconds)",
+    description: "The longest screen recording the composer makes, in seconds (10 to 1800). The default of 180 is Google Chat's three minutes for a recorded message; the upper bound is the 30 minutes of Google Vids' screen recorder (CHAT-169)." }),
   setting({ key: "chat.agents.allowed", type: "boolean", default: true, narrows: true, label: "Agents for spaces",
     description: "Whether a space's managers may appoint an agent to it: their own Workspace Agent, or the organization's where its administrators gave it the space (AGH-200). Turned off, nothing can be appointed; an agent already appointed is stopped by its managers or an administrator." }),
   setting({ key: "chat.agents.managedMode", type: "boolean", default: true, narrows: true, label: "Managed mode for space agents",
@@ -478,6 +486,19 @@ export function chatSettingsOf(reader: SettingsReader) {
         todoWeeklyTime: await value<string>(workspace, "chat.agents.todoWeeklyTime"), todoWeeklyWeekday: await value<number>(workspace, "chat.agents.todoWeeklyWeekday"),
         todoDueDayTime: await value<string>(workspace, "chat.agents.todoDueDayTime"),
         welcomeBatchSeconds: await value<number>(workspace, "chat.agents.welcomeBatchSeconds"), inactiveDays: await value<number>(workspace, "chat.agents.inactiveDays"),
+      };
+    },
+    /** What the composer may capture, and the longest screen recording it makes (CHAT-169). */
+    async capture(workspace: string, user: string) {
+      // Read for the person, so that what their department or group is given holds for them.
+      const of = async <T extends ConfigValue>(key: string) => (await reader.value<T>(key, { organization: workspace, user }).catch(() => undefined)) ?? defaults.get(key) as T;
+      const [screenshots, screenRecording, seconds] = await Promise.all([
+        of<boolean>("chat.screenshots.enabled"), of<boolean>("chat.screenRecording.enabled"), of<number>("chat.screenRecording.maxSeconds"),
+      ]);
+      return {
+        screenshots: screenshots !== false,
+        screenRecording: screenRecording !== false,
+        screenRecordingSeconds: typeof seconds === "number" && Number.isFinite(seconds) ? Math.min(SCREEN_RECORDING_SECONDS_LIMIT, Math.max(10, Math.floor(seconds))) : SCREEN_RECORDING_SECONDS,
       };
     },
     /**

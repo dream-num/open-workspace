@@ -102,6 +102,11 @@ const conversation: JsonSchema = {
     may: { type: "object", description: "What the caller may do here, each with its reason when not.", additionalProperties: permission },
     history: { type: "object", properties: { member: policy, guest: policy } },
     voiceMessageSeconds: { type: "integer", description: "The longest voice message that may be sent here, in seconds." },
+    capture: {
+      type: "object", description: "What the composer may capture here, by the organization's settings: a screenshot, a screen recording, and the longest recording in seconds. Capturing is the client's own act; what it makes is sent as an ordinary file.",
+      required: ["screenshots", "screenRecording", "screenRecordingSeconds"],
+      properties: { screenshots: { type: "boolean" }, screenRecording: { type: "boolean" }, screenRecordingSeconds: { type: "integer" } },
+    },
     encrypted: { type: "boolean", description: "The conversation is end-to-end encrypted: voice input listens on the device only." },
     historyEnabled: { type: "boolean", description: "Whether conversation history is currently on or off for this conversation." },
     historyLocked: { type: "boolean", description: "Whether the organization locked conversation history so individual conversations cannot toggle it." },

@@ -6,6 +6,8 @@ Keep this page true: a new dependency, service, image, model catalog or font is 
 
 ## Installed
 
+Sites uses parse5 7.3.0 (MIT) and its dependency entities 6.0.1 (BSD-2-Clause) on the server to locate an HTML element in the original draft without rewriting neighboring markup.
+
 The build uses `openapi-typescript` 7.13.0 (MIT) to derive the public client's types from the running server's OpenAPI document. The client uses the platform fetch API at runtime.
 
 The Flows service bundles the [Open Workflow v1.0.0 schema](../modules/automation/server/schema/workflow.yaml) under its [Apache 2.0 license](../modules/automation/server/schema/LICENSE). It uses Ajv 8.20.0 and ajv-formats 3.0.1 (MIT) to validate documents, and yaml 2.9.1 (ISC) to parse the bundled schema.
@@ -25,6 +27,8 @@ Counted on 2026-11-21 by `pnpm licenses list`, development tools included, for o
 | BSD-2-Clause, 0BSD | 2 | |
 
 Univer's 231 packages (`@univerjs/*`, `@univerjs-pro/*`, `@univer-cli/*`) are under Univer's terms and left out of the check ([decision 0007](decisions/0007-development-license.md)): 118 name "Univer Office SDK Licensing", 85 Apache-2.0, 1 MIT, and 27 have no license field. Among them are the Server SDK's version history and comment services, with their endpoints and their SQLite and PostgreSQL stores, which the collaboration of the editors uses (W8).
+
+The Docs editor and the collaboration service import the pinned Apache-2.0 `@univerjs/docs-thread-comment` package directly for text-range comments. The Docs comments preset already installs the same version.
 
 The Office worker directly calls the Linux native loader in `@univerjs-pro/engine-formula-rust` 1.6.0 under Univer's terms. The standard headless factory already installs this package and its platform binding.
 
@@ -58,6 +62,8 @@ The container image is built on `node` (Debian) and run beside the official `pos
 
 The installed server command uses `uqr` 0.1.3 (MIT) to encode a private certificate enrollment URL as a QR code. It is pure JavaScript, has no dependencies and occupies 79,278 unpacked bytes. Node has no QR encoder. The browser entry does not import it. [Upstream implementation and license](https://github.com/unjs/uqr)
 
+Sites loads the filled tonal, outlined and text buttons from `@material/web` 2.5.0 (Apache-2.0) in its editor. The three button modules with their runtime measure about 15 KB minified and gzipped in isolation. Material Web uses Lit (BSD-3-Clause) and the existing tslib runtime (0BSD).
+
 Accessibility end-to-end verification (BP47) uses `@axe-core/playwright` 4.14.1 (MPL-2.0, devDependency only), which brings `axe-core` 4.14.1 (MPL-2.0) with no other dependencies. Both are used unmodified as published ([decision 0019](decisions/0019-licenses.md)) and never enter the production client or server build.
 
 ## Planned
@@ -82,6 +88,7 @@ What the designs name, with the license it comes under. "Ours" is code or binari
 | `@ag-ui/core` | Copilot's events as AG-UI 1.0 (C1) | MIT | Ours | Installed with C1, above |
 | `@earendil-works/pi-agent-core`, `pi-ai`, `pi-schema` | The Workspace Agent's runtime, every model call going through the models module (C1, [decision 0041](decisions/0041-agent-runtime-pi.md)); `pi-ai` installs `openai` and `@google/genai` (Apache-2.0), `@anthropic-ai/sdk` (MIT) and `@aws-sdk/client-bedrock-runtime` (Apache-2.0), which are never loaded | MIT | Ours | Installed with C1, above |
 | `open-bot-avatar`, and the sixteen definitions of its repository's gallery copied as data | The agents' faces, living and still (WA1, [decision 0061](decisions/0061-the-agents-face-is-an-open-bot-avatar.md)) | MIT, for the package and the gallery; no dependencies | Ours | Installed on 2026-11-25, 0.4.0, pinned; the page loads it with `import()`, never in the first script |
+| `@napi-rs/canvas` 1.2.1 | Draw Form thumbnails as WebP in the optional covers service without Chromium | MIT | Ours | Already installed by PDF.js in the service. The platform-specific binary is approximately 28 MB on macOS arm64. The main install is unchanged. |
 | `@resvg/resvg-wasm` 2.6.2 | Render the existing agent SVG as a 96px PNG for notification providers and chat cards | MPL-2.0, distributed unmodified; no runtime dependencies | Ours | 967,004 bytes packaged, 2,526,600 bytes unpacked. The Node server loads the portable WebAssembly renderer on the first PNG request. |
 | `@kenjiuno/msgreader` | Reading an attached Outlook `.msg` in place (E4, MAIL-040); brings `iconv-lite` (MIT) and `@kenjiuno/decompressrtf` (BSD-2-Clause) | Apache-2.0 | Ours | Installed on 2026-11-25, 1.29.0, pinned; loaded on the server with `import()` only when a `.msg` is previewed |
 | Vandelay | Bringing old mail into Stalwart (E8, [decision 0046](decisions/0046-old-mail-brought-in-with-vandelay.md)), run apart in `services/mail-import`, never in the workspace's package | To check in E8's first step | Theirs | Planned |

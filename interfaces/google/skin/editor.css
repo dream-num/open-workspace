@@ -83,6 +83,7 @@
 .editor-mobile .editor-name { max-width: none; overflow: hidden; text-overflow: ellipsis; }
 .editor-mobile .editor-titlerow .editor-tool, .editor-mobile .ow-menubar, .editor-mobile .ow-toolbar-bar,
 .editor-mobile .editor-header-actions .editor-round, .editor-mobile .editor-header-actions .popover.account { display: none; }
+.editor-mobile:has([data-phone-review]) .ow-toolbar-bar { display: flex; }
 .editor-mobile .editor-header-actions { height: var(--ow-control-height-56); gap: 4px; padding-inline-start: 4px; }
 .editor-mobile .editor-share > .popover-trigger { padding: 0 11px; }
 .editor-mobile .editor-share > .popover-trigger span { display: none; }

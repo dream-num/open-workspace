@@ -97,11 +97,11 @@ export function unitSessions(options: {
 
   /** Opens a file without a page, lets `work` use it, and keeps what `work` changed when `saves` says it may. */
   async function onUnit<Unit, Result>(context: ExecutionContext, file: WorkspaceFile, kind: UnitKind<Unit>, capability: string | undefined,
-    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, onSaved?: (file: WorkspaceFile) => Promise<void>, expectedRevision?: number,
+    work: (api: FUniver, unit: Unit) => Result | Promise<Result>, onSaved?: (file: WorkspaceFile) => Promise<void>, expectedRevision?: number | "readRevision",
     submitOptions?: { trustedReportingSync?: boolean }): Promise<Worked<Result>> {
     const owner = callerOf(context);
     const checkRevision = (revision: number) => {
-      if (expectedRevision !== undefined && revision !== expectedRevision) throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new suggestion.");
+      if (typeof expectedRevision === "number" && revision !== expectedRevision) throw new WorkspaceError("precondition_failed", "The source revision changed. Request a new suggestion.");
     };
     if (capability && !await documents.allowed(owner, file.id, "edit")) {
       // A protected file changes only from a person's approved browser (decision 0044): say so, not that the role is missing.
@@ -133,7 +133,7 @@ export function unitSessions(options: {
         {
           capability,
           kind: file.kind,
-          expectedRevision,
+          expectedRevision: expectedRevision === "readRevision" ? revision : expectedRevision,
           ...(submitOptions?.trustedReportingSync ? { trustedReportingSync: true } : {}),
         },
         result,

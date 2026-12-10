@@ -14,6 +14,8 @@ export const listReleases = (site: string) => callCapability<SiteRelease[]>("sit
 export const listVersions = (site: string) => callCapability<SiteVersion[]>("sites.draft.versions", { site });
 export const listProposals = (site: string) => callCapability<SiteProposal[]>("sites.proposal.list", { site });
 export const readFile = (site: string, path: string) => callCapability<{ content: string; encoding: string; version: number }>("sites.file.read", { site, path });
+export const readPart = (site: string, version: number, path: string, start: number) =>
+  callCapability<{ parts: { tag: string; html: string; binding?: string }[] }>("sites.part.read", { site, version, path, start });
 export const updateDraft = (input: object) => callCapability<{ version: number; preview: string }>("sites.draft.update", input);
 export const reviewPublication = (site: string, version: number) => callCapability<{ version: number; publication: SitePublicationReview }>("sites.preview.create", { site, version, publication: true });
 export const publish = (input: { site: string; version?: number; address?: string; confirmRepair?: boolean; review?: string }) =>
@@ -35,7 +37,7 @@ export const getAnalytics = (site: string, days = 30) =>
 export const restore = (site: string, release: string) => callCapability<{ release: SiteRelease; address: string; url: string }>("sites.release.restore", { site, release });
 
 /** What the server answers for a frame: its address on the Site's origin, until when, and what the page may learn of the Site. */
-export interface Frame { url: string; origin: string; expiresAt: number; info: SiteInfo; address: string | null }
+export interface Frame { url: string; origin: string; expiresAt: number; aiNotice?: string; info: SiteInfo; address: string | null }
 
 async function readFrame<T>(path: string, input: object): Promise<T> {
   const response = await fetch(`${API}/sites/${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input), cache: "no-store" });

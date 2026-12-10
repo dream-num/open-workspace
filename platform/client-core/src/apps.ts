@@ -36,7 +36,7 @@ import { containers, isContainer, type Kind, type WorkspaceFile } from "./model"
 export interface FileViewProps { file: WorkspaceFile; files: WorkspaceFile[]; back: string; returnTo?: ReturnTarget }
 /** The message that names the way back to the page a file was opened from. */
 export const returnLabel = (target: ReturnTarget) => target.label === "thread" ? "workspace.backToThread"
-  : target.label === "conversation" ? "workspace.backToConversation" : "workspace.back";
+  : target.label === "conversation" ? "workspace.backToConversation" : target.label === "site" ? "workspace.backToSite" : "workspace.back";
 
 /** What an app's own page is given. `route` is the address after `#`. */
 export interface AppPageProps { app: AppManifest; route: string; files: WorkspaceFile[] }
@@ -120,6 +120,8 @@ export interface FileKind {
   margins?: boolean;
   /** Draws a file or a template small, from what the catalog knows. Lists show the icon for a kind without one. */
   Miniature?: ComponentType<MiniatureProps>;
+  /** A thumbnail supplied by the owner of a versioned file, with its kind miniature as fallback. */
+  SavedCover?: ComponentType<{ file: WorkspaceFile; children: ReactNode }>;
   /**
    * How the workspace server draws a cover from the saved content: `unit` is the document type its renderer is
    * asked for. `whole` shows the picture entire instead of filling the frame's width from the top, and

@@ -1,28 +1,16 @@
 import { useEffect, useState } from "react";
-import { routes } from "@open-workspace/core/api";
+import { capabilityCatalog } from "@open-workspace/client-core/capabilities";
 import type { CatalogEntry } from "@open-workspace/core/capability";
 
 /** A capability’s id, as the catalog names it. */
 export const capability = (id: string) => id;
-
-/*
- * The catalog, fetched once for everything that asks at the same moment: the panel asks whether Copilot answers and
- * whether a generation is offered as it opens, and both read one answer. A later opening of the panel asks again,
- * since an administrator may have turned a feature on meanwhile.
- */
-let pending: Promise<CatalogEntry[]> | undefined;
-function catalog(): Promise<CatalogEntry[]> {
-  pending ??= fetch(routes.capabilities, { cache: "no-store" }).then((response) => response.ok ? response.json() as Promise<CatalogEntry[]> : [])
-    .finally(() => { setTimeout(() => { pending = undefined; }, 0); });
-  return pending;
-}
 
 /** The availability of one capability: `undefined` while it is asked, `null` where the catalog has none such. */
 function useEntry(id: string) {
   const [entry, setEntry] = useState<CatalogEntry | null | "failed">();
   useEffect(() => {
     let live = true;
-    void catalog().then((all) => { if (live) setEntry(all.find((each) => each.id === id) ?? null); }, () => { if (live) setEntry("failed"); });
+    void capabilityCatalog().then((all) => { if (live) setEntry(all.find((each) => each.id === id) ?? null); }, () => { if (live) setEntry("failed"); });
     return () => { live = false; };
   }, [id]);
   return entry;

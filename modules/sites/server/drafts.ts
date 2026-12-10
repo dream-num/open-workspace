@@ -220,7 +220,7 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
   }
 
   async function change(context: ExecutionContext, id: string, base: number, wanted: DraftChange, limits: Limits,
-    options: { decide?: (store: SitesRepository) => Promise<void>; prepared?: Awaited<ReturnType<typeof prepare>>; upload?: string } = {}): Promise<StoredVersion> {
+    options: { decide?: (store: SitesRepository) => Promise<void>; prepared?: Awaited<ReturnType<typeof prepare>>; upload?: string; deferDisclosure?: boolean } = {}): Promise<StoredVersion> {
     const incoming = options.prepared ?? await prepare(context, wanted);
     for (const path of wanted.remove ?? []) {
       const problem = sitePathProblem(path);
@@ -268,36 +268,40 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
       await announce(context, "sites.project.updated", { site: id, version: next.version, fields }, id);
       return next;
     }).then(async (next) => {
-      // BP65 (W.2/W.4): record AI disclosure on Sites authored by an agent or referencing AI-marked files.
-      const disclosure = aiDisclosure?.();
-      if (disclosure) {
-        const driveIds = next.files.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
-        const driveSummaries = driveIds.length
-          ? await disclosure.summariesFor(context.workspace, "drive.file", driveIds).catch(() => new Map())
-          : new Map();
-        const hasAiDriveAsset = [...driveSummaries.values()].some((s) => s.containsAiGenerated);
-        const inlineInspected = incoming
-          .filter((item) => item.bytes && item.bytes.byteLength <= 10 * 1024 * 1024)
-          .map((item) => inspectAiProvenance(item.bytes!, item.file.type, item.file.path))
-          .find((res) => res.containsAiGenerated);
-        if (next.via || agentCall(context) || context.actor.kind === "service" || hasAiDriveAsset || inlineInspected) {
-          const standards = new Set<"c2pa" | "gb45438" | "iptc_xmp">(["c2pa", "gb45438"]);
-          for (const s of inlineInspected?.standards ?? []) standards.add(s);
-          for (const sum of driveSummaries.values()) for (const s of sum.standards) standards.add(s);
-          await disclosure.recordDisclosure({
-            workspace: context.workspace,
-            resourceType: "sites.site",
-            resourceId: id,
-            contentKind: "published",
-            modelUse: inlineInspected?.modelUse ?? [...driveSummaries.values()][0]?.modelUse ?? "sites.agent.write",
-            standards: [...standards],
-            humanEdited: false,
-            sourceOrigin: hasAiDriveAsset || inlineInspected ? "uploaded" : "generated",
-          }).catch(() => undefined);
-        }
-      }
+      if (!options.deferDisclosure) await recordAiDisclosure(context, id, next.files, incoming);
       return next;
     });
+  }
+
+  async function recordAiDisclosure(context: ExecutionContext, id: string, files: SiteFile[], incoming: Awaited<ReturnType<typeof prepare>>) {
+    // BP65 (W.2/W.4): record AI disclosure on Sites authored by an agent or referencing AI-marked files.
+    const disclosure = aiDisclosure?.();
+    if (disclosure) {
+      const driveIds = files.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
+      const driveSummaries = driveIds.length
+        ? await disclosure.summariesFor(context.workspace, "drive.file", driveIds).catch(() => new Map())
+        : new Map();
+      const hasAiDriveAsset = [...driveSummaries.values()].some((s) => s.containsAiGenerated);
+      const inlineInspected = incoming
+        .filter((item) => item.bytes && item.bytes.byteLength <= 10 * 1024 * 1024)
+        .map((item) => inspectAiProvenance(item.bytes!, item.file.type, item.file.path))
+        .find((res) => res.containsAiGenerated);
+      if (viaOf(context) || agentCall(context) || hasAiDriveAsset || inlineInspected) {
+        const standards = new Set<"c2pa" | "gb45438" | "iptc_xmp">(["c2pa", "gb45438"]);
+        for (const s of inlineInspected?.standards ?? []) standards.add(s);
+        for (const sum of driveSummaries.values()) for (const s of sum.standards) standards.add(s);
+        await disclosure.recordDisclosure({
+          workspace: context.workspace,
+          resourceType: "sites.site",
+          resourceId: id,
+          contentKind: "published",
+          modelUse: inlineInspected?.modelUse ?? [...driveSummaries.values()][0]?.modelUse ?? "sites.agent.write",
+          standards: [...standards],
+          humanEdited: false,
+          sourceOrigin: hasAiDriveAsset || inlineInspected ? "uploaded" : "generated",
+        }).catch(() => undefined);
+      }
+    }
   }
 
   /** Changes a Site's own settings: address, editorsPublish, publicAccess, customDomain, searchIndexing, analyticsId and announcementBanner. */
@@ -488,7 +492,7 @@ export function drafts({ repository, events, assets, aiDisclosure, beforeWrite, 
     });
   }
 
-  return { project, version, read, prepare, prepareMedia, change, settle, publish, unpublish, HOME_PAGE,
+  return { project, version, read, prepare, prepareMedia, change, recordAiDisclosure, settle, publish, unpublish, HOME_PAGE,
     availableAddress: (workspace: string, name: string) => freeAddress(repository, workspace, name) };
 }
 export type Drafts = ReturnType<typeof drafts>;

@@ -5,6 +5,22 @@ import { navigation, side, cell, row, actions, menuItem, SERVER, menu, startEmpt
 // Drive in the browser: folders, uploads, previews, projects, Trash, and where the files are kept.
 test.beforeEach(startEmpty);
 
+test("keeps the workspace viewport steady while the file list scrolls", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 400 });
+  await page.goto("/#/files");
+  await page.getByRole("radio", { name: "Grid layout" }).click();
+  await expect(page.locator(".dr-card").first()).toBeVisible();
+  await expect(page.locator(":root")).toHaveCSS("overscroll-behavior", "none");
+
+  const content = page.locator(".dr-content");
+  await content.hover();
+  await page.mouse.wheel(0, 300);
+  await expect.poll(() => content.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await page.mouse.wheel(0, -600);
+  await expect.poll(() => content.evaluate(element => element.scrollTop)).toBe(0);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test("keeps shared drive creation unavailable when the connected server cannot confirm the session", async ({ page }) => {
   await page.route("**/workspace-api/session", route => route.fulfill({ status: 503 }));
   await page.goto("/#/projects");

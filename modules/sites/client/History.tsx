@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import type { SiteProposal, SiteRelease, SiteVersion } from "@open-workspace/sites-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
-import { formatActivity } from "@open-workspace/client-core/model";
+import { formatActivity, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { errorText, Modal } from "@open-workspace/client-core/shell";
 import { Eye, Globe, History, Sparkles } from "@open-workspace/client-core/ui/icons";
 import { listProposals, listReleases, listVersions, restore, type Project } from "./api";
@@ -56,7 +56,7 @@ export function HistoryPanel({ project, onClose, onChanged }: { project: Project
   </Modal>;
 }
 
-export function ProposalsPanel({ project, onClose, onChanged }: { project: Project; onClose: () => void; onChanged: () => void }) {
+export function ProposalsPanel({ project, files, onClose, onChanged }: { project: Project; files: WorkspaceFile[]; onClose: () => void; onChanged: () => void }) {
   const t = useT();
   const locale = useLocale();
   const title = useId();
@@ -73,7 +73,11 @@ export function ProposalsPanel({ project, onClose, onChanged }: { project: Proje
   const describe = (proposal: SiteProposal) => {
     if (proposal.kind === "navigation") return ((proposal.content.items ?? []) as { label: string }[]).map((item) => item.label).join(" · ");
     if (proposal.kind === "branding") return [proposal.content.theme ? t("sites.proposalTheme", { name: String((proposal.content.theme as { name?: string }).name ?? "") }) : "", proposal.content.logo ? t("sites.proposalLogo") : ""].filter(Boolean).join(" · ");
-    return t("sites.proposalBinding", { source: String(proposal.content.source ?? "") });
+    const cell = (proposal.content.target as { cell?: string } | undefined)?.cell;
+    const source = files.find(file => file.id === proposal.content.source && file.kind === "sheet" && !file.trashedAt)?.name ?? String(proposal.content.source ?? "");
+    if (cell) return [source, String(proposal.content.sheet), cell,
+      t(proposal.content.direction === "readwrite" ? "sites.bound.cellInput" : "sites.bound.cellMode.output")].join(" · ");
+    return t("sites.proposalBinding", { source });
   };
   return <Modal className="ss-history" labelledBy={title} onClose={onClose}>
     <div className="ss-dialog-head"><Sparkles size={24}/><h2 id={title}>{t("sites.proposals")}</h2></div>

@@ -201,3 +201,27 @@ test("CoverQueue renders missing covers immediately, debounces continuous saves,
 
   queue.close();
 });
+
+test("simultaneous grid requests share render capacity and one draw per revision", async () => {
+  let active = 0, peak = 0, draws = 0;
+  const sources = Array.from({ length: 6 }, (_, i) => ({
+    id: String(i), kind: "site", name: "Site", revision: 1, protected: false, inTrash: false,
+  }));
+  const queue = createCoverQueue({
+    store: createCoverStore(memoryArea()),
+    loadSource: async (_workspace, id) => sources.find(source => source.id === id),
+    renderSource: async () => {
+      draws++;
+      peak = Math.max(peak, ++active);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      active--;
+      return { bytes: WEBP_A, contentType: "image/webp" };
+    },
+  });
+  try {
+    const results = await Promise.all([...sources, ...sources].map(source => queue.getOrRender("ws1", source.id, source)));
+    assert.equal(peak, 2);
+    assert.equal(draws, sources.length);
+    assert.ok(results.every(image => image.contentType === "image/webp"));
+  } finally { queue.close(); }
+});

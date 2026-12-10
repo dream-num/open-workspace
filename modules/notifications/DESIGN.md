@@ -48,7 +48,7 @@ The [native call contract](../../docs/protocols/rtc/README.md) specifies gateway
 
 ## Data
 
-Migrations 130, 131, 229 and 827, in `platform/database/src/schema/notifications.ts`, for both databases.
+Migrations 130, 131, 229 and 828, in `platform/database/src/schema/notifications.ts`, for both databases.
 
 | Table | Holds |
 | --- | --- |
@@ -58,7 +58,7 @@ Migrations 130, 131, 229 and 827, in `platform/database/src/schema/notifications
 | `notification_deliveries` | That one notification went to one device, with what the service said |
 | `notification_notices` | An administrator's notice: who wrote it, for whom, where it shows, its words, how far its sending got and to how many |
 | `notification_mail_state` | Per organization: when the workspace's own mail last left, and the last failure with what the server said |
-| `notification_pending_mentions` | A mention held before its person is told (migration 827): one row per organization, person and key, with its author, the place, whether the person could read it, what is to be told as JSON, the ids of the event that made it, when it is due and when telling began. A row leaves when it is told or dropped |
+| `notification_pending_mentions` | A mention held before its person is told (migration 828): one row per organization, person and key, with its author, the place, whether the person could read it, what is to be told as JSON, the ids of the event that made it, when it is due and when telling began. A row leaves when it is told or dropped |
 
 The repository joins the transaction it is called in, as the outbox does, so a module's change and the notification about it are kept together.
 

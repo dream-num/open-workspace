@@ -208,6 +208,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // Web Mail finds, reads, marks and sends, and shared mailboxes' members are managed by those who may (E2).
     "mail_status_get", "mail_mailbox_list", "mail_message_search", "mail_thread_get", "mail_message_mark", "mail_message_star", "mail_attachment_get",
     "mail_message_send", "mail_message_reply", "mail_message_forward", "mail_shared_list", "mail_shared_member_set",
+    "mail_outbox_get", "mail_outbox_undo", "mail_outbox_retry",
     // People connect the mailboxes they already have at Gmail, Microsoft 365 or by IMAP, by a password or OAuth, find the
     // shared ones Microsoft 365 gives them and open delegated ones (E3); finishing a sign-in is the callback's alone. The
     // fixture points Google's and Microsoft's addresses at the tests' stand-in.

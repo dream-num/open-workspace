@@ -1,3 +1,4 @@
+import type { HeldSend } from "@open-workspace/mail-contracts";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import type { AnchorResolutionResult } from "@open-workspace/core/anchors";
 import type { PassageAnchorQuote } from "@open-workspace/core/knowledge";
@@ -52,9 +53,9 @@ export const mailApi = {
   mark: (mailbox: string, messages: string[], seen: boolean) => callCapability("mail.message.mark", { mailbox, messages, seen }),
   attachment: (mailbox: string, message: string, attachment: MailAttachment) =>
     callCapability<MailAttachment & { content: string }>("mail.attachment.get", { mailbox, message, attachment: attachment.blobId }),
-  send: (message: Outgoing) => callCapability<SendOutcome>("mail.message.send", message),
-  reply: (message: Outgoing & { message: string; all?: boolean }) => callCapability<SendOutcome>("mail.message.reply", message),
-  forward: (message: Outgoing & { message: string }) => callCapability<SendOutcome>("mail.message.forward", message),
+  send: (message: Outgoing) => callCapability<HeldSend>("mail.message.send", { ...message, undo: true }),
+  reply: (message: Outgoing & { message: string; all?: boolean }) => callCapability<HeldSend>("mail.message.reply", { ...message, undo: true }),
+  forward: (message: Outgoing & { message: string }) => callCapability<HeldSend>("mail.message.forward", { ...message, undo: true }),
   shared: async () => (await callCapability<{ shared: SharedMailbox[] }>("mail.shared.list")).shared,
   // E3: the mailboxes a person connects themselves; the page never sees a credential after it is given.
   accounts: async () => (await callCapability<{ accounts: MailAccount[] }>("mail.account.list")).accounts,
@@ -81,7 +82,10 @@ export const mailApi = {
   suggestDraft: (mailbox: string, prompt: string) => callCapability<{ text: string; notices: string[] }>("mail.draft.suggest", { mailbox, prompt }),
   saveDraft: (input: DraftSave) => callCapability<{ draft: MailDraft }>("mail.draft.save", input),
   draft: (mailbox: string, draft: string) => callCapability<{ draft: MailDraft }>("mail.draft.get", { mailbox, draft }),
-  sendDraft: (mailbox: string, draft: string, send: string) => callCapability<SendOutcome>("mail.draft.send", { mailbox, draft, send }),
+  sendDraft: (mailbox: string, draft: string, send: string) => callCapability<HeldSend>("mail.draft.send", { mailbox, draft, send, undo: true }),
+  undo: (mailbox: string, send: string) => callCapability<{ cancelled: boolean }>("mail.outbox.undo", { mailbox, send }),
+  retryHeld: (mailbox: string, send: string) => callCapability<HeldSend>("mail.outbox.retry", { mailbox, send }),
+  heldStatus: (mailbox: string, send: string) => callCapability<{ state: string; outcome?: SendOutcome; error?: string; uncertain?: boolean }>("mail.outbox.get", { mailbox, send }),
   discardDraft: (mailbox: string, draft: string) => callCapability("mail.draft.discard", { mailbox, draft }),
   folders: (mailbox: string) => callCapability<MailFolderList>("mail.folder.list", { mailbox }),
   createLabel: (mailbox: string, name: string) => callCapability<{ label: MailLabel }>("mail.label.create", { mailbox, name }),

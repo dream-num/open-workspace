@@ -60,7 +60,7 @@ Mentions told after the organization's delay and undone before it ([decision 009
 | PAT-07 with Chat and to-dos: told once for each mention | `server/mentions.test.ts` (one held mention for Chat's two events); `apps/api/src/mention-delay.test.ts` (To-dos) |
 
 - [x] The contract in `platform/core/src/mention.ts`: the removal, the held mention, the capabilities and events, the delay's setting
-- [x] Migration 827 and the repository on memory, SQLite and PostgreSQL, with contract tests; `db:move` copies the table
+- [x] Migration 828 and the repository on memory, SQLite and PostgreSQL, with contract tests; `db:move` copies the table
 - [x] `server/mentions.ts`: held for the delay, told exactly once by the worker, dropped when undone, removed, deleted or no longer readable
 - [x] `notifications.mention.pending` and `.undo` over HTTP, MCP, the command line and flows; three events about the author's inbox
 - [x] The organization's switch for attention cards, and both settings in Admin › Apps › Notifications

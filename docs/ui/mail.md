@@ -176,3 +176,8 @@ A retained Stalwart mailbox uses the existing Web Mail avatar menu and adds **Re
 ## Organization sending addresses on desktop
 
 Admin › Apps › Mail lists the service account beside each designated address. An administrator selects an active service account, enters its existing Stalwart mailbox and chooses **Give mailbox**. Each assignment has a **Take away** action. At 1440 × 900 in desktop Chrome, the populated section measured 1040 × 115 CSS pixels. The [desktop qualification](../../tests/support/organization-mail-browser.ts) assigns and removes the address through the same page used for employee mailboxes. This is a workspace-specific control for governed Flows.
+
+
+## Undo Send
+
+The supplied Gmail reference places the sent confirmation at the lower left, with a text Undo action and a close icon. Web Mail positions the snackbar 24 CSS pixels from the desktop edges, or 16 pixels plus the bottom safe area on a phone. The dark surface is at least 48 pixels high, with a light action and 44-pixel mobile touch targets. The status is announced without moving focus. Tab reaches Undo or Dismiss. Undo returns focus to the editable body. Navigating, clicking another control, typing elsewhere or pressing Escape dismisses the prompt and leaves the original worker deadline in place.

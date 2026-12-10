@@ -296,7 +296,7 @@ The button beside the results opens the workspace content search with Drive sele
 
 ## Workspace app and upload identity
 
-The sheet mark has a header and six cells. Smart Tables has two independently outlined records. Slides pairs a filmstrip with a canvas, Whiteboard pairs a note with a pen, Forms shows radio choices, and Sites shows a navigation bar and page layout. The app base colors are Docs `#5c99ff`, Smart Docs `#02b6ca`, Sheets `#33ba70`, Smart Tables `#b37af6`, Slides `#f0b211`, Whiteboard `#fd8b3f`, PDF `#f56858`, Forms `#7746c0` and Sites `#5069ca`.
+The sheet mark has a header and six cells. Smart Tables has two independently outlined records. Slides pairs a filmstrip with a canvas, Whiteboard pairs a note with a pen, Forms shows radio choices, and Sites shows a navigation bar and page layout. The approved colors and drawing conventions are in the [Google icon palette](google-icon-palette.md).
 
 Original sheet, document and presentation uploads use three layered file marks. XLSX, XLS, ODS, CSV and TSV share green. DOCX, DOC, ODT and RTF share blue. PPTX, PPT, ODP and KEY share amber. Markdown, PDF, text, raster images, vector graphics, video, audio, source code, structured data, archives, mail, calendars and contacts have their own silhouettes. An unidentified upload has a neutral file mark.
 

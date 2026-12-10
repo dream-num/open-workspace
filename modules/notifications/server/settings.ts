@@ -1,3 +1,4 @@
+import { ATTENTION_CARDS_SETTING } from "@open-workspace/core/attention";
 import type { ConfigScope } from "@open-workspace/core/configuration";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 
@@ -26,6 +27,8 @@ export const notificationSettings: ServerConfigDefinition[] = [
     description: "Minutes an unhandled P0 waits during working hours before re-pushing to phones, and again before escalating to the calendar delegate or next holder. Default 30 follows ITIL and PagerDuty escalation practice." },
   { ...organization, key: "notifications.attention.cardCollapseSeconds", type: "integer", default: 30, minimum: 5, maximum: 300, narrows: true, label: "Attention card auto-collapse (seconds)",
     description: "Default seconds before an untouched P1 or P2 bottom-right card collapses into the bell without being marked seen. P0 cards never auto-collapse. Default 30 follows Material/WCAG non-blocking toast guidance." },
+  { ...organization, key: ATTENTION_CARDS_SETTING, type: "boolean", default: true, narrows: true, label: "Attention cards",
+    description: "Whether what concerns a person may also show as a card at the bottom right of the page. Off, nothing shows as a card for anyone in the organization; everything is still in the bell's list and count, and on phones. Each person can further keep a kind of notification from showing as a card in their own settings." },
   { ...organization, key: "notifications.attention.kindOverrides", type: "list", default: [], label: "Attention per-kind priority & escalation overrides",
     description: "Optional organization overrides formatted as `<kind>:<level>[:<escalationMinutes>]` (for example `approvals.request.pending:P1:15`) adjusting default priority and P0 escalation timing per attention kind." },
   { ...organization, key: "notifications.mail.enabled", type: "boolean", default: true, narrows: true, label: "Notification mail",

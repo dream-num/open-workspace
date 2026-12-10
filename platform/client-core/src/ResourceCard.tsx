@@ -83,9 +83,10 @@ function ResourceCardCover({ card }: { card: ResolvedCardOk }) {
     return <img className="ow-rc-cover-img" src={coverSpec.image} alt={card.name} draggable={false}/>;
   }
   if (rendered) {
+    const whole = Boolean(coverSpec.whole && !(coverSpec.unit === "slide" && rendered.width > 0 && rendered.height > rendered.width * 1.15));
     return (
       <img
-        className={coverSpec.whole ? "ow-rc-cover-img whole" : "ow-rc-cover-img"}
+        className={whole ? "ow-rc-cover-img whole" : "ow-rc-cover-img"}
         src={rendered.url}
         alt=""
         draggable={false}

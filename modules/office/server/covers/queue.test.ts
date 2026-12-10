@@ -9,6 +9,7 @@ import { createCoverStore } from "./store.ts";
 
 const PNG_A = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
 const PNG_B = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPgPAAEDAQAIicLsAAAAASUVORK5CYII=", "base64");
+const WEBP_A = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
 
 function memoryArea(): BlobStorage {
   const map = new Map<string, Buffer>();
@@ -57,18 +58,18 @@ test("CoverStore persists covers in BlobStorage, invalidates old revisions, and 
   assert.equal(await store.has("ws1", "f1"), false);
   assert.equal(await store.read("ws1", "f1", 100), undefined);
 
-  await store.write("ws1", "f1", 100, { bytes: PNG_A, crop: "0,0,10,10" });
+  await store.write("ws1", "f1", 100, { bytes: PNG_A, contentType: "image/png", crop: "0,0,10,10" });
   assert.equal(await store.has("ws1", "f1"), true);
   const hit = await store.read("ws1", "f1", 100);
-  assert.deepEqual(hit, { bytes: PNG_A, crop: "0,0,10,10", revision: 100 });
+  assert.deepEqual(hit, { bytes: PNG_A, contentType: "image/png", crop: "0,0,10,10", revision: 100 });
   assert.equal(await store.read("ws1", "f1", 200), undefined, "stale revision misses cache");
 
   // Writing revision 200 persists cleanly under write-once storage and removes revision 100's blobs.
-  await store.write("ws1", "f1", 200, { bytes: PNG_B });
+  await store.write("ws1", "f1", 200, { bytes: PNG_B, contentType: "image/png" });
   // Re-writing the same revision 200 is idempotent under write-once storage.
-  await store.write("ws1", "f1", 200, { bytes: PNG_B });
+  await store.write("ws1", "f1", 200, { bytes: PNG_B, contentType: "image/png" });
   const hit2 = await store.read("ws1", "f1", 200);
-  assert.deepEqual(hit2, { bytes: PNG_B, revision: 200 });
+  assert.deepEqual(hit2, { bytes: PNG_B, contentType: "image/png", revision: 200 });
   const keys: string[] = [];
   for await (const item of area.list()) keys.push(item.key);
   assert.equal(keys.length, 1, `expected only latest png (no crop), got: ${keys.join(", ")}`);
@@ -80,9 +81,19 @@ test("CoverStore persists covers in BlobStorage, invalidates old revisions, and 
   assert.equal(afterRemove.length, 0);
 
   // Out-of-order older revision write must never delete a newer persisted revision.
-  await store.write("ws1", "f2", 200, { bytes: PNG_B, crop: "0,0,2,2" });
-  await store.write("ws1", "f2", 100, { bytes: PNG_A });
-  assert.deepEqual(await store.read("ws1", "f2", 200), { bytes: PNG_B, crop: "0,0,2,2", revision: 200 });
+  await store.write("ws1", "f2", 200, { bytes: PNG_B, contentType: "image/png", crop: "0,0,2,2" });
+  await store.write("ws1", "f2", 100, { bytes: PNG_A, contentType: "image/png" });
+  assert.deepEqual(await store.read("ws1", "f2", 200), { bytes: PNG_B, contentType: "image/png", crop: "0,0,2,2", revision: 200 });
+
+  // WebP covers persist and read back with image/webp; sweepStale removes older revisions across restarts.
+  const afterRestart = createCoverStore(area);
+  await afterRestart.write("ws1", "f2", 300, { bytes: WEBP_A, contentType: "image/webp" });
+  assert.deepEqual(await afterRestart.read("ws1", "f2", 300), { bytes: WEBP_A, contentType: "image/webp", revision: 300 });
+  const swept = await afterRestart.sweepStale();
+  assert.ok(swept >= 3, `expected stale rev 100/200 png + crop blobs swept, got ${swept}`);
+  const remaining: string[] = [];
+  for await (const item of area.list()) remaining.push(item.key);
+  assert.equal(remaining.length, 1, `only latest webp should remain after sweep, got: ${remaining.join(", ")}`);
 });
 
 test("CoverQueue never persists a cover if remove() races with an in-flight render", async () => {
@@ -98,7 +109,7 @@ test("CoverQueue never persists a cover if remove() races with an in-flight rend
     loadSource: async () => source,
     renderSource: async () => {
       await renderBlocked;
-      return { bytes: PNG_A };
+      return { bytes: PNG_A, contentType: "image/png" };
     },
   });
 
@@ -108,6 +119,33 @@ test("CoverQueue never persists a cover if remove() races with an in-flight rend
   releaseRender();
   await pending;
   assert.equal(await store.has("ws1", "race-1"), false, "removed file cover must not be resurrected by in-flight render");
+  queue.close();
+});
+
+test("CoverQueue never persists a cover if live source becomes protected mid-render (folder protection / cross-node)", async () => {
+  const area = memoryArea();
+  const store = createCoverStore(area);
+  let releaseRender!: () => void;
+  const renderBlocked = new Promise<void>((resolve) => { releaseRender = resolve; });
+  let protectedNow = false;
+  const source: CoverSource = { id: "race-2", kind: "doc", name: "FolderChild", revision: 1, protected: false, inTrash: false, snapshot: { body: "v1" } };
+
+  const queue = createCoverQueue({
+    store,
+    debounceMs: 50,
+    loadSource: async () => ({ ...source, protected: protectedNow }),
+    renderSource: async () => {
+      await renderBlocked;
+      return { bytes: PNG_A, contentType: "image/png" };
+    },
+  });
+
+  const pending = queue.getOrRender("ws1", "race-2", source);
+  await new Promise((r) => setTimeout(r, 15));
+  protectedNow = true;
+  releaseRender();
+  await assert.rejects(() => pending, /protected/i);
+  assert.equal(await store.has("ws1", "race-2"), false, "mid-render folder/cross-node protection must block persistence");
   queue.close();
 });
 
@@ -124,7 +162,7 @@ test("CoverQueue renders missing covers immediately, debounces continuous saves,
     renderSource: async (source) => {
       renders++;
       await new Promise((r) => setTimeout(r, 25));
-      return { bytes: source.revision === 1 ? PNG_A : PNG_B, crop: "0,0,1,1" };
+      return { bytes: source.revision === 1 ? PNG_A : PNG_B, contentType: "image/png", crop: "0,0,1,1" };
     },
   });
 

@@ -2,6 +2,29 @@ import fastify from "fastify";
 import { COVER_CROP, coverServiceRoutes, coverUnits } from "@open-workspace/core/api";
 import { createCoverRenderer, isContentError } from "./renderer.ts";
 
+/** Parses an HTTP Accept header to decide whether WebP is preferred over PNG (respecting q=0). */
+function prefersWebp(acceptHeader: string | undefined): boolean {
+  if (!acceptHeader) return false;
+  let webpQ = -1;
+  let pngQ = -1;
+  for (const part of acceptHeader.toLowerCase().split(",")) {
+    const [rawType, ...params] = part.trim().split(";");
+    const type = rawType?.trim();
+    if (type !== "image/webp" && type !== "image/png") continue;
+    let q = 1;
+    for (const param of params) {
+      const [k, v] = param.trim().split("=");
+      if (k?.trim() === "q") {
+        const parsed = Number(v);
+        q = Number.isFinite(parsed) && parsed >= 0 && parsed <= 1 ? parsed : 0;
+      }
+    }
+    if (type === "image/webp") webpQ = Math.max(webpQ, q);
+    if (type === "image/png") pngQ = Math.max(pngQ, q);
+  }
+  return webpQ > 0 && webpQ >= (pngQ >= 0 ? pngQ : 0);
+}
+
 export function serveCovers(options: { pageRoot: string; license?: string }) {
   const renderer = createCoverRenderer(options);
   const app = fastify({ bodyLimit: 64 * 1024 * 1024 });
@@ -37,9 +60,10 @@ export function serveCovers(options: { pageRoot: string; license?: string }) {
     }
     if (pending >= 2) return reply.code(429).header("retry-after", "1").send({ message: "The cover renderer is busy." });
     pending++;
+    const format = prefersWebp(typeof request.headers.accept === "string" ? request.headers.accept : undefined) ? "webp" : "png";
     try {
-      const image = await renderer.renderPdf(request.body);
-      return reply.type("image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
+      const image = await renderer.renderPdf(request.body, format);
+      return reply.type(image.contentType ?? "image/png").header("cache-control", "no-store").send(Buffer.from(image.bytes));
     } catch (error) {
       return reply.code(isContentError(error) ? 422 : 503).send({ message: "The PDF cover could not be drawn." });
     } finally { pending--; }

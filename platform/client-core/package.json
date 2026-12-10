@@ -68,6 +68,7 @@
     "./ui/symbol": "./src/ui/symbol.tsx",
     "./uploads": "./src/uploads.ts",
     "./capture": "./src/capture/index.ts",
+    "./capture/call-presence": "./src/capture/call-presence.ts",
     "./clipboard": "./src/clipboard.ts",
     "./recorder": "./src/recorder/index.ts",
     "./annotator": "./src/annotator/ImageAnnotator.tsx",

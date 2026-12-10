@@ -4,7 +4,8 @@ import { API } from "@open-workspace/core/api";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import { defaultTheme, directionOfTag, FRAME_WATCH, HOME_PAGE, isPage, originPaths, RESERVED_FOLDER, sitesAddresses, type BindingWatch, type SiteFile, type SiteInfo, type SiteLanguages } from "@open-workspace/sites-contracts";
-import { defaultExplicitLabel, embedHtmlAiDisclosure, type FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
+import { containsAiLabel, embedHtmlAiDisclosure, inspectHtmlAiDisclosure, withoutHtmlAiBanner, type FileAiDisclosureSummary } from "@open-workspace/core/ai-disclosure";
+import { acceptedLanguages } from "@open-workspace/intl/negotiate";
 import type { AiDisclosurePort } from "@open-workspace/server-core/ai-disclosure";
 import { contextFor, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import type { Memberships } from "@open-workspace/server-core/memberships";
@@ -13,11 +14,12 @@ import { BoundedRateLimiter, clientIpAddress, expectedOrigin, parseTrustedProxie
 import type { SiteAccessService } from "./access.ts";
 import type { SiteAssets } from "./assets.ts";
 import type { Bindings } from "./bindings.ts";
+import { markPageParts } from "./page-parts.ts";
 import { bridgeScript } from "./bridge.ts";
 import type { Drafts } from "./drafts.ts";
 import { homeInfo } from "./home.ts";
 import { visitorLanguage, withLanguage } from "./languages.ts";
-import type { SitesRepository, StoredProject } from "./repository.ts";
+import type { SitesRepository, StoredProject, StoredVersion } from "./repository.ts";
 import type { Ticket, Tickets } from "./tickets.ts";
 
 /*
@@ -55,8 +57,8 @@ export function originOf(value: string | undefined): string | undefined {
 const escaped = (value: string) => value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 /** The bridge's script, put first in a page's head, with the Site and the workspace's origin it may talk to. */
-export function withBridge(html: string, site: string, host: string) {
-  const tag = `<script src="${originPaths.bridge}" data-site="${escaped(site)}" data-host="${escaped(host)}"></script>`;
+export function withBridge(html: string, site: string, host: string, pickPage?: string) {
+  const tag = `<script src="${originPaths.bridge}" data-site="${escaped(site)}" data-host="${escaped(host)}"${pickPage ? ` data-pick-page="${escaped(pickPage)}"` : ""}></script>`;
   const head = /<head(\s[^>]*)?>/i.exec(html);
   if (head) return html.slice(0, head.index + head[0].length) + tag + html.slice(head.index + head[0].length);
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
@@ -105,14 +107,14 @@ export interface OriginOptions {
   registry?: CapabilityRegistry;
   /** Whether the workspace enables anonymous public Sites (`sites.publicPublishing`). */
   publicPublishingAllowed?(workspace: string): Promise<boolean>;
-  /** BP65 (W.2/W.4): embeds C2PA/GB45438 HTML metadata and visible disclosure banner on AI-generated Sites. */
+  /** BP65 (W.2/W.4): records provenance in HTML and serves the published notice to the viewer. */
   aiDisclosure?: () => AiDisclosurePort | undefined;
 }
 
 /** What a page's bridge may ask of a binding, and the capability that answers it: the same one a program calls. */
 const dataActions: Record<string, string> = {
   "binding.list": "sites.binding.describe", "binding.query": "sites.binding.query", "binding.append": "sites.binding.mutate", "binding.export": "sites.binding.export",
-  "binding.try": "sites.binding.try",
+  "binding.try": "sites.binding.try", "binding.cell.read": "sites.binding.cell.read", "binding.cell.write": "sites.binding.cell.write",
 };
 
 export function serveOrigin({ context: server, repository, drafts, access, assets: media, tickets, memberships, origin, bindings, registry, publicPublishingAllowed, aiDisclosure }: OriginOptions) {
@@ -137,9 +139,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (head) return html.slice(0, head.index + head[0].length) + meta + html.slice(head.index + head[0].length);
     return meta + html;
   };
-  const withSiteAiDisclosure = async (workspace: string, siteId: string, versionFiles: SiteFile[], html: string, locale?: string): Promise<string> => {
-    const disclosure = aiDisclosure?.();
-    if (!disclosure) return html;
+  async function recordedProvenance(disclosure: AiDisclosurePort, workspace: string, siteId: string, versionFiles: SiteFile[]) {
     const driveIds = versionFiles.map((f) => f.driveFile).filter((d): d is string => typeof d === "string");
     const [siteSummaries, driveSummaries] = await Promise.all([
       disclosure.summariesFor(workspace, "sites.site", [siteId]).catch(() => new Map<string, FileAiDisclosureSummary>()),
@@ -149,24 +149,55 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     ]);
     const siteSummary = siteSummaries.get(siteId);
     const driveSummary = [...driveSummaries.values()].find((s) => s.containsAiGenerated);
-    const active = siteSummary?.containsAiGenerated ? siteSummary : driveSummary;
-    if (!active) return html;
+    return siteSummary?.containsAiGenerated ? siteSummary : driveSummary;
+  }
+
+  // Releases are immutable. Older imports can have provenance in a page without a Site audit record.
+  const markedVersions = new Map<string, boolean>();
+  async function hasMarkedPage(version: StoredVersion) {
+    const key = JSON.stringify([version.workspace, version.site, version.version]);
+    const cached = markedVersions.get(key);
+    if (cached !== undefined) return cached;
+    let marked = false;
+    for (const file of version.files) {
+      if (!isPage(file.path) || file.driveFile) continue;
+      const found = await drafts.read(version.workspace, version.files, file.path);
+      if (found && inspectHtmlAiDisclosure(found.bytes.toString("utf8")).containsAiGenerated) {
+        marked = true;
+        break;
+      }
+    }
+    if (markedVersions.size >= 128) markedVersions.delete(markedVersions.keys().next().value!);
+    markedVersions.set(key, marked);
+    return marked;
+  }
+
+  async function publishedNotice(version: StoredVersion, locale?: string) {
+    const disclosure = aiDisclosure?.();
+    if (!disclosure) return undefined;
+    const recorded = await recordedProvenance(disclosure, version.workspace, version.site, version.files);
+    if (!recorded && !await hasMarkedPage(version)) return undefined;
+    const policy = await disclosure.effectivePolicy(version.workspace).catch(() => undefined);
+    if (policy && !policy.explicitEnabled && !policy.jurisdiction.publishedTextAndMediaExplicitMandatory) return undefined;
+    return policy?.styles.published.label ?? containsAiLabel(locale);
+  }
+
+  async function withSiteAiDisclosure(workspace: string, siteId: string, versionFiles: SiteFile[], html: string) {
+    const disclosure = aiDisclosure?.();
+    if (!disclosure) return withoutHtmlAiBanner(html);
+    const recorded = await recordedProvenance(disclosure, workspace, siteId, versionFiles);
+    const active = recorded ?? inspectHtmlAiDisclosure(html);
+    if (!active.containsAiGenerated) return withoutHtmlAiBanner(html);
     const policy = await disclosure.effectivePolicy(workspace).catch(() => undefined);
-    const implicitMetadata = policy ? policy.implicitEnabled : true;
-    const explicitBanner = policy ? (policy.explicitEnabled || policy.jurisdiction.publishedTextAndMediaExplicitMandatory) : true;
-    if (!implicitMetadata && !explicitBanner) return html;
-    const explicitLabel = policy?.styles.published.label ?? defaultExplicitLabel(locale);
     return embedHtmlAiDisclosure(html, {
       modelUse: active.modelUse ?? "sites.agent.write",
       generatedAt: active.generatedAt ?? new Date().toISOString(),
       contentKind: "published",
       humanEdited: active.humanEdited ?? false,
       ...(policy?.serviceProviderCode ? { serviceProviderCode: policy.serviceProviderCode } : {}),
-      implicitMetadata,
-      explicitBanner,
-      explicitLabel,
+      implicitMetadata: policy?.implicitEnabled ?? true,
     });
-  };
+  }
   const publicNav = (items: SiteInfo["navigation"]) => items.filter((item) => !("resource" in item.target));
 
   /** Resolves a publicly accessible published Site by custom domain or published address, verifying org policy and Trash state. */
@@ -270,9 +301,11 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     if (!found) return refuse(404, "Page not found", "This page is not part of the Site.");
     reply.type(found.file.type);
     if (isPage(found.file.path)) {
-      let html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
+      const pick = !ticket.r && (request.query as { pick?: string }).pick === "1";
+      const authored = found.bytes.toString("utf8");
+      let html = withBridge(pick ? markPageParts(authored) : authored, ticket.s, ticket.a, pick ? found.file.path : undefined);
       if (ticket.l) html = withLanguage(html, ticket.l, directionOfTag(ticket.l));
-      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html, ticket.l);
+      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html);
       return reply.send(html);
     }
     return reply.send(found.bytes);
@@ -329,7 +362,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       let html = withBridge(found.bytes.toString("utf8"), ticket.s, ticket.a);
       if (ticket.l) html = withLanguage(html, ticket.l, directionOfTag(ticket.l));
       if (!project.searchIndexing) html = withNoIndex(html);
-      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html, ticket.l);
+      html = await withSiteAiDisclosure(ticket.w, ticket.s, version.files, html);
       return reply.send(html);
     }
     return reply.send(found.bytes);
@@ -411,7 +444,8 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
         ...(typeof request.headers["accept-language"] === "string" ? { accept: request.headers["accept-language"] } : {}),
       });
       const { ticket, expiresAt } = (await tickets()).issue({
-        w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host, ...(language ? { l: language.tag, ls: language.source } : {}),
+        w: who.workspace, s: id, u: who.actor.id, n: who.actor.name, r: release?.id ?? null, v: number, a: host,
+        ...(language ? { l: language.tag, ls: language.source } : {}),
       });
       const info: SiteInfo = {
         site: id, name: entry.name, release: release?.number ?? null, version: number, theme: version.settings.theme ?? defaultTheme,
@@ -424,7 +458,8 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
       if (release && targetFile && isPage(targetFile.path)) {
         await repository.recordPageView(who.workspace, id, todayDay(), targetFile.path).catch(() => undefined);
       }
-      return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, info, address: project.address });
+      const aiNotice = release ? await publishedNotice(version, language?.tag ?? who.localization?.uiLocale ?? acceptedLanguages(request.headers["accept-language"])[0]) : undefined;
+      return reply.header("Cache-Control", "no-store").send({ url: `${at}${originPaths.frame(ticket, opened)}`, origin: at, expiresAt, aiNotice, info, address: project.address });
     } catch (error) {
       if (!isWorkspaceError(error)) throw error;
       return reply.code(statusOf[error.code]).send({ code: error.code, message: error.message });
@@ -527,6 +562,7 @@ export function serveOrigin({ context: server, repository, drafts, access, asset
     }
     return reply.header("Cache-Control", "no-store").send({
       url: `${at}${originPaths.publicFrame(ticket, opened)}`,
+      aiNotice: await publishedNotice(version, language?.tag ?? acceptedLanguages(request.headers["accept-language"])[0]),
       origin: at,
       expiresAt,
       info,

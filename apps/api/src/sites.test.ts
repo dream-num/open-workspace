@@ -61,6 +61,27 @@ async function server(context: Parameters<typeof accountsServer>[0], database: "
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: editors read and replace one authored Site element at a fixed revision over HTTP and MCP`, async (context) => {
+  const { capability, tool, person } = await server(context, database);
+  const owner = await person("ada", "admin"), other = await person("grace", "member");
+  const html = '<main><!-- 🪴 --><p>Same</p><p>Same</p><div data-workspace-list="stock"><p>Placeholder</p></div></main>';
+  const { body: site } = await capability("sites.project.create", { name: "Test site", files: [{ path: "index.html", content: html }] }, owner);
+  const page = { site: site.id, path: "index.html", version: site.version };
+  const parts = (await tool("sites_part_read", page, owner)).body.parts as { tag: string; start: number; binding?: string }[];
+  assert.deepEqual(parts.map(part => part.tag), ["main", "p", "p", "div"]);
+  assert.equal(parts[3].binding, "stock");
+  const start = parts[2].start;
+  const { body } = await capability("sites.part.read", { ...page, start }, owner);
+  assert.equal(body.parts[0].html, "<p>Same</p>");
+  const change = { site: site.id, path: page.path, baseVersion: page.version, start, html: "<p>Changed</p>" };
+  assert.equal((await tool("sites_part_replace", change, other)).error, true);
+  assert.equal((await capability("sites.part.read", page, other)).status >= 400, true);
+  assert.equal((await tool("sites_part_replace", change, owner)).error, false);
+  assert.equal((await capability("sites.part.replace", change, owner)).status, 409);
+  assert.equal((await capability("sites.file.read", { site: site.id, path: page.path }, owner)).body.content,
+    html.slice(0, start) + change.html + html.slice(start + "<p>Same</p>".length));
+});
+
 test(`${database}: a Site publisher confirms the exact draft, audience and address through Requests`, async (context) => {
   let beforeWrite: (() => Promise<void>) | undefined;
   const { capability, call, app, person } = await server(context, database, async () => { await beforeWrite?.(); }, { decide: async (context, op) => op.id === "sites.release.publish"
@@ -459,12 +480,31 @@ test(`${database}: resource links in released metadata follow the caller's curre
   assert.deepEqual((await capability("sites.project.get", { site }, reader)).body.navigation, navigation.slice(0, 1));
 });
 
+test(`${database}: saving cell markup keeps the draft when the agent cannot request a binding`, async (context) => {
+  const { capability, person, app, tool } = await server(context, database, undefined, {
+    decide: (caller, definition) => definition.id === "sites.proposal.create"
+      ? Promise.resolve({ decision: "forbidden", rule: { key: "proposals", level: "organization" }, because: "Binding proposals are disabled for this agent." })
+      : defaultAgentPolicy.decide(caller, definition),
+  });
+  const owner = await person("ada", "member");
+  const agent = await app("Builder", owner);
+  const draft = await tool("sites_project_create", { name: "Quote", files: [{ path: "index.html", content: '<output data-univer-cell-text="book:sheet:B3"></output>' }] }, agent.headers);
+  assert.equal(draft.error, false, String(draft.body));
+  assert.deepEqual(draft.body.cellProposals, { pending: 0, skipped: 1 });
+  assert.deepEqual((await capability("sites.proposal.list", { site: draft.body.id }, owner)).body, []);
+});
+
 test(`${database}: proposals from agents change nothing until a person accepts them (SAT-14 step 3)`, async (context) => {
-  const { capability, person, app, tool } = await server(context, database);
+  const { capability, person, app, tool, mcp } = await server(context, database);
   const ada = await person("ada", "member");
   const grace = await person("grace", "member");
   const site = (await capability("sites.project.create", { name: "Handbook" }, ada)).body.id as string;
   const agent = await app("Claude", ada);
+  const catalog = await mcp("tools/list", {}, agent.headers, "/workspace-api/mcp?toolsets=sites");
+  const proposalTool = catalog.body.result.tools.find((entry: { name: string }) => entry.name === "sites_proposal_create");
+  const bindingInput = proposalTool.inputSchema.properties.content.anyOf.find((variant: { title: string }) => variant.title === "binding");
+  assert.deepEqual(bindingInput.required, ["name", "source", "target"]);
+  assert.ok(bindingInput.properties.target.properties.range);
   const proposed = await tool("sites_proposal_create", {
     site, kind: "navigation", note: "Two pages people look for",
     content: { items: [{ label: "Home", target: { page: "index.html" } }, { label: "Policies", target: { url: "https://example.com/policies" } }] },
@@ -478,7 +518,11 @@ test(`${database}: proposals from agents change nothing until a person accepts t
   // (apps/api/src/sites-bindings.test.ts). One that points at a file the person cannot read is refused when accepted.
   assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { source: "catalog", sheet: "Inventory" } }, agent.headers)).error, true);
   assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", target: { name: "n" }, records: [["Laptop"]] } }, agent.headers)).error, true);
-  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { name: "stock", source: "catalog", sheet: "Inventory", target: { name: "n" } } }, agent.headers);
+  const stock = { name: "stock", source: "catalog" };
+  for (const target of ["A1:B3", {}, { range: "A1:B3", table: "parts" }]) {
+    assert.equal((await tool("sites_proposal_create", { site, kind: "binding", content: { ...stock, target } }, agent.headers)).error, true);
+  }
+  const binding = await tool("sites_proposal_create", { site, kind: "binding", content: { ...stock, target: { range: "A1:B3" } } }, agent.headers);
   assert.equal(binding.error, false);
   assert.equal((await capability("sites.proposal.accept", { proposal: binding.body.id }, ada)).status, 403);
   assert.equal((await capability("sites.proposal.reject", { proposal: binding.body.id }, ada)).status, 200);

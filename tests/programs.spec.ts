@@ -89,7 +89,8 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_publish_request", "drive_publish_list", "drive_publish_get",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove", "drive_drive_serviceaccount_list",
     "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
-    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
+    "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
+    "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).
     "office_range_list", "office_range_read", "office_range_append", "office_range_try", "office_range_name", "office_range_remove",
     "office_slide_read", "office_slide_add", "office_slide_place", "office_slide_image_place", "office_slide_change", "office_base_read", "office_base_write", "office_base_reshape",
@@ -235,12 +236,13 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     // BP92: Forward-only decision evidence extraction (`ai.extraction`, default OFF under BP93) is omitted until enabled.
     "knowledge_notebook_list", "knowledge_notebook_get", "knowledge_notebook_create", "knowledge_notebook_update", "knowledge_notebook_delete",
     "knowledge_notebook_source_add", "knowledge_notebook_source_remove",
-    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_home_check", "sites_home_get", "sites_preview_create",
+    "sites_access_get", "sites_draft_update", "sites_draft_versions", "sites_file_read", "sites_part_read", "sites_part_replace", "sites_home_check", "sites_home_get", "sites_preview_create",
     "sites_project_create", "sites_project_get", "sites_project_list", "sites_project_update",
     "sites_proposal_accept", "sites_proposal_create", "sites_proposal_list", "sites_proposal_reject",
     "sites_release_list", "sites_release_publish", "sites_release_restore", "sites_release_unpublish", "sites_analytics_get",
     // A Site's bound data, as the caller; making and changing a binding is for people, and an agent proposes one (S2). A record tried unsaved (S3).
     "sites_binding_list", "sites_binding_validate", "sites_binding_describe", "sites_binding_query", "sites_binding_try", "sites_binding_mutate", "sites_binding_export",
+    "sites_binding_cell_read", "sites_binding_cell_write",
     // BP56: Forms bound 1:1 to smart tables (AI draft/suggest/summarize tools appear once a model is connected).
     "forms_form_create", "forms_form_get", "forms_form_list", "forms_form_update", "forms_form_delete", "forms_form_publish", "forms_form_unpublish", "forms_sheet_link", "forms_templates_list",
     "forms_response_submit", "forms_response_list", "forms_response_get", "forms_response_mine", "forms_response_update", "forms_response_delete", "forms_response_summary",

@@ -321,6 +321,25 @@ function fileIn(output: unknown, workspace: string): ResourceRef | undefined {
 type Called = { capability: string; effect: AgentTool["effect"]; description: string; title?: string; question?: string; shown?: unknown };
 /** Why a mention whose speaker the platform does not prove waits for its person, as the request tells them. */
 const UNSIGNED_SPEAKER = "This was asked in a chat whose platform does not prove who wrote the message, so it waits for your yes in Open Workspace.";
+function selectedSitePart(context?: ResolvedContext) {
+  const ref = context?.contentRefs[0];
+  const selected = ref?.input;
+  if (context?.moduleId !== "sites" || context.resources.length !== 1 || context.contentRefs.length !== 1 ||
+      ref?.capability !== "sites.part.read" || ref.resource.type !== FILE_RESOURCE ||
+      ref.resource.id !== context.resources[0].ref.id || selected?.site !== ref.resource.id ||
+      typeof selected.path !== "string" || !Number.isSafeInteger(selected.start) || !Number.isSafeInteger(selected.version))
+    throw new WorkspaceError("forbidden", "Select a saved element of this Site first.");
+  return {
+    allows(entry: CatalogEntry) { return entry.id === "sites.part.read" || entry.id === "sites.part.replace"; },
+    check(id: string, input: Record<string, unknown>) {
+      const version = id === "sites.part.read" ? input.version : id === "sites.part.replace" ? input.baseVersion : undefined;
+      if (version !== selected.version || input.site !== selected.site || input.path !== selected.path || input.start !== selected.start)
+        throw new WorkspaceError("forbidden", "This action applies only to the selected element and draft version.");
+      return input;
+    },
+  };
+}
+
 /**
  * A mention through a chat platform whose statement of who spoke does not cover the message (Teams) may read and
  * answer, but each change waits for its person's own yes in the workspace, whatever their rules allow: a captured
@@ -1686,6 +1705,7 @@ export function createRuns(options: RunsOptions): CopilotRuns & {
       else if (input.docAction) bounded = input.docAction === "summarizeDriveDocument" ? selectedDriveDocument(resolved) : selectedDocument(resolved, input.docAction === "proofreadPassage");
       if (input.chatAction) bounded = chatConversation(input.chatAction, resolved);
       if (input.mailAction) bounded = mailConversation(input.mailAction, resolved);
+      if (input.context?.providerId === "sites.part") bounded = selectedSitePart(resolved);
       if (identity && resolved) resolved.note = "Your own agent’s first introduction.";
       else if (setup && resolved) resolved.note = "Organization settings read from Admin. Free-form values and credentials stay in Admin.";
       const main = resolved?.resources[0];

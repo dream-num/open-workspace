@@ -82,7 +82,7 @@ import { reviewEventDefinitions, reviewTools } from "../review/tools.ts";
 import { restoreSnapshotToMain } from "./restore.ts";
 import { documentLocales } from "../locale/settings.ts";
 import { localeEvents, localeTools } from "../locale/tools.ts";
-import { changes, openWorkbook, previewOf as sheetPreview, readSheet, reshape, writeRows, type Change, type Workbook } from "./sheets.ts";
+import { changes, openWorkbook, previewOf as sheetPreview, readInputCell, readSheet, reshape, setInputCell, writeRows, type Cell, type Change, type Workbook } from "./sheets.ts";
 
 /*
  * The capabilities that make documents and change what is in them, for the editors built on Univer. A program
@@ -403,6 +403,22 @@ export const office: ServerModule = {
         output: sheetView,
       }, ({ id: given, sheet: name, cell, rows }, context) => inWorkbook(context, given, "office.sheet.write",
         (api, workbook) => writeRows(api, workbook, present(name), present(cell) ?? "A1", rows))),
+      capability<{ id: string; sheetId: string; cell: string }>({
+        ...query, id: "office.sheet.cell.get", acts: [{ act: "read", resource: "drive.file", target: "id" }],
+        description: "Read one cell by stable worksheet id. Returns its computed scalar and whether it holds ordinary input rather than a formula or rich text.",
+        input: { type: "object", required: ["id", "sheetId", "cell"], additionalProperties: false, properties: { id, sheetId: { type: "string", minLength: 1 }, cell: { type: "string", pattern: "^[A-Z]{1,3}[1-9][0-9]{0,6}$" } } },
+        output: { type: "object", required: ["value", "input"], properties: { value: { type: ["number", "string", "boolean", "null"] }, input: { type: "boolean" } } },
+      }, ({ id, sheetId, cell }, context) => inWorkbook(context, id, undefined, (_api, workbook) => readInputCell(workbook, sheetId, cell))),
+      capability<{ id: string; sheetId: string; cell: string; expected: Cell; value: Cell }>({
+        ...command, id: "office.sheet.cell.set", idempotent: false,
+        acts: [{ act: "edit", resource: "drive.file", target: "id" }],
+        description: "Save one literal input by stable worksheet id if the cell still holds the expected value. Formulas and rich text are protected. Returns the saved scalar after calculation.",
+        input: { type: "object", required: ["id", "sheetId", "cell", "expected", "value"], additionalProperties: false,
+          properties: { id, sheetId: { type: "string", minLength: 1 }, cell: { type: "string", pattern: "^[A-Z]{1,3}[1-9][0-9]{0,6}$" },
+            expected: { type: ["number", "string", "boolean", "null"] }, value: { type: ["number", "string", "boolean", "null"] } } },
+        output: { type: "object", required: ["value"], properties: { value: { type: ["number", "string", "boolean", "null"] } } },
+      }, ({ id, sheetId, cell, expected, value }, context) => inWorkbook(context, id, "office.sheet.cell.set",
+        (api, workbook) => setInputCell(api, workbook, sheetId, cell, expected, value))),
       capability<{ id: string; sheet?: string; change: Change; at?: string | number; count?: number; name?: string }>({
         ...command, id: "office.sheet.reshape", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],

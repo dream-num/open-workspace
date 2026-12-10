@@ -1,22 +1,23 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { roles, type Role, type Subject } from "@open-workspace/core/access";
 import type { CapabilityDefinition, JsonSchema } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { ConfirmedAct } from "@open-workspace/core/request";
-import { WorkspaceError } from "@open-workspace/core/errors";
+import { isWorkspaceError, WorkspaceError } from "@open-workspace/core/errors";
 import {
-  defaultTheme, proposalKinds, SITE_KIND, sitesAddresses,
+  defaultTheme, isPage, proposalKinds, SITE_KIND, sitesAddresses,
   type BindingState, type ProposalKind, type SiteAnalyticsReport, type SiteAnnouncementBanner, type SiteFile, type SiteFileInput, type SiteProject, type SiteProposal, type SitePublicationReview,
 } from "@open-workspace/sites-contracts";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import { confirmedActOf, holdToConfirmed, type Capability } from "@open-workspace/server-core/capabilities";
+import { confirmedActOf, holdToConfirmed, type Capability, type CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Documents } from "@open-workspace/server-core/documents";
 import type { Events } from "@open-workspace/server-core/events";
 import { siteRef, type SiteAccessService } from "./access.ts";
-import { bindingStateSchema } from "./binding.capabilities.ts";
-import type { BindingInput, Bindings } from "./bindings.ts";
+import { bindingStateSchema, newBindingInput } from "./binding.capabilities.ts";
+import { checkedBindingTarget, type BindingInput, type Bindings } from "./bindings.ts";
 import { checkedNavigation, personOf, releaseOf, versionSummary, viaOf, type DraftChange, type Drafts, type Limits } from "./drafts.ts";
 import type { SitesRepository, StoredProject, StoredProposal, StoredVersion } from "./repository.ts";
+import { declaredCells, pageParts, selectedPart } from "./page-parts.ts";
 import { templateFiles, templateIds, type TemplateId } from "./templates.ts";
 
 /*
@@ -72,10 +73,13 @@ const languagesSchema: JsonSchema = {
     routing: { enum: ["prefix", "single"] },
   },
 };
+const brandingProperties = {
+  theme: { ...themeSchema, type: ["object", "null"] }, logo: { type: ["string", "null"], description: "A path of the Site's files, or an https address." },
+};
 const settingsInput: JsonSchema = {
   type: "object", additionalProperties: false, description: "How the workspace draws the Site, kept with the version.",
   properties: {
-    theme: { ...themeSchema, type: ["object", "null"] }, navigation: navigationSchema, logo: { type: ["string", "null"], description: "A path of the Site's files, or an https address." },
+    ...brandingProperties, navigation: navigationSchema,
     languages: { ...languagesSchema, type: ["object", "null"], description: `${languagesSchema.description as string} null takes the declaration away.` },
   },
 };
@@ -106,12 +110,15 @@ const bannerSchema: JsonSchema = {
     homeOnly: { type: "boolean" },
   },
 };
+const cellProposals: JsonSchema = { type: "object", properties: { pending: { type: "integer" }, skipped: { type: "integer" } },
+  description: "Approval requests for newly authored cell declarations. Skipped cells still need a proposal by an authorized editor. A pending proposal grants no access." };
 const projectSchema: JsonSchema = {
   type: "object", required: ["id", "name", "address", "version", "files", "theme", "navigation", "logo", "editorsPublish", "published", "updatedAt", "updatedBy", "access"],
   properties: {
     id: { type: "string" }, name: { type: "string" }, address: { type: ["string", "null"], description: "The name of its published address, /s/<address>." },
-    version: { type: "integer", description: "The draft's version, which a change names as its baseVersion." }, files: { type: "array", items: fileSchema },
+    cellProposals, pendingBindings: { type: "integer", description: "Open binding proposals, for the draft's editors." }, version: { type: "integer", description: "The draft's version, which a change names as its baseVersion." }, files: { type: "array", items: fileSchema },
     theme: themeSchema, navigation: navigationSchema, logo: { type: ["string", "null"] }, editorsPublish: { type: "boolean" },
+    linkedSheets: { type: "integer", description: "Distinct workbooks bound to this draft, for its editors." },
     publicAccess: { type: "boolean", description: "Whether the published release is viewable anonymously without signing in." },
     customDomain: { type: ["string", "null"], description: "Optional custom hostname mapped to this published site." },
     searchIndexing: { type: "boolean", description: "Whether public search engines may index this public site." },
@@ -137,6 +144,12 @@ const publicationSchema: JsonSchema = {
     audience: { type: "array", items: { type: "object", required: ["kind"], properties: { kind: { type: "string" }, id: { type: "string" } } } },
   },
 };
+const draftResult: JsonSchema = { type: "object", required: ["site", "version", "files", "preview"], properties: { cellProposals, site: { type: "string" }, version: { type: "integer" }, files: { type: "integer" }, preview: { type: "string", description: "The preview's address, for the Site's editors and publishers, after signing in." } } };
+const offset = { type: "integer", minimum: 0, description: "Start offset returned by sites.part.read for this exact page version." };
+const partPage = { site, path: { type: "string" }, version: { type: "integer", minimum: 1 }, start: offset };
+const partSchema: JsonSchema = { type: "object", required: ["start", "end", "tag"], properties: {
+  start: offset, end: { type: "integer" }, tag: { type: "string" }, binding: { type: "string" }, html: { type: "string" },
+} };
 const proposalSchema: JsonSchema = {
   type: "object", required: ["id", "site", "kind", "content", "proposedBy", "state", "createdAt"],
   properties: {
@@ -166,6 +179,7 @@ export interface CapabilityOptions {
   drafts: Drafts;
   /** The Site's bindings to sheets: what a preview and a publish say of them, and how a proposed one is made. */
   bindings: Bindings;
+  registry?: CapabilityRegistry;
   access: SiteAccessService;
   documents: Documents;
   authorization: Authorization;
@@ -255,6 +269,8 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     const publicAllowed = Boolean(project.publicAccess) && (await options.publicPublishingAllowed?.(context.workspace) ?? false);
     return {
       id, name: entry.name, address: project.address, version: shown.version, files: rights.canEdit ? visibleFiles : visibleFiles.map(({ driveFile: _source, ...file }) => file),
+      ...(rights.canEdit && { linkedSheets: new Set(shown.settings.bindings?.map(binding => binding.source.id)).size,
+        pendingBindings: (await repository.proposals(context.workspace, id)).filter(p => p.kind === "binding" && p.state === "open").length }),
       theme: shown.settings.theme ?? defaultTheme, navigation: rights.canEdit ? shown.settings.navigation : await access.navigation(context, shown.settings.navigation), logo: shown.settings.logo, editorsPublish: project.editorsPublish,
       publicAccess: Boolean(project.publicAccess),
       customDomain: project.customDomain ?? null,
@@ -271,13 +287,58 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     };
   }
 
+  async function proposeCells(context: ExecutionContext, site: string, version: number, prepared: Awaited<ReturnType<Drafts["prepare"]>>) {
+    const cells = new Map<string, ReturnType<typeof declaredCells>[number]>();
+    for (const { file, bytes } of prepared) {
+      if (!bytes || !isPage(file.path)) continue;
+      for (const cell of declaredCells(bytes.toString("utf8"))) {
+        const key = JSON.stringify([cell.source, cell.sheet, cell.cell]);
+        if (!cells.has(key) || cell.direction === "readwrite") cells.set(key, cell);
+      }
+    }
+    if (!cells.size) return {};
+    const snapshot = await drafts.version(context.workspace, site, version);
+    const existing = await repository.proposals(context.workspace, site);
+    const { idempotencyKey: _outer, ...caller } = context;
+    let remaining = Math.max(0, 50 - (snapshot?.settings.bindings?.length ?? 0) - existing.filter(p => p.kind === "binding" && p.state === "open").length);
+    let pending = 0, skipped = 0;
+    for (const [key, cell] of cells) {
+      if (snapshot?.settings.bindings?.some(b => b.source.id === cell.source && b.sheet.id === cell.sheet && "cell" in b.target && b.target.cell === cell.cell)) continue;
+      const prior = existing.find(p => p.kind === "binding" && p.content.source === cell.source && p.content.sheet === cell.sheet
+        && (p.content.target as { cell?: string } | undefined)?.cell === cell.cell && (p.content.direction ?? "read") === cell.direction);
+      if (prior) { if (prior.state === "open") pending++; continue; }
+      if (!remaining || !options.registry) { skipped++; continue; }
+      const suffix = createHash("sha256").update(key).digest("hex").slice(0, 12);
+      const content = { name: `cell-${cell.cell.toLowerCase()}-${suffix}`, source: cell.source, sheet: cell.sheet, target: { cell: cell.cell }, direction: cell.direction };
+      try {
+        // A declaration requests a normal proposal under the author's own tool grants. It confers no workbook access.
+        const result = await options.registry.execute("sites.proposal.create", { site, kind: "binding", content },
+          { ...caller, idempotencyKey: `cells:${site}:${version}:${suffix}:${cell.direction}` }) as { state?: string };
+        if (result?.state === "open") { pending++; remaining--; } else skipped++;
+      } catch (error) {
+        if (!isWorkspaceError(error)) throw error;
+        skipped++;
+      }
+    }
+    return { cellProposals: { pending, skipped } };
+  }
+
   async function write(context: ExecutionContext, id: string, baseVersion: number, change: DraftChange, upload?: string) {
     await access.edit(context, id);
     const limits = await options.limits(context);
     if (upload && (change.files || change.put || change.remove)) throw new WorkspaceError("invalid_input", "Send an uploaded draft or inline files.");
     const incoming = upload ? { ...change, files: await options.assets.bundle(context, upload, limits.uploadBytes ?? limits.bytes) } : change;
-    const made = await drafts.change(context, id, baseVersion, incoming, limits, { upload });
-    return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)) };
+    const prepared = await drafts.prepare(context, incoming);
+    const made = await drafts.change(context, id, baseVersion, incoming, limits, { upload, prepared });
+    return { site: id, version: made.version, files: made.files.length, preview: link(sitesAddresses.preview(id, made.version)), ...await proposeCells(context, id, made.version, prepared) };
+  }
+
+  async function pageHtml(context: ExecutionContext, site: string, path: string, number: number) {
+    const version = await drafts.version(context.workspace, site, number);
+    const file = version?.files.find(file => file.path === path && isPage(path) && !file.driveFile);
+    const found = file && version && await drafts.read(context.workspace, version.files, path);
+    if (!found) throw new WorkspaceError("not_found", "This draft version has no such HTML page.");
+    return found.bytes.toString("utf8");
   }
 
   const proposalOf = (stored: StoredProposal): SiteProposal => ({
@@ -300,6 +361,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     if (typeof content.name !== "string" || typeof content.source !== "string" || typeof content.target !== "object" || content.target === null || "data" in content || "records" in content) {
       throw new WorkspaceError("invalid_input", "A proposed binding gives what sites.binding.create takes: a name, the spreadsheet's id in source and a target, with its fields and operations. It carries no data.");
     }
+    checkedBindingTarget(content.target);
   }
 
   async function decideProposal(store: SitesRepository, context: ExecutionContext, proposal: StoredProposal, state: "accepted" | "rejected") {
@@ -330,14 +392,14 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     capability<{ name: string; template?: TemplateId; folder?: string; files?: SiteFileInput[] }>({
       ...command, id: "sites.project.create", idempotent: false,
       acts: [{ act: "create", resource: "sites.site", undo: "drive.file.trash" }],
-      description: "Makes a new Site, owned by the caller and listed in Drive, from a template (blank, event, club, project, team, help-center) or from the files given, which become its draft's first version. Answers with the Site, its draft version and the address of its preview. Nothing is published until sites.release.publish.",
+      description: "Create a Site draft from a template or authored files. For a calculator or an editable value backed by an existing spreadsheet cell, first get the worksheet id with office.range.list. Supply index.html in files with data-univer-cell-model on the input and data-univer-cell-text on each computed output (unitId:sheetId:B2). Saving these declarations creates missing binding proposals for human review under your current grants. Check the returned pending and skipped counts. Lists display records. Forms append new rows. Creating the draft does not publish it.",
       input: {
         type: "object", required: ["name"], additionalProperties: false,
         properties: {
           name: { type: "string", minLength: 1, maxLength: 200, description: "The Site's name." },
           template: { enum: [...templateIds], description: "What it starts from when no files are given. Left out, blank." },
           folder: { type: "string", description: "The Drive folder to make it in. Left out, the top of the caller's files." },
-          files: { type: "array", items: fileInput, description: "Its first files, in place of a template." },
+          files: { type: "array", items: fileInput, description: "The first draft's authored files. To fulfill a page request, provide index.html with its requested heading and content here, or write it with sites.draft.update. For existing-cell inputs, use <input type=\"number\" data-univer-cell-model=\"unitId:sheetId:B2\">, plus <output data-univer-cell-text=\"unitId:sheetId:C2\"></output> for the calculated result. For a live spreadsheet list, include <div data-workspace-list=\"inventory\"></div> and propose a binding with that name." },
         },
       },
       output: projectSchema,
@@ -352,9 +414,12 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       await documents.create(callerOf(context), { id, kind: SITE_KIND, name: title, parentId: folder ?? null }, undefined, async () => {
         await drafts.project(context, id);
         await announce(context, "sites.project.created", { site: id, template: files ? "files" : template ?? "blank" }, id);
-        await drafts.change(context, id, 0, first, limits, { prepared });
+        await drafts.change(context, id, 0, first, limits, { prepared, deferDisclosure: true });
       });
-      return view(context, id);
+      // Drive creates the Site in its own transaction. Record attribution after its resource is committed.
+      await drafts.recordAiDisclosure(context, id, prepared.map(item => item.file), prepared);
+      const proposals = await proposeCells(context, id, 1, prepared);
+      return { ...await view(context, id), ...proposals };
     }),
     capability<Record<string, never>>({
       ...query, id: "sites.project.list",
@@ -408,6 +473,32 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
       const text = /^(text\/|application\/(json|xml)|image\/svg)/.test(found.file.type);
       return { path, type: found.file.type, size: found.file.size, version: number, content: found.bytes.toString(text ? "utf8" : "base64"), encoding: text ? "utf8" : "base64" };
     }),
+    capability<{ site: string; path: string; version: number; start?: number }>({
+      ...query, id: "sites.part.read",
+      acts: [{ act: "read", resource: "sites.site", target: "site" }],
+      description: "List selectable HTML elements in one draft page, or read the authored HTML of one element by its start offset. Bound spreadsheet values are not part of this source.",
+      input: { type: "object", required: ["site", "path", "version"], additionalProperties: false, properties: partPage },
+      output: { type: "object", required: ["parts"], properties: { parts: { type: "array", items: partSchema } } },
+    }, async ({ site, path, version, start }, context) => {
+      await access.preview(context, site);
+      const html = await pageHtml(context, site, path, version);
+      if (start === undefined) return { parts: pageParts(html) };
+      const part = selectedPart(html, start);
+      return { parts: [{ ...part, html: html.slice(part.start, part.end) }] };
+    }),
+    capability<{ site: string; path: string; baseVersion: number; start: number; html: string }>({
+      ...command, id: "sites.part.replace", idempotent: false,
+      acts: [{ act: "write_draft", resource: "sites.site", target: "site" }],
+      description: "Replace just the selected authored element in a Site draft. Supply its complete replacement HTML and the same start and version you read. A newer draft returns a conflict.",
+      input: { type: "object", required: ["site", "path", "baseVersion", "start", "html"], additionalProperties: false,
+        properties: { site, path: partPage.path, baseVersion: partPage.version, start: offset, html: { type: "string" } } },
+      output: draftResult,
+    }, async ({ site, path, baseVersion, start, html }, context) => {
+      await access.edit(context, site);
+      const source = await pageHtml(context, site, path, baseVersion);
+      const part = selectedPart(source, start);
+      return write(context, site, baseVersion, { put: [{ path, content: source.slice(0, start) + html + source.slice(part.end) }] });
+    }),
     capability<{ site: string; baseVersion: number; upload?: string; files?: SiteFileInput[]; put?: SiteFileInput[]; remove?: string[]; settings?: DraftChange["settings"] }>({
       ...command, id: "sites.draft.update", idempotent: false,
       acts: [{ act: "write_draft", resource: "sites.site", target: "site" }],
@@ -423,7 +514,7 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
           settings: settingsInput,
         },
       },
-      output: { type: "object", required: ["site", "version", "files", "preview"], properties: { site: { type: "string" }, version: { type: "integer" }, files: { type: "integer" }, preview: { type: "string", description: "The preview's address, for the Site's editors and publishers, after signing in." } } },
+      output: draftResult,
     }, ({ site: id, baseVersion, files, put, remove, settings, upload }, context) => write(context, id, baseVersion, { files, put, remove, settings }, upload)),
     capability<{ site: string; limit?: number }>({
       ...query, id: "sites.draft.versions",
@@ -641,12 +732,19 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
     capability<{ site: string; kind: ProposalKind; content: Record<string, unknown>; note?: string }>({
       ...command, id: "sites.proposal.create", idempotent: false,
       acts: [{ act: "create", resource: "sites.proposal", reaches: ["people"] }],
-      description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a sheet (the binding sites.binding.create takes). It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
+      description: "Suggests a change of a Site for someone to accept: branding (theme, logo), navigation (items) or a binding to a spreadsheet. For a live list, first save the requested page HTML with a data-workspace-list element named for the binding. For individual cells, put data-univer-cell-text (display) or data-univer-cell-model (input) on the page with encoded unitId:sheetId:A1, then propose one binding per cell with source, sheet (stable worksheet id), target: {cell: 'B2'} and direction read or readwrite. The proposal does not edit HTML. Omit fields to show the range's existing columns. It is kept with the draft and changes nothing until a person who may make the change accepts it; a binding carries no data. For the draft's editors.",
       input: {
         type: "object", required: ["site", "kind", "content"], additionalProperties: false,
         properties: {
           site, kind: { enum: [...proposalKinds] },
-          content: { type: "object", description: "branding: { theme?, logo? }. navigation: { items: [{ label, target }] }. binding: { name, source, sheet, target, fields, operations, direction, allow }, as sites.binding.create takes it." },
+          content: {
+            type: "object", description: 'Supply the object directly. Updating an existing input cell: {"name":"quantity","source":"<file ID>","sheet":"<worksheet ID>","target":{"cell":"B2"},"direction":"readwrite"}. Propose each formula output separately with direction "read". For a named list showing rows: {"name":"inventory","source":"<spreadsheet file ID>","target":{"range":"A1:B3"}}.',
+            anyOf: [
+              { title: "binding", ...newBindingInput },
+              { title: "navigation", type: "object", required: ["items"], additionalProperties: false, properties: { items: navigationSchema } },
+              { title: "branding", type: "object", minProperties: 1, additionalProperties: false, properties: brandingProperties },
+            ],
+          },
           note: { type: "string", maxLength: 2000, description: "Why, for the person who decides." },
         },
       },
@@ -658,11 +756,19 @@ export function siteCapabilities(options: CapabilityOptions): Capability[] {
         workspace: context.workspace, id: randomUUID(), site: id, kind, content, note: note?.trim() || null, proposedBy: personOf(context), via: viaOf(context),
         state: "open", createdAt: now(), decidedAt: null, decidedBy: null,
       };
-      await repository.atomically(async (store) => {
+      const proposal = await repository.atomically(async (store) => {
+        const address = (content.target as { cell?: string } | undefined)?.cell;
+        if (kind === "binding" && address) {
+          const previous = (await store.proposals(context.workspace, id)).find(p => p.kind === kind && p.state === "open"
+            && p.content.source === content.source && p.content.sheet === content.sheet && (p.content.direction ?? "read") === (content.direction ?? "read")
+            && (p.content.target as { cell?: string } | undefined)?.cell === address);
+          if (previous) return previous;
+        }
         await store.putProposal(stored);
         await announce(context, "sites.proposal.created", { site: id, proposal: stored.id, kind }, id);
+        return stored;
       });
-      return proposalOf(stored);
+      return proposalOf(proposal);
     }),
     capability<{ site: string; state?: "open" | "accepted" | "rejected" }>({
       ...query, id: "sites.proposal.list",

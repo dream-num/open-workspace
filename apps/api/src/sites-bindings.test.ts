@@ -79,6 +79,81 @@ async function server(context: Parameters<typeof accountsServer>[0], database: "
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
+test(`${database}: approved Site cells save literal input, recalculate outputs and follow the visitor's access`, async (context) => {
+  const { ada, grace, site, ok, app, tool, share, unshare, frame, capability } = await server(context, database);
+  const { id: source } = await ok("office.document.create", { kind: "sheet", name: "Quote", rows: [["Quantity", "Total"], [3, "=A2*5"]] }, ada);
+  const sheet = (await ok("office.range.list", { id: source }, ada)).sheets[0].id;
+  const assistant = await app("Builder", ada);
+  const ref = (address: string) => [source, sheet, address].map(encodeURIComponent).join(":");
+  const inputTag = `<input type="number" data-univer-cell-model="${ref("A2")}">`;
+  const outputTag = `<output data-univer-cell-text="${ref("B2")}"></output>`;
+  const unsupported = `<input type="file" data-univer-cell-model="${ref("C2")}"><select multiple data-univer-cell-model="${ref("D2")}"></select>`;
+  const readonly = `<input readonly data-univer-cell-model="${ref("B2")}">`;
+  const put = [{ path: "index.html", content: inputTag + outputTag + readonly + unsupported }];
+  const draft = await tool("sites_draft_update", { site, baseVersion: 1, put }, assistant.headers);
+  assert.equal(draft.error, false, String(draft.body));
+  assert.deepEqual(draft.body.cellProposals, { pending: 2, skipped: 0 });
+  const proposals = await ok("sites.proposal.list", { site, state: "open" }, ada);
+  assert.equal(proposals.length, 2);
+  assert.equal((await ok("sites.project.get", { site }, ada)).pendingBindings, 2);
+  const output = proposals.find((p: { content: { direction: string } }) => p.content.direction === "read");
+  const duplicate = await tool("sites_proposal_create", { site, kind: "binding", content: output.content }, assistant.headers);
+  assert.equal(duplicate.body.id, output.id);
+  assert.deepEqual((await ok("sites.binding.list", { site }, ada)).bindings, []);
+  for (const proposal of proposals) await ok("sites.proposal.accept", { proposal: proposal.id }, ada);
+  await ok("sites.release.publish", { site }, ada);
+  await ok("sites.access.grant", { site, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada);
+  await share(source, "grace", "viewer");
+  const visitor = await frame({ site }, grace);
+  const input = { binding: [source, sheet, "A2"].map(encodeURIComponent).join(":") };
+  assert.equal((await visitor.ask("binding.cell.read", input)).body.writable, false);
+  assert.equal((await visitor.ask("binding.cell.write", { ...input, expected: 3, value: 4 })).status, 403);
+  assert.equal((await visitor.ask("binding.cell.read", { binding: [source, sheet, "C2"].join(":") })).status, 404);
+  const edit = (expected: unknown, value: unknown) => capability("sites.binding.cell.write", { site, ...input, expected, value }, ada);
+  assert.equal((await edit(3, 4)).status, 200);
+  assert.equal((await edit(3, 8)).status, 400);
+  assert.equal((await visitor.ask("binding.cell.read", { binding: ref("B2") })).body.value, 20);
+  await ok("office.sheet.write", { id: source, cell: "A2", rows: [[7]] }, ada);
+  assert.equal((await visitor.ask("binding.cell.read", { binding: ref("B2") })).body.value, 35);
+  const direct = { id: source, sheetId: sheet, cell: "A2" };
+  assert.equal((await tool("office_sheet_cell_get", direct, assistant.headers)).body.value, 7);
+  assert.equal((await tool("office_sheet_cell_set", { ...direct, expected: 7, value: 6 }, assistant.headers)).error, false);
+  assert.equal((await tool("sites_binding_cell_read", { site, binding: ref("B2") }, assistant.headers)).body.value, 30);
+  assert.equal((await tool("sites_binding_cell_write", { site, ...input, expected: 6, value: "=2+2" }, assistant.headers)).error, false);
+  assert.equal((await visitor.ask("binding.cell.read", input)).body.value, "=2+2");
+  assert.equal((await edit("=2+2", true)).status, 200);
+  assert.equal((await edit(true, null)).status, 200);
+  await ok("office.sheet.reshape", { id: source, change: "rename_sheet", name: "Revised quote" }, ada);
+  assert.equal((await edit(null, 8)).status, 200);
+  await ok("office.sheet.write", { id: source, cell: "A2", rows: [["=1+1"]] }, ada);
+  assert.equal((await ok("sites.binding.cell.read", { site, ...input }, ada)).writable, false);
+  assert.equal((await edit(2, 12)).status, 400);
+  assert.equal((await visitor.ask("binding.cell.read", input)).body.value, 2);
+  await unshare(source, "grace");
+  const revoked = (await visitor.ask("binding.cell.read", input)).body;
+  assert.equal(revoked.readable, false);
+  assert.equal(revoked.value, null);
+});
+
+test(`${database}: a proposed live list uses the source headers when the agent leaves out fields`, async (context) => {
+  const { ok, tool, capability, app, ada, catalog, site } = await server(context, database);
+  const agent = await app("Builder", ada);
+  const content = { name: "equipment", source: catalog, target: { range: "A1:B3" } };
+  const propose = (binding: object) => tool("sites_proposal_create", { site, kind: "binding", content: binding }, agent.headers);
+  const guessed = await propose({ ...content, fields: [{ header: "Device" }] });
+  assert.equal(guessed.error, false);
+  const refusal = await capability("sites.proposal.accept", { proposal: guessed.body.id }, ada);
+  assert.equal(refusal.status, 400);
+  assert.match(refusal.body.message, /no column headed "Device"/);
+  const proposal = await propose(content);
+  assert.equal(proposal.error, false);
+  assert.deepEqual((await ok("sites.binding.list", { site }, ada)).bindings, []);
+  await ok("sites.proposal.accept", { proposal: proposal.body.id }, ada);
+  const [binding] = (await ok("sites.binding.list", { site }, ada)).bindings;
+  assert.deepEqual(binding.fields.map((field: { header: string }) => field.header), ["Device Name", "Availability"]);
+  assert.deepEqual(binding.operations, ["list"]);
+});
+
 test(`${database}: a list shows a sheet's bound fields to whoever may read the sheet, and nothing more to anyone (SAT-08, SAT-10, SAT-15)`, async (context) => {
   const { capability, ok, tool, app, frame, share, ada, grace, eve, alan, catalog, site, listBinding } = await server(context, database);
 

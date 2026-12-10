@@ -44,7 +44,7 @@ R10's installed-app and physical-device checks are tracked in the [native call g
 
 ## MN1, in progress
 
-Mentions told after the organization's delay and undone before it (decision 0094, points 2 and 3; issue #1290). The roadmap's row for MN1 arrives with the documents' pull request #1295; until then the acceptance scenarios are kept here, each with the test that holds it.
+Mentions told after the organization's delay and undone before it ([decision 0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md), points 2 and 3; issue #1290). The acceptance scenarios of the [roadmap's row](../../docs/roadmap.md#one-drive-and-one-set-of-people), each with the test that holds it:
 
 | Scenario | Test |
 | --- | --- |

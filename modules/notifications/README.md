@@ -6,7 +6,7 @@ Technical design: [DESIGN.md](DESIGN.md). Implementation plan: [PLAN.md](PLAN.md
 
 | | |
 | --- | --- |
-| Work packages | K3, in the [roadmap](../../docs/roadmap.md#clients-phones-and-apps-of-their-own); R10 and G7 build on it; MN1 (mentions told after a delay, decision 0094) |
+| Work packages | K3, in the [roadmap](../../docs/roadmap.md#clients-phones-and-apps-of-their-own); R10 and G7 build on it; MN1 (mentions told after a delay, [decision 0094](../../docs/decisions/0094-mentions-held-then-told-and-in-the-editors.md)) |
 | Requirements | GLB-025 (rendered per recipient), PEO-006 (told once), PEO-005 (a mention without access), RTC-056 (calls on a closed phone), MOD-01 (native apps on published protocols), AGF-001 (every action a capability) |
 | Read first | [design/clients.md](../../docs/design/clients.md), section 2; decisions [0013](../../docs/decisions/0013-clients.md), [0015](../../docs/decisions/0015-calls-meetings-and-minutes.md) and [0052](../../docs/decisions/0052-notifications-rendered-per-reader.md) |
 | Depends on | `platform/core` (the contract, `notification.ts`), `platform/server-core` (the port, events, tasks, settings), `platform/intl` (messages and formats), `platform/database` (its tables) |

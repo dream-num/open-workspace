@@ -30,8 +30,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
   // Chat looks up the connectors it may offer when it uses them, so it waits neither for Automation nor for the
   // Copilot that Automation hands a mentioned tool to: Copilot starts after it (AP6, decided on #454).
   expect(Object.keys(modules)).toEqual(["localization", "files", "exchange", "covers", "mail", "chat", "recording", "transcription", "minutes", "sites", "forms", "copilot", "agui", "a2a"]);
-  // Each tool is a capability, named after its module, listed in the order of the names. Drawing pages is offered
-  // only where pages can be drawn.
+  // A stored file cover is readable without a renderer. Drawing a page needs a ready renderer.
   // The list comes in pages of 50 in the order of the names; a client follows nextCursor to the end.
   const tools: { name: string; inputSchema: object }[] = [];
   let cursor: string | undefined;
@@ -88,7 +87,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "drive_drive_governance_get", "drive_drive_governance_update",
     "drive_publish_request", "drive_publish_list", "drive_publish_get",
     "drive_drive_member_add", "drive_drive_member_update", "drive_drive_member_remove", "drive_drive_serviceaccount_list",
-    "drive_access_get", "drive_access_explain", "drive_access_request", ...modules.covers.ready ? ["office_page_render"] : [],
+    "drive_access_get", "drive_access_explain", "drive_access_request", "office_file_cover", ...modules.covers.ready ? ["office_page_render"] : [],
     "office_tool_submit", "office_tool_result", "office_document_create", "office_sheet_read", "office_sheet_write", "office_sheet_reshape",
     "office_sheet_cell_get", "office_sheet_cell_set", "office_doc_read", "office_doc_write", "office_doc_place", "office_doc_image_place",
     // What keeps its place in a sheet, for whatever binds to it (S2), and a record worked out unsaved (S3).

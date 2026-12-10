@@ -6,10 +6,8 @@ import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, extname, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
-import puppeteer, { type Browser, type Page } from "puppeteer-core";
-import { resolveUniverRenderBrowser } from "@univer-cli/univer-render-runtime";
+import type { Browser, Page } from "puppeteer-core";
 
-const IDLE = 90_000;
 const RENDER_TIMEOUT = 15_000;
 const TARGET_WIDTH = 960;
 const MAX_HEIGHT = 1440;
@@ -127,36 +125,24 @@ function startStaticServer(): Promise<{ server: Server; origin: string }> {
   });
 }
 
-export function createPdfCoverRenderer() {
-  let session: Promise<{ server: Server; browser: Browser; page: Page }> | undefined;
-  let idle: NodeJS.Timeout | undefined;
-  let active = 0;
-
+export function createPdfCoverRenderer(getBrowser: () => Promise<Browser>) {
+  let session: Promise<{ server: Server; page: Page }> | undefined;
   async function stop() {
-    clearTimeout(idle);
-    idle = undefined;
     const current = session;
     session = undefined;
-    if (!current) return;
-    await current.then(async ({ server, browser }) => {
-      await browser.close().catch(() => {});
+    await current?.then(async ({ server, page }) => {
+      await page.close().catch(() => {});
       server.closeAllConnections?.();
       await new Promise<void>((done) => server.close(() => done()));
     }).catch(() => {});
   }
 
   async function ensureSession() {
-    const resolved = await resolveUniverRenderBrowser();
-    if (resolved.status !== "found") throw new Error("No Chromium browser found for PDF cover rendering.");
+    const browser = await getBrowser();
     const { server, origin } = await startStaticServer();
     try {
-      const browser = await puppeteer.launch({
-        executablePath: resolved.executablePath,
-        headless: true,
-        args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-      });
+      const page = await browser.newPage();
       try {
-        const page = await browser.newPage();
         await page.setViewport({ width: TARGET_WIDTH, height: MAX_HEIGHT, deviceScaleFactor: 1 });
         // Block any non-loopback network requests so untrusted PDFs cannot phone home.
         await page.setRequestInterception(true);
@@ -172,9 +158,9 @@ export function createPdfCoverRenderer() {
         });
         await page.goto(`${origin}/index.html`, { waitUntil: "domcontentloaded", timeout: RENDER_TIMEOUT });
         await page.waitForFunction(() => (window as unknown as { __pdfHarnessReady?: boolean }).__pdfHarnessReady === true, { timeout: RENDER_TIMEOUT });
-        return { server, browser, page };
+        return { server, page };
       } catch (error) {
-        await browser.close().catch(() => {});
+        await page.close().catch(() => {});
         throw error;
       }
     } catch (error) {
@@ -185,8 +171,6 @@ export function createPdfCoverRenderer() {
 
   async function render(bytes: Uint8Array, format: "png" | "webp" = "png"): Promise<{ bytes: Uint8Array; width: number; height: number; contentType: "image/png" | "image/webp" }> {
     if (!bytes.byteLength) throw new PdfContentError("The PDF is empty.");
-    active++;
-    clearTimeout(idle);
     session ??= ensureSession();
     try {
       const { page } = await session;
@@ -216,13 +200,6 @@ export function createPdfCoverRenderer() {
       }
       await stop();
       throw error;
-    } finally {
-      active--;
-      clearTimeout(idle);
-      if (active === 0) {
-        idle = setTimeout(() => { if (active === 0) void stop(); }, IDLE);
-        idle.unref();
-      }
     }
   }
 

@@ -146,6 +146,27 @@ export async function writeRows(api: FUniver, workbook: Workbook, sheetName: str
   return readSheet(workbook, sheet.getSheetName(), `${cellName(start.row, start.column)}:${cellName(start.row + values.length - 1, start.column + values[0].length - 1)}`);
 }
 
+export function readInputCell(workbook: Workbook, sheetId: string, address: string) {
+  const view = readSheet(workbook, undefined, address, { sheetId, includeSheets: false });
+  const { row, column } = position(address);
+  const cell = workbook.getSheetBySheetId(sheetId)!.getRange(row, column, 1, 1).getCellData();
+  return { value: view.values[0][0], input: !cell?.f && !cell?.si && !cell?.p && !view.formulas?.[address] };
+}
+
+/** Save literal input by worksheet id. The comparison and the edit run on the same workbook revision. */
+export async function setInputCell(api: FUniver, workbook: Workbook, sheetId: string, address: string, expected: Cell, value: Cell) {
+  const before = readInputCell(workbook, sheetId, address);
+  if (before.value !== expected) throw new SheetError("The cell changed since it was read. Read it again before saving.");
+  const { row, column } = position(address);
+  const cell = workbook.getSheetBySheetId(sheetId)!.getRange(row, column, 1, 1);
+  if (!before.input) throw new SheetError("Formula and rich-text cells cannot be replaced by a scalar input.");
+  const literal = value === null ? null : typeof value === "boolean" ? { v: Number(value), t: CellValueType.BOOLEAN }
+    : { v: value, t: typeof value === "number" ? CellValueType.NUMBER : CellValueType.STRING };
+  cell.setValues([[literal]] as unknown as CellValue[][]);
+  await api.getFormula().onCalculationResultApplied(20_000);
+  return { value: readSheet(workbook, undefined, address, { sheetId, includeSheets: false }).values[0][0] };
+}
+
 export const changes = ["insert_rows", "delete_rows", "insert_columns", "delete_columns", "add_sheet", "rename_sheet", "delete_sheet"] as const;
 export type Change = (typeof changes)[number];
 

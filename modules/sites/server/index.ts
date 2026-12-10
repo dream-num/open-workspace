@@ -11,7 +11,7 @@ import { CAPABILITIES } from "@open-workspace/server-core/capabilities";
 import { CONFIGURATION, placesOf } from "@open-workspace/server-core/config/service";
 import { secretKey } from "@open-workspace/server-core/config/secrets";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
-import { DOCUMENTS } from "@open-workspace/server-core/documents";
+import { DOCUMENTS, SITE_COVER_PAGES } from "@open-workspace/server-core/documents";
 import { EVENTS } from "@open-workspace/server-core/events";
 import { PASSAGE_SOURCES } from "@open-workspace/server-core/knowledge";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
@@ -29,6 +29,7 @@ import { fromProgram, siteCapabilities, siteEvents } from "./capabilities.ts";
 import { drafts as makeDrafts } from "./drafts.ts";
 import { homeCapabilities, homeEvents } from "./home.ts";
 import { siteKnowledge } from "./knowledge.ts";
+import { siteCoverPages } from "./cover.ts";
 import { originOf, serveOrigin } from "./origin.ts";
 import { SITES_REPOSITORY } from "./repository.ts";
 import { sitesResourceLinkResolver, sitesResourceLinks } from "./resource-links.ts";
@@ -76,7 +77,7 @@ const settings: ServerConfigDefinition[] = [{
 export const sites: ServerModule = {
   manifest: {
     id: "sites", version: "0.1.0", platform: PLATFORM_API,
-    requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, RESOURCE_LINKS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    provides: [SITE_COVER_PAGES], requires: [SITES_REPOSITORY, DOCUMENTS, AUTHORIZATION, CONFIGURATION, BLOB_STORAGE], optional: [PASSAGE_SOURCES, EVENTS, MEMBERSHIPS, CAPABILITIES, AUDIT_LOG, SERVER_SKILLS, REGION_POLICY, RESOURCE_LINKS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     resourceLinks: [sitesResourceLinks],
     configuration: translateSettings(settings, { "zh-CN": settingsZhCN }), events: [...siteEvents, ...bindingEvents, ...homeEvents],
     privileges: [
@@ -176,8 +177,9 @@ export const sites: ServerModule = {
       await configuration.value<boolean>("sites.publicPublishing", placesOf(workspace)) ?? false;
     const bindings = makeBindings({ repository, drafts, access, documents, registry, memberships: services.find(MEMBERSHIPS), events, limits });
     const served = serveOrigin({ context, repository, drafts, access, assets, tickets, memberships: services.find(MEMBERSHIPS), origin: async () => origin, bindings, registry, publicPublishingAllowed, aiDisclosure: getAiDisclosure });
+    services.provide(SITE_COVER_PAGES, siteCoverPages(repository, access, workspace => context.isOn(workspace)));
     const capabilities = siteCapabilities({
-      repository, drafts, bindings, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
+      repository, drafts, bindings, registry, access, assets, documents, authorization, events, origin, workspaceUrl: context.config.url,
       signPublication: material => createHmac("sha256", siteKey("open-workspace.sites.publication.v1")).update(material).digest("hex"),
       limits,
       publishing,

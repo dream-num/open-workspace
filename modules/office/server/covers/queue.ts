@@ -19,7 +19,7 @@ export type CoverScene = "immediate" | "save";
 export interface CoverQueueOptions {
   store: CoverStore;
   loadSource(workspace: string, fileId: string): Promise<CoverSource | undefined>;
-  renderSource(source: CoverSource): Promise<RenderedCover>;
+  renderSource(source: CoverSource, workspace: string): Promise<RenderedCover>;
   /** Debounce delay in ms for subsequent saves after a cover already exists (default 30_000). */
   debounceMs?: number;
   /** Maximum delay in ms before refreshing during uninterrupted continuous edits (default 300_000). */
@@ -66,6 +66,9 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
   const epochs = new Map<string, number>();
   const bgQueue: { key: string; workspace: string; fileId: string }[] = [];
   const bgQueuedKeys = new Set<string>();
+  // Grid requests and worker jobs share the renderer's two slots. Cache hits bypass admission.
+  const waiting: (() => void)[] = [];
+  let rendering = 0;
   let bgActive = 0;
   let closed = false;
 
@@ -80,6 +83,22 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
     timers.delete(key);
   }
 
+  async function renderWhenReady(source: CoverSource, workspace: string) {
+    if (rendering < concurrency) rendering++;
+    else {
+      if (waiting.length >= 32) throw new WorkspaceError("rate_limited", "The cover queue is full.", { retryAfter: 2 });
+      await new Promise<void>(resolve => waiting.push(resolve));
+    }
+    try {
+      if (closed) throw new WorkspaceError("unavailable", "The cover service is stopping.");
+      return await renderSource(source, workspace);
+    } finally {
+      const next = waiting.shift();
+      if (next) next();
+      else rendering--;
+    }
+  }
+
   async function renderAndStore(workspace: string, fileId: string, source: CoverSource): Promise<StoredCover> {
     const cached = await store.read(workspace, fileId, source.revision);
     if (cached) return cached;
@@ -91,7 +110,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
 
     const startEpoch = epochOf(fKey);
     const work = (async (): Promise<StoredCover> => {
-      const rendered = await renderSource(source);
+      const rendered = await renderWhenReady(source, workspace);
       // If `remove()` / `invalidate()` was called locally while Chromium was rendering, never persist.
       if (epochOf(fKey) !== startEpoch) {
         await store.remove(workspace, fileId).catch(() => undefined);
@@ -133,7 +152,7 @@ export function createCoverQueue(options: CoverQueueOptions): CoverQueue {
         try {
           const source = await loadSource(next.workspace, next.fileId);
           if (!source || source.inTrash || source.protected) return;
-          if (!source.snapshot && !source.blobKey) return;
+          if (source.kind !== "site" && source.kind !== "form" && !source.snapshot && !source.blobKey) return;
           await renderAndStore(next.workspace, next.fileId, source);
         } catch (error) {
           // Background pre-rendering is best-effort: outages or unrenderable files never crash the server.

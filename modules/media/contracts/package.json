@@ -1,0 +1,14 @@
+{
+  "name": "@open-workspace/media-contracts",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "The image file of the media module: its content, its frame and the rules both sides check it by",
+  "exports": {
+    "./image": "./image.ts"
+  },
+  "dependencies": {
+    "@open-workspace/core": "workspace:*"
+  }
+}

@@ -16,7 +16,7 @@ import { IDENTITY } from "@open-workspace/server-core/identity";
 import { LOCALIZATION } from "@open-workspace/server-core/localization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
-import { ATTENTION_METRICS_PORT, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
+import { ATTENTION_METRICS_PORT, MENTION_DELAY, NOTIFICATIONS } from "@open-workspace/server-core/notifications";
 import { OUTBOUND_MAIL } from "@open-workspace/server-core/outbound-mail";
 import { MINIMUM_GROUP_SIZE } from "@open-workspace/server-core/privacy";
 import { TASKS } from "@open-workspace/server-core/tasks";
@@ -62,7 +62,7 @@ export const notifications: ServerModule = {
       { ...ADMIN_PRIVILEGES, lookup: "on-use" },
       { ...MINIMUM_GROUP_SIZE, lookup: "on-use" },
     ],
-    provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...mentionHoldEvents, ...noticeEvents, ...attentionEvents],
+    provides: [NOTIFICATIONS, ATTENTION_METRICS_PORT, MENTION_DELAY], configuration: translateSettings(notificationSettings, { "zh-CN": settingsZhCN }), events: [...notificationEvents, ...mentionHoldEvents, ...noticeEvents, ...attentionEvents],
     privileges: [
       {
         id: "notifications.gateway.read",
@@ -195,6 +195,8 @@ export const notifications: ServerModule = {
       notify: (context, request) => service.notify(context, request), authorization: () => services.find(AUTHORIZATION), isOn,
       log: (error) => app.log.error(error),
     });
+    // A module with marks of its own for a mention asks how long it is held: nothing where notifications are off.
+    services.provide(MENTION_DELAY, { seconds: async (workspace) => !isOn || await isOn(workspace) ? holds.delay(workspace) : 0 });
     // Requests are told to whoever may decide them and to whoever asked, under an app of their own (AP3).
     if (requests) {
       service.source(REQUEST_APP);

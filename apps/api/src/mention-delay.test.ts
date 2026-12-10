@@ -14,7 +14,7 @@ import { accountsServer, type Headers } from "./testing.ts";
  * way; whoever lost access to the place meanwhile is told nothing; a delay of 0 tells at once.
  */
 
-const MODULES = "files,drive,organization,authorization,admin,localization,notifications,notificationsfixture,calendar,todos";
+const MODULES = "files,drive,organization,authorization,admin,localization,notifications,notificationsfixture,calendar,todos,chat";
 const DELAY_SECONDS = 2;
 
 async function until<T>(what: () => T | Promise<T>, done: (value: T) => boolean, timeout = 15_000): Promise<T> {
@@ -196,5 +196,49 @@ test(database + ": To-dos gets the delay, the undo and the cancellation from its
   const kept = await ok<{ id: string }>("todos.item.create", { title: "Send the invitations", related: ["bob"] }, ada);
   const told = await until(() => list(bob), (page) => page.notifications.some((entry) => entry.category === "mention"));
   assert.deepEqual(told.notifications.filter((entry) => entry.category === "mention").map((entry) => [entry.app, entry.title, entry.resource]), [["todos", "ada mentioned you", { type: "todos.item", id: kept.id }]]);
+});
+
+test(database + ": Chat delivers the message at once and holds only the mention's own alert, which Undo or an edit takes back, for a name and for everyone", async (context) => {
+  const { person, ok, ada, bob, pending, list, delay } = await workspace(context, database);
+  const grace = await person("grace", "member");
+  await delay(DELAY_SECONDS, 0);
+  const room = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Launch", people: ["bob", "grace"] }, ada);
+  const resource = { workspace: "default", type: "chat.conversation", id: room.id };
+  // Grace hears of every message in the space; Bob of mentions only, as a space is by default.
+  await ok("chat.preference.update", { conversation: room.id, notify: "all" }, grace);
+  interface ChatNotice { message: string; reason: string }
+  const chatTold = async (who: Headers, message: string) => (await ok<ChatNotice[]>("chat.notification.list", {}, who)).filter((entry) => entry.message === message).map((entry) => entry.reason);
+  const unread = (who: Headers) => ok<{ conversations: number; mentions: number }>("chat.unread.get", {}, who);
+  const mentioning = async (who: Headers) => (await ok<{ id: string }[]>("chat.mention.list", {}, who)).map((entry) => entry.id);
+  const bell = async (who: Headers) => (await list(who)).notifications.filter((entry) => entry.app === "chat").map((entry) => entry.category);
+
+  const sent = await ok<{ id: string }>("chat.message.send", { conversation: room.id, text: "@bob @grace look at the plan", mentions: [
+    { ref: { kind: "person", id: "bob", resource }, start: 0, length: 4 }, { ref: { kind: "person", id: "grace", resource }, start: 5, length: 6 },
+  ] }, ada);
+  const held = (await until(() => pending(ada), (answer) => answer.mentions.length === 2)).mentions;
+  assert.deepEqual(held.map((entry) => [entry.person.id, entry.app, entry.anchor]).sort(), [["bob", "chat", { kind: "message", id: sent.id }], ["grace", "chat", { kind: "message", id: sent.id }]]);
+  // At once: the message is an ordinary unread for both; Grace is told of it as of any message, Bob of nothing; no mention mark anywhere.
+  await until(() => bell(grace), (entries) => entries.length === 1);
+  assert.deepEqual([await chatTold(grace, sent.id), await chatTold(bob, sent.id)], [["all"], []]);
+  assert.deepEqual([await unread(bob), await unread(grace)].map((entry) => [entry.conversations, entry.mentions]), [[1, 0], [1, 0]]);
+  assert.deepEqual([await mentioning(bob), await mentioning(grace), await bell(grace), await bell(bob)], [[], [], ["message"], []]);
+  // Ada undoes Bob's. When the delay ends Grace's mention is raised everywhere, and Bob's nowhere.
+  await ok("notifications.mention.undo", { mention: held.find((entry) => entry.person.id === "bob")!.id }, ada);
+  await until(() => chatTold(grace, sent.id), (reasons) => reasons.includes("mention"));
+  await pastTheDelay();
+  assert.deepEqual([(await unread(grace)).mentions, await mentioning(grace), await bell(grace)], [1, [sent.id], ["mention"]]);
+  assert.deepEqual([await unread(bob), await mentioning(bob), await chatTold(bob, sent.id), await bell(bob)], [{ ...(await unread(bob)), conversations: 1, mentions: 0 }, [], [], []]);
+
+  // Everyone, taken out again by an edit before the delay ends: every held alert is dropped and nobody's mark is raised.
+  const everyone = await ok<{ id: string }>("chat.message.send", { conversation: room.id, text: "@all hello", everyone: true }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 2);
+  await ok("chat.message.edit", { conversation: room.id, message: everyone.id, text: "hello", everyone: false }, ada);
+  await until(() => pending(ada), (answer) => answer.mentions.length === 0);
+  await pastTheDelay();
+  assert.deepEqual([(await unread(grace)).mentions, (await unread(bob)).mentions, await chatTold(bob, everyone.id)], [1, 0, []]);
+  // Everyone, left in place: each member's mention is raised when the delay ends.
+  const kept = await ok<{ id: string }>("chat.message.send", { conversation: room.id, text: "@all the plan is final", everyone: true }, ada);
+  await until(() => chatTold(bob, kept.id), (reasons) => reasons.includes("mention"));
+  assert.deepEqual([(await unread(bob)).mentions, await bell(bob)], [1, ["mention"]]);
 });
 }

@@ -13,8 +13,11 @@ import type { NotificationsService } from "./service.ts";
  *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core. They
  *   are told after the organization's delay, and not at all when the mention is taken back first (MN1, mentions.ts).
  * - `<module>.mention.removed`, from any module: a mention still held for that person at that place tells nobody.
- * - `chat.notification.created`: Chat has decided who is told and why; its subject is that person. One whose reason
- *   is a mention is held like any mention, under the same key as Chat's mention event of that message.
+ * - `chat.notification.created`: Chat has decided who is told and why; its subject is that person. Told at once.
+ * - `chat.alert.requested`: where the organization holds mentions, Chat delivers the message at once and asks for the
+ *   mention's own alert apart (the owner, 2026-12-10). It is held like any mention, under the key of the message, and
+ *   when it is told it takes the place of what the person was told of the message before. Chat raises its own marks
+ *   when `notifications.mention.told` says so.
  * - `rtc.invitation.offered`, `.answered`, `.closed`: a call rings on the invitee's phones and stops ringing; one
  *   nobody answered leaves a missed call (RTC-056).
  *
@@ -23,7 +26,7 @@ import type { NotificationsService } from "./service.ts";
  */
 
 /** The event types listened to that are not found by a pattern. */
-const KNOWN = ["chat.notification.created", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
+const KNOWN = ["chat.notification.created", "chat.alert.requested", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
 const MENTION = /^[a-z][a-z0-9]*\.mention\.created$/;
 const MENTION_REMOVED = /^[a-z][a-z0-9]*\.mention\.removed$/;
 
@@ -45,7 +48,7 @@ interface Mention {
   readable?: boolean;
   reason?: string;
 }
-interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string }
+interface ChatNotice { conversation?: string; thread?: string | null; message?: string; reason?: string; person?: string }
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
 /** The event types to subscribe to, of those the loaded modules declare. */
@@ -75,13 +78,15 @@ export function requestOf(event: EventEnvelope): NotificationRequest | undefined
       link: linkOf(event.module, resource, anchor), resource, ...(actor ? { actor } : {}),
     };
   }
-  if (event.type === "chat.notification.created") {
-    const { conversation, message, reason = "all" } = event.data as ChatNotice;
-    if (!event.subject || !conversation || !message) return undefined;
+  if (event.type === "chat.notification.created" || event.type === "chat.alert.requested") {
+    const alert = event.type === "chat.alert.requested";
+    const { conversation, message, person, reason = alert ? "mention" : "all" } = event.data as ChatNotice;
+    const recipient = alert ? person : event.subject;
+    if (!recipient || !conversation || !message) return undefined;
     const actor = personOf(event);
     const anchor = { kind: "message", id: message };
     return {
-      recipients: [event.subject], app, category: reason === "mention" ? "mention" : "message", key: placeKey("chat.conversation", conversation, anchor),
+      recipients: [recipient], app, category: reason === "mention" ? "mention" : "message", key: placeKey("chat.conversation", conversation, anchor),
       title: actor ? { id: "notifications.chat.title", params: { actor: { person: actor }, reason } } : { id: "notifications.chat.unnamed", params: { reason } },
       link: linkOf(event.module, { type: "chat.conversation", id: conversation }, anchor), resource: { type: "chat.conversation", id: conversation },
       ...(actor ? { actor } : {}), urgency: reason === "direct" || reason === "mention" ? "high" : "normal",
@@ -112,11 +117,13 @@ export function mentionOf(event: EventEnvelope, order: number): MentionToHold | 
     const anchor = mention?.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
     // Whoever may take it back is the person: where an agent wrote it, the person it acted for (PEO-008).
     const owner = author?.for ?? author?.id ?? request.actor;
-    return { person: request.recipients[0], ...(owner ? { author: owner } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request, order };
+    // In Chat the message was told of at once by the conversation's own rules: the mention takes that telling's place.
+    return { person: request.recipients[0], ...(owner ? { author: owner } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request,
+      ...(request.resource?.type === "chat.conversation" ? { replaces: true } : {}), order };
   }
-  if (event.type === "chat.notification.created" && request.category === "mention") {
+  if (event.type === "chat.alert.requested") {
     const { message } = event.data as ChatNotice;
-    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, order };
+    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request, replaces: true, order };
   }
   return undefined;
 }

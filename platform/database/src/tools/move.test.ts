@@ -1663,7 +1663,7 @@ function expectedTables() {
     { table: "meet_agent_acts", rows: 0 }, { table: "meet_minutes_posts", rows: 1 }, { table: "meet_action_followups", rows: 1 },
     { table: "meet_attendee_agents", rows: 1 }, { table: "meet_attendee_notes", rows: 1 },
     { table: "meet_external_invites", rows: 1 }, { table: "meet_user_preferences", rows: 1 },
-    { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
+    { table: "chat_mention_holds", rows: 0 }, { table: "chat_forward_rules", rows: 1 }, { table: "chat_forward_operations", rows: 1 }, { table: "chat_forward_deliveries", rows: 2 },
     { table: "chat_conversations", rows: 1 }, { table: "chat_members", rows: 1 }, { table: "chat_counters", rows: 1 }, { table: "chat_messages", rows: 1 },
     { table: "chat_mentions", rows: 1 }, { table: "chat_files", rows: 1 }, { table: "chat_reactions", rows: 0 }, { table: "chat_reads", rows: 0 },
     { table: "chat_follows", rows: 0 }, { table: "chat_notifications", rows: 0 }, { table: "chat_pauses", rows: 0 }, { table: "chat_streams", rows: 1 },

@@ -46,6 +46,9 @@ const mention = (user: string, more: { module?: string; comment?: string; readab
   envelope(more.module ?? "exchange", `${more.module ?? "exchange"}.mention.created`,
     { mention: place(user, more.comment ?? "c1"), author: { id: more.author ?? "ada", kind: "person" }, readable: more.readable ?? true }, { actorid: more.author ?? "ada" });
 const removal = (user: string, comment = "c1") => envelope("exchange", "exchange.mention.removed", { mention: place(user, comment) });
+/** Chat asks for a mention's own alert apart from the message, which it delivered at once. */
+const chatAlert = (user: string, message = "m1") =>
+  envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user }, { subject: "room" });
 const chatNotice = (user: string, reason: string, message = "m1") =>
   envelope("chat", "chat.notification.created", { notification: randomUUID(), conversation: "room", thread: null, message, reason }, { subject: user });
 
@@ -172,8 +175,8 @@ test("a mention removed from its text, or whose message is deleted, before the d
   const { holds, handle, clock, work, published, titles } = await setUp();
   await handle(mention("bob"));
   await handle(mention("carol"));
-  await handle(chatNotice("bob", "mention"));
-  await handle(chatNotice("carol", "mention"));
+  await handle(chatAlert("bob"));
+  await handle(chatAlert("carol"));
   assert.equal((await holds.pending(as("ada"))).mentions.length, 4);
   // Edited out for Bob alone: Carol, named at the same place, is still to be told.
   await handle(removal("bob"));
@@ -226,9 +229,11 @@ test("whoever can no longer read the place, or left the organization, when the d
   assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
 });
 
-test("Chat's notification of a mention and its mention event are one held mention; its other notifications are told at once", async () => {
-  const { holds, handle, clock, work, titles } = await setUp();
-  await handle(chatNotice("bob", "mention"));
+test("Chat: the message is told of at once, the mention's alert is held under the same key and takes that telling's place", async () => {
+  const { holds, handle, clock, work, titles, service } = await setUp();
+  // Chat told Bob of the message as of any message, and asks for the mention's alert apart; its mention event is the same mention.
+  await handle(chatNotice("bob", "all"));
+  await handle(chatAlert("bob"));
   await handle(envelope("chat", "chat.mention.created", {
     mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m1" } }, author: { id: "ada", kind: "person" }, readable: true,
   }));
@@ -236,10 +241,15 @@ test("Chat's notification of a mention and its mention event are one held mentio
   await work();
   const { mentions } = await holds.pending(as("ada"));
   assert.deepEqual(mentions.map((entry) => [entry.person.id, entry.app, entry.resource, entry.anchor]), [["bob", "chat", { type: "chat.conversation", id: "room" }, { kind: "message", id: "m1" }]]);
-  assert.deepEqual(await titles("bob"), []);
+  const before = (await service.list(as("bob"), {})).notifications;
+  assert.deepEqual(before.map((entry) => entry.category), ["message"]);
   assert.equal((await titles("carol")).length, 1);
   clock.now += 5000;
   await work();
+  // One entry names the message, and now it is the mention.
+  assert.deepEqual((await service.list(as("bob"), {})).notifications.map((entry) => entry.category), ["mention"]);
+  // Chat raises its own alert then, with the reason mention: told once already, it adds nothing.
+  await handle(chatNotice("bob", "mention"));
   assert.equal((await titles("bob")).length, 1);
   // Whoever mentions themselves is told nothing and holds nothing.
   await handle(mention("ada", { comment: "c7" }));
@@ -299,7 +309,7 @@ test("a removal handled before its mention still wins, and an event handed on ag
   await handle(made);
   assert.deepEqual((await holds.pending(as("ada"))).mentions.map((entry) => entry.anchor?.id), [undefined]);
   // The same for a chat message deleted before the mention in it is handled, for everyone it names.
-  const said = [chatNotice("bob", "mention", "m7"), chatNotice("carol", "mention", "m7")];
+  const said = [chatAlert("bob", "m7"), chatAlert("carol", "m7")];
   await handle(envelope("chat", "chat.message.removed", { conversation: "room", message: "m7" }));
   for (const event of said) await handle(event);
   assert.equal((await holds.pending(as("ada"))).mentions.length, 1);

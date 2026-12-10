@@ -57,6 +57,8 @@ import { readRecording, recordingName, type Recording, type RecordingInput } fro
  */
 
 export interface ChatDeps {
+  /** How long the organization holds a mention before its person is told, in seconds; absent or 0, mentions alert at once (MN1). */
+  mentionDelay?(workspace: string): Promise<number>;
   repository: ChatRepository;
   provider: ChatProvider;
   settings: ChatSettings;
@@ -1184,6 +1186,10 @@ export function createChat(deps: ChatDeps) {
       && conversation.historyEnabled === false
       ? await settings.historyOffExpiryHours(workspace)
       : undefined;
+    // Only a message that names someone asks how long the organization holds a mention (MN1).
+    const mentionDelaySeconds = event.type === "message" && (event.message.mentions.length > 0 || event.message.everyone) && deps.mentionDelay
+      ? await deps.mentionDelay(workspace)
+      : undefined;
     const apply = (roles: ProjectionDeps["roles"]) => repository.atomically(workspace, async (store) => {
       const fresh = (await store.conversation(workspace, conversation.id)) ?? conversation;
       return project(store, {
@@ -1191,6 +1197,7 @@ export function createChat(deps: ChatDeps) {
         roles,
         ...(fileMeta ? { fileMeta } : {}),
         now,
+        ...(mentionDelaySeconds ? { mentionDelaySeconds } : {}),
         ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}),
       }, fresh, event, context, removal, kind, mode);
     });

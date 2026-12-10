@@ -6,7 +6,8 @@ import type { FilePatch, Kind, WorkspaceFile } from "./model";
 import { routes, serverStatus } from "./server";
 import { copyCover, dropCovers, local } from "./storage/local";
 import { moveIn, remote, remoteUpload, type NewIds } from "./storage/remote";
-import type { NewPartOptions } from "./storage/parts";
+import type { NewPartOptions, SaveOptions } from "./storage/parts";
+export type { SaveOptions } from "./storage/parts";
 import type { FileStore } from "./storage/store";
 
 export { readCover, saveCover, setStarterFiles, type Cover } from "./storage/local";
@@ -187,8 +188,13 @@ export async function updateFile(id: string, patch: FilePatch) {
   notify();
 }
 
-export async function saveContent(id: string, snapshot: unknown, preview: string) {
-  await (await store()).save(id, snapshot, preview);
+/**
+ * Saves an editor's content. An editor whose content uses parts of the file names them in `options.parts` with every
+ * save (OD2): that is how the workspace server knows which parts are still in use, and removes the others after the
+ * organization's period of grace. Left out, the save says nothing of parts.
+ */
+export async function saveContent(id: string, snapshot: unknown, preview: string, options?: SaveOptions) {
+  await (await store()).save(id, snapshot, preview, options);
   notify();
 }
 

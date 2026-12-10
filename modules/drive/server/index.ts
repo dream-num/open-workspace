@@ -968,11 +968,17 @@ export const files: ServerModule = {
 
       scope.put<WithId & { Body: { content: unknown; preview: string; base?: number; parts?: unknown } }>(routes.fileContent(":id"), {
         // The content saved is part of the call: a confirmation of it binds a digest of the snapshot and the version it
-        // is saved over (AGP-031), not the file's id alone.
-        preHandler: allow("write", { capability: "drive.file.update", input: (request) => ({
-          id: (request.params as { id: string }).id,
-          content: createHash("sha256").update(JSON.stringify((request.body as { content?: unknown } | undefined)?.content ?? null)).digest("hex"),
-        }) }), bodyLimit: WHOLE_FILE,
+        // is saved over (AGP-031), not the file's id alone, and of the parts it says the content uses (OD2), which
+        // leave the others to be removed.
+        preHandler: allow("write", { capability: "drive.file.update", input: (request) => {
+          const body = request.body as { content?: unknown; parts?: unknown } | undefined;
+          const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value ?? null)).digest("hex");
+          return {
+            id: (request.params as { id: string }).id,
+            content: digest(body?.content),
+            ...(body?.parts !== undefined ? { [FILE_PARTS_USED_FIELD]: digest(body.parts) } : {}),
+          };
+        } }), bodyLimit: WHOLE_FILE,
         schema: {
           summary: "Save an editor's content", tags, params: idParams,
           description: `With ${FILE_PARTS_USED_FIELD}, a list of part names, the save says which parts of the file this content uses (OD2): a part no saved content names any more is removed after the organization's period of grace. Left out, the save says nothing of parts.`,

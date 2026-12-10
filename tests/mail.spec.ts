@@ -618,8 +618,34 @@ test("MAIL-051, MAIL-040: a document's card from the composer, and an Outlook .m
         await test.info().attach("new-message-after-cross-tab-send", { body: await fresh.screenshot(), contentType: "image/png" });
         await fresh.getByRole("textbox", { name: "To", exact: true }).fill(BOB);
         await fresh.getByPlaceholder("Subject").fill("A separate message");
-        await ada.getByRole("dialog", { name: "A separate message" }).getByRole("button", { name: "Send", exact: true }).click();
+        const separate = ada.getByRole("dialog", { name: "A separate message" });
+        // Its base64 content alone exceeds Chrome's sessionStorage quota.
+        const payload = Buffer.alloc(4 * 1024 * 1024, 65);
+        await separate.locator('input[type="file"]').setInputFiles({ name: "brief.txt", mimeType: "text/plain", buffer: payload });
+        await expect(separate.getByText("brief.txt", { exact: true })).toBeVisible();
+        await separate.getByRole("button", { name: "Save & close" }).click();
+        await expect(separate).toHaveCount(0);
+        await ada.getByRole("button", { name: "Compose" }).click();
+        await expect(separate.getByText("brief.txt", { exact: true })).toBeVisible();
+        // A previous client saved an empty attachment list after its session quota was exceeded.
+        await separate.getByRole("button", { name: "Save & close" }).click();
+        await expect(separate).toHaveCount(0);
+        await ada.evaluate(({ user, mailbox }) => {
+          const key = `ow-mail.draft.${user}.${mailbox}`;
+          const cached = JSON.parse(sessionStorage.getItem(key)!);
+          sessionStorage.setItem(key, JSON.stringify({ ...cached, attachments: [] }));
+        }, { user: adaId, mailbox: ALICE });
+        await ada.getByRole("button", { name: "Compose" }).click();
+        await expect(separate.getByText("brief.txt", { exact: true })).toBeVisible();
+        await separate.getByRole("button", { name: "Send", exact: true }).click();
         await expect(ada.getByRole("status").filter({ hasText: "Message sent." })).toBeVisible();
+        const inbox = await call<{ messages: { id: string }[] }>(grace, "mail.message.search", { mailbox: BOB, folder: "inbox", subject: "A separate message" });
+        const thread = await call<{ messages: { id: string; attachments: { name: string; blobId: string }[] }[] }>(grace, "mail.thread.get", { mailbox: BOB, message: inbox.messages[0].id });
+        const received = thread.messages.find(message => message.id === inbox.messages[0].id)!;
+        expect(received.attachments.map(file => file.name)).toEqual(["brief.txt"]);
+        const download = await grace.request.post(api("capabilities/mail.attachment.get"), { data: { mailbox: BOB, message: received.id, attachment: received.attachments[0].blobId } });
+        expect(download.ok()).toBe(true);
+        expect(Buffer.from((await download.json()).content, "base64").equals(payload)).toBe(true);
       });
     } finally { await draftsTab.close(); }
 

@@ -80,12 +80,14 @@ export function draftsOf(storage: Store, user: string) {
         return undefined;
       }
     },
-    /** Keeps the draft under the mailbox it is from; its files are left out when the browser has no room for them. */
+    /** The provider already has uploaded files. Only local files need their bytes in the session. */
     put(draft: Draft) {
+      const attachments = draft.attachments.map(file => draft.id && file.blobId
+        ? { name: file.name, type: file.type, size: file.size, blobId: file.blobId } : file);
       try {
-        storage.setItem(key(draft.from), JSON.stringify(draft));
+        storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments }));
       } catch {
-        try { storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments: [] })); } catch { /* No room at all: it stays on screen only. */ }
+        try { storage.setItem(key(draft.from), JSON.stringify({ ...draft, attachments: attachments.filter(file => file.blobId) })); } catch { /* No room at all: it stays on screen only. */ }
       }
     },
     remove(mailbox: string) { storage.removeItem(key(mailbox)); },

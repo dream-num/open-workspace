@@ -47,6 +47,8 @@ interface Binding { user: Id<"user">; provider: "stalwart" | "gmail" | "microsof
 
 ## E2's second part as built
 
+Once the mailbox has saved an attachment, the session cache needs only its name, media type, size and provider blob ID. Reopening a confirmed draft restores its attachment list from the mailbox, including drafts an older browser cache kept without files after reaching its storage quota.
+
 `mail.draft.save` also accepts `messages`, the IDs of originals to attach from the same mailbox. Saving checks read access, copies each original as an `.eml` and returns its attachment ID alongside uploaded files. Subsequent saves retain or remove it through `keep`. The composer can reopen and send that copy in another tab.
 
 - **Contract** ([contracts/index.ts](contracts/index.ts)), by addition: the abilities `drafts`, `labels`, `archive`, `trash` and `counts`; the folder `trash`, and `all` read as Gmail's All Mail (everything but the Trash and spam); `MailSearch.label`; `MailSummary.labels`; `MailLabel`, `MailFolderCount`, `MailFolderList`, `mailMoves`, `MailDraft`, `OutgoingDraft`; the provider's optional `folders`, `createLabel`, `renameLabel`, `deleteLabel`, `label`, `move`, `saveDraft` and `discardDraft`; the events `mail.draft.changed`, `mail.message.arrived`, `mail.message.moved`, `mail.message.labeled` and `mail.label.changed`, none carrying a subject or text, and `mail.message.sent`'s `draft`.

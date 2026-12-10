@@ -62,6 +62,14 @@ test("a draft keeps the mailbox it was started from, and each mailbox shows only
   const full = { ...storage, setItem: (key: string, value: string) => { if (calls++ === 0) throw new Error("QuotaExceededError"); kept.set(key, value); } };
   draftsOf(full, "ada").put({ ...draft, attachments: [{ name: "big.bin", type: "application/octet-stream", size: 3, content: "AAAA" }] });
   assert.deepEqual(drafts.get("support@openworkspace.test")?.attachments, []);
+  const remote = { name: "brief.txt", type: "text/plain", size: 3, blobId: "brief" };
+  const local = { name: "new.txt", type: "text/plain", size: 3, content: "AQID" };
+  const mixed = { ...draft, id: "provider-draft", attachments: [{ ...remote, content: "AAAA" }, local] };
+  drafts.put(mixed);
+  assert.deepEqual(drafts.get(draft.from)?.attachments, [remote, local]);
+  calls = 0;
+  draftsOf(full, "ada").put(mixed);
+  assert.deepEqual(drafts.get(draft.from)?.attachments, [remote]);
   assert.deepEqual(addressList("bob@openworkspace.test, <carol@example.com>; dave@example.com"), ["bob@openworkspace.test", "carol@example.com", "dave@example.com"]);
 });
 

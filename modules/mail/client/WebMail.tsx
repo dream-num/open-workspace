@@ -870,8 +870,9 @@ export default function WebMail({ app, route }: AppPageProps) {
     if (kept) {
       try {
         // Another tab may have sent or discarded this provider draft since we closed it.
-        if (kept.id) await mailApi.draft(kept.from, kept.id);
-        if (request === openingDraft.current) setDraft(kept);
+        const saved = kept.id ? (await mailApi.draft(kept.from, kept.id)).draft : undefined;
+        // Older session caches dropped all files on a quota error. Restore confirmed files from the mailbox.
+        if (request === openingDraft.current) setDraft(saved && kept.synced !== false ? { ...kept, attachments: saved.attachments } : kept);
         return;
       } catch (failure) {
         if (request !== openingDraft.current) return;

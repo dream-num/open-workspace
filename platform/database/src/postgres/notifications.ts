@@ -150,7 +150,8 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
        WHERE workspace_id = $1 AND id = $2 AND state = 'held'${end.unclaimed ? " AND claimed_at IS NULL" : ""}`,
       [workspace, id, end.state, end.reason ?? null, end.at, end.order ?? null])).rowCount === 1,
     sweepMentions: async (on, settledBefore, dueBefore) => (await on.query(
-      "DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < $2) OR (state <> 'held' AND COALESCE(settled_at, 0) < $1)", [settledBefore, dueBefore])).rowCount ?? 0,
+      // Each half is answered by an index of its own: what is still held by its due time, what ended by when it ended.
+      "DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < $2) OR (settled_at < $1 AND state <> 'held')", [settledBefore, dueBefore])).rowCount ?? 0,
     async putNotice(on, entry) {
       await on.query(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
         ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,

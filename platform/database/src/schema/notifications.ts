@@ -133,6 +133,7 @@ const pendingMentions = (big: string) => `
     UNIQUE (workspace_id, user_id, notification_key)
   );
   CREATE INDEX notification_pending_mentions_due ON notification_pending_mentions (state, due_at);
+  CREATE INDEX notification_pending_mentions_settled ON notification_pending_mentions (settled_at) WHERE settled_at IS NOT NULL;
   CREATE INDEX notification_pending_mentions_author ON notification_pending_mentions (workspace_id, author_id, due_at);
   CREATE INDEX notification_pending_mentions_place ON notification_pending_mentions (workspace_id, notification_key);
 `;

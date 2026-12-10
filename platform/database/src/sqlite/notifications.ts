@@ -69,7 +69,8 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const settle = "UPDATE notification_pending_mentions SET state = ?, reason = ?, settled_at = ?, event_order = COALESCE(?, event_order) WHERE workspace_id = ? AND id = ? AND state = 'held'";
   const settleMention = sql(settle);
   const settleUnclaimed = sql(`${settle} AND claimed_at IS NULL`);
-  const sweepMentions = sql("DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < ?) OR (state <> 'held' AND COALESCE(settled_at, 0) < ?)");
+  // Each half is answered by an index of its own: what is still held by its due time, what ended by when it ended.
+  const sweepMentions = sql("DELETE FROM notification_pending_mentions WHERE (state = 'held' AND due_at < ?) OR (settled_at < ? AND state <> 'held')");
   const notice = sql("SELECT * FROM notification_notices WHERE workspace_id = ? AND id = ?");
   const mailState = sql("SELECT * FROM notification_mail_state WHERE scope = ?");
   const mailSent = sql(`INSERT INTO notification_mail_state (scope, sent_at) VALUES (?, ?)

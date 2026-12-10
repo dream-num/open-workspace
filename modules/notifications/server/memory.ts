@@ -290,7 +290,7 @@ export function memoryNotifications(): NotificationsRepository {
       return true;
     },
     async sweepMentions(settledBefore, dueBefore) {
-      const gone = (entry: StoredPendingMention) => entry.state === "held" ? entry.dueAt < dueBefore : (entry.settledAt ?? 0) < settledBefore;
+      const gone = (entry: StoredPendingMention) => entry.state === "held" ? entry.dueAt < dueBefore : entry.settledAt !== undefined && entry.settledAt < settledBefore;
       const count = state.pendingMentions.filter(gone).length;
       state.pendingMentions = state.pendingMentions.filter((entry) => !gone(entry));
       return count;

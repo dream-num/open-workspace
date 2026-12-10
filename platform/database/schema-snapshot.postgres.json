@@ -1317,14 +1317,14 @@
     },
     "829": {
       "name": "mentions held before their people are told",
-      "sha256": "20e96e722b60800360040d1ccfda348a38b9e241fe5612f20ff6550990fddaf3"
+      "sha256": "fc9dad84ba7c5e50c491a51cdda3f1088d5c09191480df106ea2234336ee5def"
     },
     "830": {
       "name": "chat: marks of a mention held back until its person is told (MN1)",
       "sha256": "80a66b40f82444927f10a7e784546377fabfe73b9307f972c6a6f9cac2a458bb"
     }
   },
-  "migrationsHash": "9e33d564b371593d6c4a6f74ff6010dd70089a92f41a95b671e69476f29a937f",
+  "migrationsHash": "90aabbdd536ed454d3bf4775d4c5db1ae976d2889d14b0d12dffe0cee7623471",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -35722,6 +35722,10 @@
         },
         "notification_pending_mentions_place": {
           "definition": "CREATE INDEX notification_pending_mentions_place ON public.notification_pending_mentions USING btree (workspace_id, notification_key)",
+          "unique": false
+        },
+        "notification_pending_mentions_settled": {
+          "definition": "CREATE INDEX notification_pending_mentions_settled ON public.notification_pending_mentions USING btree (settled_at) WHERE (settled_at IS NOT NULL)",
           "unique": false
         }
       },

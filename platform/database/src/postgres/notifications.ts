@@ -23,7 +23,8 @@ import {
 } from "../schema/attention.ts";
 import {
   deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
-  notificationRow, notificationValues, preferenceRow, preferenceValues, type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PreferenceRow,
+  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
+  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type PostgresDatabase, type Queryable } from "./database.ts";
 
@@ -121,6 +122,34 @@ export function postgresNotifications(database: PostgresDatabase): Notifications
       await on.query(`INSERT INTO notification_deliveries (notification_id, device_id, state, at, detail) VALUES ($1, $2, $3, $4, $5)
         ON CONFLICT (notification_id, device_id) DO UPDATE SET state = excluded.state, at = excluded.at, detail = excluded.detail`, deliveryValues(entry));
     },
+    told: async (on, workspace, user, key) =>
+      (await on.query("SELECT 1 FROM notifications WHERE workspace_id = $1 AND user_id = $2 AND notification_key = $3", [workspace, user, key])).rows.length > 0,
+    holdMention: async (on, entry) => (await on.query(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})
+      ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`, pendingMentionValues(entry))).rowCount === 1,
+    pendingMention: async (on, workspace, id) => {
+      const row = (await on.query<PendingMentionRow>("SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0];
+      return row && pendingMentionRow(row);
+    },
+    pendingMentions: async (on, workspace, author) => (await on.query<PendingMentionRow>(
+      "SELECT * FROM notification_pending_mentions WHERE workspace_id = $1 AND author_id = $2 AND claimed_at IS NULL ORDER BY due_at, id", [workspace, author])).rows.map(pendingMentionRow),
+    claimMention: async (on, workspace, id, at) => {
+      const row = (await on.query<PendingMentionRow>(
+        "UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, $3) WHERE workspace_id = $1 AND id = $2 RETURNING *", [workspace, id, at])).rows[0];
+      return row && pendingMentionRow(row);
+    },
+    dropMentions: async (on, workspace, match) => {
+      const where = ["workspace_id = $1", "claimed_at IS NULL"];
+      const values: string[] = [workspace];
+      for (const [column, value] of [["id", match.id], ["author_id", match.author], ["notification_key", match.key], ["user_id", match.user]] as const) {
+        if (value === undefined) continue;
+        values.push(value);
+        where.push(`${column} = $${values.length}`);
+      }
+      if (values.length === 1) return [];
+      return (await on.query<PendingMentionRow>(`DELETE FROM notification_pending_mentions WHERE ${where.join(" AND ")} RETURNING *`, values)).rows
+        .map(pendingMentionRow).sort((left, right) => left.id.localeCompare(right.id));
+    },
+    async finishMention(on, workspace, id) { await on.query("DELETE FROM notification_pending_mentions WHERE workspace_id = $1 AND id = $2", [workspace, id]); },
     async putNotice(on, entry) {
       await on.query(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
         ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { NotificationsRepository, StoredDevice, StoredNotice, StoredNotification } from "./repository.ts";
+import type { NotificationsRepository, StoredDevice, StoredNotice, StoredNotification, StoredPendingMention } from "./repository.ts";
 
 /* What every store of the notifications module does, run against each (memory here, both databases in platform/database). */
 
@@ -13,6 +13,16 @@ const notification = (id: string, change: Partial<StoredNotification> = {}): Sto
 const device = (id: string, change: Partial<StoredDevice> = {}): StoredDevice => ({
   id, workspace: "default", user: "bob", service: "apns", token: `token-${id}`, voipToken: `voip-${id}`, appId: "org.example.workspace", name: "Bob's iPhone",
   environment: "production", client: { id: "app-1", name: "Workspace for iOS", grant: "g-1" }, createdAt: 100, seenAt: 100, ...change,
+});
+
+const pending = (id: string, change: Partial<StoredPendingMention> = {}): StoredPendingMention => ({
+  id, workspace: "default", user: "bob", author: "ada", key: `place:drive.file:f1:comment:${id}`, app: "office", resource: { type: "drive.file", id: "f1" }, anchor: { kind: "comment", id },
+  readable: true,
+  request: {
+    recipients: ["bob"], app: "office", category: "mention", key: `place:drive.file:f1:comment:${id}`, actor: "ada", link: "/d/f1", resource: { type: "drive.file", id: "f1" },
+    title: { id: "notifications.mention.title", params: { actor: { person: "ada" }, where: "comment" } },
+  },
+  origin: { actor: { id: "ada", name: "Ada", kind: "person" }, requestId: "r1", correlationId: "c1", causationId: "e1" }, createdAt: 1000, dueAt: 6000, ...change,
 });
 
 export function notificationsRepositoryContract(name: string, make: () => NotificationsRepository | Promise<NotificationsRepository>) {
@@ -180,5 +190,53 @@ export function notificationsRepositoryContract(name: string, make: () => Notifi
     await store.recordMail("default", { failedAt: 150, failure: "older" });
     assert.equal((await store.mailState("default"))?.failure, "535 Authentication failed");
     assert.deepEqual(await store.mailState(""), { scope: "", failedAt: 50, failure: "No route" });
+  });
+
+  test(`${name}: a mention is held once per person and key, listed for its author by when it is due, and taken back until telling begins (MN1)`, async () => {
+    const store = await make();
+    const bare = pending("m2", { key: "place:todos.todo:t1", resource: { type: "todos.todo", id: "t1" }, anchor: undefined, readable: false, author: "", dueAt: 5000, origin: { actor: { id: "system", name: "system", kind: "system" }, requestId: "r2" } });
+    delete bare.anchor;
+    assert.equal(await store.holdMention(pending("m1")), true);
+    assert.equal(await store.holdMention(bare), true);
+    assert.equal(await store.holdMention(pending("m3", { dueAt: 4000 })), true);
+    // The same person under the same key is held once; another person, or another organization, is another.
+    assert.equal(await store.holdMention(pending("m9", { key: pending("m1").key })), false);
+    assert.equal(await store.holdMention(pending("m4", { key: pending("m1").key, user: "carol" })), true);
+    assert.equal(await store.holdMention(pending("m5", { key: pending("m1").key, workspace: "other" })), true);
+    assert.deepEqual(await store.pendingMention("default", "m1"), pending("m1"));
+    assert.deepEqual(await store.pendingMention("default", "m2"), bare);
+    assert.equal(await store.pendingMention("default", "m9"), undefined);
+    assert.equal(await store.pendingMention("other", "m1"), undefined);
+    assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m3", "m1", "m4"]);
+    assert.deepEqual((await store.pendingMentions("other", "ada")).map((entry) => entry.id), ["m5"]);
+    assert.deepEqual(await store.pendingMentions("default", "bob"), []);
+
+    // Being told: marked once, from then on neither listed nor taken back, and the first mark stays.
+    assert.deepEqual(await store.claimMention("default", "m3", 4100), pending("m3", { dueAt: 4000, claimedAt: 4100 }));
+    assert.deepEqual(await store.claimMention("default", "m3", 4900), pending("m3", { dueAt: 4000, claimedAt: 4100 }));
+    assert.equal(await store.claimMention("default", "nowhere", 1), undefined);
+    assert.deepEqual((await store.pendingMentions("default", "ada")).map((entry) => entry.id), ["m1", "m4"]);
+    assert.deepEqual(await store.dropMentions("default", { id: "m3" }), []);
+    await store.finishMention("default", "m3");
+    assert.equal(await store.pendingMention("default", "m3"), undefined);
+
+    // Taking back: by id for its author alone, by place for one person, by place for everyone; never without a match.
+    assert.deepEqual(await store.dropMentions("default", {}), []);
+    assert.deepEqual(await store.dropMentions("default", { id: "m1", author: "bob" }), []);
+    assert.deepEqual(await store.dropMentions("default", { key: pending("m1").key, user: "carol" }), [pending("m4", { key: pending("m1").key, user: "carol" })]);
+    assert.deepEqual((await store.dropMentions("default", { key: pending("m1").key })).map((entry) => entry.id), ["m1"]);
+    assert.deepEqual((await store.dropMentions("default", { id: "m2", author: "" })).map((entry) => entry.id), ["m2"]);
+    assert.deepEqual((await store.pendingMentions("other", "ada")).map((entry) => entry.id), ["m5"]);
+
+    // Told before under a key: a mention there has nothing more to tell.
+    assert.equal(await store.told("default", "bob", "key-n1"), false);
+    await store.add(notification("n1"));
+    assert.equal(await store.told("default", "bob", "key-n1"), true);
+    assert.equal(await store.told("default", "carol", "key-n1"), false);
+    assert.equal(await store.told("other", "bob", "key-n1"), false);
+
+    // Held in a transaction that fails, it is not held.
+    await assert.rejects(store.atomically(async (inside) => { await inside.holdMention(pending("m7")); throw new Error("no"); }), /no/);
+    assert.equal(await store.pendingMention("default", "m7"), undefined);
   });
 }

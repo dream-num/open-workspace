@@ -1,5 +1,5 @@
 import type { AttentionDecidedVia, AttentionLevel, AttentionState } from "@open-workspace/core/attention";
-import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
 import { token } from "@open-workspace/server-core/module";
 
 /*
@@ -34,6 +34,44 @@ export interface StoredNotification {
    * not in its person's list and not counted. Absent, it is listed.
    */
   listed?: false;
+}
+
+/**
+ * A mention held before its person is told (MN1, decision 0094): what would have been told at once is kept with when
+ * it is due, so that a restart loses nothing and its author can take it back until then. One is held per
+ * organization, person and key, as one notification is kept: holding and telling rest on the same key.
+ */
+export interface StoredPendingMention {
+  id: string;
+  workspace: string;
+  /** Whom it names, who is told when it is due. */
+  user: string;
+  /** Who made it and may undo it. Empty when nobody may, as for a mention the workspace itself made. */
+  author: string;
+  /** The business key the notification will be kept under. */
+  key: string;
+  app: string;
+  /** Where it was made: asked about again when it is due, since a mention grants nothing (PEO-005). */
+  resource?: { type: string; id: string };
+  anchor?: { kind: string; id: string };
+  /** Whether the person could read the place when the mention was made. */
+  readable: boolean;
+  /** What is told when the delay ends, as it would have been told at once. */
+  request: NotificationRequest;
+  /** Who caused it and the ids its event carried, for the notification's own events when it is told. */
+  origin: { actor: { id: string; name: string; kind: "person" | "agent" | "service" | "system" }; requestId: string; correlationId?: string; causationId?: string };
+  createdAt: number;
+  dueAt: number;
+  /** When telling began. From then on it cannot be taken back, and another attempt goes on where the first stopped. */
+  claimedAt?: number;
+}
+
+/** Which held mentions to take back: one by id, those of one place, of one person there, or only its author's. */
+export interface PendingMentionMatch {
+  id?: string;
+  author?: string;
+  key?: string;
+  user?: string;
 }
 
 /** A notice an administrator sent (K3): written once, in one language, and told to each person in theirs. */
@@ -247,6 +285,23 @@ export interface NotificationsRepository {
   deliveries(notification: string): Promise<StoredDelivery[]>;
   /** Records one, replacing an earlier one of the same notification and device. */
   putDelivery(delivery: StoredDelivery): Promise<void>;
+
+  /** Whether this person was told under this key before, read or not: then a mention there tells them nothing more. */
+  told(workspace: string, user: string, key: string): Promise<boolean>;
+  /** Holds a mention unless one is held for its person under its key already; answers whether it was kept. */
+  holdMention(pending: StoredPendingMention): Promise<boolean>;
+  pendingMention(workspace: string, id: string): Promise<StoredPendingMention | undefined>;
+  /** The mentions an author made that are still held and not being told, the soonest due first. */
+  pendingMentions(workspace: string, author: string): Promise<StoredPendingMention[]>;
+  /**
+   * Marks a held mention as being told, at `at` unless it was marked before, and answers it; nothing when it is no
+   * longer held. A mention marked so is told exactly once: it can no longer be taken back.
+   */
+  claimMention(workspace: string, id: string, at: number): Promise<StoredPendingMention | undefined>;
+  /** Takes back the held mentions that match and are not being told; answers them. A match without any field takes none. */
+  dropMentions(workspace: string, match: PendingMentionMatch): Promise<StoredPendingMention[]>;
+  /** Forgets a held mention once it was told or found not to be told. */
+  finishMention(workspace: string, id: string): Promise<void>;
 
   /** Keeps a notice, or its new state. */
   putNotice(notice: StoredNotice): Promise<void>;

@@ -10,6 +10,7 @@ import type {
   StoredNotice,
   StoredNotification,
   StoredP0CapAlert,
+  StoredPendingMention,
   StoredPreference,
 } from "./repository.ts";
 
@@ -27,6 +28,7 @@ export function memoryNotifications(): NotificationsRepository {
     attentionPreferences: [] as StoredAttentionPreferences[],
     attentionMetrics: [] as StoredAttentionMetricEvent[],
     p0CapAlerts: [] as StoredP0CapAlert[],
+    pendingMentions: [] as StoredPendingMention[],
   };
   const copy = <T>(value: T): T => structuredClone(value);
   const newest = (left: StoredNotification, right: StoredNotification) => right.at - left.at || right.id.localeCompare(left.id);
@@ -260,6 +262,33 @@ export function memoryNotifications(): NotificationsRepository {
       found.acknowledgedBy = actorId;
       return copy(found);
     },
+    async told(workspace, user, key) { return state.notifications.some((entry) => entry.workspace === workspace && entry.user === user && entry.key === key); },
+    async holdMention(pending) {
+      if (state.pendingMentions.some((entry) => entry.workspace === pending.workspace && entry.user === pending.user && entry.key === pending.key)) return false;
+      state.pendingMentions.push(copy(pending));
+      return true;
+    },
+    async pendingMention(workspace, id) { const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.id === id); return found && copy(found); },
+    async pendingMentions(workspace, author) {
+      return state.pendingMentions.filter((entry) => entry.workspace === workspace && entry.author === author && entry.claimedAt === undefined)
+        .sort((left, right) => left.dueAt - right.dueAt || left.id.localeCompare(right.id)).map(copy);
+    },
+    async claimMention(workspace, id, at) {
+      const found = state.pendingMentions.find((entry) => entry.workspace === workspace && entry.id === id);
+      if (!found) return undefined;
+      found.claimedAt ??= at;
+      return copy(found);
+    },
+    async dropMentions(workspace, match) {
+      if (match.id === undefined && match.author === undefined && match.key === undefined && match.user === undefined) return [];
+      const matches = (entry: StoredPendingMention) => entry.workspace === workspace && entry.claimedAt === undefined
+        && (match.id === undefined || entry.id === match.id) && (match.author === undefined || entry.author === match.author)
+        && (match.key === undefined || entry.key === match.key) && (match.user === undefined || entry.user === match.user);
+      const dropped = state.pendingMentions.filter(matches).sort((left, right) => left.id.localeCompare(right.id));
+      state.pendingMentions = state.pendingMentions.filter((entry) => !matches(entry));
+      return dropped.map(copy);
+    },
+    async finishMention(workspace, id) { state.pendingMentions = state.pendingMentions.filter((entry) => !(entry.workspace === workspace && entry.id === id)); },
     async atomically(change) {
       const before = structuredClone(state);
       try { return await change(store); } catch (error) { state = before; throw error; }

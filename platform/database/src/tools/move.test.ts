@@ -1357,6 +1357,12 @@ async function seeded() {
   await notifications.putPreference({ workspace: "default", user: "u-ada", app: "chat", inApp: true, push: false, changedAt: now });
   await notifications.putDevice({ id: "d1", workspace: "default", user: "u-ada", service: "apns", token: "token", voipToken: "voip", appId: "org.example.workspace", name: "Ada's iPhone", createdAt: now, seenAt: now });
   await notifications.putDelivery({ notification: "n1", device: "d1", state: "sent", at: now });
+  // A mention of hers whose person is not told yet: it is still held, and still due, after the move (MN1).
+  await notifications.holdMention({
+    id: "pm1", workspace: "default", user: "u-bob", author: "u-ada", key: "place:drive.file:f1:comment:c2", app: "office", resource: { type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: "c2" },
+    readable: true, request: { recipients: ["u-bob"], app: "office", category: "mention", key: "place:drive.file:f1:comment:c2", title: { id: "notifications.mention.title", params: { actor: { person: "u-ada" }, where: "comment" } } },
+    origin: { actor: { id: "u-ada", name: "Ada", kind: "person" }, requestId: "r-move" }, createdAt: now, dueAt: now + 5_000,
+  });
   await notifications.putAttentionItem({
     workspaceId: "default", id: "n1", userId: "u-ada", app: "office", kind: "notifications.mention",
     level: "P1", baseLevel: "P2", levelReason: "Mentioned in Q4 budget review", decision: true, state: "presented",
@@ -1632,6 +1638,7 @@ function expectedTables() {
     { table: "ai_feedback_user_prefs", rows: 1 }, { table: "ai_output_registry", rows: 1 }, { table: "chat_platform_output_links", rows: 1 },
     { table: "notifications", rows: 1 }, { table: "notification_preferences", rows: 1 }, { table: "notification_devices", rows: 1 }, { table: "notification_deliveries", rows: 1 },
     { table: "notification_notices", rows: 0 }, { table: "notification_mail_state", rows: 0 },
+    { table: "notification_pending_mentions", rows: 1 },
     { table: "notifications_attention_items", rows: 1 }, { table: "notifications_attention_history", rows: 1 },
     { table: "notifications_attention_preferences", rows: 1 }, { table: "notifications_attention_metrics_events", rows: 1 },
     { table: "notifications_p0_cap_alerts", rows: 1 },
@@ -2167,6 +2174,8 @@ test("a moved installation reads the same in PostgreSQL, and every table has its
   assert.deepEqual(await toldMoved.preferences("default", "u-ada"), await toldBefore.preferences("default", "u-ada"));
   assert.deepEqual(await toldMoved.devices("default", "u-ada"), await toldBefore.devices("default", "u-ada"));
   assert.deepEqual(await toldMoved.deliveries("n1"), await toldBefore.deliveries("n1"));
+  assert.deepEqual(await toldMoved.pendingMentions("default", "u-ada"), await toldBefore.pendingMentions("default", "u-ada"));
+  assert.equal((await toldMoved.pendingMention("default", "pm1"))?.dueAt, now + 5_000);
   assert.deepEqual(await toldMoved.getAttentionItem("default", "n1"), await toldBefore.getAttentionItem("default", "n1"));
   assert.deepEqual(await toldMoved.listAttentionHistory("default", "n1"), await toldBefore.listAttentionHistory("default", "n1"));
   assert.deepEqual(await toldMoved.getAttentionPreferences("default", "u-ada"), await toldBefore.getAttentionPreferences("default", "u-ada"));

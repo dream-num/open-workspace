@@ -23,7 +23,8 @@ import {
 } from "../schema/attention.ts";
 import {
   deliveryRow, deliveryValues, deviceColumns, deviceRow, deviceValues, mailStateRow, noticeColumns, noticeRow, noticeValues, notificationColumnCount, notificationColumns,
-  notificationRow, notificationValues, preferenceRow, preferenceValues, type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PreferenceRow,
+  notificationRow, notificationValues, pendingMentionColumnCount, pendingMentionColumns, pendingMentionRow, pendingMentionValues, preferenceRow, preferenceValues,
+  type DeliveryRow, type DeviceRow, type MailStateRow, type NoticeRow, type NotificationRow, type PendingMentionRow, type PreferenceRow,
 } from "../schema/notifications.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -57,6 +58,13 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
   const putNotice = sql(`INSERT INTO notification_notices (${noticeColumns}) VALUES (${marks(13)})
     ON CONFLICT (id) DO UPDATE SET state = excluded.state, recipients = excluded.recipients, sent_at = excluded.sent_at, detail = excluded.detail,
       audience = excluded.audience, channels = excluded.channels, title = excluded.title, body = excluded.body, urgency = excluded.urgency`);
+  const told = sql("SELECT 1 AS n FROM notifications WHERE workspace_id = ? AND user_id = ? AND notification_key = ?");
+  const holdMention = sql(`INSERT INTO notification_pending_mentions (${pendingMentionColumns}) VALUES (${marks(pendingMentionColumnCount)})
+    ON CONFLICT (workspace_id, user_id, notification_key) DO NOTHING`);
+  const pendingMention = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND id = ?");
+  const pendingMentions = sql("SELECT * FROM notification_pending_mentions WHERE workspace_id = ? AND author_id = ? AND claimed_at IS NULL ORDER BY due_at, id");
+  const claimMention = sql("UPDATE notification_pending_mentions SET claimed_at = COALESCE(claimed_at, ?) WHERE workspace_id = ? AND id = ?");
+  const finishMention = sql("DELETE FROM notification_pending_mentions WHERE workspace_id = ? AND id = ?");
   const notice = sql("SELECT * FROM notification_notices WHERE workspace_id = ? AND id = ?");
   const mailState = sql("SELECT * FROM notification_mail_state WHERE scope = ?");
   const mailSent = sql(`INSERT INTO notification_mail_state (scope, sent_at) VALUES (?, ?)
@@ -146,6 +154,28 @@ export function sqliteNotifications(database: SqliteDatabase): NotificationsRepo
     },
     deliveries: (notification) => (deliveries.all(notification) as DeliveryRow[]).map(deliveryRow),
     putDelivery: (entry) => void putDelivery.run(...deliveryValues(entry)),
+    told: (workspace, user, key) => told.get(workspace, user, key) !== undefined,
+    holdMention: (entry) => holdMention.run(...pendingMentionValues(entry)).changes === 1,
+    pendingMention: (workspace, id) => { const row = pendingMention.get(workspace, id) as PendingMentionRow | undefined; return row && pendingMentionRow(row); },
+    pendingMentions: (workspace, author) => (pendingMentions.all(workspace, author) as PendingMentionRow[]).map(pendingMentionRow),
+    claimMention: (workspace, id, at) => {
+      claimMention.run(at, workspace, id);
+      const row = pendingMention.get(workspace, id) as PendingMentionRow | undefined;
+      return row && pendingMentionRow(row);
+    },
+    dropMentions: (workspace, match) => {
+      const where = ["workspace_id = ?", "claimed_at IS NULL"];
+      const values: string[] = [workspace];
+      for (const [column, value] of [["id", match.id], ["author_id", match.author], ["notification_key", match.key], ["user_id", match.user]] as const) {
+        if (value === undefined) continue;
+        where.push(`${column} = ?`);
+        values.push(value);
+      }
+      if (values.length === 1) return [];
+      return (sql(`DELETE FROM notification_pending_mentions WHERE ${where.join(" AND ")} RETURNING *`).all(...values) as PendingMentionRow[])
+        .map(pendingMentionRow).sort((left, right) => left.id.localeCompare(right.id));
+    },
+    finishMention: (workspace, id) => void finishMention.run(workspace, id),
     putNotice: (entry) => void putNotice.run(...noticeValues(entry)),
     notice: (workspace, id) => { const row = notice.get(workspace, id) as NoticeRow | undefined; return row && noticeRow(row); },
     notices: (workspace, { before, limit }) => {

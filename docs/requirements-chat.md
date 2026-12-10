@@ -364,7 +364,7 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 
 ### 4.2 Captures from the composer: screenshots, screen recordings and video messages (CP1, VM1)
 
-One capture source serves Meet's screen sharing and Chat's captures, so that a desktop shell later replaces one folder ([decision 0093](decisions/0093-chat-captures-beyond-google-chat.md)). Google Chat has video messages and neither a screenshot tool nor a screen recorder; those two are extensions, marked so in [ui/chat.md](ui/chat.md#capture-screenshots-and-screen-recordings-cp1). The stage of a decision they serve is `discuss`: what is on a screen is shown to the people deciding, where they are talking.
+One capture source serves Meet's screen sharing and Chat's captures, so that a desktop shell later replaces one folder ([decision 0093](decisions/0093-chat-captures-beyond-google-chat.md)). Google Chat has video messages and neither a screenshot tool nor a screen recorder; those two are extensions, marked so in [ui/chat.md](ui/chat.md#capture-screenshots-and-screen-recordings-cp1), and are drawn from Material Design 3's components with Material Symbols. The stage of a decision they serve is `discuss`: what is on a screen is shown to the people deciding, where they are talking.
 
 | Id | Priority | Requirement |
 | --- | --- | --- |

@@ -391,6 +391,8 @@ export const DEFAULT_MAIL_UNDO_SECONDS: MailUndoSeconds = 15;
 export const MAIL_UNDO_MS = DEFAULT_MAIL_UNDO_SECONDS * 1000;
 
 export interface MailUndoPreference {
+  workspace: string;
+  member: string;
   organizationSeconds: MailUndoSeconds;
   personalSeconds: MailUndoSeconds | null;
   effectiveSeconds: MailUndoSeconds;

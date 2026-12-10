@@ -21,6 +21,7 @@ import type { Capability } from "@open-workspace/server-core/capabilities";
 import type { MailAccounts } from "./accounts.ts";
 import type { MailAi } from "./ai.ts";
 import { resolveMailPartAnchor } from "./anchors.ts";
+import { undoSettingKey } from "./undo-preferences.ts";
 import { confirmedSend, type Mail } from "./service.ts";
 
 /*
@@ -215,7 +216,11 @@ const outcomeSchema: JsonSchema = {
 const undoField = { type: "boolean", description: "Hold a member's outgoing mail for the sender's configured cancellation window (15 seconds by default). Requires send. Organization workflows send immediately. Returns the server deadline and task instead of a delivery outcome." };
 const undoSeconds: JsonSchema = { type: "integer", enum: [...mailUndoSeconds] };
 const personalUndoSeconds: JsonSchema = { anyOf: [undoSeconds, { type: "null" }] };
-const undoPreferenceView: JsonSchema = { type: "object", required: ["organizationSeconds", "personalSeconds", "effectiveSeconds", "version"], properties: {
+const undoPreferenceResource = (_input: Input, context: ExecutionContext) => ({
+  targets: [{ workspace: context.workspace, type: "workspace.setting", id: undoSettingKey }], uses: [],
+});
+const undoPreferenceView: JsonSchema = { type: "object", required: ["workspace", "member", "organizationSeconds", "personalSeconds", "effectiveSeconds", "version"], properties: {
+  workspace: { type: "string" }, member: { type: "string" },
   organizationSeconds: undoSeconds, personalSeconds: personalUndoSeconds, effectiveSeconds: undoSeconds,
   version: { type: "integer" }, lockedReason: { type: "string" },
 } };
@@ -739,14 +744,16 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
       definition: { ...base, id: "mail.undo.preference.get", kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] },
         acts: [{ act: "read", resource: "workspace.setting" }], description: "Read your personal Undo Send preference, organization default, effective seconds and version.",
         input: empty, output: undoPreferenceView },
+      resources: undoPreferenceResource,
       run: (_input, context) => mail.undoPreference.get(context),
     },
     {
       definition: { ...base, id: "mail.undo.preference.update", kind: "command", effect: "write", idempotent: false, requires: { scopes: ["write"] },
         acts: [{ act: "change", resource: "workspace.setting" }], description: "Change your Undo Send interval for future submissions. Choose null to follow the organization.",
-        input: { type: "object", additionalProperties: false, required: ["seconds", "expectedVersion"],
-          properties: { seconds: personalUndoSeconds, expectedVersion: { type: "integer", minimum: 0 } } }, output: undoPreferenceView },
-      run: (input, context) => mail.undoPreference.update(context, input.seconds as MailUndoSeconds | null, Number(input.expectedVersion)),
+        input: { type: "object", additionalProperties: false, required: ["seconds", "expectedVersion", "expectedWorkspace", "expectedMember"],
+          properties: { expectedWorkspace: { type: "string", minLength: 1 }, expectedMember: { type: "string", minLength: 1 }, seconds: personalUndoSeconds, expectedVersion: { type: "integer", minimum: 0 } } }, output: undoPreferenceView },
+      resources: undoPreferenceResource,
+      run: (input, context) => mail.undoPreference.update(context, input.seconds as MailUndoSeconds | null, Number(input.expectedVersion), String(input.expectedWorkspace), String(input.expectedMember)),
     },
     // E2: drafts kept at the provider, folders and labels with their counts, archive and the Trash, new mail.
     {

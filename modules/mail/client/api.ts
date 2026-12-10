@@ -86,8 +86,8 @@ export const mailApi = {
   undo: (mailbox: string, send: string) => callCapability<{ cancelled: boolean }>("mail.outbox.undo", { mailbox, send }),
   retryHeld: (mailbox: string, send: string) => callCapability<HeldSend>("mail.outbox.retry", { mailbox, send }),
   undoPreference: () => callCapability<MailUndoPreference>("mail.undo.preference.get"),
-  setUndoPreference: (seconds: MailUndoSeconds | null, expectedVersion: number) =>
-    callCapability<MailUndoPreference>("mail.undo.preference.update", { seconds, expectedVersion }),
+  setUndoPreference: (seconds: MailUndoSeconds | null, saved: MailUndoPreference) =>
+    callCapability<MailUndoPreference>("mail.undo.preference.update", { seconds, expectedVersion: saved.version, expectedWorkspace: saved.workspace, expectedMember: saved.member }),
   heldStatus: (mailbox: string, send: string) => callCapability<{ state: string; outcome?: SendOutcome; error?: string; uncertain?: boolean }>("mail.outbox.get", { mailbox, send }),
   discardDraft: (mailbox: string, draft: string) => callCapability("mail.draft.discard", { mailbox, draft }),
   folders: (mailbox: string) => callCapability<MailFolderList>("mail.folder.list", { mailbox }),

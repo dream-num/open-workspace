@@ -260,6 +260,7 @@ export default {
   "mail.web.mailboxOf": "{address} 的邮件",
   "mail.web.checkDelivery": "邮箱服务尚未确认投递结果。可以用原邮件再次核对。",
   "mail.undo.title": "撤销发送",
+  "mail.undo.sessionChanged": "工作区或账号已切换。请刷新邮件页面后再修改设置。",
   "mail.undo.period": "可撤销时长",
   "mail.undo.inherit": "跟随组织（{seconds} 秒）",
   "mail.undo.seconds": "{seconds} 秒",

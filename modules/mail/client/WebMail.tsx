@@ -1063,7 +1063,7 @@ export default function WebMail({ app, route }: AppPageProps) {
   const dialog = settingsDialog && current?.address === settingsDialog.mailbox
     ? <Suspense fallback={null}>{settingsDialog.type === "vacation"
       ? <VacationDialog key={current.address} mailbox={current.address} zone={readerZone} onClose={closeSettings}/>
-      : settingsDialog.type === "undo" ? <UndoPreferenceDialog onClose={closeSettings}/>
+      : settingsDialog.type === "undo" ? <UndoPreferenceDialog workspace={organization} member={me} onClose={closeSettings}/>
       : settingsDialog.type === "signature" ? <SignatureDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>
       : settingsDialog.type === "blocked" ? <BlockedSendersDialog key={current.address} mailbox={current.address} onClose={closeSettings} onChanged={() => setFolderVersion(version => version + 1)}/>
       : settingsDialog.type === "access" ? <ClientAccessDialog key={current.address} mailbox={current.address} onClose={closeSettings}/>

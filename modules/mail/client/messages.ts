@@ -257,6 +257,7 @@ export default {
   "mail.web.mailboxOf": "Mail of {address}",
   "mail.web.checkDelivery": "The mail provider has not confirmed delivery. Check again using the original message.",
   "mail.undo.title": "Undo Send",
+  "mail.undo.sessionChanged": "Your workspace or account changed. Reload Mail to edit these settings.",
   "mail.undo.period": "Cancellation period",
   "mail.undo.inherit": "Follow organization ({seconds} seconds)",
   "mail.undo.seconds": "{seconds} seconds",

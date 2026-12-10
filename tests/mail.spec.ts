@@ -119,7 +119,8 @@ test("an administrator sets the Undo Send period and a member can override it or
     await expect(period).toHaveValue("");
     await expect(period.locator("option:checked")).toHaveText("Follow organization (20 seconds)");
     await expect(period.getByRole("option")).toHaveText(["Follow organization (20 seconds)", "5 seconds", "10 seconds", "15 seconds", "20 seconds", "30 seconds"]);
-    await test.info().attach("undo-period-desktop", { body: await dialog.screenshot(), contentType: "image/png" });
+    await dialog.screenshot({ path: test.info().outputPath("undo-period-desktop.png") });
+    await test.info().attach("undo-period-desktop", { path: test.info().outputPath("undo-period-desktop.png"), contentType: "image/png" });
     await period.selectOption("5");
     await save.click();
     await expect(dialog).toHaveCount(0);
@@ -132,7 +133,8 @@ test("an administrator sets the Undo Send period and a member can override it or
     const bounds = await dialog.boundingBox();
     expect(bounds!.x).toBeGreaterThanOrEqual(0);
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
-    await test.info().attach("undo-period-phone", { body: await dialog.screenshot(), contentType: "image/png" });
+    await dialog.screenshot({ path: test.info().outputPath("undo-period-phone.png") });
+    await test.info().attach("undo-period-phone", { path: test.info().outputPath("undo-period-phone.png"), contentType: "image/png" });
     await period.selectOption("");
     await save.click();
     await expect(dialog).toHaveCount(0);

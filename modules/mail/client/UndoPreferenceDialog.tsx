@@ -7,8 +7,9 @@ import { mailUndoSeconds, type MailUndoPreference, type MailUndoSeconds } from "
 import { mailApi } from "./api";
 import "./vacation.css";
 
-export default function UndoPreferenceDialog({ onClose }: { onClose(): void }) {
+export default function UndoPreferenceDialog({ workspace, member, onClose }: { workspace: string; member: string; onClose(): void }) {
   const t = useT(), dialog = useRef<HTMLDialogElement>(null);
+  const sessionChanged = t("mail.undo.sessionChanged");
   const [saved, setSaved] = useState<MailUndoPreference>(), [seconds, setSeconds] = useState<MailUndoSeconds | null>(null);
   const [reload, setReload] = useState(0), [saving, setSaving] = useState(false);
   const [error, setError] = useState(""), [stale, setStale] = useState(false);
@@ -20,15 +21,17 @@ export default function UndoPreferenceDialog({ onClose }: { onClose(): void }) {
     let active = true;
     setSaved(undefined); setError(""); setStale(false);
     void mailApi.undoPreference().then(value => {
-      if (active) { setSaved(value); setSeconds(value.lockedReason ? null : value.personalSeconds); }
+      if (!active) return;
+      if (value.workspace !== workspace || value.member !== member) { setError(sessionChanged); return; }
+      setSaved(value); setSeconds(value.lockedReason ? null : value.personalSeconds);
     }, failure => { if (active) setError(errorText(failure)); });
     return () => { active = false; };
-  }, [reload]);
+  }, [reload, workspace, member, sessionChanged]);
   async function save() {
     if (!saved || saving || saved.lockedReason || stale) return;
     setSaving(true); setError("");
     try {
-      await mailApi.setUndoPreference(seconds, saved.version);
+      await mailApi.setUndoPreference(seconds, saved);
       if (dialog.current?.open) onClose();
     } catch (failure) {
       setStale(failure instanceof CapabilityRefusal && (failure.code === "conflict" || failure.code === "forbidden"));

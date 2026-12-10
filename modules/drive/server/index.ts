@@ -496,9 +496,17 @@ export const files: ServerModule = {
     firstSweep.unref?.();
     // Once an hour the worker removes the parts no content has used for the organization's period of grace (OD2):
     // only where the worker runs, as the other periodic work of modules, and on every machine that runs it.
-    const sweepUnusedParts = () => unused.sweep()
-      .then((done) => { if (done.parts) app.log.info(done, "Unused parts of files were removed."); })
-      .catch((error: unknown) => app.log.warn({ err: error }, "The removal of unused parts did not finish."));
+    // A pass that takes longer than the hour, as the first after many periods end at once may, is not overlapped by
+    // the next one in this process.
+    let passing = false;
+    const sweepUnusedParts = () => {
+      if (passing) return;
+      passing = true;
+      unused.sweep()
+        .then((done) => { if (done.parts) app.log.info(done, "Unused parts of files were removed."); })
+        .catch((error: unknown) => app.log.warn({ err: error }, "The removal of unused parts did not finish."))
+        .finally(() => { passing = false; });
+    };
     const unusedSweeping = config.worker !== "off" ? setInterval(sweepUnusedParts, 60 * 60 * 1000) : undefined;
     const firstUnusedSweep = config.worker !== "off" ? setTimeout(sweepUnusedParts, 2 * 60 * 1000) : undefined;
     unusedSweeping?.unref?.();

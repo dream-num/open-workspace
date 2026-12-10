@@ -686,7 +686,7 @@ export function createFormsService(options: FormsServiceOptions) {
         : tpl ? structuredClone(tpl.questions) : defaults.questions;
       const theme: FormTheme = { ...defaultTheme(), ...(tpl?.theme ?? {}), ...(input.theme ?? {}) };
       const quizConfig: FormQuizConfig = { ...defaultQuizConfig(), ...(tpl?.quizConfig ?? {}), ...(input.quizConfig ?? {}) };
-      const publishing: FormPublishing = { ...defaultPublishing(), ...(input.publishing ?? {}) };
+      const publishing: FormPublishing = { ...defaultPublishing(), ...(tpl?.publishing ?? {}), ...(input.publishing ?? {}) };
       const postSubmit: FormPostSubmit = { ...defaultPostSubmit(), ...(tpl?.postSubmit ?? {}), ...(input.postSubmit ?? {}) };
 
       const structureIssues = validateFormStructure({ sections, questions, theme });
@@ -847,6 +847,7 @@ export function createFormsService(options: FormsServiceOptions) {
       role: "editor" | "reader" | "respondent";
       responseCount?: number;
       quizEnabled: boolean;
+      themeAccentColor?: string;
       publicToken?: string | null;
       updatedAt: number;
       createdAt: number;
@@ -871,6 +872,7 @@ export function createFormsService(options: FormsServiceOptions) {
             role: canEdit ? "editor" as const : "reader" as const,
             responseCount,
             quizEnabled: f.quizConfig.enabled,
+            themeAccentColor: f.theme.accentColor,
             publicToken: canEdit ? (f.publicToken ?? null) : null,
             updatedAt: f.updatedAt,
             createdAt: f.createdAt,
@@ -886,6 +888,7 @@ export function createFormsService(options: FormsServiceOptions) {
             status: f.status,
             role: "respondent" as const,
             quizEnabled: f.quizConfig.enabled,
+            themeAccentColor: f.theme.accentColor,
             updatedAt: f.updatedAt,
             createdAt: f.createdAt,
           });
@@ -989,6 +992,14 @@ export function createFormsService(options: FormsServiceOptions) {
           ...(updated.linkedSheetFileId ? { linkedSheetFileId: updated.linkedSheetFileId } : {}),
         }, { subject: updated.id });
       });
+
+      if (nextTitle !== existing.title && documents.rename) {
+        const renamed = await documents.rename(callerOf(context), existing.fileId, nextTitle).then(() => true, () => false);
+        if (!renamed) {
+          const ownerId = await resolveBaseOwnerId(existing.workspaceId, existing.fileId, existing.createdBy);
+          await documents.rename(callerOf(ownerContextOf(existing.workspaceId, ownerId, context)), existing.fileId, nextTitle).catch(() => undefined);
+        }
+      }
 
       return updated;
     },

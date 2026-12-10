@@ -279,6 +279,7 @@ export interface FormTemplateDefinition {
   sections: FormSection[];
   questions: FormQuestion[];
   quizConfig: FormQuizConfig;
+  publishing?: Partial<FormPublishing>;
   postSubmit: FormPostSubmit;
 }
 

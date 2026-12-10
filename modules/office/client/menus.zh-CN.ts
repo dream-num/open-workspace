@@ -1,6 +1,8 @@
 // The editors' menus and toolbars in Simplified Chinese, under `office.menu.<entry id>`.
 // Written by the catalog generator of G3.1; kept by hand from now on.
 export default {
+  "office.menu.action.form.create": "创建表单",
+  "office.menu.action.form.open": "打开表单",
   "office.menu.action.present": "幻灯片放映",
   "office.menu.arrange": "排列",
   "office.menu.arrange.align": "对齐",
@@ -447,6 +449,8 @@ export default {
   "office.menu.tools.mode.select": "选择",
   "office.menu.tools.mode.strikeout": "删除线",
   "office.menu.tools.mode.underline": "下划线",
+  "office.menu.tools.form.create": "从多维表格创建表单",
+  "office.menu.tools.form.open": "打开关联表单",
   "office.menu.tools.notifications": "通知设置",
   "office.menu.tools.spelling": "拼写检查",
   "office.menu.tools.translate.doc": "翻译文档",

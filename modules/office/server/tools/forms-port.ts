@@ -318,6 +318,16 @@ export function createOfficeFormsPort(options: {
                   existingNames.add(wantedName.toLowerCase());
                 } catch { /* keep existing valid name if SDK rejects rename */ }
               }
+              const desiredType = BASE_TYPE_MAP[item.type] ?? BaseFieldType.Text;
+              const isDesiredSelect = desiredType === BaseFieldType.SingleSelect || desiredType === BaseFieldType.MultiSelect;
+              if (field.getType() !== desiredType && field.getId() !== table.getPrimaryFieldId()) {
+                try {
+                  const nextConfig = isDesiredSelect
+                    ? { options: optionEntries(item.options ?? [], []).slice(0, MAX_AUTO_SELECT_OPTIONS) }
+                    : undefined;
+                  field.changeType(desiredType as Exclude<BaseFieldType, BaseFieldType.Formula>, nextConfig);
+                } catch { /* keep existing compatible field type if SDK refuses conversion */ }
+              }
               if ((field.getType() === BaseFieldType.SingleSelect || field.getType() === BaseFieldType.MultiSelect) && item.options?.length) {
                 const currentOpts = ((field.getConfig() as { options?: ({ id: string; name: string; color?: string } | string)[] }).options ?? [])
                   .map((o) => typeof o === "string" ? { id: o, name: o } : o);
@@ -426,6 +436,17 @@ export function createOfficeFormsPort(options: {
               }
             }
             cellValues[field.getId()] = toBaseCellValue(field, raw);
+          }
+
+          const primaryFieldId = table.getPrimaryFieldId();
+          if (primaryFieldId && !(primaryFieldId in cellValues)) {
+            const primaryField = table.getFieldById(primaryFieldId);
+            if (primaryField && primaryField.getType() === BaseFieldType.Text) {
+              const firstSummary = Object.values(input.valuesByFieldId)
+                .map((v) => (typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : ""))
+                .find((s) => s.length > 0);
+              cellValues[primaryFieldId] = (firstSummary ? firstSummary.replace(/[\r\n]+/g, " ").slice(0, 80) : `Response ${new Date().toISOString().slice(0, 16).replace("T", " ")}`) as BaseCellValue;
+            }
           }
 
           let recordId: string;

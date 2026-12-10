@@ -144,6 +144,7 @@ export const formTemplates: readonly FormTemplateDefinition[] = [
       { id: "q-blocker", sectionId: "sec-pulse", order: 1, type: "paragraph", title: "What is one thing leadership should unblock?", required: false },
     ],
     quizConfig: { enabled: false, releaseMode: "immediately", showMissedQuestions: false, showCorrectAnswers: false, showPointValues: false, lockRecordsOnGrade: true },
+    publishing: { anonymousInternal: true, limitOneResponse: true, collectIdentity: "do_not_collect" },
     postSubmit: { confirmationMessage: "Thank you for sharing anonymously.", sendCopyToRespondent: false, showSubmitAnother: false },
   },
 ];

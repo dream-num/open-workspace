@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
+import { SYSTEM_ACTOR } from "@open-workspace/core/context";
 import type { PendingMention, PendingMentions } from "@open-workspace/core/mention";
 import type { NotificationPage } from "@open-workspace/core/notification";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
@@ -62,7 +64,17 @@ async function workspace(context: TestContext, database: "sqlite" | "postgres", 
   const events = async (type: string): Promise<Held[]> => (await server.database.work.outbox.list({ workspace: "default", type, limit: 100 }))
     .map((event) => ({ type: event.type, subject: event.subject, data: event.data as Record<string, unknown> })).reverse();
   const delay = async (seconds: number, expectedVersion: number) => ok("admin.setting.change", { key: "notifications.mention.delaySeconds", value: seconds, expectedVersion }, hedy);
-  return { ...server, ok, tool, hedy, ada, bob, pending, list, events, delay };
+  /** Hands an event on to the notifications module once more, as a delivery tried again does, and waits until it was. */
+  const handOnAgain = async (event: string) => {
+    const id = randomUUID();
+    const at = Date.now();
+    await server.database.work.tasks.add({
+      id, workspace: "default", kind: "workspace.event.deliver", queue: "events", priority: "interactive", state: "queued", input: { event, subscriber: "notifications.sources" },
+      attempts: 0, maxAttempts: 8, runAfter: at, actor: SYSTEM_ACTOR, scopes: [], requestId: randomUUID(), correlationId: randomUUID(), cancelRequested: false, createdAt: at,
+    });
+    await until(() => server.database.work.tasks.get(id), (task) => task?.state === "done");
+  };
+  return { ...server, ok, tool, hedy, ada, bob, pending, list, events, delay, handOnAgain };
 }
 
 for (const database of ["sqlite", "postgres"] as const) {
@@ -199,7 +211,7 @@ test(database + ": To-dos gets the delay, the undo and the cancellation from its
 });
 
 test(database + ": Chat delivers the message at once and holds only the mention's own alert, which Undo or an edit takes back, for a name and for everyone", async (context) => {
-  const { person, ok, ada, bob, pending, list, delay } = await workspace(context, database);
+  const { person, ok, ada, bob, pending, list, delay, database: stores, handOnAgain } = await workspace(context, database);
   const grace = await person("grace", "member");
   await delay(DELAY_SECONDS, 0);
   const room = await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Launch", people: ["bob", "grace"] }, ada);
@@ -224,6 +236,15 @@ test(database + ": Chat delivers the message at once and holds only the mention'
   assert.deepEqual([await mentioning(bob), await mentioning(grace), await bell(grace), await bell(bob)], [[], [], ["message"], []]);
   // Ada undoes Bob's. When the delay ends Grace's mention is raised everywhere, and Bob's nowhere.
   await ok("notifications.mention.undo", { mention: held.find((entry) => entry.person.id === "bob")!.id }, ada);
+  // Chat said Bob's mention in two events, the alert and the mention; either handed on again after the Undo reopens
+  // nothing (the second review's B1).
+  const said = [
+    ...(await stores.work.outbox.list({ workspace: "default", type: "chat.alert.requested", limit: 100 })).filter((event) => (event.data as { person: string }).person === "bob"),
+    ...(await stores.work.outbox.list({ workspace: "default", type: "chat.mention.created", limit: 100 })).filter((event) => (event.data as { mention: { id: string } }).mention.id === "bob"),
+  ];
+  assert.equal(said.length, 2);
+  for (const event of said) await handOnAgain(event.id);
+  assert.deepEqual((await pending(ada)).mentions.filter((entry) => entry.person.id === "bob"), []);
   await until(() => chatTold(grace, sent.id), (reasons) => reasons.includes("mention"));
   await pastTheDelay();
   assert.deepEqual([(await unread(grace)).mentions, await mentioning(grace), await bell(grace)], [1, [sent.id], ["mention"]]);

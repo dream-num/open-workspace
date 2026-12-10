@@ -42,13 +42,18 @@ const envelope = (module: string, type: string, data: object, more: Partial<Even
 });
 const place = (user: string, comment: string) => ({ kind: "person", id: user, resource: { workspace: "default", type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: comment } });
 /** A module's mention of someone in a comment of a file, and its removal. */
-const mention = (user: string, more: { module?: string; comment?: string; readable?: boolean; author?: string } = {}) =>
+const mention = (user: string, more: { module?: string; comment?: string; readable?: boolean; author?: string; request?: string } = {}) =>
   envelope(more.module ?? "exchange", `${more.module ?? "exchange"}.mention.created`,
-    { mention: place(user, more.comment ?? "c1"), author: { id: more.author ?? "ada", kind: "person" }, readable: more.readable ?? true }, { actorid: more.author ?? "ada" });
+    { mention: place(user, more.comment ?? "c1"), author: { id: more.author ?? "ada", kind: "person" }, readable: more.readable ?? true },
+    { actorid: more.author ?? "ada", ...(more.request ? { requestid: more.request } : {}) });
 const removal = (user: string, comment = "c1") => envelope("exchange", "exchange.mention.removed", { mention: place(user, comment) });
 /** Chat asks for a mention's own alert apart from the message, which it delivered at once. */
-const chatAlert = (user: string, message = "m1") =>
-  envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user }, { subject: "room" });
+const chatAlert = (user: string, message = "m1", more: Partial<EventEnvelope> = {}) =>
+  envelope("chat", "chat.alert.requested", { conversation: "room", thread: null, message, person: user }, { subject: "room", ...more });
+/** Chat's mention event of the same message, which the request that sent it publishes beside the alert. */
+const chatMention = (user: string, message = "m1", more: Partial<EventEnvelope> = {}) => envelope("chat", "chat.mention.created", {
+  mention: { kind: "person", id: user, resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: message } }, author: { id: "ada", kind: "person" }, readable: true,
+}, { subject: "room", ...more });
 const chatNotice = (user: string, reason: string, message = "m1") =>
   envelope("chat", "chat.notification.created", { notification: randomUUID(), conversation: "room", thread: null, message, reason }, { subject: user });
 
@@ -341,6 +346,47 @@ test("a removal handled before its mention still wins, and an event handed on ag
   clock.now += 5000;
   await work();
   assert.equal((await titles("bob")).length, 2);
+});
+
+test("Chat: an Undo outlives the other event of the same mention, whichever of the two is handed on last, and a later request's mention is new", async () => {
+  const { holds, handle, clock, work, published, titles, members } = await setUp();
+  // The alert is handed on first, as it is published first; the mention event of the same message comes after the
+  // Undo, and once more. Then the other way round.
+  const orders = [[chatAlert("bob", "m1", { requestid: "send-m1" }), chatMention("bob", "m1", { requestid: "send-m1" })],
+    [chatMention("bob", "m2", { requestid: "send-m2" }), chatAlert("bob", "m2", { requestid: "send-m2" })]];
+  for (const [first, last] of orders) {
+    await handle(first);
+    const [held] = (await holds.pending(as("ada"))).mentions;
+    await holds.undo(as("ada"), held.id);
+    await handle(last);
+    await handle(last);
+    await handle(first);
+    assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  }
+  // Dropped when the delay ended, as Carol had left: her mention's other event reopens nothing once she is back.
+  members.delete("carol");
+  await handle(chatAlert("carol", "m3", { requestid: "send-m3" }));
+  clock.now += 60_000;
+  await work();
+  members.add("carol");
+  await handle(chatMention("carol", "m3", { requestid: "send-m3" }));
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual([await titles("bob"), await titles("carol")], [[], []]);
+  assert.deepEqual(await published("notifications.mention.told"), []);
+  assert.deepEqual((await published("notifications.mention.dropped")).map((event) => (event.data as { reason: string }).reason), ["undone", "undone", "access"]);
+  assert.equal((await published("notifications.mention.held")).length, 3);
+  // Written again by a later request, a name undone before is a new mention: held again, and told.
+  await handle(mention("bob", { comment: "c9", request: "first" }));
+  await holds.undo(as("ada"), (await holds.pending(as("ada"))).mentions[0].id);
+  await handle(mention("bob", { comment: "c9", request: "first" }));
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  await handle(mention("bob", { comment: "c9", request: "second" }));
+  assert.equal((await holds.pending(as("ada"))).mentions.length, 1);
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in a comment"]);
 });
 
 test("with no delay a removal handled first still wins, and the mention's own app hears that the person was told", async () => {

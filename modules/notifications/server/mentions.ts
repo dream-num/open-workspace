@@ -25,7 +25,9 @@ import type { NotificationsRepository, StoredPendingMention } from "./repository
  * - Events are handed on at least once and in no order. A row therefore outlives its mention, with the order of the
  *   newest event applied to it (the event's place in the outbox): a mention's event that is not newer than what the
  *   row has seen changes nothing. So a removal handled before its mention still wins, since it leaves a row the
- *   mention is older than, and an event handed on again after an undo or a telling reopens nothing.
+ *   mention is older than, and an event handed on again after an undo or a telling reopens nothing. What one request
+ *   published about one person at one place is one mention, though it may be two events (Chat asks for the alert and
+ *   publishes the mention): once undone, or dropped when the delay ended, neither reopens it, whichever comes last.
  * - When the delay ends, the task marks the row as being told, from which moment it can no longer be taken back, asks
  *   once more whether the person still belongs to the organization and may still read the place (a mention grants
  *   nothing, PEO-005), and tells them through the same `notify` as everything else. If that cannot be asked now the
@@ -235,8 +237,13 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
         const everyone = await store.mentionOf(workspace, "", request.key);
         if (everyone && order <= everyone.order) return "nothing" as const;
         const kept = await store.mentionOf(workspace, mention.person, request.key);
-        // Handed on again, or older than the removal handled before it: nothing. Held or told already: once is enough.
-        if (kept && (order <= kept.order || kept.state !== "dropped")) return "kept" as const;
+        if (!kept) return undefined;
+        // Held or told already: once is enough. Handed on again, or older than the removal handled before it: nothing.
+        if (kept.state !== "dropped" || order <= kept.order) return "kept" as const;
+        // Another event of the mention the row was made from: one request names a person at a place once, though a
+        // module may say so in two events (Chat asks for the alert and publishes the mention). An Undo, or a drop when
+        // the delay ended, has no order of its own among the events, so a later one of them is no newer mention.
+        if (kept.origin.requestId === context.requestId && (kept.reason === "undone" || kept.reason === "access")) return "kept" as const;
         return undefined;
       };
       if (seconds <= 0) {
@@ -272,7 +279,8 @@ export function createMentionHolds(options: MentionHoldOptions): MentionHolds {
             await tell(context, mentionHoldEventTypes.dropped, row.author, { mention: row.id, person: row.user, reason, ...placeOf(row) });
             dropped.push(row.id);
           } else if (row.state === "dropped") {
-            await store.putMention({ ...row, order });
+            // The newest event applied to the row says why it ended now: a mention made after it is a newer one.
+            await store.putMention({ ...row, order, reason });
           }
         }
         // Remembered also where nothing is held yet: the mention's own event may be handled after this one.

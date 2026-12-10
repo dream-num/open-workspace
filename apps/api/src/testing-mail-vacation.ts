@@ -9,7 +9,7 @@ export async function qualifyVacation(t: TestContext, engine: "sqlite" | "postgr
   const pg = engine === "postgres" ? await startTestPostgres() : undefined;
   const fixture = await accountsServer(t, {
     WORKSPACE_MODULES: "organization,authorization,admin,localization,mail",
-    ...(mail.web && { WORKSPACE_WEB_ROOT: mail.web.root, WORKSPACE_URL: "http://127.0.0.1:" + mail.web.port }),
+    ...(mail.web && { WORKSPACE_WORKER: "embedded", WORKSPACE_WORKER_INTERVAL: "200", WORKSPACE_WEB_ROOT: mail.web.root, WORKSPACE_URL: "http://127.0.0.1:" + mail.web.port }),
     ...(pg ? { WORKSPACE_DATABASE: engine, WORKSPACE_DATABASE_URL: await pg.database() } : {}),
   }).finally(() => { if (pg) t.after(() => pg.stop()); });
   const { server, person, app, confirm, mcp, capability } = fixture;

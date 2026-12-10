@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Popover as Base } from "@base-ui/react/popover";
-import { useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type FocusEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 
 /*
  * The layers that open over a page: popover menus and dialogs, built on Base UI, which positions them inside
@@ -15,6 +15,19 @@ export interface PopoverProps {
   children: ReactNode;
   className?: string;
   title?: string;
+  /** Suppresses the native title and global plain tooltip when the trigger renders its own rich hover tooltip. */
+  customTooltip?: boolean;
+  /** Optional rich tooltip rendered inside the popover wrapper alongside the trigger. */
+  tooltip?: ReactNode;
+  /** ID of the visible tooltip element, wired to `aria-describedby` on the trigger while shown. */
+  describedBy?: string;
+  /** Notifies the caller whenever the popover opens or closes. */
+  onOpenChange?: (open: boolean) => void;
+  onTriggerPointerEnter?: (event: PointerEvent<HTMLButtonElement>) => void;
+  onTriggerPointerLeave?: (event: PointerEvent<HTMLButtonElement>) => void;
+  onTriggerPointerDown?: (event: PointerEvent<HTMLButtonElement>) => void;
+  onTriggerFocus?: (event: FocusEvent<HTMLButtonElement>) => void;
+  onTriggerBlur?: (event: FocusEvent<HTMLButtonElement>) => void;
   /** Which edge of the button the menu lines up with. The end, where most of these buttons sit, is the default. */
   align?: "start" | "center" | "end";
   /** The gap between the button and the menu. */
@@ -25,20 +38,54 @@ export interface PopoverProps {
   startOpen?: boolean;
 }
 
-export function PopoverMenu({ icon, label, children, className = "", title, align = "end", offset = 5, inset = 0, startOpen }: PopoverProps) {
+export function PopoverMenu({
+  icon, label, children, className = "", title, customTooltip, tooltip, describedBy, onOpenChange,
+  onTriggerPointerEnter, onTriggerPointerLeave, onTriggerPointerDown, onTriggerFocus, onTriggerBlur,
+  align = "end", offset = 5, inset = 0, startOpen,
+}: PopoverProps) {
   const [open, setOpen] = useState(Boolean(startOpen));
   const holder = useRef<HTMLSpanElement>(null);
-  return <Base.Root open={open} onOpenChange={setOpen}>
+  const onOpenChangeRef = useRef(onOpenChange);
+  onOpenChangeRef.current = onOpenChange;
+  useEffect(() => {
+    if (startOpen) onOpenChangeRef.current?.(true);
+  }, [startOpen]);
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
+  return <Base.Root open={open} onOpenChange={handleOpenChange}>
     <span ref={holder} className={`popover ${open ? "open" : ""} ${className}`}>
-      <Base.Trigger className="popover-trigger" aria-label={label} title={title ?? label}>{icon}</Base.Trigger>
+      <Base.Trigger
+        className="popover-trigger"
+        aria-label={label}
+        aria-describedby={describedBy}
+        title={customTooltip ? undefined : (title ?? label)}
+        data-ow-custom-tooltip={customTooltip ? "" : undefined}
+        onPointerEnter={onTriggerPointerEnter}
+        onPointerLeave={onTriggerPointerLeave}
+        onPointerDown={onTriggerPointerDown}
+        onFocus={onTriggerFocus}
+        onBlur={onTriggerBlur}
+      >{icon}</Base.Trigger>
+      {tooltip}
       {/* The menu stays inside its holder, so the styles a page gives its own menus keep applying.
        * Fixed positioning keeps the unpositioned popup at the viewport origin instead of extending
        * document scrollWidth past the right edge of the page when the trigger sits at the end of a header. */}
       <Base.Portal container={holder}>
-        <Base.Positioner className="popover-positioner" positionMethod="fixed" side="bottom" align={align} sideOffset={offset} alignOffset={inset} collisionPadding={8}>
+        <Base.Positioner
+          className="popover-positioner"
+          positionMethod="fixed"
+          side="bottom"
+          align={align}
+          sideOffset={offset}
+          alignOffset={inset}
+          collisionPadding={8}
+          collisionAvoidance={{ side: "flip", align: "shift", fallbackAxisSide: "none" }}
+        >
           <Base.Popup className="popover-items" aria-label={label} onClick={(event) => {
             // Choosing something closes the menu, whatever the entry does.
-            if ((event.target as HTMLElement).closest("button, a")) setOpen(false);
+            if ((event.target as HTMLElement).closest("button, a")) handleOpenChange(false);
           }}>{children}</Base.Popup>
         </Base.Positioner>
       </Base.Portal>

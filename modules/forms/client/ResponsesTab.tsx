@@ -597,12 +597,23 @@ export function ResponsesTab({ form, canEdit, onFormUpdated, onCountChange }: Re
             <Sparkles size={16} /> {t("forms.responses.aiSummaryHeading")}
           </h3>
           <p style={{ margin: 0, fontSize: 14 }}>{aiResult.overview}</p>
-          {aiResult.themes.map((th, i) => (
-            <div key={i} className="fm-bar-row">
-              <span className="fm-bar-label">{th.theme}</span>
-              <span className="fm-badge">{th.count}</span>
-            </div>
-          ))}
+          <div className="fm-ai-themes">
+            {aiResult.themes.map((th, i) => (
+              <div key={i} className="fm-ai-theme-item">
+                <div className="fm-ai-theme-head">
+                  <span className="fm-ai-theme-label">{th.theme}</span>
+                  <span className="fm-badge">{th.count}</span>
+                </div>
+                {th.examples.length > 0 && (
+                  <div className="fm-ai-theme-examples">
+                    {th.examples.slice(0, 2).map((ex, j) => (
+                      <span key={j} className="fm-ai-theme-quote">“{ex}”</span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

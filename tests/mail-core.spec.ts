@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, sessionUserId, visit } from "./support/accounts";
 
 /*
  * BP22 Mail core on Stalwart (docs/parity/business-plus.md, 14 D1 rows):
@@ -134,8 +134,7 @@ test("BP22: Admin provisions a domain mailbox, adds an alias, toggles POP/IMAP a
     await expect(domainsRow.getByRole("link", { name: "Manage company domains" })).toHaveAttribute("href", "#/admin/p/organization.domains");
 
     // Provision a new domain-bound Stalwart mailbox for Grace from Admin › Apps › Mail.
-    const members = await call<{ userId: string; name: string }[]>(hedy, "organization.member.list", {});
-    const graceId = members.find((m) => /Grace Hopper/i.test(m.name))!.userId;
+    const graceId = await sessionUserId(grace);
     const peopleRow = hedy.getByRole("region", { name: "People's mailboxes" });
     await peopleRow.getByRole("combobox", { name: "Person" }).selectOption(graceId);
     await peopleRow.getByLabel("Mailbox", { exact: true }).fill(graceAddress);
@@ -314,6 +313,7 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
   test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Grace Hopper");
   const [hedy] = accounts;
+  let doc: string | undefined;
   try {
     await connectStalwart(hedy);
     const stamp = Date.now();
@@ -391,7 +391,23 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     // 4. Personalized bulk email (mail merge) from Web Mail Composer with live preview.
     await hedy.getByRole("button", { name: "Compose" }).click();
     const composer = hedy.locator(".ml-composer");
-    await composer.getByRole("button", { name: "Mail merge" }).click();
+    const template = `Hello {{name}} ${stamp}`;
+    const attachment = Buffer.from("Saved mail merge attachment");
+    await composer.getByPlaceholder("Subject").fill(template);
+    await composer.locator('input[type="file"]').setInputFiles({ name: "brief.txt", mimeType: "text/plain", buffer: attachment });
+    await composer.getByRole("button", { name: "Save & close" }).click();
+    await hedy.getByRole("link", { name: /^Drafts/ }).click();
+    await hedy.getByRole("list", { name: "Messages" }).getByRole("link", { name: new RegExp(String(stamp)) }).click();
+    await expect(composer.getByRole("listitem").filter({ hasText: "brief.txt" })).toContainText(`${attachment.length} B`);
+    const mergeToggle = composer.getByRole("button", { name: "Mail merge" });
+    await expect(mergeToggle).toBeVisible();
+    await hedy.setViewportSize({ width: 320, height: 844 });
+    const toggle = (await mergeToggle.boundingBox())!;
+    const icon = (await mergeToggle.locator("svg").boundingBox())!;
+    const copies = (await composer.getByRole("button", { name: "Cc Bcc" }).boundingBox())!;
+    expect(Math.abs((icon.y + icon.height / 2) - (toggle.y + toggle.height / 2))).toBeLessThan(1);
+    expect(Math.abs((toggle.x + toggle.width) - (copies.x + copies.width))).toBeLessThan(1);
+    await mergeToggle.click();
     const mergeBox = composer.getByRole("region", { name: "Mail merge recipients" });
     await mergeBox.getByRole("textbox", { name: "Recipient email" }).first().fill(BOB);
     await mergeBox.getByRole("textbox", { name: "Recipient name" }).first().fill("Bob");
@@ -401,12 +417,27 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await mergeBox.getByRole("textbox", { name: "Recipient name" }).nth(1).fill("Alice");
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).fill("Contoso");
 
-    await composer.getByPlaceholder("Subject").fill(`Hello {{name}} ${stamp}`);
     await composer.getByRole("textbox", { name: "Message" }).fill("Welcome {{name}} from {{company}}!");
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(`Hello Bob ${stamp}`);
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText("Welcome Bob from Northwind!");
 
-    await composer.getByRole("button", { name: "Send individually" }).click();
+    const title = `Merge {{name}} notes ${stamp}`;
+    doc = await make(hedy, "doc", title);
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = hedy.getByRole("dialog", { name: "Insert files using Drive" });
+    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(title);
+    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: title }).click();
+    await expect(mergeBox.locator(".ml-merge-preview")).toContainText(title);
+    const send = composer.getByRole("button", { name: "Send individually" });
+    const fields = composer.locator(".ml-compose-fields");
+    await expect(send).toBeInViewport({ ratio: 1 });
+    await expect(composer.getByRole("button", { name: "Discard draft" })).toBeInViewport({ ratio: 1 });
+    expect(await fields.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    const preview = mergeBox.locator(".ml-merge-preview");
+    expect(await preview.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await expect(composer.getByText("The message you reply to is quoted under your text.")).toHaveCount(0);
+    await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
+    await send.click();
     await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
 
     // Bob receives ONLY his own personalized email without Alice exposed.
@@ -415,7 +446,19 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await hedy.getByRole("link", { name: new RegExp(`Hello Bob ${stamp}`) }).click();
     await expect(hedy.locator(".ml-thread")).toContainText("Welcome Bob from Northwind!");
     await expect(hedy.locator(".ml-thread")).not.toContainText("Contoso");
+    for (const [mailbox, name] of [[BOB, "Bob"], [ALICE, "Alice"]]) {
+      const inbox = await call<{ messages: { id: string }[] }>(hedy, "mail.message.search", { mailbox, folder: "inbox", subject: `Hello ${name} ${stamp}` });
+      expect(inbox.messages).toHaveLength(1);
+      const thread = await call<{ messages: { text: string; attachments: { name: string; blobId: string }[] }[] }>(hedy, "mail.thread.get", { mailbox, message: inbox.messages[0].id });
+      expect(thread.messages[0].attachments.map(file => file.name)).toEqual(["brief.txt"]);
+      const file = await call<{ content: string }>(hedy, "mail.attachment.get", { mailbox, message: inbox.messages[0].id, attachment: thread.messages[0].attachments[0].blobId });
+      expect(file.content).toBe(attachment.toString("base64"));
+      expect(thread.messages[0].text).toContain(`${title}\n${new URL(hedy.url()).origin}/#/file/${doc}`);
+    }
+    const drafts = await call<{ messages: unknown[] }>(hedy, "mail.message.search", { mailbox: ALICE, folder: "drafts", subject: template });
+    expect(drafts.messages).toHaveLength(0);
   } finally {
+    if (doc) await remove(hedy, doc);
     await resetMailSettings(hedy);
     await closeAccounts(accounts);
   }

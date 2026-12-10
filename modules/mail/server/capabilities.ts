@@ -738,7 +738,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
         input: { type: "object", additionalProperties: false, required: ["mailbox"], properties: {
           mailbox: mailboxField, draft: { ...draftField, description: "The draft to write again, as the last save answered it. Left out, a new draft is made." },
           to: addresses("The recipients so far."), cc: writing.cc, bcc: writing.bcc, subject: { type: "string", maxLength: 998, description: "The subject so far." }, text: writing.text,
-          attachments: writing.attachments, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
+          attachments: writing.attachments, messages: writing.messages, keep: { type: "array", maxItems: 50, items: attachmentField, description: "Which of the draft's own files stay, by blobId. All of them when left out." },
           reply: { ...messageField, description: "For a new draft: the message it answers." },
         } },
         output: draftAnswer,
@@ -1257,6 +1257,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             send: { type: "string", minLength: 1, maxLength: 100, description: "Optional batch ID prefix for idempotency." },
             subject: { type: "string", maxLength: 998, description: "Subject template supporting {{field}} placeholders." },
             text: { type: "string", maxLength: 200_000, description: "Plain-text body template supporting {{field}} placeholders." },
+            textSuffix: { type: "string", maxLength: 200_000, description: "Literal text appended after personalization, such as Drive file names and links." },
             recipients: {
               type: "array", minItems: 1, maxItems: 100, description: "Recipients and their per-recipient template fields.",
               items: {
@@ -1264,6 +1265,8 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
                 properties: { address, fields: { type: "object", additionalProperties: { type: "string" }, description: "Key-value template fields such as name or company." } },
               },
             },
+            draft: { ...writing.draft, description: "A draft in the sending mailbox from which to copy attachments. It remains available for another batch." },
+            keep: writing.keep, messages: writing.messages,
             attachments: {
               type: "array", maxItems: 20, description: "Optional files attached to each personalized message.",
               items: { type: "object", additionalProperties: false, required: ["name", "content"], properties: { name: { type: "string", maxLength: 255 }, type: { type: "string", maxLength: 200 }, content: { type: "string" } } },

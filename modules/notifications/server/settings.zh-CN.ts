@@ -110,6 +110,10 @@ export default {
     label: "推送有效期",
     description: "手机无法连接时，推送服务保留通知的秒数。四周是 Firebase Cloud Messaging 的默认值和上限。",
   },
+  "notifications.mention.delaySeconds": {
+    label: "提及通知前的延迟（秒）",
+    description: "提及某人后，在通知对方之前等待的秒数。在此之前，提及者可以撤销，移除提及也会取消通知。0 表示立即通知。默认值 5 和上限 30 取自 Gmail 的“撤销发送”：默认 5 秒（blog.google，“How to undo send in Gmail for up to 30 seconds”），取消时限可选 5、10、20 或 30 秒（support.google.com/mail/answer/2645922）。",
+  },
   "notifications.retentionDays": {
     label: "通知保留天数",
     description: "通知在个人列表中保留的天数。30 天是 Microsoft Teams 保留活动动态的时长；Google 未公布其通知列表的保留时长。",

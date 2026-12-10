@@ -1,0 +1,283 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { before, test } from "node:test";
+import type { ExecutionContext } from "@open-workspace/core/context";
+import { WorkspaceError } from "@open-workspace/core/errors";
+import type { EventEnvelope } from "@open-workspace/core/event";
+import { MENTION_DELAY_SETTING, mentionHoldEvents } from "@open-workspace/core/mention";
+import { notificationEvents } from "@open-workspace/core/notification";
+import type { Authorization } from "@open-workspace/server-core/authorization";
+import { memoryConfiguration } from "@open-workspace/server-core/config/memory";
+import { createEvents } from "@open-workspace/server-core/events";
+import { memoryOutbox } from "@open-workspace/server-core/events/repository";
+import type { Memberships } from "@open-workspace/server-core/memberships";
+import { createTasks } from "@open-workspace/server-core/tasks";
+import { memoryTasks } from "@open-workspace/server-core/tasks/memory";
+import { memoryNotifications } from "./memory.ts";
+import { createMentionHolds } from "./mentions.ts";
+import english from "./messages.ts";
+import { createRenderer, loadRenderer } from "./render.ts";
+import type { NotificationsRepository } from "./repository.ts";
+import { createNotifications } from "./service.ts";
+import { notificationSettings } from "./settings.ts";
+import { handleEvent, listenedTypes } from "./sources.ts";
+
+/*
+ * A mention held before its person is told (MN1, decision 0094, points 2 and 3), on the stores in memory with a clock
+ * the test moves. The scenarios of the package, by name: told only after the organization's delay; never told when
+ * undone or removed first; held on the server, so that neither a restart nor a second delivery loses, hastens or
+ * repeats it; dropped when the person can no longer read the place; one mechanism for every app's event.
+ */
+
+before(() => loadRenderer());
+
+const as = (id: string, more: Partial<ExecutionContext> = {}): ExecutionContext =>
+  ({ workspace: "default", role: "member", actor: { id, name: id[0].toUpperCase() + id.slice(1), kind: "person" }, scopes: ["read", "write"], channel: "http", requestId: randomUUID(), ...more });
+
+const envelope = (module: string, type: string, data: object, more: Partial<EventEnvelope> = {}): EventEnvelope => ({
+  specversion: "1.0", id: randomUUID(), source: `/workspaces/default/modules/${module}`, type, subject: "f1", time: new Date().toISOString(), datacontenttype: "application/json",
+  typeversion: 1, workspace: "default", module, actorid: "ada", actorkind: "person", requestid: "r1", correlationid: "r1", data, ...more,
+});
+const place = (user: string, comment: string) => ({ kind: "person", id: user, resource: { workspace: "default", type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: comment } });
+/** A module's mention of someone in a comment of a file, and its removal. */
+const mention = (user: string, more: { module?: string; comment?: string; readable?: boolean; author?: string } = {}) =>
+  envelope(more.module ?? "exchange", `${more.module ?? "exchange"}.mention.created`,
+    { mention: place(user, more.comment ?? "c1"), author: { id: more.author ?? "ada", kind: "person" }, readable: more.readable ?? true }, { actorid: more.author ?? "ada" });
+const removal = (user: string, comment = "c1") => envelope("exchange", "exchange.mention.removed", { mention: place(user, comment) });
+const chatNotice = (user: string, reason: string, message = "m1") =>
+  envelope("chat", "chat.notification.created", { notification: randomUUID(), conversation: "room", thread: null, message, reason }, { subject: user });
+
+interface Stores { repository: NotificationsRepository; taskStore: ReturnType<typeof memoryTasks>; outbox: ReturnType<typeof memoryOutbox>; clock: { now: number } }
+
+async function setUp(options: { stores?: Stores; delay?: number; repository?(store: NotificationsRepository): NotificationsRepository } = {}) {
+  const stores = options.stores ?? { repository: memoryNotifications(), taskStore: memoryTasks(), outbox: memoryOutbox(), clock: { now: Date.UTC(2026, 11, 10, 12, 0, 0) } };
+  const { clock, outbox } = stores;
+  const now = () => clock.now;
+  const repository = options.repository?.(stores.repository) ?? stores.repository;
+  const tasks = createTasks({ repository: stores.taskStore, now });
+  const events = createEvents({ outbox, tasks, now });
+  events.declare("notifications", [...notificationEvents, ...mentionHoldEvents]);
+  const configuration = await memoryConfiguration(notificationSettings);
+  if (options.delay !== undefined) await configuration.change(MENTION_DELAY_SETTING, "organization", { organization: "default" }, { value: options.delay, expectedVersion: 0, actor: "test" });
+  const people = new Map([["ada", "Ada Lovelace"], ["bob", "Bob Kahn"], ["carol", "Carol Shaw"]]);
+  const members = new Set(people.keys());
+  const memberships = {
+    people: async (_workspace: string, ids: string[]) => ids.filter((id) => people.has(id)).map((id) => ({ id, name: people.get(id)! })),
+    roles: async (_workspace: string, ids: string[]) => new Map(ids.filter((id) => members.has(id)).map((id) => [id, "member" as const])),
+  } as unknown as Memberships;
+  /** Who may read the file the mentions are in; a type nothing decides about is refused as such. */
+  const readers = new Set(["ada", "bob", "carol"]);
+  const asked: string[] = [];
+  const authorization = {
+    async check(context: ExecutionContext, resource: { type: string; id: string }) {
+      asked.push(`${context.actor.id}:${resource.type}:${resource.id}`);
+      if (resource.type !== "drive.file") throw new WorkspaceError("unsupported", `Nothing here decides access to ${resource.type}.`);
+      if (!readers.has(context.actor.id)) throw new WorkspaceError("not_found", "No such file.");
+      return {};
+    },
+  } as unknown as Authorization;
+  const service = createNotifications({ repository, tasks, renderer: createRenderer(), configuration, providers: [], events, memberships, now });
+  service.catalog("notifications", { "en-US": english });
+  const holds = createMentionHolds({ repository, tasks, configuration, events, memberships, notify: (context, request) => service.notify(context, request), authorization: () => authorization, now });
+  /** Runs what is due in the queues until nothing is left to start now. */
+  const work = async () => { for (let pass = 0; pass < 4; pass += 1) { await tasks.tick(); await tasks.idle(); } };
+  const published = async (type: string) => (await outbox.list({ workspace: "default", type, limit: 100 })).reverse();
+  const titles = async (user: string) => (await service.list(as(user), {})).notifications.map((entry) => entry.title);
+  const handle = (event: EventEnvelope) => handleEvent(event, service, holds);
+  return { stores, service, holds, tasks, configuration, clock, work, published, titles, handle, members, readers, asked };
+}
+
+test("mention removals are listened to beside mentions, for whatever module declares them", () => {
+  const declared = ["exchange.mention.created", "exchange.mention.removed", "todos.mention.removed", "notifications.mention.held", "chat.message.created"]
+    .map((type) => ({ type, version: 1, description: "", data: { type: "object" as const } }));
+  assert.deepEqual(listenedTypes(declared), ["exchange.mention.created", "exchange.mention.removed", "todos.mention.removed"]);
+});
+
+test("a mention is told only after the organization's delay, once, and its author is told of each step", async () => {
+  const { holds, handle, clock, work, published, titles, service } = await setUp();
+  const started = clock.now;
+  await handle(mention("bob"));
+  await work();
+  // Recorded at once, with when it is due by the default of five seconds; Bob knows nothing yet.
+  const { mentions: [held], delaySeconds } = await holds.pending(as("ada"));
+  assert.equal(delaySeconds, 5);
+  assert.deepEqual({ ...held, id: "" }, { id: "", person: { id: "bob", name: "Bob Kahn" }, app: "office", resource: { type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: "c1" }, createdAt: started, dueAt: started + 5000 });
+  assert.deepEqual(await titles("bob"), []);
+  assert.deepEqual(await service.count(as("bob")), { unread: 0 });
+  assert.deepEqual((await published("notifications.mention.held")).map((event) => [event.subject, event.data]),
+    [["ada", { mention: held.id, person: "bob", app: "office", resource: { type: "drive.file", id: "f1" }, anchor: { kind: "comment", id: "c1" }, dueAt: started + 5000 }]]);
+  // Nobody else reads it: neither the person named nor a bystander.
+  assert.deepEqual((await holds.pending(as("bob"))).mentions, []);
+  assert.deepEqual((await holds.pending(as("carol"))).mentions, []);
+
+  // A moment before the delay ends nothing has happened, however often the worker looks.
+  clock.now = started + 4999;
+  await work();
+  assert.deepEqual(await titles("bob"), []);
+  // The event delivered a second time holds nothing more.
+  await handle(mention("bob"));
+  assert.equal((await holds.pending(as("ada"))).mentions.length, 1);
+
+  clock.now = started + 5000;
+  await work();
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in a comment"]);
+  assert.deepEqual(await service.count(as("bob")), { unread: 1 });
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+  assert.deepEqual((await published("notifications.mention.told")).map((event) => [event.subject, event.data]), [["ada", { mention: held.id, person: "bob" }]]);
+  assert.deepEqual((await published("notifications.notification.created")).map((event) => event.subject), ["bob"]);
+  // Told, it cannot be undone, and the same mention published again tells nobody twice and holds nothing (PEO-006).
+  await assert.rejects(holds.undo(as("ada"), held.id), (error: WorkspaceError) => error.code === "not_found");
+  await handle(mention("bob"));
+  await work();
+  clock.now += 10_000;
+  await work();
+  assert.equal((await titles("bob")).length, 1);
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+});
+
+test("a mention undone before the delay ends is never told, and only its author can undo it", async () => {
+  const { holds, handle, clock, work, published, titles } = await setUp({ delay: 10 });
+  await handle(mention("bob"));
+  await handle(mention("carol", { comment: "c2" }));
+  const { mentions } = await holds.pending(as("ada"));
+  const [toBob, toCarol] = mentions.sort((left, right) => left.person.name.localeCompare(right.person.name));
+  assert.deepEqual([toBob, toCarol].map((entry) => [entry.person.name, entry.dueAt - entry.createdAt]), [["Bob Kahn", 10_000], ["Carol Shaw", 10_000]]);
+  // Neither the person named nor anyone else takes it back, and the workspace itself has none.
+  await assert.rejects(holds.undo(as("bob"), toBob.id), (error: WorkspaceError) => error.code === "not_found");
+  await assert.rejects(holds.undo(as("carol"), toBob.id), (error: WorkspaceError) => error.code === "not_found");
+  await assert.rejects(holds.pending({ ...as("ada"), actor: { id: "system", name: "system", kind: "system" } }), (error: WorkspaceError) => error.code === "forbidden");
+  assert.deepEqual((await holds.undo(as("ada"), toBob.id)).mention, toBob);
+  await assert.rejects(holds.undo(as("ada"), toBob.id), (error: WorkspaceError) => error.code === "not_found");
+  assert.deepEqual((await published("notifications.mention.dropped")).map((event) => [event.subject, event.data]), [["ada", { mention: toBob.id, person: "bob", reason: "undone" }]]);
+
+  clock.now += 60_000;
+  await work();
+  assert.deepEqual(await titles("bob"), []);
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a comment"]);
+  assert.deepEqual((await published("notifications.mention.told")).map((event) => event.data), [{ mention: toCarol.id, person: "carol" }]);
+  // A person's agent, acting for them, lists and undoes what its person made.
+  await handle(mention("bob", { comment: "c3" }));
+  const agent = as("ada", { actor: { id: "ada", name: "Ada", kind: "person", agent: { id: "ada-agent", name: "Mochi" } } as ExecutionContext["actor"] });
+  const [again] = (await holds.pending(agent)).mentions;
+  assert.equal((await holds.undo(agent, again.id)).mention.id, again.id);
+});
+
+test("a mention removed from its text, or whose message is deleted, before the delay ends tells nobody", async () => {
+  const { holds, handle, clock, work, published, titles } = await setUp();
+  await handle(mention("bob"));
+  await handle(mention("carol"));
+  await handle(chatNotice("bob", "mention"));
+  await handle(chatNotice("carol", "mention"));
+  assert.equal((await holds.pending(as("ada"))).mentions.length, 4);
+  // Edited out for Bob alone: Carol, named at the same place, is still to be told.
+  await handle(removal("bob"));
+  // The chat message deleted: everyone named in it is dropped.
+  await handle(envelope("chat", "chat.message.removed", { conversation: "room", message: "m1" }));
+  assert.deepEqual((await published("notifications.mention.dropped")).map((event) => [(event.data as { person: string }).person, (event.data as { reason: string }).reason]).sort(),
+    [["bob", "deleted"], ["bob", "removed"], ["carol", "deleted"]]);
+  clock.now += 5000;
+  await work();
+  assert.deepEqual(await titles("bob"), []);
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a comment"]);
+  // A removal of what is not held, or was told already, changes nothing.
+  await handle(removal("carol"));
+  await handle(removal("bob", "nowhere"));
+  assert.equal((await titles("carol")).length, 1);
+});
+
+test("a delay of 0 tells at once and holds nothing", async () => {
+  const { holds, handle, work, published, titles } = await setUp({ delay: 0 });
+  await handle(mention("bob"));
+  await work();
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you in a comment"]);
+  assert.deepEqual(await holds.pending(as("ada")), { mentions: [], delaySeconds: 0 });
+  assert.deepEqual(await published("notifications.mention.held"), []);
+});
+
+test("whoever can no longer read the place, or left the organization, when the delay ends is told nothing", async () => {
+  const { holds, handle, clock, work, published, titles, readers, members, asked } = await setUp();
+  await handle(mention("bob"));
+  // Carol could not read it when she was mentioned: she is told only that she was, as before (PEO-005).
+  await handle(mention("carol", { comment: "c2", readable: false }));
+  // A place of a type nothing decides about keeps nobody from being told.
+  await handle(envelope("exchange", "exchange.mention.created", { mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "exchange.thing", id: "x1" } }, author: { id: "ada", kind: "person" }, readable: true }));
+  const pending = (await holds.pending(as("ada"))).mentions;
+  readers.delete("bob");
+  clock.now += 5000;
+  await work();
+  assert.deepEqual(await titles("bob"), ["Ada Lovelace mentioned you"]);
+  assert.deepEqual((await published("notifications.mention.dropped")).map((event) => event.data), [{ mention: pending.find((entry) => entry.anchor?.id === "c1")!.id, person: "bob", reason: "access" }]);
+  assert.deepEqual(await titles("carol"), ["Ada Lovelace mentioned you in a comment"]);
+  // Asked as the person named, and only where they could read it before.
+  assert.deepEqual(asked.sort(), ["bob:drive.file:f1", "bob:exchange.thing:x1"]);
+  // Carol leaves before the next one is due.
+  await handle(mention("carol", { comment: "c9" }));
+  members.delete("carol");
+  clock.now += 5000;
+  await work();
+  assert.equal((await published("notifications.mention.dropped")).length, 2);
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+});
+
+test("Chat's notification of a mention and its mention event are one held mention; its other notifications are told at once", async () => {
+  const { holds, handle, clock, work, titles } = await setUp();
+  await handle(chatNotice("bob", "mention"));
+  await handle(envelope("chat", "chat.mention.created", {
+    mention: { kind: "person", id: "bob", resource: { workspace: "default", type: "chat.conversation", id: "room" }, anchor: { kind: "message", id: "m1" } }, author: { id: "ada", kind: "person" }, readable: true,
+  }));
+  await handle(chatNotice("carol", "all", "m2"));
+  await work();
+  const { mentions } = await holds.pending(as("ada"));
+  assert.deepEqual(mentions.map((entry) => [entry.person.id, entry.app, entry.resource, entry.anchor]), [["bob", "chat", { type: "chat.conversation", id: "room" }, { kind: "message", id: "m1" }]]);
+  assert.deepEqual(await titles("bob"), []);
+  assert.equal((await titles("carol")).length, 1);
+  clock.now += 5000;
+  await work();
+  assert.equal((await titles("bob")).length, 1);
+  // Whoever mentions themselves is told nothing and holds nothing.
+  await handle(mention("ada", { comment: "c7" }));
+  assert.deepEqual((await holds.pending(as("ada"))).mentions, []);
+});
+
+test("a held mention survives a restart, and one whose telling was interrupted is told once and can no longer be undone", async () => {
+  const first = await setUp();
+  const started = first.clock.now;
+  await first.handle(mention("carol", { comment: "c2" }));
+  first.clock.now = started + 1000;
+  await first.handle(mention("bob"));
+  const [toCarol, toBob] = (await first.holds.pending(as("ada"))).mentions;
+  assert.deepEqual([toCarol.person.id, toBob.person.id], ["carol", "bob"]);
+  // The server stops before either is due, and another starts on the same stores.
+  let fail = 1;
+  const second = await setUp({
+    stores: first.stores,
+    // The first attempt tells Bob and then fails before it forgets the mention.
+    repository: (store) => {
+      const failing = (inner: NotificationsRepository): NotificationsRepository => ({
+        ...inner,
+        finishMention: async (workspace, id) => { if (id === toBob.id && fail-- > 0) throw new Error("The database went away."); return inner.finishMention(workspace, id); },
+        atomically: (change) => inner.atomically((within) => change(failing(within))),
+      });
+      return failing(store);
+    },
+  });
+  await second.work();
+  assert.deepEqual([await second.titles("carol"), await second.titles("bob")], [[], []]);
+  second.clock.now = started + 5500;
+  await second.work();
+  assert.deepEqual(await second.titles("carol"), ["Ada Lovelace mentioned you in a comment"]);
+  assert.deepEqual(await second.titles("bob"), []);
+  second.clock.now = started + 6000;
+  await second.work();
+  assert.deepEqual(await second.titles("bob"), ["Ada Lovelace mentioned you in a comment"]);
+  // Being told: no longer listed, and no longer undone.
+  assert.deepEqual((await second.holds.pending(as("ada"))).mentions, []);
+  await assert.rejects(second.holds.undo(as("ada"), toBob.id), (error: WorkspaceError) => error.code === "conflict");
+  await assert.rejects(second.holds.undo(as("ada"), toCarol.id), (error: WorkspaceError) => error.code === "not_found");
+  // The attempt after the failure tells nobody a second time and finishes.
+  second.clock.now += 120_000;
+  await second.work();
+  assert.equal((await second.titles("bob")).length, 1);
+  assert.equal(await second.stores.repository.pendingMention("default", toBob.id), undefined);
+  assert.deepEqual((await second.published("notifications.mention.told")).map((event) => (event.data as { person: string }).person).sort(), ["bob", "carol"]);
+});

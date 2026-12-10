@@ -256,7 +256,7 @@ test("tells who is asking and serves its modules' tools to MCP clients", async (
     "notifications_attention_act", "notifications_attention_snooze", "notifications_attention_dismiss",
     "notifications_attention_mutekind", "notifications_attention_preferences_get", "notifications_attention_preferences_update",
     "notifications_attention_create", "notifications_attention_digest",
-    "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_push_point",
+    "notificationsfixture_call_ring", "notificationsfixture_mail_catch", "notificationsfixture_mail_list", "notificationsfixture_meeting_invite", "notificationsfixture_mention_create", "notificationsfixture_mention_remove", "notificationsfixture_push_point",
     "notificationsfixture_server_offer", "notificationsfixture_server_list",
     "rtc_call_get", "rtc_call_list", "rtc_call_ringing", "rtc_call_join", "rtc_call_answer", "rtc_call_leave", "rtc_call_end",
     "rtc_call_update", "rtc_participant_hand", "rtc_hand_lower", "rtc_participant_admit", "rtc_participant_remove", "rtc_participant_restrict", "rtc_service_get", "rtc_network_check",

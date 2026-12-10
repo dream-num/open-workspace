@@ -1,6 +1,7 @@
 import type { ExecutionContext } from "@open-workspace/core/context";
 import type { EventDefinition, EventEnvelope } from "@open-workspace/core/event";
 import type { NotificationRequest } from "@open-workspace/core/notification";
+import type { MentionHolds, MentionToHold } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
 /*
@@ -9,8 +10,11 @@ import type { NotificationsService } from "./service.ts";
  * as the calendar with an event's time, uses the port instead (platform/server-core/src/notifications.ts).
  *
  * - `<module>.mention.created`, from any module (PEO-006): the person mentioned is told once per place, and one who
- *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core.
- * - `chat.notification.created`: Chat has decided who is told and why; its subject is that person.
+ *   could not open the place only that they were mentioned (PEO-005). The data is `MentionCreated` of the core. They
+ *   are told after the organization's delay, and not at all when the mention is taken back first (MN1, mentions.ts).
+ * - `<module>.mention.removed`, from any module: a mention still held for that person at that place tells nobody.
+ * - `chat.notification.created`: Chat has decided who is told and why; its subject is that person. One whose reason
+ *   is a mention is held like any mention, under the same key as Chat's mention event of that message.
  * - `rtc.invitation.offered`, `.answered`, `.closed`: a call rings on the invitee's phones and stops ringing; one
  *   nobody answered leaves a missed call (RTC-056).
  *
@@ -21,6 +25,7 @@ import type { NotificationsService } from "./service.ts";
 /** The event types listened to that are not found by a pattern. */
 const KNOWN = ["chat.notification.created", "chat.message.removed", "rtc.invitation.offered", "rtc.invitation.answered", "rtc.invitation.closed"];
 const MENTION = /^[a-z][a-z0-9]*\.mention\.created$/;
+const MENTION_REMOVED = /^[a-z][a-z0-9]*\.mention\.removed$/;
 
 /** The app a module's notifications belong to, where it is not the module itself. */
 const APPS: Record<string, string> = { exchange: "office", rtc: "meet" };
@@ -43,7 +48,8 @@ interface ChatNotice { conversation?: string; thread?: string | null; message?: 
 interface Invitation { call?: string; invitee?: string; expiresAt?: number; state?: string }
 
 /** The event types to subscribe to, of those the loaded modules declare. */
-export const listenedTypes = (declared: readonly EventDefinition[]) => declared.map((definition) => definition.type).filter((type) => MENTION.test(type) || KNOWN.includes(type));
+export const listenedTypes = (declared: readonly EventDefinition[]) => declared.map((definition) => definition.type)
+  .filter((type) => MENTION.test(type) || MENTION_REMOVED.test(type) || KNOWN.includes(type));
 
 const contextOf = (event: EventEnvelope): ExecutionContext => ({
   workspace: event.workspace, actor: { id: event.actorid, name: event.actorid, kind: event.actorkind === "person" || event.actorkind === "agent" ? event.actorkind : "system" },
@@ -93,13 +99,42 @@ export function requestOf(event: EventEnvelope): NotificationRequest | undefined
   return undefined;
 }
 
-/** Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. */
-export async function handleEvent(event: EventEnvelope, service: NotificationsService): Promise<void> {
+/** The mention a listened event is of, with what is told of it: a module's mention event, or Chat's notification of one. */
+export function mentionOf(event: EventEnvelope): MentionToHold | undefined {
+  const request = requestOf(event);
+  if (!request) return undefined;
+  if (MENTION.test(event.type)) {
+    const { mention, author, readable } = event.data as Mention;
+    const anchor = mention?.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
+    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : author?.id ? { author: author.id } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(anchor ? { anchor } : {}), readable: readable !== false, request };
+  }
+  if (event.type === "chat.notification.created" && request.category === "mention") {
+    const { message } = event.data as ChatNotice;
+    return { person: request.recipients[0], ...(request.actor ? { author: request.actor } : {}), ...(request.resource ? { resource: request.resource } : {}), ...(message ? { anchor: { kind: "message", id: message } } : {}), readable: true, request };
+  }
+  return undefined;
+}
+
+/**
+ * Hands a listened event to the service. Delivery is at least once: the key makes a second one tell nobody. A mention
+ * goes to `holds`, which tells it at once or after the organization's delay.
+ */
+export async function handleEvent(event: EventEnvelope, service: NotificationsService, holds?: MentionHolds): Promise<void> {
   const context = contextOf(event);
+  if (MENTION_REMOVED.test(event.type)) {
+    const { mention } = event.data as Mention;
+    if (!mention?.id || mention.kind !== "person" || !mention.resource?.type || !mention.resource.id) return;
+    const anchor = mention.anchor?.kind && mention.anchor.id ? { kind: mention.anchor.kind, id: mention.anchor.id } : undefined;
+    await holds?.removed(context, placeKey(mention.resource.type, mention.resource.id, anchor), mention.id, "removed");
+    return;
+  }
   if (event.type === "chat.message.removed") {
     const { conversation, message } = event.data as ChatNotice;
     if (conversation && message) {
-      await service.withdraw(context, placeKey("chat.conversation", conversation, { kind: "message", id: message }), "all");
+      const key = placeKey("chat.conversation", conversation, { kind: "message", id: message });
+      // What is still held for the message tells nobody; what was told of it is taken back.
+      await holds?.removed(context, key, undefined, "deleted");
+      await service.withdraw(context, key, "all");
     }
     return;
   }
@@ -120,6 +155,11 @@ export async function handleEvent(event: EventEnvelope, service: NotificationsSe
         });
       }
     }
+    return;
+  }
+  const mention = holds && mentionOf(event);
+  if (mention) {
+    await holds.hold(context, mention);
     return;
   }
   const request = requestOf(event);

@@ -1,5 +1,6 @@
 import { ATTENTION_CARDS_SETTING } from "@open-workspace/core/attention";
 import type { ConfigScope } from "@open-workspace/core/configuration";
+import { DEFAULT_MENTION_DELAY_SECONDS, MENTION_DELAY_SETTING, MOST_MENTION_DELAY_SECONDS } from "@open-workspace/core/mention";
 import type { ServerConfigDefinition } from "@open-workspace/server-core/config/values";
 
 /*
@@ -29,6 +30,8 @@ export const notificationSettings: ServerConfigDefinition[] = [
     description: "Default seconds before an untouched P1 or P2 bottom-right card collapses into the bell without being marked seen. P0 cards never auto-collapse. Default 30 follows Material/WCAG non-blocking toast guidance." },
   { ...organization, key: ATTENTION_CARDS_SETTING, type: "boolean", default: true, narrows: true, label: "Attention cards",
     description: "Whether what concerns a person may also show as a card at the bottom right of the page. Off, nothing shows as a card for anyone in the organization; everything is still in the bell's list and count, and on phones. Each person can further keep a kind of notification from showing as a card in their own settings." },
+  { ...organization, key: MENTION_DELAY_SETTING, type: "integer", default: DEFAULT_MENTION_DELAY_SECONDS, minimum: 0, maximum: MOST_MENTION_DELAY_SECONDS, label: "Delay before a mention is told (seconds)",
+    description: "How long a mention waits before the person named is told, in seconds. Until then whoever made it can undo it, and removing the mention cancels it. 0 tells at once. The default of 5 and the most of 30 are Gmail's for Undo Send: five seconds by default (blog.google, \"How to undo send in Gmail for up to 30 seconds\") and a cancellation period of 5, 10, 20 or 30 seconds (support.google.com/mail/answer/2645922)." },
   { ...organization, key: "notifications.attention.kindOverrides", type: "list", default: [], label: "Attention per-kind priority & escalation overrides",
     description: "Optional organization overrides formatted as `<kind>:<level>[:<escalationMinutes>]` (for example `approvals.request.pending:P1:15`) adjusting default priority and P0 escalation timing per attention kind." },
   { ...organization, key: "notifications.mail.enabled", type: "boolean", default: true, narrows: true, label: "Notification mail",

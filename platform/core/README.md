@@ -48,7 +48,7 @@ An act's optional `target` names the string input property holding its resource 
 | BR1 | Chat targets, recipients and forwarding rules with their schemas, and `chat.recipient.search` (`recipient.ts`; BRG-002, BRG-003, BRG-011, BRG-030 to BRG-033) | in review: `src/recipient.test.ts` |
 | KG2 | The core ontology mapped to schema.org, `KnowledgeDeclaration` with `declarationProblems`, and the contracts of `knowledge.entity.*`, `knowledge.ontology.describe` and `knowledge.answer` ([decision 0031](../../docs/decisions/0031-knowledge.md)) | done |
 | BP21 | Retention rules, legal holds, `RetentionCheckInput`/`RetentionDecision`, `admin.retention.*` capabilities and events (`src/retention.ts`; RET-001 to RET-005) | done: `src/retention.test.ts` |
-| OD1 | The contracts of file parts (`file-parts.ts`): `FilePart` and its schema, a part's name, `filePartOperations`, `filePartAddedEvent`, what the page sends with a part's bytes, and the two routes; they are the platform's because the page, server modules and programs all meet in them (decision 0093, points 1 to 3) | done: `src/file-parts.test.ts` |
+| OD1 | The contracts of file parts (`file-parts.ts`): `FilePart` and its schema, a part's name, `filePartOperations`, `filePartAddedEvent`, what the page sends with a part's bytes, and the two routes; they are the platform's because the page, server modules and programs all meet in them ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), points 1 to 3) | done: `src/file-parts.test.ts` |
 
 Set a step's state here when it is merged (`planned`, `in progress`, `done`), and keep the "Today" line true.
 

@@ -90,7 +90,7 @@ Proves: an upload broken off at half goes on from there, in `server/uploads.test
 
 ## OD1: File parts
 
-Needs: W5, N1. Serves the `prepare` and `discuss` stages of a decision (decision 0093, point 10).
+Needs: W5, N1. Serves the `prepare` and `discuss` stages of a decision ([decision 0093](../../docs/decisions/0093-one-drive-file-parts-and-one-picker.md), point 10).
 
 1. The contracts in `platform/core/src/file-parts.ts`, alone first: `FilePart` with its schema, the rule for a name, the capability ids, the event, the two routes. Done
 2. The documents port's `parts`, `part` and `putPart` (`platform/server-core/src/documents.ts`). Done

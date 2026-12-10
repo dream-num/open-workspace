@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { Readable } from "node:stream";
+import { test } from "node:test";
+import type { CoverSource } from "@open-workspace/server-core/documents";
+import type { BlobStorage, StoredBlob } from "@open-workspace/server-core/storage";
+import { createCoverQueue } from "./queue.ts";
+import { createCoverStore } from "./store.ts";
+
+const PNG_A = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+const PNG_B = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYPgPAAEDAQAIicLsAAAAASUVORK5CYII=", "base64");
+
+function memoryArea(): BlobStorage {
+  const map = new Map<string, Buffer>();
+  return {
+    granularity: 1,
+    async begin(key) {
+      const chunks: Buffer[] = [];
+      return {
+        state: { key, offset: 0, store: {} },
+        async write(bytes) {
+          for await (const chunk of bytes) chunks.push(Buffer.from(chunk));
+          return { key, offset: Buffer.concat(chunks).byteLength, store: {} };
+        },
+        async commit() {
+          const data = Buffer.concat(chunks);
+          map.set(key, data);
+          return { size: data.byteLength, sha256: "test" };
+        },
+        async abort() {},
+      };
+    },
+    async resume() { throw new Error("unused"); },
+    async read(key) {
+      const data = map.get(key);
+      if (!data) throw new Error(`missing ${key}`);
+      return Readable.from([data]);
+    },
+    async stat(key): Promise<StoredBlob | undefined> {
+      const data = map.get(key);
+      return data ? { key, size: data.byteLength, modifiedAt: Date.now() } : undefined;
+    },
+    async copy() { return undefined; },
+    async remove(key) { map.delete(key); },
+    async *list() {
+      for (const [key, data] of map.entries()) yield { key, size: data.byteLength, modifiedAt: Date.now() };
+    },
+    async abandon() { return 0; },
+  };
+}
+
+test("CoverStore persists covers in BlobStorage, invalidates old revisions, and cleans up on remove", async () => {
+  const area = memoryArea();
+  const store = createCoverStore(area);
+
+  assert.equal(await store.has("ws1", "f1"), false);
+  assert.equal(await store.read("ws1", "f1", 100), undefined);
+
+  await store.write("ws1", "f1", 100, { bytes: PNG_A, crop: "0,0,10,10" });
+  assert.equal(await store.has("ws1", "f1"), true);
+  const hit = await store.read("ws1", "f1", 100);
+  assert.deepEqual(hit, { bytes: PNG_A, crop: "0,0,10,10", revision: 100 });
+  assert.equal(await store.read("ws1", "f1", 200), undefined, "stale revision misses cache");
+
+  // Writing revision 200 replaces the pointer and removes revision 100's PNG blob.
+  await store.write("ws1", "f1", 200, { bytes: PNG_B });
+  const hit2 = await store.read("ws1", "f1", 200);
+  assert.deepEqual(hit2, { bytes: PNG_B, revision: 200 });
+  const keys: string[] = [];
+  for await (const item of area.list()) keys.push(item.key);
+  assert.equal(keys.length, 2, `expected only meta + latest png, got: ${keys.join(", ")}`);
+
+  await store.remove("ws1", "f1");
+  assert.equal(await store.has("ws1", "f1"), false);
+  const afterRemove: string[] = [];
+  for await (const item of area.list()) afterRemove.push(item.key);
+  assert.equal(afterRemove.length, 0);
+});
+
+test("CoverQueue renders missing covers immediately, debounces continuous saves, and deduplicates concurrent requests", async () => {
+  const store = createCoverStore(memoryArea());
+  let renders = 0;
+  let current: CoverSource = { id: "f1", kind: "doc", name: "Notes", revision: 1, protected: false, inTrash: false, snapshot: { body: "v1" } };
+
+  const queue = createCoverQueue({
+    store,
+    debounceMs: 80,
+    maxWaitMs: 300,
+    loadSource: async () => current,
+    renderSource: async (source) => {
+      renders++;
+      await new Promise((r) => setTimeout(r, 25));
+      return { bytes: source.revision === 1 ? PNG_A : PNG_B, crop: "0,0,1,1" };
+    },
+  });
+
+  // 1. Concurrent getOrRender calls for the same revision share a single render.
+  const [first, second] = await Promise.all([
+    queue.getOrRender("ws1", "f1", current),
+    queue.getOrRender("ws1", "f1", current),
+  ]);
+  assert.equal(renders, 1);
+  assert.deepEqual(first, second);
+
+  // 2. Subsequent getOrRender hits the persistent store with zero extra renders.
+  const cached = await queue.getOrRender("ws1", "f1", current);
+  assert.equal(renders, 1);
+  assert.deepEqual(cached.bytes, PNG_A);
+
+  // 3. Burst of saves while a cover already exists coalesces into ONE debounced render.
+  current = { ...current, revision: 2, snapshot: { body: "v2" } };
+  queue.schedule("ws1", "f1", "save");
+  await new Promise((r) => setTimeout(r, 30));
+  current = { ...current, revision: 3, snapshot: { body: "v3" } };
+  queue.schedule("ws1", "f1", "save");
+  assert.equal(renders, 1, "debounced save has not fired yet");
+
+  await new Promise((r) => setTimeout(r, 140));
+  assert.equal(renders, 2, "burst of continuous saves coalesced into one render");
+  const latest = await store.read("ws1", "f1", 3);
+  assert.deepEqual(latest?.bytes, PNG_B);
+
+  // 4. First-ever save for a new file with no cover renders immediately without waiting for debounceMs.
+  current = { id: "f2", kind: "doc", name: "Fresh", revision: 10, protected: false, inTrash: false, snapshot: { body: "fresh" } };
+  queue.schedule("ws1", "f2", "save");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(renders, 3, "missing cover rendered immediately without waiting for debounce");
+  assert.ok(await store.read("ws1", "f2", 10));
+
+  queue.close();
+});

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import fastify from "fastify";
-import { COVER_CROP, coverUnits, routes } from "@open-workspace/core/api";
+import { COVER_CROP, COVER_REVISION, coverUnits, routes } from "@open-workspace/core/api";
 import { startTestPostgres, type TestPostgres } from "@open-workspace/database/testing/postgres";
 import { accountsServer } from "./testing.ts";
 
@@ -51,3 +51,86 @@ for (const database of ["sqlite", "postgres"]) {
     assert.equal(tool.body.result.content[0].data, image.toString("base64"));
   });
 }
+
+test("persisted file covers serve native docs and PDF uploads over HTTP and MCP, cache by revision, and enforce authorization", async (context) => {
+  const unitImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAGUlEQVR4nGOsNvrAQApgIkn1qIZRDUNKAwAhfAG9746y8gAAAABJRU5ErkJggg==", "base64");
+  const pdfImage = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+  let unitHits = 0;
+  let pdfHits = 0;
+
+  const provider = fastify();
+  provider.addContentTypeParser("application/pdf", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+  provider.get("/health/ready", (_req, reply) => reply.send({ ready: true }));
+  provider.post<{ Params: { unit: string } }>("/cover/:unit", (request, reply) => {
+    if (request.params.unit === "pdf") {
+      pdfHits++;
+      return reply.type("image/png").send(pdfImage);
+    }
+    unitHits++;
+    return reply.type("image/png").header(COVER_CROP, "0,0,16,16").send(unitImage);
+  });
+  const address = await provider.listen({ host: "127.0.0.1", port: 0 });
+  const site = await accountsServer(context, {
+    WORKSPACE_MODULES: "files,covers",
+    WORKSPACE_COVERS_URL: address,
+    WORKSPACE_COVERS_DEBOUNCE_SECONDS: "60",
+  });
+  context.after(async () => { await provider.close(); });
+
+  const owner = await site.person("owner", "member");
+  const stranger = await site.person("stranger", "member");
+
+  // 1. Native document: save snapshot, fetch persisted cover via GET /workspace-api/files/:id/cover & MCP.
+  const created = await site.call("POST", routes.files, { kind: "doc", name: "Spec", parentId: null }, owner);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const docId = created.body.id as string;
+  const saved = await site.call("PUT", routes.fileContent(docId), { content: { id: docId, title: "Spec" }, preview: "Spec", base: created.body.createdAt }, owner);
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+
+  // Unauthenticated and unauthorized callers are refused.
+  assert.equal((await site.call("GET", routes.fileCover(docId))).status, 401);
+  assert.equal((await site.call("GET", routes.fileCover(docId), undefined, stranger)).status, 404);
+
+  // Authorized owner renders once and persists in BLOB_STORAGE.
+  const first = await site.server.app.inject({ method: "GET", url: routes.fileCover(docId), headers: owner });
+  assert.equal(first.statusCode, 200, first.body);
+  assert.deepEqual(first.rawPayload, unitImage);
+  assert.equal(first.headers[COVER_CROP.toLowerCase()], "0,0,16,16");
+  assert.ok(Number(first.headers[COVER_REVISION.toLowerCase()]) > 0);
+  assert.equal(first.headers["cache-control"], "private, no-store");
+  const hitsAfterFirst = unitHits;
+  assert.ok(hitsAfterFirst >= 1);
+
+  // Second request serves from BLOB_STORAGE without hitting the cover renderer again.
+  const second = await site.server.app.inject({ method: "GET", url: routes.fileCover(docId), headers: owner });
+  assert.equal(second.statusCode, 200);
+  assert.deepEqual(second.rawPayload, unitImage);
+  assert.equal(unitHits, hitsAfterFirst, "second request must hit persisted cover store");
+
+  // MCP tool office_file_cover returns the same persisted PNG without extra render.
+  const tool = await site.mcp("tools/call", { name: "office_file_cover", arguments: { id: docId } }, owner);
+  assert.equal(tool.body.result.content[0].type, "image", JSON.stringify(tool.body));
+  assert.equal(tool.body.result.content[0].data, unitImage.toString("base64"));
+  assert.equal(unitHits, hitsAfterFirst);
+
+  // 2. Uploaded PDF original renders directly via POST /cover/pdf without converting to a Univer doc.
+  const pdfCreated = await site.call("POST", routes.files, { kind: "upload", name: "Handbook.pdf", parentId: null, mediaType: "application/pdf", size: 12 }, owner);
+  assert.equal(pdfCreated.status, 201, JSON.stringify(pdfCreated.body));
+  const pdfId = pdfCreated.body.id as string;
+  const pdfPut = await site.server.app.inject({
+    method: "PUT",
+    url: routes.fileBytes(pdfId),
+    headers: { ...owner, "content-type": "application/octet-stream" },
+    payload: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  assert.equal(pdfPut.statusCode, 200, pdfPut.body);
+
+  const pdfCover = await site.server.app.inject({ method: "GET", url: routes.fileCover(pdfId), headers: owner });
+  assert.equal(pdfCover.statusCode, 200, pdfCover.body);
+  assert.deepEqual(pdfCover.rawPayload, pdfImage);
+  assert.ok(pdfHits >= 1, "uploaded PDF routed to POST /cover/pdf");
+
+  // 3. Trashed file cover is refused with 404.
+  await site.call("PATCH", routes.file(docId), { trashedAt: Date.now() }, owner);
+  assert.equal((await site.call("GET", routes.fileCover(docId), undefined, owner)).status, 404);
+});

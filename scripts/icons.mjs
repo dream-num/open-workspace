@@ -58,7 +58,7 @@ const map = {
   MicOff: "mic_off", VideoOff: "videocam_off", ScreenShare: "present_to_all", Hand: "back_hand",
   ClosedCaption: "closed_caption",
   Mic: "mic", Stop: "stop", CirclePause: "pause_circle", FlaskConical: "science", Compass: "explore", Bolt: "bolt",
-  ThumbUp: "thumb_up", ThumbDown: "thumb_down", Flag: "flag",
+  ThumbUp: "thumb_up", ThumbDown: "thumb_down", Heart: "favorite", Flag: "flag",
   Pin: ["keep", "push_pin"], PinOff: ["keep_off", "push_pin"],
 };
 
@@ -71,7 +71,7 @@ const solid = new Set([
   "CalendarDays", "CircleAlert", "CircleCheck", "CircleCheckBig", "CircleHelp", "CirclePause", "ClipboardList",
   "Clock3", "ClosedCaption", "Cloud", "CloudCheck", "CloudUpload", "Compass", "Contact", "Dataset", "Eye", "EyeOff",
   "File", "FileArchive", "FileAudio", "FileCode", "FileImage", "FileSpreadsheet", "FileText", "FileType", "FileVideo",
-  "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "House", "Info", "KeyRound",
+  "Flag", "Folder", "FolderClosed", "FolderKanban", "FolderOpen", "Hand", "HardDrive", "Heart", "House", "Info", "KeyRound",
   "Layers", "LayoutGrid", "ListChecks", "Lock", "Mail", "MessageCircleReply", "MessageSquare", "MessageSquareText",
   "MessagesSquare", "Mic", "MicOff", "MoveToInbox", "Pin", "PinOff", "Play", "Presentation", "Send", "Settings",
   "Shapes", "Sheet", "ShieldCheck", "Slideshow", "Sparkles", "SquareCheck", "Star", "StickyNote", "Stop", "StopCircle",

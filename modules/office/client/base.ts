@@ -24,13 +24,16 @@ import { syncEditorTheme } from "./theme";
 import type { EditorContext, EditorSession, MountEditor } from "./session";
 import { commandEntry, exportEntry, fileMenu, fullScreen, helpMenu, undoRedo, watermarkMenu } from "./shared";
 import { session as readAccountSession } from "@open-workspace/client-core/account";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import {
   hasDecisionEvidencePicker,
   openDecisionEvidencePicker,
 } from "@open-workspace/client-core/decision-evidence-menu";
 import { DEFAULT_WORKSPACE } from "@open-workspace/core/context";
 import { contentRevision } from "@open-workspace/core/files";
+import { ClipboardList } from "@open-workspace/client-core/ui/icons";
 import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
 import { buildBaseRecordEvidenceTarget, formatBaseRecordSummary } from "./evidence-anchor";
 import { phoneFor } from "./phone";
 
@@ -96,6 +99,10 @@ export interface ActiveBaseRecord {
 
 export interface BaseSession extends EditorSession {
   activeRecord: () => ActiveBaseRecord | undefined;
+  /** Bound Forms id when this smart table backs a form, if Forms is installed and visible. */
+  linkedFormId: () => string | undefined;
+  /** Opens the bound form or creates a new form bound 1:1 to this smart table. */
+  openOrCreateForm: (fileName: string) => Promise<void>;
 }
 
 /** On a phone the SDK's mobile interface draws the controls (phone.ts). */
@@ -107,6 +114,9 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
   const together = options.collaboration ? await import("./collaboration") : undefined;
   const joined = together && await together.collaborationPlugins("base", container, false, file.protected, file.id, options.view);
   const phone = await phoneFor(formFactor, () => import("./phone.base"));
+  const linkedFormPromise = callCapability<{ forms?: { id: string; baseFileId?: string }[] }>("forms.form.list", {})
+    .then((res) => (res?.forms ?? []).find((f) => f.baseFileId === file.id)?.id)
+    .catch(() => undefined);
   const { univer, newAPI } = await createProUniver(locale, localePacks[packLanguage(locale)](), phone, Boolean(together));
   let stopTheme: (() => void) | undefined;
   try {
@@ -135,8 +145,24 @@ export const mount: MountEditor<BaseSession> = async (container, file, data, opt
     const loaded = together && await together.loadUnit(univer, "base", file.id, !options.view) ? api.getBase(file.id) : null;
     if (together && !loaded) throw new Error("The workspace server could not give this smart table.");
     const base = loaded || api.createBase({ ...(data as Snapshot | undefined ?? getBasesEmptySnapshot(file.id)), id: file.id, name: file.name });
+    let boundFormId = await linkedFormPromise;
     return {
-      api, commands: commandBridge(univer),
+      api,
+      commands: commandBridge(univer),
+      linkedFormId: () => boundFormId,
+      openOrCreateForm: async (fileName: string) => {
+        if (boundFormId) {
+          window.location.hash = `#/forms/${encodeURIComponent(boundFormId)}`;
+          return;
+        }
+        const cleanTitle = fileName.replace(/\s*\(Responses\)\s*$/i, "").trim() || "Untitled form";
+        const created = await callCapability<{ id: string }>("forms.form.create", {
+          title: cleanTitle,
+          baseFileId: file.id,
+        });
+        boundFormId = created.id;
+        window.location.hash = `#/forms/${encodeURIComponent(created.id)}`;
+      },
       ...(together ? { collaboration: together.collaborationState(univer, api, file.id, joined!.openHistory) } : {}),
       async focusPassage({ anchor }) {
         if (anchor.kind !== "baseRecord" || !base.getTableById(anchor.tableId)?.getRecordById(anchor.recordId)) return false;
@@ -222,35 +248,70 @@ export function menus(session: BaseSession): MenuGroup<Context>[] {
       "separator",
       fullScreen<BaseSession>(),
     ] },
-    ...(hasDecisionEvidencePicker() ? [{
+    {
       id: "tools",
       label: "Tools",
-      entries: [{
-        id: "tools.use-as-evidence.record",
-        label: "Use record as evidence…",
-        phone: true,
-        blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
-        run: async ({ session: currentSession, file }: Context) => {
-          const active = currentSession.activeRecord();
-          if (!active) return false;
-          const account = await readAccountSession().catch(() => undefined);
-          const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
-          return openDecisionEvidencePicker(
-            buildBaseRecordEvidenceTarget({
-              workspace,
-              fileId: file.id,
-              fileName: file.name,
-              tableId: active.tableId,
-              tableName: active.tableName,
-              recordId: active.recordId,
-              summary: active.summary,
-              revision: String(contentRevision(file)),
-            }),
-          );
-        },
-      }],
-    }] : []),
+      entries: [
+        session.linkedFormId()
+          ? {
+              id: "tools.form.open",
+              label: "Open linked form",
+              phone: true,
+              run: ({ session: currentSession, file }: Context) => currentSession.openOrCreateForm(file.name),
+            }
+          : {
+              id: "tools.form.create",
+              label: "Create form from table",
+              phone: true,
+              run: ({ session: currentSession, file }: Context) => currentSession.openOrCreateForm(file.name),
+            },
+        ...(hasDecisionEvidencePicker() ? [{
+          id: "tools.use-as-evidence.record",
+          label: "Use record as evidence…",
+          phone: true,
+          blocked: ({ session: currentSession }: Context) => currentSession.agent ? "agent" as const : false,
+          run: async ({ session: currentSession, file }: Context) => {
+            const active = currentSession.activeRecord();
+            if (!active) return false;
+            const account = await readAccountSession().catch(() => undefined);
+            const workspace = account?.principal?.workspace?.id ?? DEFAULT_WORKSPACE;
+            return openDecisionEvidencePicker(
+              buildBaseRecordEvidenceTarget({
+                workspace,
+                fileId: file.id,
+                fileName: file.name,
+                tableId: active.tableId,
+                tableName: active.tableName,
+                recordId: active.recordId,
+                summary: active.summary,
+                revision: String(contentRevision(file)),
+              }),
+            );
+          },
+        }] : []),
+      ],
+    },
     helpMenu(session),
+  ];
+}
+
+export function actions(session: BaseSession): ToolEntry<Context>[] {
+  return [
+    session.linkedFormId()
+      ? {
+          type: "button",
+          id: "action.form.open",
+          label: "Open form",
+          icon: ClipboardList,
+          run: ({ session: currentSession, file }) => currentSession.openOrCreateForm(file.name),
+        }
+      : {
+          type: "button",
+          id: "action.form.create",
+          label: "Create form",
+          icon: ClipboardList,
+          run: ({ session: currentSession, file }) => currentSession.openOrCreateForm(file.name),
+        },
   ];
 }
 

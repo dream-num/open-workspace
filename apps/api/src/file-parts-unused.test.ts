@@ -5,6 +5,7 @@ import { routes } from "@open-workspace/core/api";
 import { filePartOperations, filePartsRemovedEvent, type FilePart, type FilePartsCleaned } from "@open-workspace/core/file-parts";
 import { draftOperations, type FileView } from "@open-workspace/core/files";
 import type { PersonalStorageSummary } from "@open-workspace/core/storage-quota";
+import { teamDriveOperations, type TeamDrive } from "@open-workspace/core/team-drives";
 import { openBlobStores } from "@open-workspace/connector-storage";
 import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { UNUSED_PARTS_SWEEP, type UnusedPartsSweep } from "@open-workspace/drive-server/unused-parts";
@@ -253,7 +254,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD2-AT-06 on ${where}: the file's owner removes its unused parts at once over HTTP and MCP, never a part in use, and nobody else does`, async (context) => {
-    const { add, capability, file, names, person, published, save, share, stored, tool, used } = await on(context, engine);
+    const { add, call, capability, file, names, person, published, save, share, stored, tool, used } = await on(context, engine);
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
     const lee = await person("lee", "member");
@@ -303,6 +304,26 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("drive.file.trash", { id: plan.id }, ada)).status, 200);
     assert.equal((await capability(filePartOperations.clean, { id: plan.id }, ada)).status, 409);
     assert.equal(await stored(), 1);
+
+    // In a shared drive the file's managers clean it; a content manager, who may not delete for good, does not.
+    const assets = (await capability(teamDriveOperations.create.id, { name: "Assets" }, ada)).body as TeamDrive;
+    for (const [user, role] of [["grace", "manager"], ["lee", "contentManager"]]) {
+      assert.equal((await capability(teamDriveOperations.addMember.id, { id: assets.id, userId: user, role }, ada)).status, 200);
+    }
+    const made = await call("POST", routes.files, { kind: "doc", name: "Poster", parentId: assets.id }, ada);
+    assert.equal(made.status, 201, JSON.stringify(made.body));
+    const poster = made.body as FileView;
+    const [shown, hidden] = [randomBytes(400), randomBytes(500)];
+    await add(poster.id, ada, shown);
+    await add(poster.id, ada, hidden);
+    await save(poster.id, ada, "both", [sha256(shown), sha256(hidden)]);
+    await save(poster.id, ada, "one", [sha256(shown)]);
+    assert.ok([403, 404].includes((await capability(filePartOperations.clean, { id: poster.id }, lee)).status));
+    assert.equal((await tool(filePartOperations.clean, { id: poster.id }, lee)).refused, true);
+    const byManager = await capability(filePartOperations.clean, { id: poster.id }, grace);
+    assert.equal(byManager.status, 200, JSON.stringify(byManager.body));
+    assert.deepEqual((byManager.body as FilePartsCleaned).removed.map((part) => part.name), [sha256(hidden)]);
+    assert.deepEqual(await names(poster.id, grace), [sha256(shown)]);
   });
 
   test(`OD2 on ${where}: a part a person's kept draft may name stays while the draft is kept, and the draft kept as a copy has it`, async (context) => {
@@ -398,8 +419,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.match(JSON.stringify(more.body), /too_many_parts/);
   });
 
-  test(`OD2-AT-07 on ${where}: the period of grace is the deployment's setting`, async (context) => {
-    const { add, file, names, person, save, sweepIn } = await on(context, engine, { WORKSPACE_FILES_UNUSED_PART_DAYS: "7" });
+  test(`OD2-AT-07 on ${where}: the period of grace is the deployment's setting, and an organization's administrators change it`, async (context) => {
+    const { add, capability, file, names, person, save, sweepIn } = await on(context, engine, { WORKSPACE_FILES_UNUSED_PART_DAYS: "7" });
     const ada = await person("ada", "member");
     const plan = await file(ada, "Plan");
     const picture = randomBytes(500);
@@ -409,5 +430,17 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(await sweepIn(6), { files: 0, parts: 0, bytes: 0 });
     assert.deepEqual(await sweepIn(8), { files: 1, parts: 1, bytes: 500 });
     assert.deepEqual(await names(plan.id, ada), []);
+
+    // In Admin the organization keeps unused parts longer than the deployment does.
+    const admin = await person("root", "admin");
+    const changed = await capability("admin.setting.change", { key: "files.unusedPartDays", value: 10, expectedVersion: 0 }, admin);
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+    const poster = await file(ada, "Poster");
+    const another = randomBytes(600);
+    await add(poster.id, ada, another);
+    await save(poster.id, ada, "with", [sha256(another)]);
+    await save(poster.id, ada, "without", []);
+    assert.deepEqual(await sweepIn(8), { files: 0, parts: 0, bytes: 0 });
+    assert.deepEqual(await sweepIn(11), { files: 1, parts: 1, bytes: 600 });
   });
 }

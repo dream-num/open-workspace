@@ -2599,7 +2599,7 @@ export function createMail(deps: {
 
     /** Sends personalized bulk email (mail merge): each recipient receives an individual message without seeing others. */
     async bulkSend(context: ExecutionContext, input: {
-      mailbox: string; send?: string; subject: string; text: string;
+      mailbox: string; send?: string; subject: string; text: string; textSuffix?: string;
       recipients: MailBulkRecipient[];
       attachments?: SendInput["attachments"];
     }): Promise<MailBulkSendOutcome> {
@@ -2622,7 +2622,7 @@ export function createMail(deps: {
       for (let index = 0; index < unique.length; index++) {
         const entry = unique[index];
         const renderedSubject = renderMailMergeTemplate(input.subject, entry.fields).trim();
-        const renderedText = renderMailMergeTemplate(input.text, entry.fields);
+        const renderedText = renderMailMergeTemplate(input.text, entry.fields) + (input.textSuffix ?? "");
         const perRecipientSendId = `${batchId}-${index + 1}`.slice(0, 128);
         try {
           const outcome = await deliver(

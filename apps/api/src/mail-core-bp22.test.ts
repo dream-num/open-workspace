@@ -368,6 +368,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
         mailbox: "alice@openworkspace.test",
         subject: "Welcome {{name}} from {{company}}",
         text: "Hi {{name}}, your {{company}} workspace is ready.",
+        textSuffix: "\n\nNotes for {{name}}\nhttps://workspace.example/#/file/notes",
         recipients: [
           { address: "bob@openworkspace.test", fields: { name: "Bob", company: "Northwind" } },
           { address: "grace@openworkspace.test", fields: { name: "Grace", company: "Contoso" } },
@@ -385,6 +386,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.deepEqual(bobBulk.to, ["bob@openworkspace.test"]);
     const bobBulkThread = await ok<{ messages: { text: string; to: string[] }[] }>("mail.thread.get", { mailbox: "bob@openworkspace.test", message: bobBulk.id });
     assert.ok(bobBulkThread.messages[0].text.includes("Hi Bob, your Northwind workspace is ready."));
+    assert.ok(bobBulkThread.messages[0].text.includes("Notes for {{name}}\nhttps://workspace.example/#/file/notes"));
     assert.ok(bobBulkThread.messages[0].text.includes(legalFooter));
     assert.ok(!bobBulkThread.messages[0].text.includes("Grace"));
     assert.deepEqual(bobBulkThread.messages[0].to, ["bob@openworkspace.test"]);

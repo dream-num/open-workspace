@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type AddressInfo } from "node:net";
 import { createInterface } from "node:readline";
 import { expect, test, type Page } from "@playwright/test";
-import { api, call, closeAccounts, prepareAccounts, visit } from "./support/accounts";
+import { api, call, closeAccounts, make, prepareAccounts, remove, visit } from "./support/accounts";
 
 /*
  * BP22 Mail core on Stalwart (docs/parity/business-plus.md, 14 D1 rows):
@@ -314,6 +314,7 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
   test.setTimeout(120_000);
   const accounts = await prepareAccounts(browser, "Grace Hopper");
   const [hedy] = accounts;
+  let doc: string | undefined;
   try {
     await connectStalwart(hedy);
     const stamp = Date.now();
@@ -414,6 +415,13 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(`Hello Bob ${stamp}`);
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText("Welcome Bob from Northwind!");
 
+    const title = `Merge {{name}} notes ${stamp}`;
+    doc = await make(hedy, "doc", title);
+    await composer.getByRole("button", { name: "Insert files using Drive" }).click();
+    const picker = hedy.getByRole("dialog", { name: "Insert files using Drive" });
+    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(title);
+    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: title }).click();
+    await expect(mergeBox.locator(".ml-merge-preview")).toContainText(title);
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
     await composer.getByRole("button", { name: "Send individually" }).click();
     await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
@@ -424,7 +432,14 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await hedy.getByRole("link", { name: new RegExp(`Hello Bob ${stamp}`) }).click();
     await expect(hedy.locator(".ml-thread")).toContainText("Welcome Bob from Northwind!");
     await expect(hedy.locator(".ml-thread")).not.toContainText("Contoso");
+    for (const [mailbox, name] of [[BOB, "Bob"], [ALICE, "Alice"]]) {
+      const inbox = await call<{ messages: { id: string }[] }>(hedy, "mail.message.search", { mailbox, folder: "inbox", subject: `Hello ${name} ${stamp}` });
+      expect(inbox.messages).toHaveLength(1);
+      const thread = await call<{ messages: { text: string }[] }>(hedy, "mail.thread.get", { mailbox, message: inbox.messages[0].id });
+      expect(thread.messages[0].text).toContain(`${title}\n${new URL(hedy.url()).origin}/#/file/${doc}`);
+    }
   } finally {
+    if (doc) await remove(hedy, doc);
     await resetMailSettings(hedy);
     await closeAccounts(accounts);
   }

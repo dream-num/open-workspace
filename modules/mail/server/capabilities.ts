@@ -1257,6 +1257,7 @@ export function mailCapabilities(mail: Mail, accounts?: MailAccounts, imports?: 
             send: { type: "string", minLength: 1, maxLength: 100, description: "Optional batch ID prefix for idempotency." },
             subject: { type: "string", maxLength: 998, description: "Subject template supporting {{field}} placeholders." },
             text: { type: "string", maxLength: 200_000, description: "Plain-text body template supporting {{field}} placeholders." },
+            textSuffix: { type: "string", maxLength: 200_000, description: "Literal text appended after personalization, such as Drive file names and links." },
             recipients: {
               type: "array", minItems: 1, maxItems: 100, description: "Recipients and their per-recipient template fields.",
               items: {

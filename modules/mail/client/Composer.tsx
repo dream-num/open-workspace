@@ -293,6 +293,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
           send: draft.send,
           subject: draft.subject,
           text: draft.text,
+          ...(draft.cards?.length ? { textSuffix: draftText({ text: "", cards: draft.cards }, window.location.origin) } : {}),
           recipients: batch,
           ...(draft.attachments.length ? { attachments: draft.attachments.flatMap(({ name, type, content }) => content !== undefined ? [{ name, type, content }] : []) } : {}),
         });
@@ -409,7 +410,7 @@ export function Composer({ draft, mailbox, visible, writing, outboundLimit, lega
             </select>}
           </header>
           <p><strong>{t("mail.compose.subject")}:</strong> {renderMailMergeTemplate(draft.subject, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</p>
-          <pre>{renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company })}</pre>
+          <pre>{draftText({ ...draft, text: renderMailMergeTemplate(draft.text, { name: mergeRows[mergePreview].name, company: mergeRows[mergePreview].company }) }, window.location.origin)}</pre>
         </div>}
       </section>}
       <label className="ml-field"><span className="ml-visually-hidden">{t("mail.compose.subject")}</span>

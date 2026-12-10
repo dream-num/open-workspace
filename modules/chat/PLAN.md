@@ -175,7 +175,7 @@ Proves: HAT-92 to HAT-95 in `modules/chat/server/meetings.test.ts`, over HTTP an
 
 ## MN1: mentions told after a delay
 
-The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-progress)); what is Chat's own:
+The notifications module's package ([its plan](../notifications/PLAN.md#mn1-done)); what is Chat's own:
 
 - [x] `chat.mention.removed` declared beside `chat.mention.created`, published for each person an edit of a message no longer names
 - [x] The platform's `MentionNotice` in a conversation, with `mentionMade()` after a send with a mention and after an edit

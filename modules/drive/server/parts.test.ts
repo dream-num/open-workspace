@@ -119,6 +119,14 @@ test("OD1: a name a server module gave is written once too: the same bytes answe
   // The same bytes under their hash are a second part of the file, with bytes of its own.
   assert.equal((await parts.port.putPart(ada, "doc", { bytes, mediaType: "image/png" })).name, sha256(bytes));
   assert.equal((await keys()).length, 2);
+  // A name of the shape of a hash is the hash of the bytes, whole or as a stream; nothing of a refused one is kept.
+  for (const again of [bytes, chunked(bytes)]) {
+    const misnamed = await refused(parts.port.putPart(ada, "doc", { bytes: again, mediaType: "image/png", name: "f".repeat(64) }));
+    assert.equal(misnamed.code, "invalid_input");
+    assert.deepEqual(misnamed.detail, { reason: "name_not_hash" });
+  }
+  assert.equal((await parts.port.putPart(ada, "doc", { bytes: chunked(bytes), mediaType: "image/png", name: sha256(bytes) })).name, sha256(bytes));
+  assert.equal((await keys()).length, 2);
   for (const name of ["", ".hidden", "a/b", "x".repeat(129)]) {
     assert.equal((await refused(parts.port.putPart(ada, "doc", { bytes, mediaType: "image/png", name }))).code, "invalid_input", name);
   }
@@ -195,8 +203,10 @@ test("OD1: a part is read and written under its file's own access, and a locked,
   }
   assert.ok(["forbidden", "not_found"].includes((await refused(parts.put(ada, "no-such-file", { bytes, mediaType: "image/png" }))).code));
 
-  // A folder owns no parts.
+  // A folder owns no parts, and neither does a file kept at an outside source, which only reads here.
   assert.equal((await refused(parts.put(ada, "folder", { bytes, mediaType: "image/png" }))).code, "invalid_input");
+  await base.put("default", "ada", entry("mounted", { kind: "upload", source: { provider: "nextcloud", id: "remote-1" } }));
+  assert.equal((await refused(parts.put(ada, "mounted", { bytes, mediaType: "image/png" }))).code, "forbidden");
 
   // A locked file and one whose agent changes need review take no part, and still show the parts they have.
   state.locked = true;
@@ -206,6 +216,11 @@ test("OD1: a part is read and written under its file's own access, and a locked,
   state.held = true;
   assert.equal((await refused(parts.put(ada, "doc", { bytes: randomBytes(5), mediaType: "image/png" }))).message, "Agent changes need review.");
   state.held = false;
+  // Put under review while the bytes arrive, it takes none either, and nothing of them is kept.
+  const arriving = (async function* () { yield randomBytes(5); state.held = true; })();
+  assert.equal((await refused(parts.put(ada, "doc", { bytes: arriving, mediaType: "image/png" }))).message, "Agent changes need review.");
+  state.held = false;
+  assert.equal((await keys()).length, 1);
 
   // In Trash, directly or inside a folder that is, a file takes no part and shows none; restored, it has them all.
   await base.put("default", "ada", entry("inside", { parentId: "folder" }));

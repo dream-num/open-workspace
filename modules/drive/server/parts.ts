@@ -6,8 +6,8 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import type { ExecutionContext } from "@open-workspace/core/context";
 import { isWorkspaceError, WorkspaceError, type ErrorCode } from "@open-workspace/core/errors";
 import {
-  FILE_PART_FILE_NAME_PARAMETER, FILE_PART_INLINE_BYTES, FILE_PART_NAME, FILE_PART_NAME_PATTERN, FILE_PART_TYPE_PARAMETER, filePartAddedEvent, filePartFileName,
-  filePartMediaType, filePartOperations, filePartSchema, type FilePart, type FilePartContent,
+  FILE_PART_FILE_NAME_PARAMETER, FILE_PART_INLINE_BYTES, FILE_PART_NAME, FILE_PART_NAME_PATTERN, FILE_PART_SHA256, FILE_PART_TYPE_PARAMETER, UNKNOWN_PART_TYPE,
+  filePartAddedEvent, filePartFileName, filePartMediaType, filePartOperations, filePartSchema, type FilePart, type FilePartContent,
 } from "@open-workspace/core/file-parts";
 import { CatalogError, isTrashed } from "@open-workspace/core/files";
 import type { ContentUse } from "@open-workspace/core/protection";
@@ -79,6 +79,13 @@ const otherBytes = () => new WorkspaceError("conflict", "The file already has a 
 const noFile = () => new WorkspaceError("not_found", "There is no such file.");
 const noPart = () => new WorkspaceError("not_found", "The file has no such part.");
 const isContainer = (kind: string) => kind === "folder" || kind === "project";
+const mounted = () => new WorkspaceError("forbidden", "The file is kept outside the workspace and only reads here: it owns no parts.");
+/**
+ * A name of the shape of a hash is the hash of its bytes, also when a server module gives it: under another name of
+ * that shape, the page and programs could never add the bytes that do hash to it.
+ */
+const misnamed = (name: string | undefined, sha256: string) => name !== undefined && FILE_PART_SHA256.test(name) && name !== sha256;
+const notItsHash = () => invalid("A part named by 64 hexadecimal digits is named by the SHA-256 of its bytes.", { reason: "name_not_hash" });
 
 /** A part as it is told: without the key of its bytes, the file it is in and who wrote it. */
 export const partOf = ({ name, sha256, size, mediaType, fileName, createdAt }: StoredFilePart): FilePart =>
@@ -179,10 +186,20 @@ export function partsOf(options: PartsOptions) {
     if (!entry) throw noFile();
     if (entry.trashed) throw inTrash();
     if (isContainer(entry.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
-    // A protected file takes a part only from a browser approved for it, as its content is only edited from one (EN2).
-    await access.guard(caller, id, "collaborate");
+    // The authorization service refuses every change of a mounted file; said here too, for a store without it.
+    if (entry.file.source) throw mounted();
+    /**
+     * A protected file takes a part only from a browser approved for it, as its content is only edited from one (EN2),
+     * and a document whose agent changes need review takes none from an agent (AGP-053). Neither can be asked inside
+     * Drive's transaction, whose lock the stores behind them are not read under, so both are asked before the bytes
+     * and again once the bytes are here, right before the transaction that names them.
+     */
+    const stillTaken = async () => {
+      await access.guard(caller, id, "collaborate");
+      await options.heldForReview?.(caller, id);
+    };
+    await stillTaken();
     await options.approvals?.assertUnlocked(workspace, id);
-    await options.heldForReview?.(caller, id);
     if (input.name !== undefined && !FILE_PART_NAME.test(input.name)) throw invalid("A part's name is up to 128 letters, digits, dots, hyphens and underscores, and does not start with a dot.");
     const mediaType = filePartMediaType(input.mediaType);
     const fileName = filePartFileName(input.fileName);
@@ -196,6 +213,7 @@ export function partsOf(options: PartsOptions) {
     if (whole) {
       // Bytes that are all here are hashed before anything is stored, so those the file already has stop here.
       const sha256 = createHash("sha256").update(whole).digest("hex");
+      if (misnamed(input.name, sha256)) throw notItsHash();
       const existing = await repository.part(workspace, id, input.name ?? sha256);
       if (existing) return same(existing, sha256);
       if ((await repository.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
@@ -229,6 +247,7 @@ export function partsOf(options: PartsOptions) {
       if (announced !== undefined && counted.bytes !== announced) throw invalid("Fewer or more bytes arrived than were announced.");
       const facts = await pending.commit({ size: counted.bytes, sha256: counted.hash.digest("hex") });
       state = "committed";
+      if (misnamed(input.name, facts.sha256)) throw notItsHash();
       const name = input.name ?? facts.sha256;
       const before = await repository.part(workspace, id, name);
       if (before) {
@@ -239,6 +258,7 @@ export function partsOf(options: PartsOptions) {
       }
       // Bytes that were not announced are asked of the quota now that they are counted.
       if (announced === undefined && facts.size > 0) await options.checkQuota?.(caller, quotaTarget, facts.size, "upload");
+      await stillTaken();
       const row: StoredFilePart = { fileId: id, name, sha256: facts.sha256, size: facts.size, mediaType, ...(fileName !== undefined ? { fileName } : {}), blob: key, createdBy: user, createdAt: now() };
       const outcome = await repository.atomically(async (store) => {
         // What was asked before the bytes is asked again where it is true: under the lock the change is written in.
@@ -248,6 +268,7 @@ export function partsOf(options: PartsOptions) {
         if (!current) throw noFile();
         if (current.trashed) throw inTrash();
         if (isContainer(current.file.kind)) throw invalid("A folder or a shared drive owns no parts: name a file.");
+        if (current.file.source) throw mounted();
         const there = await store.part(workspace, id, name);
         if (there) return same(there, facts.sha256);
         if ((await store.partTotals(workspace, id)).count >= maxCount) throw tooMany(maxCount);
@@ -376,9 +397,15 @@ export function partRoutesOf(scope: FastifyInstance, parts: Parts, blobs: BlobSt
     }
   });
 
-  /** What a part's bytes are answered with: their type as bytes that run nothing, and their hash. */
+  /**
+   * What a part's bytes are answered with: their hash, and their type as bytes that run nothing. A picture, a sound, a
+   * video and a PDF are answered as what they are, which is what a page shows of a part. Anything else is answered as
+   * bytes of no stated kind, whatever it was stored as, so that no page of this origin can load a part as its script
+   * or its stylesheet, which `nosniff` alone would let through; what the part is stays in its listing.
+   */
+  const SHOWN = /^(?:image|audio|video)\/|^application\/pdf$/;
   const describe = (reply: FastifyReply, part: StoredFilePart) => {
-    reply.header("Cache-Control", PRIVATE).header("ETag", `"${part.sha256}"`).header("Accept-Ranges", "bytes").type(part.mediaType)
+    reply.header("Cache-Control", PRIVATE).header("ETag", `"${part.sha256}"`).header("Accept-Ranges", "bytes").type(SHOWN.test(part.mediaType) ? part.mediaType : UNKNOWN_PART_TYPE)
       .header("X-Content-Type-Options", "nosniff").header("Content-Security-Policy", "default-src 'none'; sandbox").header("Cross-Origin-Resource-Policy", "same-origin");
     // A part may be an SVG or a page: opened at its own address it is saved, never run.
     if (/(?:html|svg|xml)/i.test(part.mediaType)) reply.header("Content-Disposition", "attachment");

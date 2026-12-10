@@ -1,0 +1,31 @@
+/* The annotator (CHAT-164): a dark stage over the page, the picture fitted to it, and one bar of tools. */
+.ow-annot { position: fixed; inset: 0; z-index: 1300; display: grid; grid-template-rows: auto auto minmax(0, 1fr); background: #202124; color: #e8eaed; font: 400 14px/20px var(--ow-font-family, "Google Sans", Roboto, system-ui, sans-serif); }
+.ow-annot-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px 16px; background: #2d2e30; }
+.ow-annot-bar h2 { margin: 0; margin-inline-end: 8px; font: 500 16px/24px inherit; font-family: inherit; color: #e8eaed; }
+.ow-annot-group { display: inline-flex; align-items: center; gap: 2px; }
+.ow-annot-grow { flex: 1; }
+.ow-annot-group button { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #e8eaed; cursor: pointer; }
+.ow-annot-group button:hover:not([disabled]) { background: rgba(232, 234, 237, 0.12); }
+.ow-annot-group button[aria-pressed="true"] { background: #8ab4f8; color: #202124; }
+.ow-annot-group button[disabled] { color: #80868b; cursor: default; }
+.ow-annot button:focus-visible, .ow-annot-text:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+.ow-annot-swatch span { display: block; width: 18px; height: 18px; border-radius: 50%; border: 2px solid #e8eaed; }
+.ow-annot-swatch[aria-pressed="true"] { background: #e8eaed !important; }
+.ow-annot-width span { display: block; width: 18px; border-radius: 3px; background: currentColor; }
+.ow-annot-cancel, .ow-annot-done { height: 36px; padding: 0 20px; border-radius: 18px; font: 500 14px/20px inherit; font-family: inherit; cursor: pointer; }
+.ow-annot-cancel { border: 1px solid #5f6368; background: transparent; color: #8ab4f8; }
+.ow-annot-cancel:hover { background: rgba(138, 180, 248, 0.08); }
+.ow-annot-done { border: 0; background: #8ab4f8; color: #202124; }
+.ow-annot-done:hover { background: #aecbfa; }
+.ow-annot-hint { margin: 0; padding: 6px 16px; color: #bdc1c6; font-size: 12px; line-height: 16px; }
+.ow-annot-hint span { margin-inline-start: 8px; color: #9aa0a6; font-variant-numeric: tabular-nums; }
+.ow-annot-stage { display: grid; place-items: center; min-height: 0; padding: 8px 16px 16px; overflow: hidden; }
+.ow-annot-holder { position: relative; display: inline-block; max-width: 100%; max-height: 100%; min-height: 0; line-height: 0; }
+.ow-annot-holder canvas { display: block; max-width: 100%; max-height: calc(100vh - 140px); max-height: calc(100dvh - 140px); background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6); cursor: crosshair; touch-action: none; }
+.ow-annot-holder[data-tool="text"] canvas { cursor: text; }
+.ow-annot-text { position: absolute; min-width: 120px; margin: 0; padding: 0 2px; border: 1px dashed #8ab4f8; border-radius: 2px; background: rgba(255, 255, 255, 0.85); font-family: "Google Sans", Roboto, "Noto Sans SC", system-ui, sans-serif; font-weight: 500; resize: none; overflow: hidden; white-space: pre; }
+@media (max-width: 640px) {
+  .ow-annot-bar { padding: 8px; gap: 4px 6px; }
+  .ow-annot-bar h2 { display: none; }
+  .ow-annot-cancel, .ow-annot-done { padding: 0 14px; }
+}

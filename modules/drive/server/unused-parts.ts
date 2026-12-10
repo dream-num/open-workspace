@@ -3,7 +3,7 @@ import type { CapabilityDefinition } from "@open-workspace/core/capability";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  FILE_PART_NAME, filePartOperations, filePartSchema, filePartsRemovedEvent, type FilePartsCleaned, type FilePartsRemovedReason,
+  filePartNames, filePartOperations, filePartSchema, filePartsRemovedEvent, type FilePartsCleaned, type FilePartsRemovedReason,
 } from "@open-workspace/core/file-parts";
 import { contentRevision, isTrashed } from "@open-workspace/core/files";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -145,18 +145,15 @@ export function unusedPartsOf(options: UnusedPartsOptions) {
    */
   async function read(caller: Caller, given: UsedParts | { names: unknown } | undefined, fileId?: string): Promise<DeclaredParts | undefined> {
     if (given === undefined) return undefined;
-    if (!Array.isArray(given.names)) throw invalid("The parts a save declares are a list of part names.", { reason: "parts_not_names" });
-    const names = new Set<string>();
-    for (const name of given.names) {
-      if (typeof name !== "string" || !FILE_PART_NAME.test(name)) throw invalid("The parts a save declares are part names, as the file's parts are listed.", { reason: "parts_not_names" });
-      names.add(name);
-    }
+    // The page's rule and the server's are one (platform/core/src/file-parts.ts).
+    const names = filePartNames(given.names);
+    if (!names) throw invalid("The parts a save declares are a list of part names, as the file's parts are listed.", { reason: "parts_not_names" });
     let limit = await options.maxNames(caller);
-    if (names.size > limit && fileId !== undefined) limit = Math.max(limit, (await repository.partTotals(caller.workspace, fileId)).count);
-    if (names.size > limit) throw invalid(`A save declares at most ${limit} parts, the most a file here owns.`, { reason: "too_many_parts", limit });
+    if (names.length > limit && fileId !== undefined) limit = Math.max(limit, (await repository.partTotals(caller.workspace, fileId)).count);
+    if (names.length > limit) throw invalid(`A save declares at most ${limit} parts, the most a file here owns.`, { reason: "too_many_parts", limit });
     const earlier = (given as UsedParts).earlierVersions;
     if (earlier !== undefined && earlier !== "kept") throw invalid("earlierVersions is \"kept\" or left out.");
-    return { names: [...names], ...(earlier ? { earlierVersions: earlier } : {}) };
+    return { names, ...(earlier ? { earlierVersions: earlier } : {}) };
   }
 
   /**

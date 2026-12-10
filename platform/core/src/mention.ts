@@ -206,6 +206,15 @@ export interface PendingMention {
   dueAt: number;
 }
 
+/** What `notifications.mention.pending` answers. */
+export interface PendingMentions {
+  mentions: PendingMention[];
+  /** The organization's delay, in seconds; 0 tells at once and holds nothing. */
+  delaySeconds: number;
+  /** The server's time when it answered: what is left of a delay is `dueAt` less this, whatever the reader's clock says. */
+  at: number;
+}
+
 export const pendingMentionSchema: JsonSchema = {
   type: "object", required: ["id", "person", "app", "createdAt", "dueAt"],
   properties: {

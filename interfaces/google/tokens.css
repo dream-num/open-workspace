@@ -129,10 +129,12 @@
   --ow-color-on-paper-tab: var(--ow-palette-neutral-600);
   --ow-color-primary-shade: var(--ow-palette-neutral-1000);
   --ow-color-on-avatar: var(--ow-palette-neutral-0);
-  --ow-color-file-icon-document: var(--ow-palette-primary-400);
-  --ow-color-file-icon-sheet: #0f9d58;
-  --ow-color-file-icon-slide: #e37400;
-  --ow-color-file-icon-media: #d93025;
+  --ow-color-file-icon-document: #3267da;
+  --ow-color-file-icon-sheet: #148b5b;
+  --ow-color-file-icon-slide: #bc7510;
+  --ow-color-file-icon-media: #097f96;
+  --ow-color-file-icon-pdf: #c74956;
+  --ow-color-file-icon-archive: #98602d;
   --ow-color-preview-stage: var(--ow-palette-neutral-800);
   --ow-color-on-preview-stage: var(--ow-palette-neutral-200);
   --ow-color-on-preview-stage-variant: var(--ow-palette-neutral-300);
@@ -163,6 +165,9 @@
   --ow-motion-duration-long: 350ms;
   --ow-motion-easing: cubic-bezier(0.2, 0, 0, 1);
   --ow-motion-easing-decelerate: cubic-bezier(0, 0, 0, 1);
+  --ow-color-agent-rim-blue: #64aaff;
+  --ow-color-agent-rim-aqua: #83d9f2;
+  --ow-color-agent-rim-lilac: #adc7ff;
   --ow-color-page: var(--ow-palette-neutral-50);
   --ow-color-surface: var(--ow-palette-neutral-0);
   --ow-color-on-surface: var(--ow-palette-neutral-800);
@@ -231,6 +236,9 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --ow-color-agent-rim-blue: #80b8fa;
+  --ow-color-agent-rim-aqua: #72c6e6;
+  --ow-color-agent-rim-lilac: #9daeea;
   --ow-color-page: #1b1b1b;
   --ow-color-surface: #131314;
   --ow-color-on-surface: #e3e3e3;

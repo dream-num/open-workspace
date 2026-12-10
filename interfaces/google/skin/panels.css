@@ -5,6 +5,21 @@
 .panel-button:hover { background: var(--ow-color-state-hover-variant); color: var(--ow-color-on-surface); }
 .panel-button[aria-pressed="true"] { background: var(--ow-color-secondary-container); color: var(--ow-color-on-secondary-container); }
 .panel-button:focus-visible { outline: 2px solid var(--ow-color-focus-ring); outline-offset: 2px; }
+.panel-button[data-panel="copilot"] { position: relative; width: var(--ow-control-height-44); height: var(--ow-control-height-44); }
+.panel-button[data-panel="copilot"]:is(:hover, [aria-pressed="true"]) { background: transparent; }
+.panel-button[data-panel="copilot"] img { width: var(--ow-control-height-20); height: var(--ow-control-height-20); }
+.panel-button[data-panel="copilot"]::before {
+  content: ""; position: absolute; inset: 0; margin: auto; width: var(--ow-control-height-40); height: var(--ow-control-height-40);
+  border-radius: var(--ow-radius-circle); pointer-events: none; opacity: 0; transform: scale(.72);
+  background: conic-gradient(from -42deg, var(--ow-color-agent-rim-aqua), var(--ow-color-agent-rim-blue) 21% 32%, var(--ow-color-agent-rim-lilac) 51%, var(--ow-color-agent-rim-aqua) 76%, var(--ow-color-agent-rim-blue) 95%, var(--ow-color-agent-rim-aqua));
+  mask-image: radial-gradient(circle closest-side, transparent 43%, color-mix(in srgb, currentColor 4.5%, transparent) 55%, color-mix(in srgb, currentColor 17%, transparent) 69%, color-mix(in srgb, currentColor 39%, transparent) 84%, color-mix(in srgb, currentColor 52%, transparent) 92%, color-mix(in srgb, currentColor 29%, transparent) 97%, transparent);
+  transition: opacity 120ms ease-out, transform 120ms ease-out;
+}
+@media (hover: hover) {
+  .panel-button[data-panel="copilot"]:hover::before { opacity: 1; transform: scale(1); transition-duration: 220ms; transition-timing-function: cubic-bezier(.2,.75,.25,1); }
+}
+.panel-button[data-panel="copilot"]:is(:focus-visible, [aria-pressed="true"])::before { opacity: 1; transform: scale(1); transition-duration: 220ms; }
+@media (prefers-reduced-motion: reduce) { .panel-button[data-panel="copilot"]::before { transition: none; } }
 body.panel-open #root { margin-inline-end: var(--side-panel-width); }
 body.panel-open .ph-fab { inset-inline-end: calc(var(--side-panel-width) + 24px); }
 .side-panel { position: fixed; z-index: 40; top: 0; inset-inline-end: 0; bottom: 0; display: flex; flex-direction: column; box-sizing: border-box; width: var(--side-panel-width);

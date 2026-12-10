@@ -143,6 +143,8 @@ test("DS1: an Office original without a picture is named on its card, apart from
   await expect(renamed.getByTestId("drive-format-badge")).toHaveText("CSV");
   await expect(renamed.locator(".dr-card-glyph use")).toHaveAttribute("href", /#file-sheet$/);
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator("html")).toHaveAttribute("data-form-factor", "mobile");
+  await page.getByRole("radio", { name: "Grid layout" }).click();
   const compact = cell(page, "Customer records");
   await expect(compact.locator(".dr-card-type")).toHaveText("Smart Tables");
   const bounds = await compact.boundingBox();

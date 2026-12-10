@@ -62,6 +62,8 @@ export interface Documents {
   children?(workspace: string, parentId: string | null): Promise<(WorkspaceFile & { owner?: string; sharedDriveId?: string })[]>;
   /** Moves a file to Trash through the Drive catalog as `caller`, checking trash/edit permission. */
   trash?(caller: Caller, id: string): Promise<void>;
+  /** Renames a file in the Drive catalog as `caller`, checking edit permission. */
+  rename?(caller: Caller, id: string, name: string): Promise<WorkspaceFile | undefined>;
   /** Current bytes of an uploaded file that the caller may read and export. The storage key stays inside the server. */
   bytes?(caller: Caller, id: string): Promise<{ key: string; size?: number; sha256?: string; type: string } | undefined>;
   /**

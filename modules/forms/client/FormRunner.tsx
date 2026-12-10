@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import { useT } from "@open-workspace/client-core/i18n";
 import { PeoplePicker } from "@open-workspace/client-core/people/PeoplePicker";
-import { Check, ChevronLeft, ChevronRight, Plus, Send, Star, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
+import { Check, ChevronLeft, ChevronRight, Heart, Plus, Send, Star, ThumbUp, Trash2, Upload, X } from "@open-workspace/client-core/ui/icons";
 import {
   isSafeHttpUrl,
   nextSectionFrom,
@@ -297,48 +297,60 @@ export function FormRunner({
     );
   }
 
+  const fontClass = form.theme.fontStyle === "formal"
+    ? " fm-font-formal"
+    : form.theme.fontStyle === "playful"
+      ? " fm-font-playful"
+      : "";
+  const hasRequiredQuestions = (form.questions as unknown as FormQuestion[]).some((q) => q.required)
+    || (form.collectIdentity === "respondent_input" && !form.anonymousInternal);
+
   return (
-    <div className="fm-shell" style={style}>
+    <div className={`fm-shell${fontClass}`} style={style}>
       <div className="fm-canvas">
         <div className="fm-card fm-card-header fm-col">
           {form.theme.headerImageUrl && isSafeHttpUrl(form.theme.headerImageUrl) && (
             <img className="fm-header-img" src={form.theme.headerImageUrl} alt="" />
           )}
           <div className="fm-row" style={{ justifyContent: "space-between" }}>
-            <h1 style={{ margin: 0, fontSize: 26, fontWeight: 500 }}>{form.title}</h1>
+            <h1 style={{ margin: 0, fontSize: 28, fontWeight: 500 }}>{form.title}</h1>
             {onBack && (
-              <button type="button" className="fm-btn fm-btn-sm" onClick={onBack}>
+              <button type="button" className="fm-btn fm-btn-sm fm-btn-ghost" onClick={onBack}>
                 <ChevronLeft size={14} /> {t("forms.action.back")}
               </button>
             )}
           </div>
-          {form.description && <p className="fm-q-desc">{form.description}</p>}
+          {form.description && <p className="fm-q-desc" style={{ marginBottom: 4 }}>{form.description}</p>}
+          {hasRequiredQuestions && <p className="fm-required-legend">{t("forms.runner.requiredLegend")}</p>}
           {form.aiDisclosure?.containsAiGenerated && <div className="fm-banner fm-ai-banner" data-testid="published-ai-disclosure-banner" role="note">{t("forms.aiDisclosure.banner")}</div>}
           {form.anonymousInternal && <div className="fm-banner">{t("forms.runner.anonymousBanner")}</div>}
           {!form.acceptingResponses && <div className="fm-banner fm-banner-error">{t("forms.runner.closedBanner")}</div>}
         </div>
 
         {form.collectIdentity === "respondent_input" && !form.anonymousInternal && currentIdx === 0 && (
-          <div className="fm-card">
-            <div className="fm-field">
-              <label htmlFor="fm-resp-email">
-                {t("forms.runner.yourEmail")} <span className="fm-required">*</span>
-              </label>
-              <input
-                id="fm-resp-email"
-                type="email"
-                className="fm-input"
-                value={respondentEmail}
-                onChange={(e) => setRespondentEmail(e.target.value)}
-              />
-            </div>
+          <div className="fm-card fm-card-question">
+            <label className="fm-q-title" htmlFor="fm-resp-email">
+              {t("forms.runner.yourEmail")} <span className="fm-required">*</span>
+            </label>
+            <input
+              id="fm-resp-email"
+              type="email"
+              className="fm-input"
+              value={respondentEmail}
+              onChange={(e) => setRespondentEmail(e.target.value)}
+            />
           </div>
         )}
 
         {currentSection && sections.length > 1 && (
-          <div className="fm-card fm-card-section">
-            <h2 style={{ margin: "0 0 4px", fontSize: 18 }}>{currentSection.title}</h2>
-            {currentSection.description && <p className="fm-q-desc">{currentSection.description}</p>}
+          <div className="fm-section-wrap">
+            <div className="fm-section-tab">
+              {t("forms.builder.sectionIndex", { current: String(currentIdx + 1), total: String(sections.length) })}
+            </div>
+            <div className="fm-card fm-card-section">
+              <h2 style={{ margin: "0 0 4px", fontSize: 19, fontWeight: 500 }}>{currentSection.title}</h2>
+              {currentSection.description && <p className="fm-q-desc" style={{ marginBottom: 0 }}>{currentSection.description}</p>}
+            </div>
           </div>
         )}
 
@@ -394,8 +406,6 @@ export function FormRunner({
                 <ChevronLeft size={16} /> {t("forms.runner.previousSection")}
               </button>
             )}
-          </div>
-          <div className="fm-row">
             {stepDecision.action === "next" ? (
               <button type="button" className="fm-btn fm-btn-primary" onClick={handleNext}>
                 {t("forms.runner.nextSection")} <ChevronRight size={16} />
@@ -407,10 +417,35 @@ export function FormRunner({
                 disabled={submitting || !form.acceptingResponses}
                 onClick={() => void handleSubmit()}
               >
-                <Send size={16} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
+                <Send size={15} /> {submitting ? t("forms.runner.submitting") : t("forms.runner.submit")}
               </button>
             )}
           </div>
+
+          {sections.length > 1 && (
+            <div className="fm-progress-wrap">
+              <div className="fm-progress-track">
+                <div
+                  className="fm-progress-fill"
+                  style={{ width: `${Math.round(((currentIdx + 1) / sections.length) * 100)}%` }}
+                />
+              </div>
+              <span>{t("forms.runner.pageProgress", { current: String(currentIdx + 1), total: String(sections.length) })}</span>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="fm-btn fm-btn-sm fm-btn-ghost"
+            onClick={() => {
+              setAnswers({});
+              setRespondentEmail("");
+              setSectionStack([0]);
+              setError(null);
+            }}
+          >
+            {t("forms.runner.clearForm")}
+          </button>
         </div>
       </div>
     </div>
@@ -800,18 +835,29 @@ function QuestionInputCard({
       )}
 
       {q.type === "rating" && (
-        <div className="fm-scale-row">
-          {Array.from({ length: q.ratingMax ?? 5 }, (_, i) => i + 1).map((n) => (
-            <button
-              key={n}
-              type="button"
-              className={`fm-scale-btn${typeof value === "number" && value >= n ? " active" : ""}`}
-              aria-label={t("forms.runner.rateValue", { value: String(n) })}
-              onClick={() => onChange(n)}
-            >
-              <Star size={16} filled={typeof value === "number" && value >= n} />
-            </button>
-          ))}
+        <div className="fm-rating-row">
+          {Array.from({ length: q.ratingMax ?? 5 }, (_, i) => i + 1).map((n) => {
+            const active = typeof value === "number" && value >= n;
+            return (
+              <div key={n} className="fm-rating-item">
+                <span className="fm-rating-num">{n}</span>
+                <button
+                  type="button"
+                  className={`fm-rating-btn${active ? " active" : ""}`}
+                  aria-label={t("forms.runner.rateValue", { value: String(n) })}
+                  onClick={() => onChange(n)}
+                >
+                  {q.ratingIcon === "thumb" ? (
+                    <ThumbUp size={24} filled={active} />
+                  ) : q.ratingIcon === "heart" ? (
+                    <Heart size={24} filled={active} />
+                  ) : (
+                    <Star size={24} filled={active} />
+                  )}
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -950,9 +996,11 @@ function LineItemsEditor({
       <table className="fm-line-table">
         <thead>
           <tr>
-            {cols.filter((c) => c.id !== amountCol).map((c) => <th key={c.id}>{c.label}</th>)}
-            <th>{t("forms.lineItems.amount")}</th>
-            <th />
+            {cols.filter((c) => c.id !== amountCol).map((c) => (
+              <th key={c.id} style={c.type === "text" ? { width: "44%" } : { width: "18%" }}>{c.label}</th>
+            ))}
+            <th style={{ width: "14%", textAlign: "end" }}>{t("forms.lineItems.amount")}</th>
+            <th style={{ width: "40px" }} />
           </tr>
         </thead>
         <tbody>
@@ -972,14 +1020,15 @@ function LineItemsEditor({
                   />
                 </td>
               ))}
-              <td>{row[amountCol] ?? 0}</td>
+              <td style={{ textAlign: "end", fontVariantNumeric: "tabular-nums" }}>{row[amountCol] ?? 0}</td>
               <td>
                 <button
                   type="button"
-                  className="fm-btn fm-btn-sm fm-btn-danger"
+                  className="fm-btn fm-btn-icon danger"
+                  aria-label={t("forms.builder.removeGridRow")}
                   onClick={() => updateRows(rows.filter((_, i) => i !== idx))}
                 >
-                  <Trash2 size={12} />
+                  <Trash2 size={14} />
                 </button>
               </td>
             </tr>

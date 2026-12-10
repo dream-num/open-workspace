@@ -297,6 +297,25 @@ export function documentsOf(repository: FilesRepository, announce: Announce, acc
         await announce(caller, "files.file.changed", { id: updated.id, kind: updated.kind, fields: ["trashedAt"] }, updated.id, updated.parentId);
       });
     },
+    async rename(caller, id, name) {
+      const trimmed = name.trim();
+      if (!trimmed) return undefined;
+      await access.check(caller, id, "edit");
+      return repository.atomically(async (store) => {
+        const catalog = await store.catalog(caller.workspace);
+        const target = catalog.find((entry) => entry.id === id);
+        if (!target || target.trashedAt !== undefined) return undefined;
+        if (target.name === trimmed) {
+          const { owner: _owner, ownerName: _ownerName, ...entry } = target;
+          return entry;
+        }
+        const ts = Date.now();
+        const updated = planUpdate(catalog, id, { name: trimmed }, ts);
+        await store.put(caller.workspace, target.owner, updated);
+        await announce(caller, "files.file.changed", { id: updated.id, kind: updated.kind, fields: ["name"] }, updated.id, updated.parentId);
+        return updated;
+      });
+    },
     async bytes(caller, id) {
       const file = await find(caller, id);
       if (!file || file.kind !== "upload" || !await access.may(caller, id, "export")) return undefined;

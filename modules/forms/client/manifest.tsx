@@ -1,8 +1,9 @@
 import { lazy } from "react";
 import type { AppManifest, MiniatureProps } from "@open-workspace/client-core/apps";
+import { callCapability } from "@open-workspace/client-core/capabilities";
 import { registerMessages } from "@open-workspace/client-core/i18n";
 import { ClipboardList } from "@open-workspace/client-core/ui/icons";
-import { FORM_KIND, FORM_RESOURCE_TYPE } from "@open-workspace/forms-contracts";
+import { FORM_KIND, FORM_RESOURCE_TYPE, type FormDefinition } from "@open-workspace/forms-contracts";
 
 registerMessages("forms", {
   "en-US": () => import("./messages"),
@@ -51,6 +52,22 @@ export const forms: AppManifest = {
       color: "#673ab7",
       icon: ClipboardList,
       frame: "page",
+      create: async ({ parentId, name, templateId }) => {
+        const created = await callCapability<FormDefinition>("forms.form.create", {
+          title: name,
+          folder: parentId,
+          ...(templateId ? { templateId } : {}),
+        });
+        return {
+          id: created.fileId,
+          kind: FORM_KIND,
+          name: created.title,
+          parentId,
+          createdAt: created.createdAt,
+          modifiedAt: created.updatedAt,
+          ...(templateId ? { templateId } : {}),
+        };
+      },
       View: lazy(() => import("./FormFileView")),
       Miniature: FormMiniature,
       templates: [

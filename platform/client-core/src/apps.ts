@@ -109,6 +109,8 @@ export interface FileKind {
   mountCapabilities?: (keyof FileCapabilities)[];
   /** False for a kind that people do not start from nothing, as an upload. */
   creatable?: boolean;
+  /** Optional module-owned creator when creating a file of this kind needs extra server state (e.g. Forms + bound smart table). */
+  create?: (options: { parentId: string | null; name: string; templateId?: string }) => Promise<WorkspaceFile>;
   /**
    * The proportions of the kind's pictures in lists: a portrait `page` (the default), a landscape `sheet`,
    * or a 16:9 `slide`.

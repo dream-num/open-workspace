@@ -86,7 +86,7 @@ test("version 1 Chat events declare only change metadata and keep personal updat
   const events = Object.fromEntries(chatEvents.map(event => [event.type, event]));
   const personal = [
     "chat.message.forwarded", "chat.message.starred", "chat.read.changed", "chat.notification.created", "chat.preference.changed",
-    "chat.membership.changed", "chat.invitation.created", "chat.invitation.responded", "chat.conversation.cleared",
+    "chat.section.changed", "chat.membership.changed", "chat.invitation.created", "chat.invitation.responded", "chat.conversation.cleared",
   ];
   assert.equal(Object.keys(events).length, chatEvents.length);
   assert.deepEqual(chatEvents.filter(event => event.resource === INBOX).map(event => event.type).sort(), personal.sort());

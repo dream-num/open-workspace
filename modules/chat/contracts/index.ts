@@ -364,6 +364,22 @@ export interface ChatApprovalCard {
 /** Google Chat's default three quick-reaction emoji used until a person fills their recent-3 list (CHAT-139). */
 export const DEFAULT_QUICK_REACTIONS = ["👍", "😂", "❤️"] as const;
 
+/** Limits for personal custom sidebar sections in Chat. */
+export const CHAT_SECTION_MAX_NAME = 60;
+export const CHAT_SECTION_MAX_COUNT = 50;
+
+/** A person's custom sidebar section grouping any mix of direct messages and spaces (Google Chat / Slack model). */
+export interface ChatSectionView {
+  id: string;
+  name: string;
+  position: number;
+  collapsed: boolean;
+  /** Active conversation ids currently assigned to this section for the caller. */
+  conversations: string[];
+  createdAt: number;
+  changedAt: number;
+}
+
 export interface ChatMessage {
   /** Returned for an assistant read when the message concerns the reader. */
   assistantRelation?: { kind: "direct" | "mention" | "thread"; answered: boolean };
@@ -1127,6 +1143,12 @@ export const chatEvents: EventDefinition[] = [
     { notification: id("The notification, as chat.notification.list gives it."), conversation, thread, message, reason: { type: "string", enum: ["direct", "mention", "thread", "all"] } }),
   inboxEvent("chat.preference.changed", "The person starred, muted or chose what notifies them in a conversation, followed or unfollowed a thread, or paused notifications.",
     { conversation: { type: ["string", "null"] }, thread: { type: ["string", "null"] } }),
+  inboxEvent("chat.section.changed", "The person created, updated, deleted, reordered or assigned a conversation to a personal Chat sidebar section.",
+    {
+      action: { type: "string", enum: ["created", "updated", "deleted", "reordered", "assigned"] },
+      section: { type: ["string", "null"] },
+      conversation: { type: ["string", "null"] },
+    }),
   inboxEvent("chat.membership.changed", "The person was added to a conversation, or no longer belongs to one: their list of conversations changed.",
     { conversation, member: { type: "boolean" } }),
   conversationEvent("chat.conversation.history.changed", "Per-conversation history was turned on or off for a Chat space, group or direct message.",

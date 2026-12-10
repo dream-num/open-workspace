@@ -1,4 +1,4 @@
-# 0093 Chat captures screenshots and screen recordings, beyond Google Chat, through one capture source
+# 0096 Chat captures screenshots and screen recordings, beyond Google Chat, through one capture source
 
 Date: 2026-12-10. Status: accepted, by the owner. Extends [decision 0006](0006-chat-and-meet-built-here.md) (Chat and Meet built here) and keeps to [decision 0016](0016-heavy-work-optional-and-queued.md) (nothing heavy in the main install).
 

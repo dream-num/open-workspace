@@ -15,7 +15,7 @@ Version 1.3, of 2026-12-08, adds CHAT-112 to CHAT-117 with CHAT-AT-112 to CHAT-A
 
 Version 1.4, of 2026-12-09, extends CHAT-012, CHAT-040 to CHAT-045, CHAT-070 and CHAT-071, updates CHAT-043 for in-chat image zoom and inline bubble video playback, and adds CHAT-150 to CHAT-162 with CHAT-AT-150 to CHAT-AT-162 (work packages CL0–CL5; decision stages `discuss` and `decide`): unified message visibility and expiry, multi-file drag-and-drop composer uploads, classified search, personal conversation pinning and server-side personal history clear, independent administrator switches and age windows for editing and deleting own messages, history-off 24-hour send-based deadlines, and distinct one-to-one ephemeral plain-text conversations with read-triggered countdowns and legal-hold precedence.
 
-Version 1.5, of 2026-12-10, adds CAP-001, CAP-004 and CHAT-163 to CHAT-173 with CHAT-AT-163, CHAT-AT-168 and CHAT-AT-169 (work packages CP1 and VM1; [decision 0093](decisions/0093-chat-captures-beyond-google-chat.md)): one capture source shared with Meet, screenshots with an annotator, screen recordings and video messages from the composer, their settings, and what a capture leaves in the composer and on the clipboard.
+Version 1.5, of 2026-12-10, adds CAP-001, CAP-004 and CHAT-163 to CHAT-173 with CHAT-AT-163, CHAT-AT-168 and CHAT-AT-169 (work packages CP1 and VM1; [decision 0096](decisions/0096-chat-captures-beyond-google-chat.md)): one capture source shared with Meet, screenshots with an annotator, screen recordings and video messages from the composer, their settings, and what a capture leaves in the composer and on the clipboard.
 
 What follows are requirements to implement and accept, not a description of code. Ids, names and protocols are proposals and may change as long as their meaning is kept.
 
@@ -364,7 +364,7 @@ Measured on the light tier, one machine, unless stated. The owner confirmed thes
 
 ### 4.2 Captures from the composer: screenshots, screen recordings and video messages (CP1, VM1)
 
-One capture source serves Meet's screen sharing and Chat's captures, so that a desktop shell later replaces one folder ([decision 0093](decisions/0093-chat-captures-beyond-google-chat.md)). Google Chat has video messages and neither a screenshot tool nor a screen recorder; those two are extensions, marked so in [ui/chat.md](ui/chat.md#capture-screenshots-and-screen-recordings-cp1), and are drawn from Material Design 3's components with Material Symbols. The stage of a decision they serve is `discuss`: what is on a screen is shown to the people deciding, where they are talking.
+One capture source serves Meet's screen sharing and Chat's captures, so that a desktop shell later replaces one folder ([decision 0096](decisions/0096-chat-captures-beyond-google-chat.md)). Google Chat has video messages and neither a screenshot tool nor a screen recorder; those two are extensions, marked so in [ui/chat.md](ui/chat.md#capture-screenshots-and-screen-recordings-cp1), and are drawn from Material Design 3's components with Material Symbols. The stage of a decision they serve is `discuss`: what is on a screen is shown to the people deciding, where they are talking.
 
 | Id | Priority | Requirement |
 | --- | --- | --- |

@@ -139,7 +139,7 @@ Decisions so far:
 | [0090](decisions/0090-drive-search-query.md) | Drive search: one query line read by the page, its address and `drive.file.search`; Enter opens a results page at `#/search?q=`; Drive's words found in names and inside Drive's files; content across the workspace beside the results (DS1) |
 | [0091](decisions/0091-persistent-file-covers.md) | Persistent file covers in `BLOB_STORAGE`, PDF (`pdfjs-dist`) and in-memory Office original rendering, scene-based edit debounce, and bare-metal `pnpm covers` companion (DS2) |
 | [0092](decisions/0092-image-editor-in-phase-1.md) | The image editor is built in Phase 1 after Google Pics, as a file of its own kind next to the upload that keeps the source and a frame over it; the video editor stays frozen. Amends 0084 |
-| [0093](decisions/0093-chat-captures-beyond-google-chat.md) | Chat's composer captures screenshots and screen recordings as extensions beyond Google Chat, through one capture source in client-core that Meet's sharing uses too and a desktop shell later replaces; nothing is converted on a server, and every capture ends in the composer and on the clipboard |
+| [0096](decisions/0096-chat-captures-beyond-google-chat.md) | Chat's composer captures screenshots and screen recordings as extensions beyond Google Chat, through one capture source in client-core that Meet's sharing uses too and a desktop shell later replaces; nothing is converted on a server, and every capture ends in the composer and on the clipboard |
 
 ## Rules
 

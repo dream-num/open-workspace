@@ -85,7 +85,7 @@ Configure workspace link cards and server-fetched outside `https` link previews 
 - `setting:chat.linkPreviews.personal`: user-scoped boolean (default `true`). Lets an individual member turn off outside link previews on messages they send (also updated via `capability:chat.preference.update`).
 - Recall, deletion, and retention automatically clear stored outside link previews and delete unreferenced images from `chat-link-previews`; search indexes outside preview titles.
 
-   **Captures from the composer** (CHAT-163 to CHAT-173; decision 0093). Set for the organization, a department or a group:
+   **Captures from the composer** (CHAT-163 to CHAT-173; decision 0096). Set for the organization, a department or a group:
 
 - `setting:chat.screenshots.enabled`: boolean, default `true`. Whether the composer offers Screenshot: a person picks a tab, a window or a screen in their browser, crops and marks one picture, and adds it to their message. The picture is a file in the sender's Drive, like a pasted one.
 - `setting:chat.screenRecording.enabled`: boolean, default `true`. Whether the composer offers Screen recording, with the person's voice if they choose. It is never offered while the person is in a call: a meeting is recorded by the meeting's recording, which tells everyone.

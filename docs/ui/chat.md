@@ -337,7 +337,7 @@ Rendered inside `ChatPolicyPanel` (`Admin › Apps › Chat`) with the existing 
 
 ## Capture: screenshots and screen recordings (CP1)
 
-An extension beyond Google Chat ([decision 0093](../decisions/0093-chat-captures-beyond-google-chat.md)): Google Chat's composer has no screenshot tool and no screen recorder, so there is no Google screen to measure. What is drawn follows **Material Design 3's components**, through the pack's tokens, and the icons are Material Symbols (`content_cut`, `screen_record`, `crop`, `rectangle`, `arrow_outward`, `edit`, `text_fields`, `blur_on`, `pause`, `undo`, `redo`). The values below were read in Chrome at `1440 × 900` on 2026-12-10.
+An extension beyond Google Chat ([decision 0096](../decisions/0096-chat-captures-beyond-google-chat.md)): Google Chat's composer has no screenshot tool and no screen recorder, so there is no Google screen to measure. What is drawn follows **Material Design 3's components**, through the pack's tokens, and the icons are Material Symbols (`content_cut`, `screen_record`, `crop`, `rectangle`, `arrow_outward`, `edit`, `text_fields`, `blur_on`, `pause`, `undo`, `redo`). The values below were read in Chrome at `1440 × 900` on 2026-12-10.
 
 Rules that hold for every control here:
 

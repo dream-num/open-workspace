@@ -67,6 +67,8 @@
     "./ui/menu": "./src/ui/menu.ts",
     "./ui/symbol": "./src/ui/symbol.tsx",
     "./uploads": "./src/uploads.ts",
+    "./capture": "./src/capture/index.ts",
+    "./clipboard": "./src/clipboard.ts",
     "./thumbnails": "./src/thumbnails.ts",
     "./voice": "./src/voice/VoiceInput.tsx",
     "./voice/capture": "./src/voice/capture.ts",

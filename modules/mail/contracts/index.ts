@@ -385,7 +385,20 @@ export interface RecipientOutcome {
   status?: DeliveryStatus;
 }
 
-export const MAIL_UNDO_MS = 15_000;
+export const mailUndoSeconds = [5, 10, 15, 20, 30] as const;
+export type MailUndoSeconds = typeof mailUndoSeconds[number];
+export const DEFAULT_MAIL_UNDO_SECONDS: MailUndoSeconds = 15;
+export const MAIL_UNDO_MS = DEFAULT_MAIL_UNDO_SECONDS * 1000;
+
+export interface MailUndoPreference {
+  workspace: string;
+  member: string;
+  organizationSeconds: MailUndoSeconds;
+  personalSeconds: MailUndoSeconds | null;
+  effectiveSeconds: MailUndoSeconds;
+  version: number;
+  lockedReason?: string;
+}
 export interface HeldSend { send: string; task: string; undoUntil: number; remainingMs: number }
 
 export interface SendOutcome {
@@ -894,6 +907,10 @@ export const mailEvents: EventDefinition[] = [{
       reason: string("The mail server's answer for a failure, where it gave one."),
     },
   },
+}, {
+  type: "mail.undo.preference.changed", version: 1, resource: "workspace.setting",
+  description: "A member changed their personal cancellation window for future outgoing messages.",
+  data: { type: "object", required: ["version"], properties: { version: { type: "integer" } } },
 }, {
   type: "mail.outbox.changed", version: 1, resource: "mail.mailbox",
   description: "A message entered its undo window or its author cancelled it before submission.",

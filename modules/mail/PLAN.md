@@ -48,7 +48,7 @@ For selected-thread summaries, the [private desktop scenario](../../tests/verifi
 
 **MAIL-090.** The [large inbox experiment](../../tests/verification/mail/README.md#large-inbox-timing) measures the first page after opening Mail and after changing mailboxes. It uses native Stalwart and the regular production page on SQLite and PostgreSQL.
 
-**Undo Send (MAIL-021, MAIL-023, carry out).** An individual message has a 15-second cancellation window before provider submission. The [browser regression](../../tests/mail.spec.ts) covers reopening the original editor, retaining an attachment, dismissing the action by navigating, and closing the sending tab. [Worker tests](server/undo.test.ts) exercise cancellation, ownership and replay at the deadline.
+**Undo Send (MAIL-021, MAIL-023, carry out).** The server fixes the cancellation window when a message is queued. Its initial default is 15 seconds. Administrators and members can choose a different period, and members can return to the organization default. The [browser regression](../../tests/mail.spec.ts) covers reopening the original editor, retaining an attachment, dismissing the action by navigating, and closing the sending tab. [Worker tests](server/undo.test.ts) exercise cancellation, ownership and replay at the deadline.
 
 ## E3: Gmail, Microsoft 365, IMAP with SMTP
 

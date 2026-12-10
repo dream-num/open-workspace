@@ -173,6 +173,14 @@ Needs: CA1, L1, R2, AX1's keeper, AX2's `AUDIENCES`.
 
 Proves: HAT-92 to HAT-95 in `modules/chat/server/meetings.test.ts`, over HTTP and MCP on SQLite and PostgreSQL in `apps/api/src/chat-space-meetings.test.ts`, and in desktop + phone Chrome in `tests/chat-space-meetings.spec.ts`.
 
+## MN1: mentions told after a delay
+
+The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-progress)); what is Chat's own:
+
+- [x] `chat.mention.removed` declared beside `chat.mention.created`, published for each person an edit of a message no longer names
+- [x] The platform's `MentionNotice` in a conversation, with `mentionMade()` after a send with a mention and after an edit
+- [ ] Whether Undo also edits the name out of the sent message, and whether a mention is delivered into a conversation as a message: not settled ([notifications design, "Open"](../notifications/DESIGN.md#open))
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

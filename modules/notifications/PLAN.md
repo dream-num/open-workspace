@@ -42,6 +42,30 @@ R10's installed-app and physical-device checks are tracked in the [native call g
 - [ ] The Mail module registers its Stalwart as the organization's own mail server (`OUTBOUND_MAIL.register`), with its DKIM key and host
 - [ ] Identity asks `ready()` before it promises a recovery link by mail (DESIGN.md, "Open")
 
+## MN1, in progress
+
+Mentions told after the organization's delay and undone before it (decision 0094, points 2 and 3; issue #1290). The roadmap's row for MN1 arrives with the documents' pull request #1295; until then the acceptance scenarios are kept here, each with the test that holds it.
+
+| Scenario | Test |
+| --- | --- |
+| A mention is told only after the organization's delay, once | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` on both databases; `tests/mention-delay.spec.ts` (Chat, To-dos) |
+| A mention undone or removed before the delay ends is never told | The same three |
+| The author sees the platform's notice "will be notified in N seconds" with Undo | `tests/mention-delay.spec.ts`; `platform/client-core/src/people/mention-notice.test.ts` |
+| The delay is held on the server: a page opened again shows the notice again, a restart loses nothing, and a program's mention is held the same way | `tests/mention-delay.spec.ts` (the page opened again); `server/mentions.test.ts` (the restart, an interrupted telling); `apps/api/src/mention-delay.test.ts` (a program over MCP) |
+| Whoever lost access to the place, or left, before the delay ends is told nothing | `server/mentions.test.ts`; `apps/api/src/mention-delay.test.ts` (access revoked in Drive) |
+| The delay is the organization's setting with a published default; 0 tells at once | `apps/api/src/mention-delay.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
+| A card is shown only where the organization has cards on | `server/attention.test.ts`; `tests/mention-delay.spec.ts` (Admin) |
+| PAT-07 with Chat and to-dos: told once for each mention | `server/mentions.test.ts` (one held mention for Chat's two events); `apps/api/src/mention-delay.test.ts` (To-dos) |
+
+- [x] The contract in `platform/core/src/mention.ts`: the removal, the held mention, the capabilities and events, the delay's setting
+- [x] Migration 827 and the repository on memory, SQLite and PostgreSQL, with contract tests; `db:move` copies the table
+- [x] `server/mentions.ts`: held for the delay, told exactly once by the worker, dropped when undone, removed, deleted or no longer readable
+- [x] `notifications.mention.pending` and `.undo` over HTTP, MCP, the command line and flows; three events about the author's inbox
+- [x] The organization's switch for attention cards, and both settings in Admin › Apps › Notifications
+- [x] `MentionNotice` in the client core; Chat and To-dos publish the removal and show the notice
+- [ ] Whether a mention is also delivered into a Chat conversation (decision 0094, "Open"): not built, asked of the owner
+- [ ] The side-by-side with a Google product: there is none for a delayed mention; the notice is recorded as a deliberate difference in [docs/ui/README.md](../../docs/ui/README.md#people)
+
 ## What needs the real services
 
 The providers are written from each service's published server API and run against the stand-in. Before a release that ships the native apps, each is run once against the real service with the accounts [docs/preparation.md](../../docs/preparation.md) lists: an APNs key with VoIP pushes, an FCM project, and the app's accounts with Huawei, Honor, Xiaomi, OPPO and vivo. What to check there: that a token of each kind is accepted, the exact answers for a token that is gone, and the makers' message classifications for calls.

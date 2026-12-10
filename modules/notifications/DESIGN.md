@@ -16,6 +16,7 @@ the page, programs, native apps ── capabilities ──▶ list · read · re
 | --- | --- |
 | `server/service.ts` | Everything the port, the capabilities and the tasks run |
 | `server/sources.ts` | The events listened to and what each becomes |
+| `server/mentions.ts` | Mentions held for the organization's delay: holding, undoing, dropping, telling once (MN1) |
 | `server/render.ts` | A message id with parameters into a sentence for one reader |
 | `server/push/` | One provider per service, on Node's own `http2`, `fetch` and `crypto` |
 | `server/capabilities.ts`, `settings.ts` | The capabilities and the settings |
@@ -28,6 +29,8 @@ the page, programs, native apps ── capabilities ──▶ list · read · re
 In `platform/core/src/notification.ts`: `NotificationRequest` (what a module hands over), `NotificationView` (what a reader gets), `NotificationPreference`, `DeviceRegistration` and `DeviceView`, `PushPayload`, and the five events.
 
 **Two ways in.** A module that only publishes what happened is listened to: any `<module>.mention.created` (PE1's `MentionCreated`: the mention with its resource and anchor, the author, whether the person could open the place), `chat.notification.created` (its subject is the person; `reason` is direct, mention, thread or all), and `rtc.invitation.offered`, `.answered` and `.closed`. The types are found among those the loaded modules declare, so a module that is not installed is not waited for. A module with more to say uses the port: it registers its texts once with `catalog(module, { "en-US": …, "zh-CN": … })` and calls `notify(context, request)`.
+
+In `platform/core/src/mention.ts` (MN1): `MentionRemoved` with the declaration of `<module>.mention.removed`, the delay's setting key with its default and its most, `PendingMention`, what `notifications.mention.pending` answers, the two capability ids and the three events about the author's inbox.
 
 **Told once.** `key` is the business id of what happened. One notification is kept per organization, person and key, by a unique index, so a second delivery of an event, a retry, or two events about the same place tell nobody twice. For the listened events the key is made from the place, `place:<resource type>:<resource id>:<anchor kind>:<anchor id>`, so that Chat's notification of a message and a mention event of the same message are one.
 
@@ -45,7 +48,7 @@ The [native call contract](../../docs/protocols/rtc/README.md) specifies gateway
 
 ## Data
 
-Migrations 130, 131 and 229, in `platform/database/src/schema/notifications.ts`, for both databases.
+Migrations 130, 131, 229 and 827, in `platform/database/src/schema/notifications.ts`, for both databases.
 
 | Table | Holds |
 | --- | --- |
@@ -55,12 +58,19 @@ Migrations 130, 131 and 229, in `platform/database/src/schema/notifications.ts`,
 | `notification_deliveries` | That one notification went to one device, with what the service said |
 | `notification_notices` | An administrator's notice: who wrote it, for whom, where it shows, its words, how far its sending got and to how many |
 | `notification_mail_state` | Per organization: when the workspace's own mail last left, and the last failure with what the server said |
+| `notification_pending_mentions` | A mention held before its person is told (migration 827): one row per organization, person and key, with its author, the place, whether the person could read it, what is to be told as JSON, the ids of the event that made it, when it is due and when telling began. A row leaves when it is told or dropped |
 
 The repository joins the transaction it is called in, as the outbox does, so a module's change and the notification about it are kept together.
 
 ## How it works
 
 **Telling.** `notify` writes the rows, publishes `notifications.notification.created` about each recipient's inbox and queues `notifications.push.send`, all in one transaction, and reads nothing else. An app its person turned off for the list tells them nothing.
+
+**Holding a mention** (MN1, decision 0094, points 2 and 3). What a mention's event would have told at once goes to `mentions.ts`. With the organization's `notifications.mention.delaySeconds` at 0 it is told at once, as before. Otherwise one row is kept per organization, person and key, unless that person was told under the key before or one is held already; a task `notifications.mention.tell` is queued for when the delay ends (queue `notifications.mentions`, eight attempts), and `notifications.mention.held` is published about the author's inbox, all in one transaction. Nothing of the delay is in a page or in the publishing module, so a closed tab neither loses nor hastens it, a program's mention is held like a person's, and a restart loses nothing: the row and the task are both stored.
+
+When the task runs it marks the row as being told (`claimed_at`). From then on it cannot be taken back, and another attempt goes on where the first stopped. It then asks whether the person still belongs to the organization and, where they could read the place when they were mentioned, whether they still may (`Authorization.check` as that person, `read`): if not, the row is removed and `notifications.mention.dropped` says `access`. One who could not read it then is told only that they were mentioned, as before (PEO-005); a type of place nothing decides about keeps nobody from being told. Otherwise the stored request goes through `notify`, the row is removed and `notifications.mention.told` is published. `notify` keeps one notification per key, so an attempt after a failure tells nobody twice: a held mention is told exactly once.
+
+A held mention is dropped before that by its author (`notifications.mention.undo`, reason `undone`), by the module's `<module>.mention.removed` for that person at that place (`removed`), and by `chat.message.removed` for everyone named in the message (`deleted`). Undo takes back the telling and changes no text: what an app does with the name is the app's. Chat's `chat.notification.created` with the reason `mention` is held under the key of the message, the same as Chat's mention event of it, so the two are one held mention; Chat's other notifications are told at once. `notifications.mention.pending` lists the caller's own held mentions (also those their agent made for them) with the server's time, so that a page counts down by the server's clock.
 
 **Reading.** `notifications.notification.list` renders each row for the caller as they are now: the message in their interface language, falling back to English message by message and never across scripts; a person by the name the directory gives them now; an instant in their time zone and format region, with the time in the zone it was planned in beside it when that reads differently (GLB-025, GLB-028). A change of language changes what the list says and sends nothing.
 
@@ -72,7 +82,9 @@ The repository joins the transaction it is called in, as the outbox does, so a m
 
 **The page.** The bell is the `header` part of the app's manifest, drawn before the launcher in every header. It counts with `notifications.notification.count`, listens to the two notification events on the live channel, and shows a new one through the browser's `Notification` where the person turned that on. The switch is kept in the browser, since the permission is the browser's.
 
-**Settings.** `notifications.push.enabled` and `notifications.retentionDays` (30, the number Microsoft publishes for the Teams activity feed) are the organization's to narrow; `notifications.push.ttlSeconds` (four weeks, FCM's default and maximum) is the deployment's. Each service's credentials are settings of type secret that the deployment sets by its variables and an organization may set for an app of its own. The services' addresses are the deployment's alone.
+**Cards.** `notifications.attention.cardsEnabled`, the organization's and on unless changed, is read where the next card is chosen: off, `notifications.attention.nextcard` names no card and says `cardsOff`, whatever waits, and everything stays in the bell's list and count and on phones. Each person's own choice per kind is theirs as before (muting a kind keeps it from showing as a card), so the organization's switch and the person's choice are two things: the first decides whether cards exist, the second which of them a person wants.
+
+**Settings.** `notifications.mention.delaySeconds` (5, at most 30: Gmail's default and longest for Undo Send, from blog.google, "How to undo send in Gmail for up to 30 seconds", and support.google.com/mail/answer/2645922; 0 tells at once) is the organization's. `notifications.push.enabled` and `notifications.retentionDays` (30, the number Microsoft publishes for the Teams activity feed) are the organization's to narrow; `notifications.push.ttlSeconds` (four weeks, FCM's default and maximum) is the deployment's. Each service's credentials are settings of type secret that the deployment sets by its variables and an organization may set for an app of its own. The services' addresses are the deployment's alone.
 
 **The workspace's own mail** (K3, the owner's decision of 2026-11-25). The module `outbound` of this package provides `OUTBOUND_MAIL` (`server/outbound/`). It is a module of its own, not part of `notifications`, because of the order modules start in: identity and organization name the port as optional and so start after its provider, while `notifications` needs both (who is calling, who belongs where); a provider inside it would close a circle the host refuses. `outbound` needs only what the server binds (settings, tasks, this package's repository, secrets, events, audit). What it cannot read itself is registered with it while the others start (`OUTBOUND_MAIL.register`, as the directory's sources register): the organization module answers an organization's name and its verified domains, the first verified being the primary one; a module that runs the organization's own mail server offers it with its state, a way to submit and the DNS records it knows.
 
@@ -92,6 +104,14 @@ The repository joins the transaction it is called in, as the outbox does, so a m
 The request service tells nobody itself: this module listens to it (`Requests.listen`, [`server/requests.ts`](server/requests.ts)) and turns each piece of news into one notification through its own service. The deciders in turn are told when a request is made and when it passes to them, with high urgency until their turn ends and by mail as well; whoever asked is told how it ended, with the reason of a decline. The link is the request's page (`/#/requests/<id>`), which asks to sign in first. The key holds the request and its stage, so a decider is told once per stage however often the service tells. The texts are this module's (`notifications.request.*`), since the request service has none, and the notifications are the app `requests` in a person's settings.
 
 ## Open
+
+- **Whether a mention is also delivered as a message in Chat** (decision 0094, "Open"). Not built: after its delay a mention is told by the bell, the card where cards are on, and phones. Asked of the owner.
+- **What Undo takes back in Chat.** Undo on the notice takes back the telling: the person is not told by the bell, a card or a phone. The message stays as it was sent, with the name in it, and Chat's own unread mark and its Mentions view still show it to the person, since those are the conversation itself and not a notification. In To-dos, Undo also takes the person out of the related members again, since there being related is all the mention did. Whether Chat should edit the name out of the sent message on Undo is not settled; issue #1290 says "Undo removes the mention".
+- **A mention of everyone.** Chat's `@all` reaches the notifications module as one notification per member with the reason `mention`, so each is held and the author's notice counts the people. Whether a mention of everyone should be held at all is not settled.
+- **A person's switch for cards.** Decision 0094 says a person chooses whether a mention also raises an attention card. What exists is a person's muted kinds in their attention preferences, which keep a kind from showing as a card; no switch named for mentions was added. The organization's switch is new with MN1.
+- **Removing a mention after its person was told.** A removal changes nothing once the notification is kept: it stays in the list until read or removed, as before MN1. Chat's removal of a whole message still withdraws it.
+- **A held mention whose telling fails eight times** stays marked as being told and is neither listed nor told. Nothing sweeps such rows yet.
+- **The delay's most.** 30 seconds is Gmail's longest. An organization that wants longer has no way; whether it should is not asked yet.
 
 - **Mail that belongs to no organization, settled by the owner on 2026-11-26.** A link to get back into an account, or to set up the first administrator, names no organization. It is to go through a route of the deployment's own, set by its operator in `WORKSPACE_` settings and used only for such mail; organizations' mail keeps each organization's route. Using the route of an organization the address belongs to was set aside: an account may belong to several or none, recovery must work when an organization's route is wrong, and the answer would tell a stranger which organization an address is in. Not built yet: until it is, such mail is not sent and identity answers `mail: false` (it asks `ready()`).
 - **The organization's own mail server.** The Mail module registers its Stalwart through `OUTBOUND_MAIL.register` (E1; modules/mail/DESIGN.md, "Workspace mail through Stalwart"), with its host and DKIM keys; without Mail the route `server` says no app offers it. Where both are loaded, the last module to register wins: in a server for the tests the fixture's stand-in, which starts after Mail. Whether several modules may offer a server, and how an administrator would choose among them, is not settled.

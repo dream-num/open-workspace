@@ -27,6 +27,13 @@ The owner [authorized LAT-20](https://github.com/dream-num/open-workspace/issues
 
 Needs: L2, CA1. Extends `todos.list.share` with `chat.conversation` subjects, provides `SPACE_TODOS` for Chat space lists (`space:<conversation>`) with membership-bound access, idempotent private pending proposals, and owner-only completion/reopen. Verified in `apps/api/src/chat-space-todos.test.ts` on both databases and `tests/chat-space-todos.spec.ts`.
 
+## MN1: mentions told after a delay
+
+The notifications module's package ([its plan](../notifications/PLAN.md#mn1-in-progress)); what is To-dos' own:
+
+- [x] `todos.mention.removed` declared beside `todos.mention.created`, published when a related member is taken out and when a to-do with related members is deleted
+- [x] The platform's `MentionNotice` in the calendar's Tasks view and grid, with `mentionMade()` after a save that changed the related members; Undo takes the person out again
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

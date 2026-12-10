@@ -83,6 +83,16 @@ A and C add their migrations and table copy order in `src/schema/chat-platform-g
 
 - [x] Implement the identity grant-item repository and its shared SQL contract cases (AGP-020 to AGP-023).
 
+## OD1: File parts
+
+Needs: nothing of this part; the repository's interface is Drive's.
+
+1. Migration 826, `file_parts`, the same statement on SQLite and PostgreSQL but for the integer type; rows go with their file and with their organization by foreign key, so the table needs no entry in the cascade allowlist. Done
+2. The files repositories' `parts`, `part`, `putPart` (`ON CONFLICT DO NOTHING`: a name is written once), `partTotals` and `partSizes`; `referencedBlobs` reads `file_parts` too. Done
+3. The schema snapshots rewritten; `file_parts` among `workspaceTables`, after the tables it refers to. Done
+
+Proves: the files repository's contract on both databases; a moved installation reads the same parts in PostgreSQL (`src/tools/move.test.ts`); the stored-data checks of `pnpm check`.
+
 ## Every step
 
 - Ends with `pnpm verify` passing and the handover the [repository guide](../../AGENTS.md#several-agents-at-once) asks for.

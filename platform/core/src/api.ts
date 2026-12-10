@@ -95,6 +95,15 @@ export const routes = {
   /** PUT the bytes of a file, as `application/octet-stream`: they become the content of an entry added before. */
   fileBytes: (id: string) => `${API}/files/${id}/bytes`,
   /**
+   * The parts a file owns (OD1, `file-parts.ts`). GET lists them as `FilePart[]`. POST adds one: the bytes as
+   * `application/octet-stream`, with their media type in `?type=` and optionally the name they came under in
+   * `?fileName=`. The answer is the `FilePart`, named by the SHA-256 of its bytes: 201 when it was added, 200 when the
+   * file already had these bytes.
+   */
+  fileParts: (id: string) => `${API}/files/${id}/parts`,
+  /** GET a part's bytes, whole or the `Range` asked for, with its SHA-256 as the `ETag`; HEAD answers the headers alone. */
+  filePart: (id: string, name: string) => `${API}/files/${id}/parts/${name}`,
+  /**
    * POST `{ files }`: the whole catalog of a browser, taken as it is. Only an empty catalog accepts one. The
    * answer is `{ ids }`: an id another file already has was replaced, and `ids` maps each such id to its new one.
    */

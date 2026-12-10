@@ -15,8 +15,8 @@ import {
   teamDriveMember, teamDriveRow, type OrganizePlanRow, type PublishSubmissionRow, type TeamDriveMemberRow, type TeamDriveRow,
 } from "../schema/drive.ts";
 import {
-  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, storedContent, storedDraft, storedUpload,
-  uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type UploadRow,
+  catalogQuery, contentColumns, contentValues, draftColumns, draftValues, fileColumns, fileEntry, fileValues, markOf, ownedEntry, partColumns, partValues, storedContent, storedDraft,
+  storedPart, storedUpload, uploadColumns, uploadValues, type ContentRow, type DraftRow, type FileRow, type MarkRow, type PartRow, type UploadRow,
 } from "../schema/files.ts";
 import { repositoryOf, type SqliteDatabase } from "./database.ts";
 
@@ -217,9 +217,32 @@ export function sqliteFiles(database: SqliteDatabase): FilesRepository {
         WITH requested(key) AS (SELECT value FROM json_each(?))
         SELECT blob_key AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IN (SELECT key FROM requested)
         UNION SELECT blob_key AS key FROM retained_file_blobs WHERE blob_key IN (SELECT key FROM requested)
+        UNION SELECT blob_key AS key FROM file_parts WHERE blob_key IN (SELECT key FROM requested)
         UNION SELECT file_id AS key FROM file_contents WHERE kind = 'bytes' AND blob_key IS NULL AND file_id IN (SELECT key FROM requested)
       `).all(JSON.stringify(keys)) as { key: string }[]).map((row) => row.key));
       return keys.filter((key) => found.has(key));
+    },
+    parts(workspace, fileId) {
+      return (database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? ORDER BY created_at, name").all(workspace, fileId) as PartRow[]).map(storedPart);
+    },
+    part(workspace, fileId, name) {
+      const row = database.prepare("SELECT * FROM file_parts WHERE workspace_id = ? AND file_id = ? AND name = ?").get(workspace, fileId, name) as PartRow | undefined;
+      return row && storedPart(row);
+    },
+    // A part belongs to a file of the same organization, and a name the file has is never written again.
+    putPart(workspace, part) {
+      return database.prepare(`
+        INSERT INTO file_parts (${partColumns.join(", ")}) SELECT ${partColumns.map(() => "?").join(", ")} WHERE EXISTS (SELECT 1 FROM files WHERE workspace_id = ? AND id = ?)
+        ON CONFLICT (workspace_id, file_id, name) DO NOTHING
+      `).run(...partValues(workspace, part), workspace, part.fileId).changes > 0;
+    },
+    partTotals(workspace, fileId) {
+      const row = database.prepare("SELECT COUNT(*) AS count, COALESCE(SUM(size), 0) AS bytes FROM file_parts WHERE workspace_id = ? AND file_id = ?").get(workspace, fileId) as { count: number; bytes: number };
+      return { count: Number(row.count), bytes: Number(row.bytes) };
+    },
+    partSizes(workspace) {
+      const rows = database.prepare("SELECT file_id, SUM(size) AS bytes FROM file_parts WHERE workspace_id = ? GROUP BY file_id").all(workspace) as { file_id: string; bytes: number }[];
+      return Object.fromEntries(rows.map((row) => [row.file_id, Number(row.bytes) || 0]));
     },
     putUpload(upload) {
       database.prepare(`INSERT INTO file_uploads (${uploadColumns.join(", ")}) VALUES (${uploadColumns.map(() => "?").join(", ")})`).run(...uploadValues(upload));

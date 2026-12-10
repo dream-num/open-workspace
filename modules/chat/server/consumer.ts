@@ -23,6 +23,8 @@ export function startConsumer(options: {
   repository: ChatRepository; provider: ChatProvider; events?: Events; documents?: Documents; roles(workspace: string, users: string[]): Promise<Map<string, string>>;
   /** Hours before ordinary messages accepted while history is off expire; read only when a synced message lands in a history-off conversation. */
   historyOffExpiryHours?(workspace: string): Promise<number>;
+  /** How long the organization holds a mention before its person is told; read only when a synced message names someone (MN1). */
+  mentionDelay?(workspace: string): Promise<number>;
   /** Whether to run the loops; a consumer that does not still answers `round`, for the tests. */
   run: boolean; log(error: unknown): void; now?: () => number; timeoutMs?: number;
 }): Consumer {
@@ -45,6 +47,8 @@ export function startConsumer(options: {
     const conversations = resolvedConversations.map((found) => found.id);
     const needsHistoryOffExpiry = resolvedConversations.some((found) => found.kind !== "self" && found.kind !== "ephemeral" && found.historyEnabled === false);
     const historyOffExpiryHours = needsHistoryOffExpiry && options.historyOffExpiryHours ? await options.historyOffExpiryHours(workspace) : undefined;
+    const names = events.some((event) => event.type === "message" && (event.message.mentions.length > 0 || event.message.everyone));
+    const mentionDelaySeconds = names && options.mentionDelay ? await options.mentionDelay(workspace) : undefined;
     const roles = await rolesBefore(repository, options.roles, workspace, conversations);
     const eventFileIds = events.flatMap((event) => (event.type === "message" || event.type === "edit") ? event.message.files : []);
     const fileMeta = eventFileIds.length && options.documents ? await resolveFileMeta(options.documents, workspace, eventFileIds) : undefined;
@@ -54,7 +58,7 @@ export function startConsumer(options: {
         const conversation = await store.conversationByRoom(workspace, event.room);
         if (!conversation || conversation.deletedAt) continue;
         const context = systemContext(workspace, event.eventId);
-        if (await project(store, { events: options.events, roles, ...(fileMeta ? { fileMeta } : {}), now, ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}) }, conversation, event, context)) handled++;
+        if (await project(store, { events: options.events, roles, ...(fileMeta ? { fileMeta } : {}), now, ...(historyOffExpiryHours !== undefined ? { historyOffExpiryHours } : {}), ...(mentionDelaySeconds ? { mentionDelaySeconds } : {}) }, conversation, event, context)) handled++;
       }
       await store.putStream(workspace, next, now());
       return handled;

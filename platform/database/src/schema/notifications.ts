@@ -1,5 +1,5 @@
-import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
-import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPreference } from "@open-workspace/notifications-server/repository";
+import type { NoticeAudience, NoticeChannel, NotificationCall, NotificationRequest, NotificationText, NotificationUrgency, PushService } from "@open-workspace/core/notification";
+import type { DeviceRevocation, StoredDelivery, StoredDevice, StoredMailState, StoredNotice, StoredNotification, StoredPendingMention, StoredPreference } from "@open-workspace/notifications-server/repository";
 import type { Migration } from "./migration.ts";
 
 /*
@@ -101,12 +101,52 @@ const noticesAndMail = (big: string) => `
   );
 `;
 
+/*
+ * MN1 (decision 0094): a mention held before its person is told. One row per organization, person and key, as one
+ * notification is kept, with what is to be told and when it is due; `claimed_at` is set when telling begins, after
+ * which it cannot be taken back. A row stays for a while once told or dropped, with the order of the newest event
+ * applied to it (`event_order`), so that an event handed on late or again changes nothing; a sweep removes it.
+ */
+const pendingMentions = (big: string) => `
+  CREATE TABLE notification_pending_mentions (
+    workspace_id TEXT NOT NULL REFERENCES workspaces (id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    author_id TEXT NOT NULL,
+    notification_key TEXT NOT NULL,
+    app TEXT NOT NULL,
+    resource_type TEXT,
+    resource_id TEXT,
+    anchor_kind TEXT,
+    anchor_id TEXT,
+    readable INTEGER NOT NULL,
+    request TEXT,
+    origin TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('held', 'told', 'dropped')),
+    reason TEXT,
+    event_order ${big} NOT NULL,
+    created_at ${big} NOT NULL,
+    due_at ${big} NOT NULL,
+    claimed_at ${big},
+    settled_at ${big},
+    PRIMARY KEY (workspace_id, id),
+    UNIQUE (workspace_id, user_id, notification_key)
+  );
+  CREATE INDEX notification_pending_mentions_due ON notification_pending_mentions (state, due_at);
+  CREATE INDEX notification_pending_mentions_settled ON notification_pending_mentions (settled_at) WHERE settled_at IS NOT NULL;
+  CREATE INDEX notification_pending_mentions_author ON notification_pending_mentions (workspace_id, author_id, due_at);
+  CREATE INDEX notification_pending_mentions_place ON notification_pending_mentions (workspace_id, notification_key);
+`;
+
 export const notificationsMigrations: Migration[] = [{ id: 130, name: "notifications, people's choices, their devices and deliveries", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
   { id: 131, name: "notification device registration generations", sqlite: registerGeneration, postgres: registerGeneration },
-  { id: 229, name: "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail", sqlite: noticesAndMail("INTEGER"), postgres: noticesAndMail("BIGINT") }];
+  { id: 229, name: "administrators' notices, notifications kept only for phones or mail, and what became of the workspace's own mail", sqlite: noticesAndMail("INTEGER"), postgres: noticesAndMail("BIGINT") },
+  { id: 829, name: "mentions held before their people are told", sqlite: pendingMentions("INTEGER"), postgres: pendingMentions("BIGINT") }];
 
 /** The tables migration 229 adds, in the order their references keep. */
 export const noticeTables = ["notification_notices", "notification_mail_state"];
+/** The table migration 829 adds. */
+export const pendingMentionTables = ["notification_pending_mentions"];
 
 const json = (value: unknown) => value === undefined ? null : JSON.stringify(value);
 const number = (value: number | string | null) => value === null ? undefined : Number(value);
@@ -183,4 +223,25 @@ export interface MailStateRow { scope: string; sent_at: number | string | null; 
 export const mailStateRow = (row: MailStateRow): StoredMailState => ({
   scope: row.scope, ...(row.sent_at !== null ? { sentAt: Number(row.sent_at) } : {}),
   ...(row.failed_at !== null ? { failedAt: Number(row.failed_at) } : {}), ...(row.failure !== null ? { failure: row.failure } : {}),
+});
+
+export const pendingMentionColumns = "workspace_id, id, user_id, author_id, notification_key, app, resource_type, resource_id, anchor_kind, anchor_id, readable, request, origin, state, reason, event_order, created_at, due_at, claimed_at, settled_at";
+export const pendingMentionColumnCount = pendingMentionColumns.split(",").length;
+export interface PendingMentionRow {
+  workspace_id: string; id: string; user_id: string; author_id: string; notification_key: string; app: string; resource_type: string | null; resource_id: string | null;
+  anchor_kind: string | null; anchor_id: string | null; readable: number | boolean; request: string | null; origin: string; state: string; reason: string | null;
+  event_order: number | string; created_at: number | string; due_at: number | string; claimed_at: number | string | null; settled_at: number | string | null;
+}
+export const pendingMentionValues = (entry: StoredPendingMention) => [
+  entry.workspace, entry.id, entry.user, entry.author, entry.key, entry.app, entry.resource?.type ?? null, entry.resource?.id ?? null, entry.anchor?.kind ?? null, entry.anchor?.id ?? null,
+  entry.readable ? 1 : 0, json(entry.request), JSON.stringify(entry.origin), entry.state, entry.reason ?? null, entry.order, entry.createdAt, entry.dueAt, entry.claimedAt ?? null, entry.settledAt ?? null,
+];
+export const pendingMentionRow = (row: PendingMentionRow): StoredPendingMention => ({
+  id: row.id, workspace: row.workspace_id, user: row.user_id, author: row.author_id, key: row.notification_key, app: row.app,
+  ...(row.resource_type !== null && row.resource_id !== null ? { resource: { type: row.resource_type, id: row.resource_id } } : {}),
+  ...(row.anchor_kind !== null && row.anchor_id !== null ? { anchor: { kind: row.anchor_kind, id: row.anchor_id } } : {}),
+  readable: Boolean(row.readable), ...(row.request !== null ? { request: JSON.parse(row.request) as NotificationRequest } : {}), origin: JSON.parse(row.origin) as StoredPendingMention["origin"],
+  state: row.state as StoredPendingMention["state"], ...(row.reason !== null ? { reason: row.reason as NonNullable<StoredPendingMention["reason"]> } : {}), order: Number(row.event_order),
+  createdAt: Number(row.created_at), dueAt: Number(row.due_at), ...(row.claimed_at !== null ? { claimedAt: Number(row.claimed_at) } : {}),
+  ...(row.settled_at !== null ? { settledAt: Number(row.settled_at) } : {}),
 });

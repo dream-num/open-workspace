@@ -1,8 +1,10 @@
 import { agentFaceSchema, agentOwnerBadgeSchema } from "@open-workspace/core/agent-face";
 import { attentionLevels, attentionStates } from "@open-workspace/core/attention";
 import { administrationLeftOut, type CapabilityDefinition, type JsonSchema } from "@open-workspace/core/capability";
+import { mentionHoldCapabilities, pendingMentionSchema } from "@open-workspace/core/mention";
 import { PUSH_PAYLOAD_VERSION, pushServices, type DeviceRegistration } from "@open-workspace/core/notification";
 import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { MentionHolds } from "./mentions.ts";
 import type { NotificationsService } from "./service.ts";
 
 /*
@@ -114,6 +116,21 @@ const definitions = {
     input: object({ device: { type: "string", description: "The device, as notifications.device.list gives it." } }, ["device"]),
     output: device,
   },
+  pendingMentions: {
+    ...query, id: mentionHoldCapabilities.pending, acts: [{ act: "read", resource: "notifications.notification" }],
+    description: "Lists the mentions the caller made whose people are not told yet: a mention is told only after the organization's delay, and until then its author may take it back with notifications.mention.undo. Answers each with whom it names, where it was made and when its person is told, the soonest first, with the organization's delay in seconds and the server's time. Mentions made by others are never listed.",
+    input: object({}),
+    output: answer({ mentions: { type: "array", items: pendingMentionSchema }, delaySeconds: { type: "integer", description: "The organization's delay before a mention is told, in seconds; 0 tells at once and holds nothing." },
+      at: { type: "integer", description: "The server's time when it answered, in milliseconds since 1970: what is left of a delay is dueAt less this, whatever the caller's own clock says." },
+    }),
+  },
+  undoMention: {
+    ...command, id: mentionHoldCapabilities.undo, idempotent: false,
+    acts: [{ act: "cancel", resource: "notifications.notification" }],
+    description: "Takes back one of the caller's own held mentions, by the id notifications.mention.pending gives, before the organization's delay ends: the person named is never told of it. The text it was written in is not changed; remove the mention there as well if it should not stay. Refused with not_found once the person was told or the mention was taken back, and with conflict while it is being told.",
+    input: { ...object({ mention: { type: "string", minLength: 1, description: "The held mention, as notifications.mention.pending gives it." } }, ["mention"]), examples: [{ mention: "3f0c0a0e-5c1e-4f5a-9a51-0d6c5b6d2a10" }] },
+    output: answer({ mention: pendingMentionSchema }),
+  },
   gateway: {
     ...query, id: "notifications.gateway.check", channels: ["http", "cli"], leftOut: administrationLeftOut, administrative: true,
     acts: [{ act: "read", resource: "workspace.deployment", reaches: ["outside"] }],
@@ -134,8 +151,10 @@ const definitions = {
   },
 } satisfies Record<string, CapabilityDefinition>;
 
-export function notificationCapabilities(service: NotificationsService, pushAllowed: (workspace: string) => Promise<boolean>): Capability[] {
+export function notificationCapabilities(service: NotificationsService, pushAllowed: (workspace: string) => Promise<boolean>, holds: MentionHolds): Capability[] {
   return [
+    { definition: definitions.pendingMentions, run: (_input, context) => holds.pending(context) },
+    { definition: definitions.undoMention, run: (input, context) => holds.undo(context, (input as { mention: string }).mention) },
     { definition: definitions.list, run: (input, context) => service.list(context, input) },
     { definition: definitions.count, run: (_input, context) => service.count(context) },
     { definition: definitions.gateway, run: async (_input, context) => ({ state: await service.checkManufacturerCalls(context) }) },

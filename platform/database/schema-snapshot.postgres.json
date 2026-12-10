@@ -1,7 +1,7 @@
 {
   "engine": "postgres",
   "lastMigrationId": 831,
-  "migrationCount": 329,
+  "migrationCount": 331,
   "migrations": {
     "1": {
       "name": "files",
@@ -1315,12 +1315,20 @@
       "name": "chat: personal custom sidebar sections and conversation assignments",
       "sha256": "6cd203db08dc7ae9655137f1a61769fd3e24ee77bc6965267c8cd230ce01d292"
     },
+    "829": {
+      "name": "mentions held before their people are told",
+      "sha256": "fc9dad84ba7c5e50c491a51cdda3f1088d5c09191480df106ea2234336ee5def"
+    },
+    "830": {
+      "name": "chat: marks of a mention held back until its person is told (MN1)",
+      "sha256": "80a66b40f82444927f10a7e784546377fabfe73b9307f972c6a6f9cac2a458bb"
+    },
     "831": {
       "name": "the parts a file's content uses",
       "sha256": "53e124b2186aca67ae6243bd86f99ec590a237a657332420107c014c33a4e07c"
     }
   },
-  "migrationsHash": "b02edc794c970b51b88e1364724f7aafdd2b71065f501de3936262b5dce350b3",
+  "migrationsHash": "a76fe17f7e590f8853c86bf11bf96464ea03c6af8e2cddeb799fc2e4716f4451",
   "schemaVersion": 1,
   "tables": {
     "account_links": {
@@ -11734,6 +11742,65 @@
       "primaryKey": [
         "workspace_id",
         "conversation_id",
+        "user_id"
+      ],
+      "uniqueConstraints": []
+    },
+    "chat_mention_holds": {
+      "columns": {
+        "conversation_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "held_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "message_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 3,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {},
+      "primaryKey": [
+        "workspace_id",
+        "message_id",
         "user_id"
       ],
       "uniqueConstraints": []
@@ -35652,6 +35719,192 @@
         "id"
       ],
       "uniqueConstraints": []
+    },
+    "notification_pending_mentions": {
+      "columns": {
+        "anchor_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "anchor_kind": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "app": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "author_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "claimed_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "created_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "due_at": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "event_order": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 2,
+          "type": "text"
+        },
+        "notification_key": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "origin": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "readable": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "integer"
+        },
+        "reason": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "request": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "resource_id": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "resource_type": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "settled_at": {
+          "default": null,
+          "generated": false,
+          "notNull": false,
+          "primaryKey": 0,
+          "type": "bigint"
+        },
+        "state": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "user_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 0,
+          "type": "text"
+        },
+        "workspace_id": {
+          "default": null,
+          "generated": false,
+          "notNull": true,
+          "primaryKey": 1,
+          "type": "text"
+        }
+      },
+      "foreignKeys": [
+        {
+          "from": [
+            "workspace_id"
+          ],
+          "onDelete": "CASCADE",
+          "onUpdate": "NO ACTION",
+          "table": "workspaces",
+          "to": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": {
+        "notification_pending_mentions_author": {
+          "definition": "CREATE INDEX notification_pending_mentions_author ON public.notification_pending_mentions USING btree (workspace_id, author_id, due_at)",
+          "unique": false
+        },
+        "notification_pending_mentions_due": {
+          "definition": "CREATE INDEX notification_pending_mentions_due ON public.notification_pending_mentions USING btree (state, due_at)",
+          "unique": false
+        },
+        "notification_pending_mentions_place": {
+          "definition": "CREATE INDEX notification_pending_mentions_place ON public.notification_pending_mentions USING btree (workspace_id, notification_key)",
+          "unique": false
+        },
+        "notification_pending_mentions_settled": {
+          "definition": "CREATE INDEX notification_pending_mentions_settled ON public.notification_pending_mentions USING btree (settled_at) WHERE (settled_at IS NOT NULL)",
+          "unique": false
+        }
+      },
+      "primaryKey": [
+        "workspace_id",
+        "id"
+      ],
+      "uniqueConstraints": [
+        [
+          "workspace_id",
+          "user_id",
+          "notification_key"
+        ]
+      ]
     },
     "notification_preferences": {
       "columns": {

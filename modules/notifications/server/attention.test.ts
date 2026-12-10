@@ -241,6 +241,22 @@ test("Scenario 1 & 2: P0 shows immediately in a meeting, P1s wait and appear one
   assert.notEqual((await engine.nextCard(ada)).item?.id, p1c.id);
 });
 
+test("the organization's switch for cards: off, nothing is shown as a card and everything stays in the bell (MN1)", async () => {
+  const { engine, service, configuration } = await setup();
+  const admin = as("admin", "admin");
+  const ada = as("ada");
+  const made = (await engine.createItem(admin, { recipients: ["ada"], kind: "notifications.mention", title: "Bob mentioned you", level: "P1" })).items[0];
+  assert.equal((await engine.nextCard(ada)).item?.id, made.id);
+  await configuration.change("notifications.attention.cardsEnabled", "organization", { organization: "default" }, { value: false, expectedVersion: 0, actor: "test" });
+  const off = await engine.nextCard(ada);
+  assert.deepEqual([off.item, off.cardsOff, off.busy, off.waitingCount], [undefined, true, false, 0]);
+  // The bell still counts and lists it.
+  assert.deepEqual(await service.count(ada), { unread: 1 });
+  assert.equal((await service.list(ada, {})).notifications.length, 1);
+  await configuration.change("notifications.attention.cardsEnabled", "organization", { organization: "default" }, { value: true, expectedVersion: 1, actor: "test" });
+  assert.equal((await engine.nextCard(ada)).item?.id, made.id);
+});
+
 test("Scenario 3: unhandled P0 escalates to phone re-push at 30 min, then to away delegate marked on behalf of at 60 min", async () => {
   const { clock, engine, taskRepo, tasks, delegateByUser } = await setup();
   const admin = as("admin", "admin");

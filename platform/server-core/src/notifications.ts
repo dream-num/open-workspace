@@ -35,6 +35,16 @@ export interface Notifications {
 /** The notifications module provides it. */
 export const NOTIFICATIONS = token<Notifications>("workspace.notifications", "telling people, in their list and on their phones");
 
+/**
+ * How long the organization holds a mention before its person is told (MN1, decision 0094). The notifications module
+ * keeps the delay and answers it here, 0 where it tells at once or is off, for a module that has marks of its own for
+ * a mention and holds them back until `notifications.mention.told` says the person was told, as Chat does.
+ */
+export interface MentionDelay {
+  seconds(workspace: string): Promise<number>;
+}
+export const MENTION_DELAY = token<MentionDelay>("workspace.mention-delay", "how long a mention is held before its person is told");
+
 /** Aggregate K.9 attention measures returned for release rollout guardrails (Part K.9 + M.5). */
 export interface AttentionGuardrailSummary {
   p0PerPersonPerDay: number;

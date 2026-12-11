@@ -221,6 +221,10 @@ test("Admin manages learning capture policy, de-identified release review, TRL e
 });
 
 test("Admin uses Ontology Graph View to inspect Core, Module and org. types, filter, and edit an org. type through draft, preview and publish", async ({ page }) => {
+  // Resetting Drive leaves published ontology revisions in place across test retries.
+  const suffix = Date.now();
+  const contract = `org.Contract${suffix}`;
+  const renewal = `org.Renewal${suffix}`;
   await page.goto("/#/admin/knowledge");
   const graph = page.getByRole("region", { name: "Ontology graph view" });
   const editor = page.getByRole("region", { name: "Organization ontology mappings" });
@@ -232,7 +236,7 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
 
   // Create and publish an organization type `org.Contract` (resilient to any pre-existing org.* mappings).
   await editor.getByRole("button", { name: "Add entity type" }).click();
-  await editor.getByLabel("Organization term").last().fill("org.Contract");
+  await editor.getByLabel("Organization term").last().fill(contract);
   await editor.getByLabel("Source term").last().selectOption("Document");
   await editor.getByLabel("Meaning").last().fill("Signed customer contract.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
@@ -241,18 +245,18 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await editor.getByRole("button", { name: "Publish this draft" }).click();
 
   // Graph updates with the published org.Contract node in the Organization (org.) lane.
-  const contractNode = graph.locator('[data-node-id="org.Contract"]');
+  const contractNode = graph.locator(`[data-node-id="${contract}"]`);
   await expect(contractNode).toBeVisible();
   await expect(contractNode).toHaveAttribute("data-node-status", "published");
 
   // Add an unpublished draft `org.Renewal` and verify it appears as a draft node.
   await editor.getByRole("button", { name: "Add entity type" }).click();
-  await editor.getByLabel("Organization term").last().fill("org.Renewal");
+  await editor.getByLabel("Organization term").last().fill(renewal);
   await editor.getByLabel("Source term").last().selectOption("Document");
   await editor.getByLabel("Meaning").last().fill("Annual renewal draft.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
   await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
-  const renewalNode = graph.locator('[data-node-id="org.Renewal"]');
+  const renewalNode = graph.locator(`[data-node-id="${renewal}"]`);
   await expect(renewalNode).toBeVisible();
   await expect(renewalNode).toHaveAttribute("data-node-status", "draft");
 
@@ -274,18 +278,18 @@ test("Admin uses Ontology Graph View to inspect Core, Module and org. types, fil
   await versionSelect.selectOption("");
   await graph.getByLabel("Filter by source").selectOption("");
   await contractNode.click();
-  await expect(graph.getByRole("status")).toContainText("org.Contract");
+  await expect(graph.getByRole("status")).toContainText(contract);
 
-  const contractCard = editor.locator("[data-mapping-id='org.Contract']");
+  const contractCard = editor.locator(`[data-mapping-id="${contract}"]`);
   await expect(contractCard.getByLabel("Organization term")).toBeFocused();
   await contractCard.getByLabel("Meaning").fill("Contract updated from ontology graph view.");
   await editor.getByRole("button", { name: "Save mapping draft" }).click();
   await expect(editor.getByRole("button", { name: "Save mapping draft" })).toBeDisabled();
   await editor.getByRole("button", { name: "Preview changes" }).click();
-  await expect(editor.getByText(/Changed terms:.*org\.Contract/)).toBeVisible();
+  await expect(editor.getByText(/^Changed terms:/).filter({ hasText: contract })).toBeVisible();
   await editor.getByRole("button", { name: "Publish this draft" }).click();
 
   await page.reload();
-  await expect(page.getByRole("region", { name: "Organization ontology mappings" }).locator("[data-mapping-id='org.Contract']").getByLabel("Meaning"))
+  await expect(page.getByRole("region", { name: "Organization ontology mappings" }).locator(`[data-mapping-id="${contract}"]`).getByLabel("Meaning"))
     .toHaveValue("Contract updated from ontology graph view.");
 });

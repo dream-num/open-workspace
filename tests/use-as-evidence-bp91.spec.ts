@@ -271,7 +271,7 @@ test("DEC-AT-109 (BP91): Chat, Mail, and Office (cell, comment, paragraph, base 
     await grid.click({ position: { x: 76, y: 35 }, timeout: 15_000 });
     await menu(ada, "Insert", "Comment");
     await ada.keyboard.type(commentText);
-    await ada.getByRole("button", { name: "Add Comment", exact: true }).click({ timeout: 15_000 });
+    await ada.getByRole("button", { name: "Add comment", exact: true }).click({ timeout: 15_000 });
     await saved(ada, 20_000);
     // Click the saved comment thread in the comment panel (or open View › Comments if closed) so it is active.
     const commentBtn = ada.getByTestId("office-comment-use-as-evidence");

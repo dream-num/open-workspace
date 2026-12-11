@@ -1,5 +1,5 @@
 import type { AgentFace, AgentOwnerBadge } from "@open-workspace/core/agent-face";
-import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, SCREEN_RECORDING_SECONDS, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
+import { extractFirstOutsideUrl, quoteOf, type MessageQuote, CONVERSATION, CHAT_VOICE_USE, SCREEN_RECORDING_SECONDS, VIDEO_MESSAGE_SECONDS, VOICE_MESSAGE_SECONDS, type ChatMessage, type ChatPerson, type ConversationView, type MeetingCard, type OutsideLinkPreview, type RecalledText } from "@open-workspace/chat-contracts";
 import { EVERYONE, MESSAGE_LIMIT, type InlineMark } from "@open-workspace/chat-contracts/text";
 import { captureFileName } from "@open-workspace/client-core/annotator/model";
 import { appById } from "@open-workspace/client-core/apps";
@@ -7,7 +7,7 @@ import { canCapture, captureSource, grabFrame, stopCapture } from "@open-workspa
 import { inCall, watchInCall } from "@open-workspace/client-core/capture/call-presence";
 import { workspaceClipboard } from "@open-workspace/client-core/clipboard";
 import { useFormFactor } from "@open-workspace/client-core/form-factor";
-import { canRecord } from "@open-workspace/client-core/recorder";
+import { canRecord, type Recording } from "@open-workspace/client-core/recorder";
 import { parseResourceLink } from "@open-workspace/client-core/resource-links";
 import { CapabilityRefusal } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -53,6 +53,7 @@ import { OutsideLinkPreviewCard } from "./OutsideLinkPreviewCard";
 /** The shared voice input and Chat's recorder, each a chunk of its own, fetched when a composer shows it (VOI-053). */
 const VoiceInput = lazy(() => import("@open-workspace/client-core/voice"));
 const VoiceRecorder = lazy(() => import("./VoiceRecorder"));
+const VideoMessage = lazy(() => import("./VideoMessage").then((module) => ({ default: module.VideoMessage })));
 /** The annotator opens only when a picture was captured or is edited: a chunk of its own. */
 const ImageAnnotator = lazy(() => import("@open-workspace/client-core/annotator"));
 
@@ -457,6 +458,34 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     ...(recordingReason ? { recordingReason } : {}),
   };
   const fileLink = (id: string) => new URL(`/#/file/${encodeURIComponent(id)}`, window.location.origin).href;
+  // Video messages (CHAT-166): the sender's camera from the button beside the microphone, where the organization offers them.
+  const [video, setVideo] = useState(false);
+  const [videoChecking, setVideoChecking] = useState<Draft>();
+  const videoMessages = canAttachFiles && postPermission.allowed && Boolean(allowed?.videoMessage) && canRecord() && Boolean(navigator.mediaDevices?.getUserMedia);
+  /** Uploads the recording to the sender's Drive as any upload is, then sends it as a video message from the composer. */
+  async function sendVideoMessage(recording: Recording) {
+    const name = captureFileName(t("chat.video.fileName"), new Date(), recording.extension);
+    const file = new File([recording.blob], name, { type: recording.mediaType });
+    const folder = await resolveUploadFolder();
+    const thumbs = await import("@open-workspace/client-core/thumbnails");
+    const preview = await thumbs.videoThumbnail(file).catch(() => undefined);
+    const made = await createFile("upload", folder, { name, blob: file, ...(preview ? { preview } : {}) });
+    const draft: Draft = { text: "", files: [made.id], clip: { kind: "video", seconds: recording.seconds, width: recording.width, height: recording.height }, ...(quoteId ? { quote: quoteId } : {}) };
+    // Who cannot open it, and whether people from outside are here, is asked as for any file (CHAT-041); the composer's
+    // own text and attachments stay as they were.
+    const check = await chatApi.checkFiles(conversation.id, [made.id]);
+    setVideo(false);
+    if (check.external || check.files.some((entry) => entry.cannotOpen.length)) { setVideoChecking(draft); return; }
+    await sendVideoDraft(draft);
+  }
+  async function sendVideoDraft(draft: Draft) {
+    try {
+      await onSend(draft);
+      setQuoteId((current) => current === draft.quote ? undefined : current);
+    } catch (failure) {
+      setError(errorText(failure));
+    }
+  }
 
   async function takeScreenshot() {
     if (!offer.screenshot) return;
@@ -894,6 +923,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         {!isEphemeral && !editing && <CaptureButton offer={offer}
           {...(recordingHere?.phase === "recording" ? { running: { seconds: recordingHere.seconds } } : {})}
           onScreenshot={() => void takeScreenshot()} onRecording={() => setRecordingOptions(true)} onStop={screenRecording.stop}/>}
+        {!isEphemeral && !editing && videoMessages && <button type="button" className="ch-video-message" aria-label={t("chat.video.record")} title={t("chat.video.record")}
+          onClick={() => { setError(""); setVideo(true); }}><Video size={20}/></button>}
         {!isEphemeral && !editing && postPermission.allowed && <Suspense fallback={null}>
           {records
             ? <VoiceRecorder maxSeconds={conversation.voiceMessageSeconds ?? VOICE_MESSAGE_SECONDS} onSend={async clip => { await onVoice({ ...clip, ...(quoteId && { quote: quoteId }) }); setQuoteId(current => current === quoteId ? undefined : current); }}>{choice}</VoiceRecorder>
@@ -907,6 +938,9 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     </div>
     {linkPreview && <OutsideLinkPreviewCard preview={linkPreview} onRemove={() => { setDismissedPreviewUrl(linkPreview.url); setLinkPreview(null); }}/>}
     {error && <p className="ch-error" role="alert">{error}</p>}
+    {video && <Suspense fallback={null}>
+      <VideoMessage maxSeconds={allowed?.videoMessageSeconds ?? VIDEO_MESSAGE_SECONDS} onSend={sendVideoMessage} onClose={() => setVideo(false)}/>
+    </Suspense>}
     {shot && <Suspense fallback={null}>
       <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); field.current?.focus(); }}/>
     </Suspense>}
@@ -925,6 +959,8 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
           })),
       ]);
     }}/>}
+    {videoChecking && <FileAccessDialog conversation={conversation} files={videoChecking.files ?? []} onClose={() => setVideoChecking(undefined)}
+      onSend={async () => { const draft = videoChecking; setVideoChecking(undefined); await sendVideoDraft(draft); }}/>}
     {checking && <FileAccessDialog conversation={conversation} files={checking.files} onClose={() => setChecking(undefined)}
       onSend={async () => { const { draft, writing: sentText } = checking; setChecking(undefined); await submit(draft, true, sentText); }}/>}
   </div>;

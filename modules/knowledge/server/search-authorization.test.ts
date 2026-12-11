@@ -155,6 +155,8 @@ test("organization types require published mappings, exact topics and a readable
     assert.deepEqual(page.passages.map(hit => hit.id), ["sales"]);
     assert.equal(queries.at(-1)?.entityType, "Topic");
   }
+  const raw = await index.search({ ...input, entityType: "Topic" }, reader);
+  assert.deepEqual(raw.passages.map(hit => hit.id), ["sales", "tax"], "a raw type also requires a visible witness");
   await assert.rejects(index.search({ ...input, entityType: "org.Unpublished" }, reader), missing);
 });
 

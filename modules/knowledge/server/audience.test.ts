@@ -45,6 +45,26 @@ test("audienceAnswers rejects cross-workspace and external-source places on sear
   assert.equal(touched(), 0);
 });
 
+test("pinned private evidence never reaches a shared model even when both participants can open it", async () => {
+  let sent = false;
+  const index = {
+    async search() { return { passages: [] }; },
+    async get() { return { ...passage, resource: { ...passage.resource, type: "calendar.event" } }; },
+    shareable: (hit: KnowledgePassage) => hit.resource.type !== "calendar.event",
+  };
+  const models = {
+    async available() { return { state: "ready" }; },
+    async generate() { sent = true; },
+  } as unknown as ModelService;
+  const audiences: Audiences = { register() {}, registerReader() {}, async of() { return undefined; }, async readable() { return []; } };
+  const answers = audienceAnswers(index, audiences, models, async () => {});
+  const query = { question: "Revenue?", evidence: [{ id: passage.id, revision: passage.revision }] };
+  const rejected = (error: unknown) => isWorkspaceError(error) && error.code === "precondition_failed";
+  await assert.rejects(answers.answerBetween!(query, ada, { ...ada, actor: { kind: "person", id: "bob", name: "Bob" } }), rejected);
+  await assert.rejects(answers.answer(query, ada, { workspace: ada.workspace, type: "rtc.call", id: "meeting" }), rejected);
+  assert.equal(sent, false);
+});
+
 test("shared expansion checks the seed, graph witnesses and final passages against the same audience", async () => {
   const hidden = { ...passage, id: "private" };
   const sibling = { ...passage, id: "sibling" };

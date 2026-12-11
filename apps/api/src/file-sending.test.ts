@@ -14,7 +14,7 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { callerOf, DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, kindGrant, type Headers } from "./testing.ts";
+import { PAGE, accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
  * Sending files from any app (OD3, decision 0093) through the composed server, over HTTP and as MCP tools, on SQLite
@@ -260,6 +260,30 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: note.id }, ada)).length, 3);
   });
 
+  test(`OD3-AT-06 on ${where}: a Drive link typed into a message, or put into it by an edit, is recorded as sent like an attached file, over HTTP and MCP`, async (context) => {
+    const { capability, file, person, tool } = await on(context, engine);
+    const ada = await person("ada", "member");
+    await person("grace", "member");
+    const [plan, notes, later] = [await file(ada, "Plan"), await file(ada, "Notes"), await file(ada, "Later")];
+    const link = (id: string) => `${PAGE}/#/file/${id}`;
+    const ok = async <T>(id: string, input: object) => {
+      const answer = await capability(id, input, ada);
+      assert.equal(answer.status, 200, `${id}: ${JSON.stringify(answer.body)}`);
+      return answer.body as T;
+    };
+    const times = async (id: string) => (await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id })).map((entry) => [entry.app, entry.place, entry.times]);
+    const room = (await ok<{ id: string }>("chat.conversation.create", { kind: "space", name: "Links", people: ["grace"] })).id;
+    const sent = await ok<{ id: string }>("chat.message.send", { conversation: room, text: `See ${link(plan.id)} and again ${link(plan.id)}.` });
+    assert.deepEqual(await times(plan.id), [["chat", room, 1]]);
+    // Attached and linked in one message it is sent once.
+    const overMcp = await tool("chat.message.send", { conversation: room, text: link(notes.id), files: [notes.id] }, ada);
+    assert.equal(overMcp.refused, false, JSON.stringify(overMcp.body));
+    assert.deepEqual(await times(notes.id), [["chat", room, 1]]);
+    // An edit records the link it adds, and not again the one that was there.
+    await ok("chat.message.edit", { conversation: room, message: sent.id, text: `See ${link(plan.id)} and ${link(later.id)}.` });
+    assert.deepEqual([await times(plan.id), await times(later.id)], [[["chat", room, 1]], [["chat", room, 1]]]);
+  });
+
   test(`OD3-AT-07 on ${where}: Drive says who cannot open each file and which roles the sender may give, over HTTP and MCP`, async (context) => {
     const { call, capability, file, person, tool } = await on(context, engine);
     const ada = await person("ada", "member");
@@ -288,6 +312,15 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A viewer may give no more than viewer; a file the caller cannot open is refused.
     const asViewer = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "lee" }] }, grace)).body as FileAccessCheck;
     assert.ok(asViewer.files[0].grantable!.every((role) => role === "viewer"));
+    // Whether a group opens it is not told to someone who may not see who has access: it is said to be unknown.
+    const closed = await file(ada, "Closed");
+    assert.equal((await capability("drive.access.grant", { id: closed.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
+    assert.equal((await capability("drive.access.settings.update", { id: closed.id, key: "collaborators.view", value: "editor", expectedVersion: 0 }, ada)).status, 200);
+    const unseen = (await capability(fileSendingOperations.accessCheck, { files: [closed.id], recipients: [{ kind: "user", id: "lee" }, { kind: "group", id: "team" }] }, grace)).body as FileAccessCheck;
+    assert.deepEqual(unseen.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["lee", undefined], ["team", true]]);
+    // A group no one made opens nothing, so it is listed like one without a grant.
+    const noGroup = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "group", id: "no-such-group" }] }, ada)).body as FileAccessCheck;
+    assert.deepEqual(noGroup.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["no-such-group", undefined]]);
     // Someone outside the organization is named, and not offered: a share here would not reach them.
     const strangers = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "nobody" }, { kind: "user", id: "lee" }] }, ada)).body as FileAccessCheck;
     assert.deepEqual(strangers.files[0].cannotOpen.map((entry) => [entry.id, entry.shareable]), [["nobody", false], ["lee", true]]);
@@ -312,15 +345,6 @@ for (const engine of ["sqlite", "postgres"] as const) {
     assert.equal((await capability("chat.file.grant", { conversation: room.id, files: [notes.id], to: "members", role: "viewer" }, grace)).status, 200);
     assert.equal((await capability(fileSendingOperations.accessCheck, { files: [plan.id], recipients: [{ kind: "user", id: "lee" }] }, await person("mei", "member"))).status, 200, "everyone in the organization may open it now");
     // To a guest the check names nobody: the directory is closed to them.
-    // Whether a group opens it is not told to someone who may not see who has access: it is said to be unknown.
-    const closed = await file(ada, "Closed");
-    assert.equal((await capability("drive.access.grant", { id: closed.id, subject: { kind: "user", id: "grace" }, role: "viewer" }, ada)).status, 200);
-    assert.equal((await capability("drive.access.settings.update", { id: closed.id, key: "collaborators.view", value: "editor", expectedVersion: 0 }, ada)).status, 200);
-    const unseen = (await capability(fileSendingOperations.accessCheck, { files: [closed.id], recipients: [{ kind: "user", id: "lee" }, { kind: "group", id: "team" }] }, grace)).body as FileAccessCheck;
-    assert.deepEqual(unseen.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["lee", undefined], ["team", true]]);
-    // A group no one made opens nothing, so it is listed like one without a grant.
-    const noGroup = (await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "group", id: "no-such-group" }] }, ada)).body as FileAccessCheck;
-    assert.deepEqual(noGroup.files[0].cannotOpen.map((entry) => [entry.id, entry.unknown]), [["no-such-group", undefined]]);
     const gus = await person("gus", "guest");
     assert.equal((await capability("drive.access.grant", { id: notes.id, subject: { kind: "user", id: "gus" }, role: "viewer" }, ada)).status, 200);
     const toGuest = await capability(fileSendingOperations.accessCheck, { files: [notes.id], recipients: [{ kind: "user", id: "mei" }, { kind: "user", id: "nobody" }] }, gus);

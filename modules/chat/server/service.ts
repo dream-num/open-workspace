@@ -38,7 +38,7 @@ import type { ResourceLinkResolveItem, ResourceLinks } from "@open-workspace/ser
 import type { StorageQuotaPort } from "@open-workspace/server-core/storage-quota";
 import { createConversationAvatarStore, type ConversationAvatarStore } from "./avatar.ts";
 import type { LinkPreviewService } from "./link-preview.ts";
-import { cardKindFromFileKind, formatCardPreview, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
+import { cardKindFromFileKind, formatCardPreview, isDriveFileCardType, normalizeMessageLinks, resolveResourceCards } from "./resource-cards.ts";
 import { mentionedPeople, type ChatProvider, type ProviderEvent, type ProviderMember, type ProviderMessage, type ProviderVoice } from "./provider.ts";
 import { meetingViewOf } from "./meetings.ts";
 import { classifyMessageContent, resolveFileMeta } from "./classification.ts";
@@ -1348,6 +1348,21 @@ export function createChat(deps: ChatDeps) {
     const people = await peopleOf(context.workspace, (await repository.members(context.workspace, conversation.id))
       .filter((member) => member.state === "active" && member.user !== context.actor.id).map((member) => member.user));
     return [...people.values()].map((person: ChatPerson) => person.name).join(", ") || "Conversation";
+  }
+
+  /** The Drive files a message's text links to: what one pastes or types is sent as much as what one attaches. */
+  function linkedFiles(context: ExecutionContext, text: string): string[] {
+    const links = deps.resourceLinks?.extract(text, { workspace: context.workspace, limit: 20 }) ?? [];
+    return [...new Set(links.filter(({ ref }) => isDriveFileCardType(ref.type)).map(({ ref }) => ref.id))];
+  }
+
+  /** The files linked in a message as it stands: its text is the provider's, the links kept with its entry are the first of them. */
+  async function filesLinkedIn(context: ExecutionContext, conversation: StoredConversation, stored: StoredMessage): Promise<string[]> {
+    const kept = (stored.links ?? []).filter(({ ref }) => isDriveFileCardType(ref.type)).map(({ ref }) => ref.id);
+    const event = stored.editEvent ?? stored.eventId;
+    const read = (await provider.read(context.workspace, room(conversation), [event]).catch(() => undefined))?.get(event);
+    const text = read && contentOf(read)?.text;
+    return text ? [...kept, ...linkedFiles(context, text)] : kept;
   }
 
   /**
@@ -2928,7 +2943,7 @@ export function createChat(deps: ChatDeps) {
       await projectOwn(context, conversation, shared ? { ...sent, message: { ...sent.message, shared } } : sent);
       // Where the room's stream projected it first, the sharing is kept now.
       await markShared(context.workspace, id, shared);
-      await recordSent(context, conversation, draft.files);
+      await recordSent(context, conversation, conversation.kind === "ephemeral" ? draft.files : [...new Set([...draft.files, ...linkedFiles(context, draft.text)])]);
       return service.message(context, { conversation: conversation.id, message: id });
     },
 
@@ -3117,6 +3132,8 @@ export function createChat(deps: ChatDeps) {
         }
       }
       const message: ProviderMessage = { id: stored.id, ...draft, ...(links.length ? { links } : {}), ...(nextPreview ? { linkPreview: nextPreview } : {}) };
+      const linked = linkedFiles(context, draft.text);
+      const linkedBefore = linked.length ? [...stored.files, ...await filesLinkedIn(context, conversation, stored)] : [];
       const transaction = `edit-${randomUUID()}`;
       await repository.atomically(context.workspace, async (store) => {
         const state = await store.editState(context.workspace, stored.id);
@@ -3138,6 +3155,8 @@ export function createChat(deps: ChatDeps) {
       if (previewSvc && previousPreview && (previousPreview.imageKey !== nextPreview?.imageKey || previousPreview.faviconUrl !== nextPreview?.faviconUrl)) {
         await previewSvc.cleanupUnreferenced(context.workspace, previousPreview).catch(() => undefined);
       }
+      // A link the edit put in is sent by it; those that were there were recorded when the message went.
+      await recordSent(context, conversation, linked.filter((file) => !linkedBefore.includes(file)));
       return service.message(context, { conversation: conversation.id, message: stored.id });
     },
 

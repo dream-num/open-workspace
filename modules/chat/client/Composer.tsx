@@ -959,8 +959,8 @@ export function Composer({ workspace, activeSurface, appPicker, drafts, micropho
     {shot && <Suspense fallback={null}>
       <ImageAnnotator image={shot.image} {...(shot.replaces ? {} : { confirmLabel: t("chat.capture.addToMessage") })} onDone={annotated} onCancel={() => { setShot(undefined); field.current?.focus(); }}/>
     </Suspense>}
-    {/* The workspace's one picker (OD3): a message carries at most 20 files, uploads go to Chat/<conversation>. */}
-    {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple protectedFiles limit={20}
+    {/* The workspace's one picker (OD3): a message carries at most 20 files, those still uploading among them; uploads go to Chat/<conversation>. */}
+    {picking && <FilePicker title={t("chat.addFromDrive")} action={t("chat.insert")} multiple protectedFiles limit={Math.max(0, 20 - attached.filter((entry) => !entry.id).length)}
       already={attached.flatMap((entry) => entry.id ? [entry.id] : [])} {...(shareFiles.allowed ? { uploadFolder: resolveUploadFolder } : {})}
       onClose={() => setPicking(false)} onPick={({ files }) => {
       setPicking(false);

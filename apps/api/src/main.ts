@@ -92,17 +92,17 @@ if (lan) {
   console.info(`Workspace LAN HTTPS is running at ${lan.origin}`);
 }
 if (config.worker !== "only") console.info(`Workspace server is running at http://${config.host}:${config.port} as ${config.roles.join(", ")}; data in ${config.data}`);
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  await lanRunning?.close();
+  await server.close();
+  process.exit(0);
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, shutdown);
+// A forked worker can drain on IPC disconnect even on Windows, where SIGTERM terminates it immediately.
+if (process.send && config.worker === "only") process.once("disconnect", shutdown);
 // `pnpm dev` waits for this before it starts the page.
 process.send?.("ready");
 for (const note of await server.notes()) console.info(note);
-
-let closing = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, async () => {
-    if (closing) return;
-    closing = true;
-    await lanRunning?.close();
-    await server.close();
-    process.exit(0);
-  });
-}

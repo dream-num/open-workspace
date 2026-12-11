@@ -6,6 +6,7 @@ import { formatWhen, type WorkspaceFile } from "@open-workspace/client-core/mode
 import { nameFilter } from "@open-workspace/client-core/names";
 import { composing, UserText } from "@open-workspace/client-core/text";
 import { History, Search, SlidersHorizontal, X } from "@open-workspace/client-core/ui/icons";
+import { FileName } from "./FileName";
 import { highlighted, recentSearches, relevance, startOfLocalDay, typedOver } from "./search";
 
 /*
@@ -184,13 +185,14 @@ export function SearchBox(props: SearchBoxProps) {
       </div>
       {hasOptions && <ul id={`${id}-list`} role="listbox" aria-label={t(words.trim() ? "drive.search.suggestions" : "drive.search.recent")} className="dr-suggest-list">
         {words.trim() ? suggested.map((file, index) => <li key={file.id} id={options[index].id} role="option" aria-selected={active === index}
+          aria-label={file.name} aria-describedby={`${options[index].id}-owner ${options[index].id}-when`}
           className="dr-suggest-row" onMouseDown={(event) => event.preventDefault()} onClick={options[index].run} onMouseEnter={() => setActive(index)}>
           <span className="dr-suggest-mark">{mark(file)}</span>
           <span className="dr-suggest-text">
-            <span className="dr-suggest-name"><UserText>{highlighted(file.name, words, locale).map(([text, bold], at) => bold ? <b key={at}>{text}</b> : <span key={at}>{text}</span>)}</UserText></span>
-            <small>{owner(file)}</small>
+            <span className="dr-suggest-name"><FileName file={file} highlight={name => highlighted(name, words, locale).map(([text, bold], at) => bold ? <b key={at}>{text}</b> : <span key={at}>{text}</span>)}/></span>
+            <small id={`${options[index].id}-owner`}>{owner(file)}</small>
           </span>
-          <span className="dr-suggest-when">{formatWhen(file.modifiedAt, locale)}</span>
+          <span className="dr-suggest-when" id={`${options[index].id}-when`}>{formatWhen(file.modifiedAt, locale)}</span>
         </li>)
           : recent.map((line, index) => <li key={line} id={options[index].id} role="option" aria-selected={active === index}
             className="dr-suggest-row dr-suggest-recent" onMouseDown={(event) => event.preventDefault()} onClick={options[index].run} onMouseEnter={() => setActive(index)}>

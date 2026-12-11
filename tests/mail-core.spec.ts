@@ -322,7 +322,9 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     const adRequests: string[] = [];
     hedy.on("request", (req) => {
       const url = req.url();
-      if (/doubleclick|googlesyndication|adservice|adserver|ads\./i.test(url)) adRequests.push(url);
+      // Asked of the host alone: a path of the page's own, such as the module uploads.ts, is no ad network.
+      const host = (() => { try { return new URL(url).host; } catch { return ""; } })();
+      if (/doubleclick|googlesyndication|adservice|adserver|(^|\.)ads\./i.test(host)) adRequests.push(url);
     });
 
     // Deliver a calendar invite email and a cold-outreach email into Alice's inbox.
@@ -425,8 +427,10 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     doc = await make(hedy, "doc", title);
     await composer.getByRole("button", { name: "Insert files using Drive" }).click();
     const picker = hedy.getByRole("dialog", { name: "Insert files using Drive" });
-    await picker.getByRole("searchbox", { name: "Find a file by name" }).fill(title);
-    await picker.getByRole("list", { name: "Drive files" }).getByRole("button", { name: title }).click();
+    // The workspace's one picker (OD3): search, choose, Insert.
+    await picker.getByRole("searchbox", { name: "Search in Drive" }).fill(title);
+    await picker.getByRole("option", { name: title }).click();
+    await picker.getByRole("button", { name: "Insert" }).click();
     await expect(mergeBox.locator(".ml-merge-preview")).toContainText(title);
     const send = composer.getByRole("button", { name: "Send individually" });
     const fields = composer.locator(".ml-compose-fields");
@@ -438,6 +442,11 @@ test("BP22: Web Mail delivers an ad-free inbox with calendar invite RSVP, person
     await expect(composer.getByText("The message you reply to is quoted under your text.")).toHaveCount(0);
     await mergeBox.getByRole("textbox", { name: "Recipient company" }).nth(1).press("Enter");
     await send.click();
+    // Neither recipient can open the document: the platform's dialog asks before it goes (OD3), and it goes without sharing.
+    const access = hedy.getByRole("dialog", { name: "Share with them?" });
+    await expect(access).toContainText("can't open");
+    await access.getByRole("radio", { name: "Don't give access" }).check();
+    await access.getByRole("button", { name: "Send anyway" }).click();
     await expect(hedy.getByRole("status").filter({ hasText: "Mail merge complete: 2 of 2 sent (0 failed)." })).toBeVisible({ timeout: 15_000 });
 
     // Bob receives ONLY his own personalized email without Alice exposed.

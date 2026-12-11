@@ -1338,10 +1338,14 @@ test("Drive-backed attachments: local PNG upload into Copilot temporary files, D
   await side.getByRole("menu", { name: "Add to prompt" }).getByRole("menuitem", { name: "Add from Drive", exact: true }).click();
   const picker = page.getByRole("dialog", { name: "Add from Drive" });
   await expect(picker).toBeVisible();
-  const docRow = picker.locator(".cp-drive-picker-row", { hasText: "Launch Brief" });
+  // The workspace's one picker (OD3): the image uploaded already is shown as added; the brief is chosen and added.
+  await expect(picker.getByRole("tab", { name: "Upload" })).toBeVisible();
+  await expect(picker.getByRole("option", { name: /diagram\.png/ })).toContainText("Already added");
+  const docRow = picker.getByRole("option", { name: /Launch Brief/ });
   await expect(docRow).toBeVisible();
-  await docRow.getByRole("checkbox").check();
-  await picker.getByRole("button", { name: "Add (1)", exact: true }).click();
+  await docRow.click();
+  await expect(docRow).toHaveAttribute("aria-selected", "true");
+  await picker.getByRole("button", { name: "Add", exact: true }).click();
   await expect(picker).toHaveCount(0);
 
   const fileCard = tray.locator(".cp-att-card", { hasText: "Launch Brief" });

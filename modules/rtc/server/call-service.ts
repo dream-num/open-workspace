@@ -620,15 +620,21 @@ export function createCallService(repository: RtcRepository, directory: Pick<Mem
       for (const c of await store.callsWith(ctx.workspace, ctx.actor.id, limit)) if (await visibleParticipant(store, ctx, c)) result.push(viewOf(c, callOver(c.state) ? undefined : await listeningViews(store, ctx.workspace, c.id)));
       return result;
     }),
-    ringing: (ctx) => repository.atomically(ctx.workspace, async store => {
-      const result: InvitationView[] = [];
-      for (const i of await store.invitationsFor(ctx.workspace, ctx.actor.id, ["offered"])) {
-        if (i.expiresAt <= now()) continue;
-        const c = await store.call(ctx.workspace, i.call);
-        if (c && !callOver(c.state) && await visibleParticipant(store, ctx, c)) result.push(invitationView(i));
-      }
-      return result;
-    }),
+    ringing: async (ctx) => {
+      const invitations = await repository.atomically(ctx.workspace, async store => {
+        const result: InvitationView[] = [];
+        for (const i of await store.invitationsFor(ctx.workspace, ctx.actor.id, ["offered"])) {
+          if (i.expiresAt <= now()) continue;
+          const c = await store.call(ctx.workspace, i.call);
+          if (c && !callOver(c.state) && await visibleParticipant(store, ctx, c)) result.push(invitationView(i));
+        }
+        return result;
+      });
+      if (!invitations.length) return invitations;
+      const callers = [...new Set(invitations.map(i => i.invitedBy))];
+      const names = new Map((await directory.people(ctx.workspace, callers).catch(() => [])).map(p => [p.id, p.name]));
+      return invitations.map(i => ({ ...i, invitedByName: names.get(i.invitedBy) }));
+    },
     participant: async (ctx, id) => {
       const found = await repository.atomically(ctx.workspace, async store => {
         const c = await store.call(ctx.workspace, id);

@@ -1,5 +1,7 @@
 // Calendar's messages in Simplified Chinese.
 export default {
+  "calendar.prep.enabled": "秘书将在会前 30 分钟为你准备私人简报。",
+  "calendar.prep.enable": "开启我的会前私人简报",
   "calendar.privateMeetingBrief": "打开我的会前准备文档",
   "calendar.suggestTime": "建议会议时间",
   "calendar.checkingTime": "正在查看双方日历…",
@@ -70,6 +72,7 @@ export default {
   "calendar.free": "有空",
   "calendar.guestCount": "{count, plural, other {# 位邀请对象}}",
   "calendar.going": "是否参加？",
+  "calendar.rsvpPending": "待回复",
   "calendar.response.accepted": "是",
   "calendar.response.declined": "否",
   "calendar.response.tentative": "可能",
@@ -110,6 +113,7 @@ export default {
   "calendar.meetingLoading": "正在加载会议…",
   "calendar.meetingUnavailable": "会议不可用",
   "calendar.anchor.unavailable": "无法打开引用的日历日程。",
+  "calendar.card.open": "查看日程",
   "calendar.openMeeting": "打开会议",
   "calendar.openAttachment": "打开文件",
   "calendar.organization.freeBusy": "您的组织仅可查看忙/闲状态（隐藏详细信息）",

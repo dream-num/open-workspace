@@ -811,6 +811,21 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
 });
 
+test("the composer emoji button toggles its picker and Escape restores keyboard focus", async () => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Emoji ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const trigger = ada.getByRole("button", { name: "Add emoji", exact: true });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.press("Enter");
+  await ada.keyboard.press("Escape");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+});
+
 test("CHAT-010: keyboard formatting previews the selected words, edits a message and carries into a thread reply", async () => {
   const [, ada, grace] = accounts;
   const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Formatting ${Date.now()}`, people: [ids.grace] });

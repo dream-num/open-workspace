@@ -19,11 +19,11 @@ import type { ResolvedCard, StoredResourceLink } from "@open-workspace/core/reso
 import { capability, provideSurface } from "@open-workspace/client-core/surface";
 import { createFile } from "@open-workspace/client-core/storage";
 import { composing as isComposing } from "@open-workspace/client-core/text";
-import { Bold, Code, Copy, Crop, HardDrive, Italic, List, ListOrdered, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
+import { Bold, Check, Code, Copy, Crop, FolderOpen, Italic, List, ListOrdered, Paperclip, Plus, ProgressActivity, RefreshCw, ScreenRecord, Scissors, Send, Smile, Strikethrough, Type, Upload, Video, X } from "@open-workspace/client-core/ui/icons";
 import { shortcutText } from "@open-workspace/client-core/ui/menu";
 import { uploadIcon, viewerFor } from "@open-workspace/client-core/uploads";
 import { VOICE_LIMITS, type VoiceEnding } from "@open-workspace/core/voice";
-import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { Fragment, lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type RefObject, type KeyboardEvent } from "react";
 import { Quote } from "./Quote";
 import { chatApi, type Draft, type VoiceDraft } from "./api";
 import { CaptureButton, RecordingOptions, RecordingPanel, type CaptureOffer } from "./Capture";
@@ -64,8 +64,8 @@ function hasDraggedFiles(transfer: DataTransfer | null): boolean {
   return [...transfer.types].includes("Files");
 }
 
-export function Composer({ workspace, activeSurface, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
-  workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
+export function Composer({ workspace, activeSurface, appPicker, drafts, microphone, conversation, thread, me, people, catalog, editing, quotePick, reedit, onReeditApplied, onSend, onVoice, onEdit, onCancelEdit, onNotice, label, placeholder }: {
+  appPicker?: RefObject<(() => void) | null>; workspace: string; activeSurface: boolean; drafts: ChatStorage["drafts"]; microphone: ChatStorage["microphone"]; conversation: ConversationView; thread?: string; me: string; people: ChatPerson[]; catalog: WorkspaceFile[];
   quotePick?: { message: ChatMessage }; editing?: ChatMessage; reedit?: { key: number; draft: RecalledText }; onReeditApplied?(): void; onSend(draft: Draft): Promise<void>; onVoice(clip: VoiceDraft): Promise<void>; onEdit(message: ChatMessage, draft: Draft): Promise<void>; onCancelEdit(): void;
   /** Says something short to the person without taking the focus, as the conversation's own notices do. */
   onNotice?(text: string): void;
@@ -103,6 +103,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
   const [linkPreview, setLinkPreview] = useState<OutsideLinkPreview | null | undefined>(undefined);
   const [dismissedPreviewUrl, setDismissedPreviewUrl] = useState<string>();
   const [formatting, setFormatting] = useState(false);
+  const emojiTrigger = useRef<HTMLButtonElement>(null);
   const [emoji, setEmoji] = useState(false);
   const [picking, setPicking] = useState(false);
   const [checking, setChecking] = useState<{ files: string[]; draft: Draft; writing: ComposerDraft }>();
@@ -340,6 +341,19 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     setMention(undefined);
     requestAnimationFrame(() => { element.focus(); element.setSelectionRange(start + value.length, start + value.length); });
   }
+
+  useEffect(() => {
+    if (!appPicker || !activeSurface) return;
+    appPicker.current = () => {
+      const at = writing.text.length;
+      const prefix = at && !/\s$/.test(writing.text) ? " @" : "@";
+      const next = replaceText(writing, at, at, prefix);
+      nextSelection.current = { start: next.text.length, end: next.text.length, direction: "none" };
+      write(next);
+      suggest(next.text, next.text.length);
+    };
+    return () => { appPicker.current = null; };
+  }, [activeSurface, appPicker, editing, writing]);
 
   /** Uploads files from the device into the sender's Drive, in the conversation's folder (CHAT-042, CHAT-151). */
   const shareFiles = conversation.may.shareFiles ?? { allowed: true as const };
@@ -782,12 +796,12 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
     </div>}
     <div className="ch-field">
       {formatting && <div id={toolbarId} className="ch-format" role="toolbar" aria-label={t("chat.formatting")}>
-        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} onClick={() => wrap("*")}><Bold size={18}/></button>
-        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} onClick={() => wrap("_")}><Italic size={18}/></button>
-        <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} onClick={() => wrap("~")}><Strikethrough size={18}/></button>
-        <button type="button" aria-label={t("chat.code")} title={t("chat.code")} onClick={() => wrap("`")}><Code size={18}/></button>
-        <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={18}/></button>
-        <button type="button" aria-label={t("chat.numberedList")} title={t("chat.numberedList")} onClick={() => listify(true)}><ListOrdered size={18}/></button>
+        <button type="button" aria-label={t("chat.bold")} aria-keyshortcuts="Control+B Meta+B" title={`${t("chat.bold")} (${shortcutText("Mod+B")})`} onClick={() => wrap("*")}><Bold size={20}/></button>
+        <button type="button" aria-label={t("chat.italic")} aria-keyshortcuts="Control+I Meta+I" title={`${t("chat.italic")} (${shortcutText("Mod+I")})`} onClick={() => wrap("_")}><Italic size={20}/></button>
+        <button type="button" aria-label={t("chat.strikethrough")} title={t("chat.strikethrough")} onClick={() => wrap("~")}><Strikethrough size={20}/></button>
+        <button type="button" aria-label={t("chat.code")} title={t("chat.code")} onClick={() => wrap("`")}><Code size={20}/></button>
+        <button type="button" aria-label={t("chat.bulletedList")} title={t("chat.bulletedList")} onClick={() => listify(false)}><List size={20}/></button>
+        <button type="button" aria-label={t("chat.numberedList")} title={t("chat.numberedList")} onClick={() => listify(true)}><ListOrdered size={20}/></button>
       </div>}
       {dragging && <div className="ch-drop-banner" role="status"><Upload size={16} aria-hidden="true"/><span>{t("chat.dropFilesHint")}</span></div>}
       {(attached.length > 0 || meeting) && <div className="ch-attached" role="list" aria-label={t("chat.attachmentsQueue")}>
@@ -873,22 +887,22 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
       {recordingHere && <RecordingPanel state={recordingHere} onPause={screenRecording.pause} onResume={screenRecording.resume} onStop={screenRecording.stop}
         onDiscard={screenRecording.discard} onAdd={addRecording} onAgain={() => { screenRecording.discard(); setRecordingOptions(true); }}/>}
       <div className="ch-tools" data-empty={empty}>
-        {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={20}/>} align="start">
-          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Upload size={20}/>{t("chat.uploadFromDevice")}</button>
-          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><HardDrive size={20}/>{t("chat.addFromDrive")}</button>
+        {!isEphemeral && <Popover className="ch-plus" label={t("chat.add")} icon={<Plus size={24}/>} align="start">
+          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => upload.current?.click()}><Paperclip size={20}/>{t("chat.uploadFromDevice")}</button>
+          <button type="button" disabled={!canAttachFiles} title={shareFilesReason} onClick={() => setPicking(true)}><FolderOpen size={20}/>{t("chat.addFromDrive")}</button>
           <button type="button" disabled={!meetReady} title={meetReady ? undefined : t("chat.meetingWaits")}
             onClick={() => setMeeting({ title: t("chat.meeting"), link: "#/meet" })}><Video size={20}/>{t("chat.videoMeeting")}</button>
           {/* A composer too narrow for the capture button keeps its two entries here (CHAT-172). */}
           {offer.screenshot && <button type="button" className="ch-narrow-only" onClick={() => void takeScreenshot()}><Scissors size={20}/>{t("chat.capture.screenshot")}</button>}
           {offer.recording && <button type="button" className="ch-narrow-only" disabled={Boolean(offer.recordingReason)} title={offer.recordingReason} onClick={() => setRecordingOptions(true)}><ScreenRecord size={20}/>{t("chat.capture.recording")}</button>}
         </Popover>}
-        <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={20}/><span>{t("chat.format")}</span></button>
+        <button type="button" className={`ch-format-toggle${formatting ? " on" : ""}`} aria-pressed={formatting} aria-expanded={formatting} aria-controls={formatting ? toolbarId : undefined} aria-label={t("chat.formatting")} title={t("chat.formatting")} onClick={() => setFormatting(!formatting)}><Type size={24}/><span>{t("chat.format")}</span></button>
         <span className="ch-emoji-holder">
-          <button type="button" aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={20}/></button>
-          {emoji && <EmojiPicker onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
+          <button ref={emojiTrigger} type="button" aria-expanded={emoji} aria-label={t("chat.addEmoji")} title={t("chat.addEmoji")} onClick={() => setEmoji(!emoji)}><Smile size={24}/></button>
+          {emoji && <EmojiPicker trigger={emojiTrigger} onPick={(value) => { setEmoji(false); insert(value); }} onClose={() => setEmoji(false)}/>}
         </span>
-        {!isEphemeral && <button type="button" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Upload size={20}/></button>}
-        {!isEphemeral && <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><HardDrive size={20}/></button>}
+        {!isEphemeral && <button type="button" className="ch-device-attachment" aria-label={t("chat.uploadFromDevice")} title={shareFilesReason ?? t("chat.uploadFromDevice")} disabled={!canAttachFiles} onClick={() => upload.current?.click()}><Paperclip size={24}/></button>}
+        {!isEphemeral && <button type="button" aria-label={t("chat.addFromDrive")} title={shareFilesReason ?? t("chat.addFromDrive")} disabled={!canAttachFiles} onClick={() => setPicking(true)}><FolderOpen size={24}/></button>}
         {!isEphemeral && !editing && <CaptureButton offer={offer}
           {...(recordingHere?.phase === "recording" ? { running: { seconds: recordingHere.seconds } } : {})}
           onScreenshot={() => void takeScreenshot()} onRecording={() => setRecordingOptions(true)} onStop={screenRecording.stop}/>}
@@ -899,7 +913,7 @@ export function Composer({ workspace, activeSurface, drafts, microphone, convers
         </Suspense>}
         <span className="ch-grow"/>
         <button type="button" className="ch-send" aria-label={editing ? t("chat.saveEdit") : t("chat.send")} title={postReason ?? (editing ? t("chat.saveEdit") : t("chat.send"))}
-          disabled={!postPermission.allowed || empty || busy || !uploadsSettled} onClick={() => void submit()}><Send size={20}/></button>
+          disabled={!postPermission.allowed || empty || busy || !uploadsSettled} onClick={() => void submit()}>{editing ? <Check size={24}/> : <Send size={24} filled={!empty}/>}</button>
       </div>
       <input ref={upload} type="file" multiple hidden aria-label={t("chat.uploadFromDevice")} onChange={(event) => { enqueueFiles([...event.target.files ?? []]); event.target.value = ""; }}/>
     </div>

@@ -646,7 +646,7 @@ export function createRoles(options: RolesOptions): RolesService {
         roleKind,
         followsRole: false,
         primary: setting.model,
-        fallbacks: dedupeRefs(setting.fallbacks, setting.model),
+        fallbacks: dedupeRefs(declared.declaration.roleFallback ? [...setting.fallbacks, baseRole.model, baseRole.fallback] : setting.fallbacks, setting.model),
         ...(effort ? { reasoningEffort: effort } : {}),
       };
     }

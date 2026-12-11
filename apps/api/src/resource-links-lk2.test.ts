@@ -175,7 +175,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(bobMeet.state, "ok");
       assert.equal(bobMeet.kind, "meeting");
       assert.equal(bobMeet.name, "Executive Roadmap Sync");
-      assert.equal(bobMeet.reader.role, "editor");
+      assert.equal(bobMeet.reader.role, "viewer");
 
       const [carolMeetByCode, carolMeetById] = await links.resolve(carolCtx, [parsedMeetByCode!, parsedMeetById!]);
       assertStrictlyRestricted(carolMeetByCode, "meet.meeting", meeting.code, "meet restricted non-invitee by code");

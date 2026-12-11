@@ -11,7 +11,6 @@
 .meet h1, .meet h2, .meet h3, .meet p { margin: 0; }
 .meet :focus-visible:not(input):not(textarea):not(select), .meet :is(input[type="checkbox"], input[type="radio"]):focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 2px; }
 .meet-loading { min-height: 100dvh; }
-.m-avatar { display: inline-grid; place-items: center; flex: 0 0 auto; border-radius: var(--ow-radius-circle); color: var(--ow-color-on-avatar); font-family: var(--ow-font-family-display); object-fit: cover; }
 
 /* Home: 64px top bar with centered code capsule + New meeting pill, 104px rail, centered 1052px agenda column (docs/ui/meet.md). */
 .mh { display: flex; flex-direction: column; min-height: 100dvh; background: var(--ow-color-surface); }
@@ -324,17 +323,6 @@
 .mhc-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: var(--ow-control-height-48); cursor: pointer; }
 .mhc-row span { display: flex; align-items: center; gap: 12px; }
 
-/* Ringing: a card at the bottom right, as Google Meet's incoming call is. */
-.mr { position: fixed; z-index: 60; right: 24px; bottom: 24px; display: flex; align-items: center; gap: 16px; width: 360px; padding: 16px; border-radius: 16px; background: #202124; color: #e8eaed;
-  box-shadow: 0 4px 8px 3px rgba(0, 0, 0, .15), 0 1px 3px rgba(0, 0, 0, .3); }
-.mr > div:nth-child(2) { flex: 1; min-width: 0; }
-.mr h2 { font: 400 18px/24px var(--ow-font-family-display); }
-.mr p { color: #bdc1c6; }
-.mr-actions { display: flex; gap: 12px; }
-.mr-decline, .mr-accept { display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 50%; color: #fff; }
-.mr-decline { background: #ea4335; }
-.mr-accept { background: #1e8e3e; }
-
 /* A phone: one column, the bar's controls in reach of a thumb, panels over the call (RTC-058). */
 @media (max-width: 599px) {
   .mh-bar { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; height: auto; padding: 8px; }
@@ -394,7 +382,6 @@
 .meet-phone .mc-bar-end { flex-wrap: wrap; justify-content: center; gap: 4px 8px; min-width: 0; }
 .meet-phone .mc-panel { position: fixed; z-index: 40; inset: 0; width: auto; border-radius: 0; }
 .meet-phone .mc-menu { left: auto; right: 0; transform: none; }
-.meet-phone .mr { left: 8px; right: 8px; bottom: 8px; width: auto; }
 
 /* Recording (R5; docs/ui/meet.md, "Recording"): the pill everyone sees, the panel a host starts and stops it from, its
    two dialogs, and a meeting's recordings in its details. The dialog's 560px width, 28px radius and #e9eef6 surface, and
@@ -438,7 +425,21 @@ audio.mr-player { background: transparent; }
 .meet-noise span { display: block; font-size: var(--ow-font-size-13); }
 .mc-menu .meet-noise { padding: 0 16px; }
 
-.mr-transcript { margin-block-start: 24px; }
+.mr-transcript {
+  margin-block-start: 24px; min-width: 0; color: var(--ow-color-on-surface);
+}
+.mr-transcript > h2 { margin: 0 0 4px; font: 500 22px/28px var(--ow-font-family-display); }
+.mr-transcript > p { margin: 4px 0; color: var(--ow-color-on-surface-variant); }
+.mr-minutes-list { border-block: 1px solid var(--ow-color-outline-variant); }
+.mr-transcript .mr-minutes-list > li { margin: 0; padding: 16px 0; }
+.mr-minutes-list > li + li { border-block-start: 1px solid var(--ow-color-outline-variant); }
+.mr-minutes-list > li > strong { color: var(--ow-color-on-surface-variant); font: 500 14px/20px var(--ow-font-family-body); }
+.mr-minutes-list > li > strong + p { margin: 4px 0 8px; font: 400 16px/24px var(--ow-font-family-body); }
+.mr-citations { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: 14px; color: var(--ow-color-on-surface-variant); }
+.mr-transcript li > .mr-evidence-menu { position: absolute; inset-block-start: 8px; inset-inline-end: 0; }
+.mr-evidence-menu .popover-trigger { display: grid; place-items: center; width: 40px; height: 40px; border: 0; border-radius: 50%; background: transparent; color: var(--ow-color-on-surface-variant); }
+.mr-evidence-menu .popover-trigger:hover { background: var(--ow-color-state-hover-variant); }
+
 .mr-transcript ol { list-style: none; padding: 0; }
 .mr-transcript li { margin-block: 16px; }
 .mr-transcript li p { margin-block-start: 4px; white-space: pre-wrap; }
@@ -447,33 +448,24 @@ audio.mr-player { background: transparent; }
 .mr-follow label { display: inline-flex; align-items: center; gap: 8px; min-height: var(--ow-control-height-36); cursor: pointer; }
 .mr-transcript .mr-passages { overflow-y: auto; overscroll-behavior: contain; max-height: min(54vh, 440px); margin: 0; border-block: 1px solid var(--ow-color-outline-variant); }
 .mr-transcript .mr-passages li { margin: 0; padding: 10px 14px; border-inline-start: 4px solid transparent; }
+.mr-transcript li:has(> .mr-evidence-menu) { position: relative; padding-inline-end: 44px; }
 .mr-passages li + li { border-block-start: 1px solid var(--ow-color-divider-soft); }
 .mr-transcript .mr-passages li[data-current] { background: var(--ow-color-primary-container); border-inline-start-color: var(--ow-color-primary); }
 .mr-transcript .mr-passages li[data-anchor-highlight="true"] { background: var(--ow-color-warning-container); border-inline-start-color: var(--ow-color-primary); }
 .mr-anchor-notice { margin-block: 0 12px; padding: 8px 12px; border-radius: var(--ow-radius-8); background: var(--ow-color-warning-container); color: var(--ow-color-on-warning-container); font-size: var(--ow-font-size-14); }
 .mr-passage-head { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-13); }
 .mr-passage-head strong { color: var(--ow-color-on-primary-container); }
-.mr-passage-head button, .mr-original, .mr-evidence-action { padding: 4px; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; cursor: pointer; }
-.mr-passage-head button { font-variant-numeric: tabular-nums; font-weight: 600; }
 .mr-passage-words { display: block; padding: 4px 0; border: 0; background: transparent; color: var(--ow-color-on-surface); font: inherit; line-height: 1.5; text-align: start; white-space: pre-wrap; cursor: pointer; }
-.mr-original, .mr-evidence-action { font-size: var(--ow-font-size-13); }
-.mr-evidence-action { margin-inline-start: 8px; }
-.mr-evidence-action:hover { text-decoration: underline; }
-.mr-passages button:enabled:hover { text-decoration: underline; }
-.mr-passages button:disabled { color: var(--ow-color-on-surface-disabled); cursor: default; }
 .mr-passages :focus-visible { outline: 2px solid var(--ow-color-primary); outline-offset: 1px; }
 .mr-replay-player { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .mr-meeting-time { color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-14); font-variant-numeric: tabular-nums; }
-.mr-transcript form[role="search"] { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
+.mr-transcript form[role="search"] { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 16px; }
 .mr-transcript form[role="search"] label { display: grid; gap: 4px; min-width: 0; font-size: var(--ow-font-size-14); }
 .mr-transcript input[type="search"] { max-width: 100%; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-6); padding: 6px 8px; font: inherit; }
-.mr-passages li > button:not(.mr-passage-words) { margin-inline-end: 8px; padding: 4px 0; border: 0; background: transparent; color: var(--ow-color-primary); font: inherit; font-size: var(--ow-font-size-13); cursor: pointer; }
-.mr-transcript > button, .mr-transcript form[role="search"] button { margin-block: 4px; padding: 5px 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-16); background: var(--ow-color-surface); color: var(--ow-color-primary); font: inherit; font-size: var(--ow-font-size-13); }
-.mr-transcript button:disabled { opacity: .62; }
 @media (min-width: 1000px) {
   .mr-file .mr-replay:has(> .mr-replay-player video):has(> .mr-transcript) { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px 24px; align-items: start; }
-  .mr-file .mr-replay:has(video) > .mr-transcript { grid-area: 1 / 2; margin: 0; min-width: 0; }
-  .mr-file .mr-replay > :not(.mr-replay-player, .mr-transcript) { grid-column: 1 / -1; }
+  .mr-file .mr-replay:has(video) > .mr-transcript:not(.mr-minutes) { grid-area: 1 / 2; margin: 0; min-width: 0; }
+  .mr-file .mr-replay > .mr-minutes, .mr-file .mr-replay > :not(.mr-replay-player, .mr-transcript) { grid-column: 1 / -1; }
 }
 
 .mc-agent { position: relative; display: flex; align-items: center; gap: 12px; }

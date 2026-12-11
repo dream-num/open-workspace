@@ -31,6 +31,7 @@ export interface MeetingLanguages {
 export interface MeetingRecord {
   id: string;
   workspace: string;
+  calendarSchedule?: { event: string; series?: import("@open-workspace/intl/recurrence").EventSeries; cancelled?: boolean };
   /** The code in its link, `abc-defg-hij`: unique across the deployment. */
   code: string;
   title?: string;
@@ -343,6 +344,8 @@ export interface UserPreferencesRecord {
 }
 
 export interface MeetRepository {
+  /** Project the organizer event while Calendar holds its transaction. Lock and reread the room before applying the change. */
+  projectSchedule(workspace: string, id: string, change: (room: MeetingRecord) => MeetingRecord | undefined): Promise<MeetingRecord | undefined>;
   agentAppointment(workspace: string, meeting: string): Promise<AgentAppointmentRecord | undefined>;
   /** The appointment in force for a call. */
   agentAppointmentOfCall(workspace: string, call: string): Promise<AgentAppointmentRecord | undefined>;

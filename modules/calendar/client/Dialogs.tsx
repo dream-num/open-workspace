@@ -1,12 +1,15 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { appointmentMeetingType } from "@open-workspace/calendar-contracts/booking";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useSession } from "@open-workspace/client-core/account";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
 import { composing } from "@open-workspace/client-core/text";
-import { Modal } from "@open-workspace/client-core/shell";
-import { AlignLeft, Bell, Building, CalendarDays, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
-import { MEETING_CODE } from "@open-workspace/core/meeting-code";
+import { useLiveEvents } from "@open-workspace/client-core/live";
+import { MaterialButton } from "@open-workspace/client-core/ui/MaterialButton";
+import { errorText, Modal } from "@open-workspace/client-core/shell";
+import { AlignLeft, Bell, Building, CalendarDays, Check, Lock, Mail, Monitor, Paperclip, Pencil, Repeat, Trash2, Users, Video, X } from "@open-workspace/client-core/ui/icons";
+import { MeetingAttachment } from "./MeetingAttachment";
 import type { TimeZoneId } from "@open-workspace/core/localization";
 import { TARGET_AUDIENCE_SUBJECT } from "@open-workspace/core/groups";
 import { calendarApi, members, shareAudiences, shareGroups, type AccessLevel, type AccessList, type CalendarKind, type CalendarView, type EventView, type Member, type Occurrence, type Response, type Scope, type ShareAudience, type ShareGroup } from "./api";
@@ -39,36 +42,48 @@ function PersonalReminder({ event, saved }: { event: EventView; saved(minutes: n
   </div></form>;
 }
 
-function MeetingAttachment({ id }: { id: string }) {
-  const t = useT();
-  const [code, setCode] = useState<string | null>();
-  useEffect(() => {
-    let active = true;
-    // The attachment identifies a native meeting. Its permitted room is resolved by Meet itself.
-    void callCapability<{ meeting: { code: string } }>("meet.meeting.get", { meeting: id }).then(({ meeting }) => {
-      if (active) setCode(MEETING_CODE.test(meeting.code) ? meeting.code : null);
-    }, () => { if (active) setCode(null); });
-    return () => { active = false; };
-  }, [id]);
-  return code ? <div className="cal-meet-detail">
-    <a className="cal-meet-join" href={`#/meet/${code}`}>{t("calendar.openMeeting")}</a>
-    <span className="cal-muted">{code}</span>
-  </div>
-    : <span>{t(code === undefined ? "calendar.meetingLoading" : "calendar.meetingUnavailable")}</span>;
-}
+const preparationEvents = [["copilot", "agent", "acted"].join(".")];
 
-function PersonalBrief({ occurrence }: { occurrence: Occurrence }) {
+interface PreparationChoice { enabled: boolean; allowed: boolean; version: number }
+interface Preparation { file?: string; points?: { text: string; route: string }[] }
+
+function PersonalBrief({ occurrence, offer }: { occurrence: Occurrence; offer: boolean }) {
   const t = useT();
   const { event, recurrenceId, start } = occurrence;
-  const [file, setFile] = useState<string>();
-  useEffect(() => {
-    let active = true;
-    void callCapability<{ file?: string }>("copilot.meetingprep.get", { event, recurrenceId, start })
-      .then(answer => { if (active) setFile(answer.file); }, () => {});
-    return () => { active = false; };
+  const [brief, setBrief] = useState<Preparation>();
+  const [choice, setChoice] = useState<PreparationChoice>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const read = useCallback(() => {
+    void callCapability<Preparation>("copilot.meetingprep.get", { event, recurrenceId, start }).then(setBrief, () => {});
   }, [event, recurrenceId, start]);
-  return file ? <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
-    <a href={`#/file/${encodeURIComponent(file)}`}>{t("calendar.privateMeetingBrief")}</a></div> : null;
+  useEffect(read, [read]);
+  useLiveEvents(preparationEvents, read, read);
+  useEffect(() => {
+    if (!offer) return;
+    void callCapability<PreparationChoice>("copilot.meetingprep.settings", {}).then(setChoice, () => {});
+  }, [offer]);
+  async function enable() {
+    if (!choice || busy) return;
+    setBusy(true); setError("");
+    try {
+      await callCapability("copilot.agent.get", {});
+      setChoice(await callCapability<PreparationChoice>("copilot.meetingprep.configure", { enabled: true, expectedVersion: choice.version }));
+      read();
+    } catch (problem) { setError(errorText(problem)); }
+    finally { setBusy(false); }
+  }
+  if (brief?.file) return <div className="cal-details-row"><Paperclip size={20} aria-hidden/>
+    <a href={`#/file/${encodeURIComponent(brief.file)}`}>{t("calendar.privateMeetingBrief")}</a></div>;
+  if (brief?.points?.length) return <div className="cal-details-row"><Paperclip size={20} aria-hidden/><div>
+    <strong>{t("calendar.privateMeetingBrief")}</strong><ul>{brief.points.map(point => <li key={point.route}><a href={"#" + point.route}>{point.text}</a></li>)}</ul>
+  </div></div>;
+  if (!offer || !choice?.allowed) return null;
+  return <div className="cal-details-row"><Paperclip size={20} aria-hidden/><div>
+    {choice.enabled ? <span role="status">{t("calendar.prep.enabled")}</span>
+      : <MaterialButton variant="outlined" disabled={busy} onClick={() => void enable()}>{t("calendar.prep.enable")}</MaterialButton>}
+    {error && <p role="alert">{error}</p>}
+  </div></div>;
 }
 
 export function EventDetails({ occurrence, anchor, highlighted, calendars, zone, onClose, onEdit, onDeleted }: {
@@ -190,7 +205,9 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
       </div>
     </div>
     {event?.reminderMinutes !== undefined && !occurrence.hidden && <PersonalReminder key={event.id} event={event} saved={reminderMinutes => setEvent({ ...event, reminderMinutes })}/>}
-    {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}/>}
+    {!occurrence.hidden && <PersonalBrief key={occurrence.id} occurrence={occurrence}
+      offer={Boolean(event?.attachments.some(item => item.type === appointmentMeetingType) && Date.parse(occurrence.start) > Date.now() &&
+        occurrence.response !== "declined" && (occurrence.invited || calendars.some(cal => cal.id === occurrence.calendar && cal.primary)))}/>}
     {event && event.attachments.filter((item) => item.type === appointmentMeetingType).map((item) => <div key={item.id} className="cal-details-row">
       <Video size={20} aria-hidden/><MeetingAttachment id={item.id}/>
     </div>)}
@@ -225,7 +242,12 @@ export function EventDetails({ occurrence, anchor, highlighted, calendars, zone,
         <ul aria-label={t("calendar.guests")}>{guests.map((person) => {
           const rsvp = responseOf(person.id);
           return <li key={person.id} className="cal-guest-item">
+            <span className="cal-guest-avatar" aria-hidden="true">
+              <Avatar entry={{ name: person.name ?? person.id, picture: person.picture, kind: "person" }} size={32}/>
+              {(rsvp?.response === "accepted" || rsvp?.response === "declined") && <span className={`cal-rsvp-mark ${rsvp.response}`}>{rsvp.response === "accepted" ? <Check size={12}/> : <X size={12}/>}</span>}
+            </span>
             <span>{person.name ?? person.id}</span>
+            {rsvp?.response !== "agent" && <small className="cal-muted">{t(rsvp ? `calendar.response.${rsvp.response}` : "calendar.rsvpPending")}</small>}
             {rsvp?.response === "agent" && <span className="cal-agent-badge" data-testid="guest-attending-agent">
               <span className="cal-ai-mark">{t("calendar.agent.badge")}</span>
               {rsvp.label ?? t("calendar.agent.attendingLabel")}

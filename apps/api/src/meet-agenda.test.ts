@@ -181,6 +181,30 @@ async function workspace(t: TestContext, engine: "sqlite" | "postgres") {
 }
 
 for (const engine of ["sqlite", "postgres"] as const) {
+  test(`${engine}: the organizer event and room share edits and cancellation`, async t => {
+    const w = await workspace(t, engine);
+    const host = w.as("ada");
+    const start = w.getNow(), end = start + 1_800_000;
+    const created = await host("meet.meeting.create", { title: "Team review", start, end, invitees: ["bob"] });
+    assert.equal(created.status, 200);
+    const { meeting } = created.body as { meeting: { id: string; code: string; calendarEventId: string; revision: number } };
+    const event = meeting.calendarEventId;
+    assert.ok(event);
+    const moved = await host("meet.meeting.update", { meeting: meeting.id, start: end, end: end + 1_800_000, expectedRevision: meeting.revision });
+    assert.equal(moved.status, 200, JSON.stringify(moved.body));
+    const slot = await host("calendar.event.get", { event });
+    assert.equal(slot.status, 200);
+    const record = slot.body as { time: { start: string }; version: number };
+    assert.equal(record.time.start.slice(0, 19), new Date(end).toISOString().slice(0, 19));
+    const changed = await host("calendar.event.update", { event, expectedVersion: record.version, title: "New title" });
+    assert.equal(changed.status, 200);
+    const invited = await w.as("bob")("meet.meeting.get", { meeting: meeting.id });
+    assert.equal((invited.body as { meeting: { title: string } }).meeting.title, "New title");
+    assert.equal((await host("calendar.event.delete", { event })).status, 200);
+    assert.equal((await host("meet.meeting.get", { code: meeting.code })).status, 404);
+    assert.equal((await w.as("bob")("meet.session.join", { code: meeting.code })).status, 404);
+  });
+
   test(`${engine}: HAT-42 & HAT-43 — calendar-linked 3-item agenda, previous open items, missing invitee, opening, 80%/100% warnings & +5m extension`, async (t) => {
     const w = await workspace(t, engine);
     const m = await w.meeting("ada");

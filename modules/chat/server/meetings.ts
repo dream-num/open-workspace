@@ -661,6 +661,7 @@ export function spaceMeetings(deps: SpaceMeetingsDeps) {
       if (defined.has("meet.meeting.create")) {
         if (!meetId) {
           const created = await registry.execute("meet.meeting.create", {
+            calendarEvent: false,
             title,
             start: startMs,
             end: endMs,

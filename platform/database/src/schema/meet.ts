@@ -373,7 +373,25 @@ const meetManagement = (big: string) => `
   );
 `;
 
+// An existing organizer event keeps its meeting link after upgrading. Shared copies do not acquire ownership.
+function linkedSchedules(postgres: boolean): string {
+  const links = postgres ? "jsonb_array_elements(e.data::jsonb->'attachments') AS link" : "json_each(e.data, '$.attachments') AS item";
+  const id = postgres ? "link->>'id'" : "json_extract(item.value, '$.id')";
+  const kind = postgres ? "link->>'type'" : "json_extract(item.value, '$.type')";
+  const payload = postgres ? "jsonb_build_object('event', e.id, 'series', e.data::jsonb->'series')::text"
+    : "json_object('event', e.id, 'series', json_extract(e.data, '$.series'))";
+  return `ALTER TABLE meet_meetings ADD COLUMN calendar_schedule TEXT;
+    WITH links AS (
+      SELECT e.workspace_id, e.created_by, ${id} AS meeting, ${payload} AS schedule,
+        ROW_NUMBER() OVER (PARTITION BY e.workspace_id, e.created_by, ${id} ORDER BY e.created_at, e.id) AS position
+      FROM calendar_events e CROSS JOIN ${links} WHERE ${kind} = 'meet.meeting'
+    )
+    UPDATE meet_meetings SET calendar_schedule = links.schedule FROM links
+      WHERE links.position = 1 AND links.workspace_id = meet_meetings.workspace_id AND links.created_by = meet_meetings.host AND links.meeting = meet_meetings.id;`;
+}
+
 export const meetMigrations: Migration[] = [
+  { id: 831, name: "meet: link the organizer calendar schedule to its room", sqlite: linkedSchedules(false), postgres: linkedSchedules(true) },
   { id: 331, name: "a host's appointment of their agent to a meeting", sqlite: appointments("INTEGER"), postgres: appointments("BIGINT") },
   { id: 370, name: "meeting and call agendas for agenda-driven hosting", sqlite: agendas("INTEGER"), postgres: agendas("BIGINT") },
   { id: 121, name: "meetings and the messages of their calls", sqlite: tables("INTEGER"), postgres: tables("BIGINT") },
@@ -445,17 +463,17 @@ export interface MeetingRow {
   id: string; workspace_id: string; code: string; title: string | null; host: string; cohosts: string; invitees: string; start_at: number | string | null;
   end_at: number | string | null; time_zone: string; recurrence: string | null; languages: string | null; files: string | null;
   conversation: string | null; post_minutes: string | null; access: string; guests: number | boolean; allow_attending_agents?: number | boolean;
-  auto_capture?: string | null; created_by: string; created_at: number | string; revision: number;
+  calendar_schedule?: string | null; auto_capture?: string | null; created_by: string; created_at: number | string; revision: number;
 }
-export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes, allow_attending_agents, auto_capture";
-export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes, allow_attending_agents = excluded.allow_attending_agents, auto_capture = excluded.auto_capture";
+export const meetingColumns = "id, workspace_id, code, title, host, cohosts, invitees, start_at, end_at, time_zone, recurrence, access, guests, created_by, created_at, revision, languages, files, conversation, post_minutes, allow_attending_agents, auto_capture, calendar_schedule";
+export const meetingUpdate = "code = excluded.code, title = excluded.title, host = excluded.host, cohosts = excluded.cohosts, invitees = excluded.invitees, start_at = excluded.start_at, end_at = excluded.end_at, time_zone = excluded.time_zone, recurrence = excluded.recurrence, access = excluded.access, guests = excluded.guests, revision = excluded.revision, languages = excluded.languages, files = excluded.files, conversation = excluded.conversation, post_minutes = excluded.post_minutes, allow_attending_agents = excluded.allow_attending_agents, auto_capture = excluded.auto_capture, calendar_schedule = excluded.calendar_schedule";
 export const meetingValues = (entry: MeetingRecord) => [
   entry.id, entry.workspace, entry.code, entry.title ?? null, entry.host, JSON.stringify(entry.cohosts), JSON.stringify(entry.invitees), entry.start ?? null, entry.end ?? null,
   entry.timeZone, entry.recurrence ?? null, entry.access, entry.guests ? 1 : 0, entry.createdBy, entry.createdAt, entry.revision,
   entry.languages ? JSON.stringify(entry.languages) : null, entry.files?.length ? JSON.stringify(entry.files) : null,
   entry.conversation ? JSON.stringify(entry.conversation) : null, entry.postMinutes ? JSON.stringify(entry.postMinutes) : null,
   entry.allowAttendingAgents === false ? 0 : 1,
-  entry.autoCapture ? JSON.stringify(entry.autoCapture) : null,
+  entry.autoCapture ? JSON.stringify(entry.autoCapture) : null, entry.calendarSchedule ? JSON.stringify(entry.calendarSchedule) : null,
 ];
 export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   id: row.id, workspace: row.workspace_id, code: row.code, ...(row.title !== null ? { title: row.title } : {}), host: row.host, cohosts: JSON.parse(row.cohosts) as string[],
@@ -467,6 +485,7 @@ export const meetingRow = (row: MeetingRow): MeetingRecord => ({
   ...(row.post_minutes ? { postMinutes: JSON.parse(row.post_minutes) as MeetingPostMinutesSettings } : {}),
   access: row.access as MeetingRecord["access"], guests: Boolean(row.guests),
   ...(row.allow_attending_agents === 0 || row.allow_attending_agents === false ? { allowAttendingAgents: false } : {}),
+  ...(row.calendar_schedule ? { calendarSchedule: JSON.parse(row.calendar_schedule) as MeetingRecord["calendarSchedule"] } : {}),
   ...(row.auto_capture ? { autoCapture: JSON.parse(row.auto_capture) as MeetingAutoCapture } : {}),
   createdBy: row.created_by, createdAt: Number(row.created_at), revision: Number(row.revision),
 });

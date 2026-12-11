@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/context";
 import { WorkspaceError } from "@open-workspace/core/errors";
@@ -9,7 +10,7 @@ import { interactionEvents } from "@open-workspace/core/call-interaction";
 import { callManagementEvents } from "@open-workspace/core/call-management";
 import { CALL_AGENT_DEFAULTS, CALL_ROLE_ACTS, callAgentEvents } from "@open-workspace/core/call-agent";
 import { callTranslationEvents } from "@open-workspace/core/call-translation";
-import { epochMilliseconds } from "@open-workspace/intl/time";
+import { createTimeService, epochMilliseconds } from "@open-workspace/intl/time";
 import { AGENT_DELEGATIONS, DELEGATION_POLICY, HOST_ACTS, type AgentDelegations, type HostActs } from "@open-workspace/server-core/agent-delegations";
 import { INSIDE_AGENT_FEED } from "@open-workspace/server-core/agent-feed";
 import { SKILLS } from "@open-workspace/server-core/skills";
@@ -56,8 +57,8 @@ import { createCallLiveTranslation, MEET_INTERPRETATION_SPEECH_USE } from "./tra
 import { MODELS, translateFeatures } from "@open-workspace/server-core/models";
 import { createInteractionService } from "./interaction.ts";
 import { createPresentationService } from "./presentation.ts";
-import { MEET_REPOSITORY, meetingAccess, type MeetingAccess } from "./repository.ts";
-import { createMeetService, MEETING_ORIGIN } from "./service.ts";
+import { MEET_REPOSITORY, meetingAccess, type MeetingAccess, type MeetingRecord } from "./repository.ts";
+import { createMeetService, MEETING_ORIGIN, type MeetingView } from "./service.ts";
 import settingsZhCN from "./settings.zh-CN.ts";
 import featuresZhCN from "./features.zh-CN.ts";
 
@@ -266,9 +267,50 @@ export const meet: ServerModule = {
         "meet.notify.waitingGuest": "{name} 正在等候室等待加入会议。请审批 {agent} 的准入请求。",
       },
     });
+    const tasks = services.find(TASKS);
+    const editingSchedule = new AsyncLocalStorage<MeetingRecord>();
+    const scheduleTask = "meet.calendar.schedule";
+    async function publishCalendar(caller: ExecutionContext, meeting: MeetingView) {
+      const registry = services.find(CAPABILITIES);
+      if (meeting.calendarEventId || !meeting.startAt || !meeting.local || !registry) return;
+      const time = meeting.recurrence
+        ? { kind: "zoned", timeZone: meeting.timeZone, start: meeting.local.start, end: meeting.local.end ?? meeting.local.start,
+          dst: { skipped: "shiftForward", repeated: "earlier" } }
+        : { kind: "instant", start: meeting.startAt, end: meeting.endAt ?? meeting.startAt };
+      await registry.execute("calendar.event.create", {
+        title: meeting.title || meeting.code, time, ...(meeting.recurrence ? { recurrence: meeting.recurrence } : {}),
+        attendees: [...new Set([...meeting.invitees, ...meeting.cohosts])].filter(id => id !== meeting.host.id),
+        attachments: [{ type: MEETING_ORIGIN, id: meeting.id }],
+      }, { ...caller, idempotencyKey: "meet.calendar:" + meeting.id });
+    }
     const service = createMeetService({
       repository, calls, attendance: services.find(CALL_ATTENDANCE), events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS), time: services.find(TIME),
       trustedDomains: () => services.find(TRUSTED_DOMAINS),
+      calendar: {
+        available: () => Boolean(services.find(CALL_EVENTS)),
+        async enqueue(caller, meeting) {
+          // Commit the retry with the room. A crash between the two modules' writes must not lose the invitation.
+          return (await tasks?.enqueue(scheduleTask, { meeting }, caller, { idempotencyKey: meeting, runAfter: Date.now() + 30_000 }))?.id;
+        },
+        async cancelRetry(id) { await tasks?.cancel(id); },
+        publish: publishCalendar,
+        async update(caller, event, room, change) {
+          const caps = services.find(CAPABILITIES);
+          if (!caps) throw new WorkspaceError("unavailable", "Calendar is unavailable.");
+          const current = await caps.execute("calendar.event.get", { event }, caller) as { version: number };
+          const reschedule = change.start !== undefined || change.end !== undefined || change.timeZone !== undefined || change.recurrence !== undefined;
+          const clock = services.find(TIME) ?? createTimeService();
+          const when = reschedule && room.start !== undefined ? {
+            kind: "zoned", timeZone: room.timeZone, start: clock.toLocal(new Date(room.start).toISOString(), room.timeZone),
+            end: clock.toLocal(new Date(room.end ?? room.start).toISOString(), room.timeZone), dst: { skipped: "shiftForward", repeated: "earlier" },
+          } : undefined;
+          await editingSchedule.run(room, () => caps.execute("calendar.event.update", { event, expectedVersion: current.version, ...(when ? { time: when } : {}),
+            ...(change.recurrence !== undefined ? { recurrence: change.recurrence || null } : {}),
+            ...(change.title !== undefined ? { title: room.title || room.code } : {}),
+            ...(change.invitees || change.cohosts ? { attendees: [...new Set([...room.invitees, ...room.cohosts])] } : {}),
+          }, { ...caller, idempotencyKey: undefined }));
+        },
+      },
       onMessagePosted: (caller, callId, message) => {
         answersService?.onMessagePosted(caller, callId, message);
         void agentService?.onMessagePosted(caller, callId, message);
@@ -413,7 +455,6 @@ export const meet: ServerModule = {
     });
     calls.origin(interaction.breakoutRules);
     notifications?.catalog("meet", meetAfterMeetingNotificationTexts);
-    const tasks = services.find(TASKS);
     const timeService = services.find(TIME);
     const afterMeeting = createMeetAfterMeeting({
       repository,
@@ -443,6 +484,10 @@ export const meet: ServerModule = {
     });
     services.provide(CALL_MEETING_INFO, afterMeeting.meetingInfoPort);
     tasks?.defineQueue({ name: "meet.followups", concurrency: 4, timeoutMs: 30_000, maxWaiting: 50_000, maxWaitingPerOrganization: 10_000, organizationShare: 2 });
+    tasks?.define({ kind: scheduleTask, queue: "meet.followups", maxAttempts: 6, description: "File the scheduled meeting in its organizer’s calendar.",
+      async run({ meeting }: { meeting: string }, { context: caller }) {
+        await publishCalendar(caller, await service.get(caller, { meeting }));
+      } });
     tasks?.define({
       kind: FOLLOWUP_CHECK_TASK,
       queue: "meet.followups",
@@ -495,7 +540,38 @@ export const meet: ServerModule = {
     });
     agentService = agent;
     services.provide(CALL_ATTENDEE_NOTES, agent.attendeeNotesPort);
-    services.provide(MEET_ATTENDEE_SYNC, agent.attendeeSyncPort);
+    services.provide(MEET_ATTENDEE_SYNC, {
+      ...agent.attendeeSyncPort,
+      // Called inside Calendar's transaction after its normal permission and optimistic version checks.
+      async applySchedule(caller, id, schedule) {
+        const projected = await repository.projectSchedule(caller.workspace, id, room => {
+          if (room.host !== schedule.organizer || room.calendarSchedule?.cancelled) return;
+          if (room.calendarSchedule && room.calendarSchedule.event !== schedule.event) return;
+          if (!room.calendarSchedule && caller.actor.id !== room.host) return;
+          const when = schedule.series.time;
+          const time = timeService ?? createTimeService();
+          const zone = when.kind === "zoned" ? when.timeZone : room.timeZone;
+          const toMillis = (value: string) => {
+            if (when.kind === "instant") return Date.parse(value);
+            const local = when.kind === "allDay" ? value + "T00:00:00" : value;
+            const result = time.toInstant(local, zone, when.kind === "zoned" ? when.dst : { skipped: "shiftForward", repeated: "earlier" });
+            if (!result.instant) throw new WorkspaceError("invalid_input", "The event time cannot be scheduled in this time zone.");
+            return epochMilliseconds(result.instant);
+          };
+          const editing = editingSchedule.getStore();
+          const pending = editing?.id === room.id && editing.workspace === room.workspace ? editing : undefined;
+          if (pending && pending.revision !== room.revision + 1) {
+            throw new WorkspaceError("conflict", "The meeting changed while you were editing its schedule. Reload it and try again.");
+          }
+          const revision = room.calendarSchedule ? room.revision + 1 : room.revision;
+          return { ...(pending ?? room), title: schedule.title, start: toMillis(when.start), end: toMillis(when.end), timeZone: zone,
+            recurrence: schedule.series.recurrence, invitees: schedule.attendees.filter(person => person !== room.host),
+            calendarSchedule: { event: schedule.event, series: schedule.series, ...(schedule.cancelled ? { cancelled: true } : {}) }, revision };
+        });
+        if (!projected) return;
+        await services.find(EVENTS)?.publish(caller, "meet.meeting.changed", { meeting: id, revision: projected.revision, fields: ["schedule"] }, { subject: id });
+      },
+    });
     const agenda = meetAgenda({
       repository, calls, events: services.find(EVENTS), memberships: services.find(MEMBERSHIPS),
       calendarEvents: () => services.find(CALL_EVENTS),

@@ -136,6 +136,7 @@ export default {
   "drive.folderUnavailable": "Folder unavailable.",
   "drive.folderUpload": "Folder upload",
   "drive.gridLayout": "Grid layout",
+  "drive.quickGuide": "Drive quick guide",
   "drive.help": "Help",
   "drive.itemsDeletedForever": "{count, plural, one {# item deleted forever} other {# items deleted forever}}",
   "drive.itemsMoved": "{count, plural, one {# item moved} other {# items moved}}",

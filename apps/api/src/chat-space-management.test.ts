@@ -242,6 +242,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
       await httpOk("identity.activity.undo", { operation: pinRecord.operation }, ada);
       const pinsAfterUndo = await ok<{ pins: PinView[] }>("chat.pin.list", { conversation: space }, ada);
       assert.ok(!pinsAfterUndo.pins.some((pin) => pin.message === dec2.id), "agent pin undone from activity log");
+      assert.ok(pinsAfterUndo.pins.some((pin) => pin.message === dec1.id), "approved pin remains in place");
 
       // AGH-226 & AGH-227: Inactive member scan proposes to managers only; non-manager refused; manager decides removal.
       // Backdate Mei's joined_at by 120 days in the DB so Mei crosses the 90-day inactivity threshold cleanly.

@@ -12,6 +12,7 @@ import { createBitemporalKnowledge } from "./bitemporal.ts";
 import { knowledgeGraph } from "./graph.ts";
 import { ontologyOf } from "./ontology.ts";
 import type { IndexQuery, KnowledgeRepository, StoredBitemporalFact } from "./repository.ts";
+import { hybrid } from "./ranker.ts";
 import { knowledgeService } from "./service.ts";
 import { passageSources } from "./sources.ts";
 
@@ -155,4 +156,27 @@ test("organization types require published mappings, exact topics and a readable
     assert.equal(queries.at(-1)?.entityType, "Topic");
   }
   await assert.rejects(index.search({ ...input, entityType: "org.Unpublished" }, reader), missing);
+});
+
+test("hybrid search continues after an entirely overlapping top 500 without repeats", async () => {
+  const rows = Array.from({ length: 507 }, (_, n) => {
+    const id = String(n).padStart(4, "0");
+    return { passage: passage(file(id)), cursor: { id, score: 1 } };
+  });
+  let rankings = 0;
+  const store = { async search({ after, limit }: IndexQuery) {
+    return rows.filter(hit => !after || hit.cursor.id > after.id).slice(0, limit);
+  } } as KnowledgeRepository;
+  const search = hybrid(store, { id: "fixture", async rank(query) { rankings++; return store.search(query); } });
+  const query = { workspace: reader.workspace, words: ["revenue"], limit: 100 };
+  const found: string[] = [];
+  let after;
+  for (;;) {
+    const page = await search({ ...query, after });
+    found.push(...page.map(hit => hit.passage.id));
+    if (page.length < query.limit) break;
+    after = page.at(-1)!.cursor;
+  }
+  assert.deepEqual(found, rows.map(hit => hit.passage.id));
+  assert.equal(rankings, 1);
 });

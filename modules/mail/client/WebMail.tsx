@@ -709,6 +709,7 @@ export default function WebMail({ app, route }: AppPageProps) {
     const timer = window.setInterval(keep, WATCH_AGAIN_MS);
     return () => window.clearInterval(timer);
   }, [address, current?.state, current?.rights.read]);
+  const list = listAnswer && listAnswer.mailbox === address && listAnswer.query === query && listAnswer.position === position ? listAnswer : undefined;
   const hasListedCards = list?.messages.some(message => message.cards?.length);
   useLiveEvents(hasListedCards ? ["authorization.access.*", "authorization.protection.*", "files.file.changed", "files.file.deleted"] : [], event => {
     if (event.type.startsWith("authorization.") || list?.messages.some(message => message.cards?.some(card => card.file === event.subject))) {
@@ -1113,7 +1114,6 @@ export default function WebMail({ app, route }: AppPageProps) {
     </section>{dialog}</div>;
   }
 
-  const list = listAnswer && listAnswer.mailbox === address && listAnswer.query === query && listAnswer.position === position ? listAnswer : undefined;
   const listed = list?.messages ?? [];
   const ownerOf = (message: ListedMessage) => mailboxes?.find(box => box.address === (message.mailbox ?? address));
   const keyOf = (message: ListedMessage) => JSON.stringify([message.mailbox ?? address, message.id]);

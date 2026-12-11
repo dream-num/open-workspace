@@ -20,8 +20,8 @@ How the steps of [README.md](README.md) are carried out, by the design in [DESIG
 2. **BP74 — Decision rights & delegated agent decisions (`planned`, migrations `720`–`721`).**
 3. **BP75 — Decision brief, drafted rationale & precedents (`planned`, migrations `735`–`736`).**
 4. **BP76 — Decision types Admin, reviews, retention/holds, learning & value measures (`planned`, migrations `740`–`742`).**
-5. **BP83 — Time in decisions & smart-table execution plans (`planned`, migrations `765`–`767`).**
-6. **BP84 — Policies in force & compliance acknowledgement (`planned`, migrations `770`–`772`).**
+5. **BP83 — Time in decisions & smart-table execution plans (Lite `done` with migration `815`; the rest `planned`).**
+6. **BP84 — Policies in force & compliance acknowledgement (Lite `done` with migrations `820`–`821`; the rest `planned`).**
 7. **BP89 — Evidence in decisions, PROV-O lineage, option-version learning labels, live source-rights redaction & `decision` anchor kind (`done`, migrations `715`–`717`):**
    - Paired SQLite and PostgreSQL migrations `715`–`717` (`decision_evidence`, bitemporal & option-version indexes, `decision_recommendation_labels`), `platform/database/src/decisions-evidence.ts`, `open.ts`, `move.test.ts`, and updated schema snapshots.
    - Isolated evidence server files (`evidence-repository.ts`, `evidence-service.ts`, `evidence-capabilities.ts`, `evidence-routes.ts`, `knowledge-decision-anchor.ts`), `DECISION_EVIDENCE_PORT`, `decisions.evidence.*` capabilities & events across HTTP/MCP/CLI/Flows, and canonical `decision` `PassageAnchor` producer/resolver.

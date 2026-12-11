@@ -47,6 +47,8 @@ export interface CalendarBusySpan {
 
 export interface CalendarWriteEventInput {
   title: string;
+  allDay?: { start: string; end: string };
+  recurrence?: string;
   startAt: number;
   endAt: number;
   timeZone?: string;

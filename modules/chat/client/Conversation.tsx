@@ -1136,37 +1136,37 @@ export function Conversation({ storage, id, thread, message, ask, me, catalog, t
         </Popover>
       </div>
     </header>
-    {view.kind === "ephemeral" && view.ephemeral && (
-      <div className="ch-banner ch-ephemeral-banner" data-testid="chat-ephemeral-banner" role="status">
-        <Clock3 size={18}/>
-        <div className="ch-ephemeral-banner-text">
-          {view.ephemeral.endedAt !== undefined ? (
-            <p>{t("chat.ephemeral.endedBanner")}</p>
-          ) : (
-            <>
-              <p><strong>{t("chat.ephemeral.bannerTimers", {
-                read: formatEphemeralDuration(view.ephemeral.readSeconds, t),
-                unread: formatEphemeralDuration(view.ephemeral.unreadSeconds, t),
-              })}</strong> {t("chat.ephemeral.bannerEndRights")}</p>
-              <p className="ch-ephemeral-limits">{t("chat.ephemeral.bannerLimits")}</p>
-            </>
-          )}
-        </div>
-      </div>
-    )}
-    {offline && <p className="ch-banner ch-offline-banner" role="status">
-      {t(main.pending.length + threadPending.pending.length > 0 ? "chat.offline.queued" : "chat.offline.banner", { count: main.pending.length + threadPending.pending.length })}
-    </p>}
-    {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
-    {view.kind !== "self" && view.kind !== "ephemeral" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">
-      {t("chat.history.offBanner", { hours: view.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS })}
-    </p>}
-    {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
-    {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
-    {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}
-    {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
     <div className="ch-conversation-body">
       <div className="ch-main">
+        {view.kind === "ephemeral" && view.ephemeral && (
+          <div className="ch-banner ch-ephemeral-banner" data-testid="chat-ephemeral-banner" role="status">
+            <Clock3 size={18}/>
+            <div className="ch-ephemeral-banner-text">
+              {view.ephemeral.endedAt !== undefined ? (
+                <p>{t("chat.ephemeral.endedBanner")}</p>
+              ) : (
+                <>
+                  <p><strong>{t("chat.ephemeral.bannerTimers", {
+                    read: formatEphemeralDuration(view.ephemeral.readSeconds, t),
+                    unread: formatEphemeralDuration(view.ephemeral.unreadSeconds, t),
+                  })}</strong> {t("chat.ephemeral.bannerEndRights")}</p>
+                  <p className="ch-ephemeral-limits">{t("chat.ephemeral.bannerLimits")}</p>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        {offline && <p className="ch-banner ch-offline-banner" role="status">
+          {t(main.pending.length + threadPending.pending.length > 0 ? "chat.offline.queued" : "chat.offline.banner", { count: main.pending.length + threadPending.pending.length })}
+        </p>}
+        {view.external && <p className="ch-external-banner"><External/> {t("chat.externalConversation")}</p>}
+        {view.kind !== "self" && view.kind !== "ephemeral" && !view.historyEnabled && <p className="ch-banner ch-history-banner" role="status">
+          {t("chat.history.offBanner", { hours: view.historyOffExpiryHours ?? DEFAULT_HISTORY_OFF_EXPIRY_HOURS })}
+        </p>}
+        {translationRefused && <p className="ch-banner" role="status">{t("chat.translationRefused", { reason: translationRefused })}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setTranslationRefused("")}><X size={16}/></button></p>}
+        {banner && <p className="ch-banner" role="status">{banner}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setBanner("")}><X size={16}/></button></p>}
+        {bridgeWarning && <p className="ch-banner ch-bridge-warning" role="status">{bridgeWarning}<button type="button" aria-label={t("chat.bridgeWarning.dismiss")} onClick={() => setBridgeWarning("")}><X size={16}/></button></p>}
+        {error && <p className="ch-error" role="alert">{error}<button type="button" aria-label={t("chat.dismiss")} onClick={() => setError("")}><X size={16}/></button></p>}
         <div ref={scroller} className="ch-timeline" role="log" aria-live="polite" aria-label={t("chat.messages")}>
           {older && <button type="button" className="ch-older" onClick={() => void loadOlder()}>{t("chat.loadOlder")}</button>}
           {!loading && !messages.length && <p className="ch-empty">{view.kind === "self" ? t("chat.self.empty") : t("chat.noMessagesYet")}</p>}

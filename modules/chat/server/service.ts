@@ -2891,6 +2891,11 @@ export function createChat(deps: ChatDeps) {
         // A recorder stops at the limit and its file may run a moment past it.
         if (!(input.clip.seconds > 0) || input.clip.seconds > longest + 1) throw new WorkspaceError("invalid_input", `A video message is at most ${longest} seconds.`);
         if (draft.files.length !== 1) throw new WorkspaceError("invalid_input", "A video message carries its one recording as its file.");
+        // Labelled a video message, the file must play as one in every reader's bubble: an uploaded video, not any file.
+        const recording = await documents?.entry(context.workspace, draft.files[0]);
+        if (!recording || recording.kind !== "upload" || !/^video\//i.test(recording.mediaType ?? "")) {
+          throw new WorkspaceError("invalid_input", "A video message's file is an uploaded video recording.");
+        }
         clip = { kind: "video", seconds: Math.round(input.clip.seconds * 10) / 10, width: Math.max(0, Math.floor(input.clip.width)), height: Math.max(0, Math.floor(input.clip.height)) };
       }
       const links = conversation.kind === "ephemeral"

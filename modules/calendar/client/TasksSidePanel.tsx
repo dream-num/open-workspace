@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import type { SidePanelProps } from "@open-workspace/client-core/apps";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -228,7 +229,7 @@ export default function TasksSidePanel({ close }: SidePanelProps) {
         </button>
       </div>
       {detected && <label className="cal-tp-context">
-        <input type="checkbox" checked={linkContext} onChange={(event) => setLinkContext(event.target.checked)} data-testid="tasks-panel-link-context"/>
+        <Checkbox checked={linkContext} onChange={(event) => setLinkContext(event.target.checked)} data-testid="tasks-panel-link-context"/>
         <Link size={14}/>
         <span>
           {t(detected.labelKey)}

@@ -603,7 +603,7 @@ export const office: ServerModule = {
       capability<{ id: string; expectedRevision: number; data: string; mediaType: AllowedImageType; alt?: string; width?: number; height?: number; beforeParagraph?: string }>({
         ...command, id: "office.doc.image.place", idempotent: false,
         acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-        description: "Inserts a reviewed PNG, JPEG or WebP image into a doc or smart doc as an inline drawing at expectedRevision, before beforeParagraph or at the end of the body. Validates image bytes, size and media type; external URLs are not accepted. Stores the bytes in the workspace's embedded asset store when collaboration runs. Refuses when the document moved on from expectedRevision or is protected. office.doc.illustrate draws such an image.",
+        description: "Inserts a reviewed PNG, JPEG or WebP image into a doc or smart doc as an inline drawing at expectedRevision, before beforeParagraph or at the end of the body. Validates image bytes, size and media type; external URLs are not accepted. Keeps the bytes as a part of the file when collaboration runs, named by their SHA-256 (drive.file.part.list lists it; fileId is its name). Refuses when the document moved on from expectedRevision or is protected. office.doc.illustrate draws such an image.",
         input: {
           type: "object", required: ["id", "expectedRevision", "data", "mediaType"], additionalProperties: false,
           properties: {
@@ -625,7 +625,7 @@ export const office: ServerModule = {
             height: { type: "integer", description: "Display height in pixels." },
             alt: { type: "string", description: "Sanitized alt text stored on the drawing." },
             sourceType: { type: "string", description: "Univer image source type (UUID or BASE64)." },
-            fileId: { type: "string", description: "Permanent Univer embedded file ID when stored on the server." },
+            fileId: { type: "string", description: "The name of the part of the file that holds the image, when stored on the server: drive.file.part.get reads it." },
           },
         },
       }, async ({ id: given, expectedRevision, data, mediaType, alt, width, height, beforeParagraph }, context) => {
@@ -648,7 +648,7 @@ export const office: ServerModule = {
             if (embedded) {
               const saved = await embedded.save({
                 unitId: file.id,
-                userId: context.actor.id,
+                context,
                 name: safeImageFilename(cleanAlt, valid.mediaType, "doc-image"),
                 contentType: valid.mediaType,
                 bytes: valid.bytes,
@@ -674,7 +674,7 @@ export const office: ServerModule = {
             return { ...placed, ...(currentFileId ? { fileId: currentFileId } : {}) };
           }, expectedRevision);
           for (const stale of storedFileIds) {
-            if (stale !== committedFileId) await embedded?.remove?.(stale, context.actor.id);
+            if (stale !== committedFileId) await embedded?.remove?.(stale, context);
           }
           const disclosure = services.find(AI_DISCLOSURE_PORT);
           if (disclosure) {
@@ -695,7 +695,7 @@ export const office: ServerModule = {
           }
           return outcome;
         } catch (error) {
-          for (const created of storedFileIds) await embedded?.remove?.(created, context.actor.id);
+          for (const created of storedFileIds) await embedded?.remove?.(created, context);
           throw error;
         }
       }),
@@ -776,7 +776,7 @@ export const office: ServerModule = {
     const minutes = services.find(MINUTES_DOCUMENTS);
     const meetingDocuments = minutes && registry && tasks ? [minutesDocumentTool(minutes, () => services.find(MEETING_MINUTES_SOURCE), registry, tasks, license)] : [];
     const branding = brandingCapabilities({ configuration, events });
-    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events }) : [];
+    const templates = repository ? orgTemplateCapabilities({ repository, documents, collaboration, license, events, blobs: services.find(BLOB_STORAGE)?.area("blobs") }) : [];
     // Periodic staleness sweep (default 7d re-sync/remind, 30d discard) across all workspaces with active worktrees.
     let staleTimer: NodeJS.Timeout | undefined;
     if (reviews && config.worker !== "off") {

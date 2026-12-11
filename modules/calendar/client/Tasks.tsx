@@ -1,3 +1,4 @@
+import { Checkbox } from "@open-workspace/client-core/ui/Checkbox";
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useLocale, useT } from "@open-workspace/client-core/i18n";
@@ -239,7 +240,7 @@ export function Tasks({ me, zone, item, list, anchor, passage, calendarHref, onO
         </h2>
         {listsOpen && <>
           <ul>{lists.map((list) => <li key={list.id}>
-            <label><input type="checkbox" checked={!hidden.has(list.id)} onChange={() => toggle(list.id)}/><span>{listName(list)}</span></label>
+            <label><Checkbox checked={!hidden.has(list.id)} onChange={() => toggle(list.id)}/><span>{listName(list)}</span></label>
             <span className="cal-count">{counts(list.id)}</span>
           </li>)}</ul>
           {newList === undefined

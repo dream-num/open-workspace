@@ -16,6 +16,8 @@
     "./ConsentItems": "./src/ConsentItems.tsx",
     "./EmergencyStopBanner": "./src/EmergencyStopBanner.tsx",
     "./FileDetails": "./src/FileDetails.tsx",
+    "./files/FilePicker": "./src/files/FilePicker.tsx",
+    "./files/FileAccessDialog": "./src/files/FileAccessDialog.tsx",
     "./Miniature": "./src/Miniature.tsx",
     "./account": "./src/account.ts",
     "./admin": "./src/admin.ts",

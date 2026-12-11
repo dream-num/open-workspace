@@ -78,7 +78,7 @@ async function workspace(context: TestContext, db: Record<string, string>, modul
 }
 
 copilotScenario("an organization's recurring checks reach its employees over HTTP and MCP and preserve legacy minutes", async (context, db) => {
-  const { ada, ok, tool, capability, person } = await workspace(context, db);
+  const { ada, ok, tool, capability, person, database, until } = await workspace(context, db);
   const bob = await person("bob", "member");
   await ok("copilot.agent.get", {}, bob);
   const key = "copilot.agentWakeSchedule";
@@ -95,6 +95,11 @@ copilotScenario("an organization's recurring checks reach its employees over HTT
   assert.equal(saved.isError, undefined, JSON.stringify(saved.value));
   assert.equal(await inherited(), edit.value);
   assert.equal((await tool<{ wakeSchedule: string }>("copilot_agent_status", {}, bob)).value.wakeSchedule, edit.value);
+  const planned = await until(() => database.copilot.work("default", "bob"),
+    work => work?.wakeSchedule?.rule === edit.value, "the new rule scheduled a worker check for Bob");
+  const queued = await database.work.tasks.list({ workspace: "default", actor: "bob", queue: "copilot.agents", limit: 20 });
+  assert.ok(queued.some(task => task.kind === "copilot.agent.wake" && task.runAfter === planned?.nextWake
+    && (task.input as { rule?: string }).rule === edit.value), "the stored next check has a matching queue entry");
   await ok("admin.setting.change", { key, expectedVersion: saved.value.own.version }, ada);
   assert.equal(await inherited(), "FREQ=MINUTELY;INTERVAL=90");
 });

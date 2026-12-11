@@ -8,6 +8,10 @@ const ADA_PICTURE = "https://avatar.example.test/ada.png";
 test("enrichParticipantViews populates ownerPicture, ownerState, and fallback forName via memberDisplay and people (AGV1)", async () => {
   const base: ParticipantView[] = [
     {
+      id: "ada-participant", user: { id: "ada", name: "Ada Lovelace" }, role: "participant",
+      admission: "admitted", endpoints: [], stopped: { audio: false, video: false, screen: false },
+    },
+    {
       id: "p-active",
       user: { id: "agent-ada", name: "Mochi · Ada's agent" },
       kind: "agent",
@@ -52,14 +56,16 @@ test("enrichParticipantViews populates ownerPicture, ownerState, and fallback fo
     },
   });
 
-  assert.equal(enriched[0]!.agent?.forName, "Ada Lovelace");
-  assert.equal(enriched[0]!.agent?.ownerPicture, ADA_PICTURE);
-  assert.equal(enriched[0]!.agent?.ownerState, undefined);
+  const [participant, personal, departed, organization] = enriched;
+  assert.equal(participant!.user.picture, ADA_PICTURE);
+  assert.equal(personal!.agent?.forName, "Ada Lovelace");
+  assert.equal(personal!.agent?.ownerPicture, ADA_PICTURE);
+  assert.equal(personal!.agent?.ownerState, undefined);
 
-  assert.equal(enriched[1]!.agent?.forName, "Bob Kahn");
-  assert.equal(enriched[1]!.agent?.ownerPicture, undefined);
-  assert.equal(enriched[1]!.agent?.ownerState, "departed");
+  assert.equal(departed!.agent?.forName, "Bob Kahn");
+  assert.equal(departed!.agent?.ownerPicture, undefined);
+  assert.equal(departed!.agent?.ownerState, "departed");
 
-  assert.equal(enriched[2]!.agent?.organizationAgent, true);
-  assert.equal(enriched[2]!.agent?.ownerPicture, undefined);
+  assert.equal(organization!.agent?.organizationAgent, true);
+  assert.equal(organization!.agent?.ownerPicture, undefined);
 });

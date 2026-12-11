@@ -486,6 +486,10 @@ Admin › Connections › Chat platforms (BRG-001): the first page of the consol
 
 The [targets scenario](../../tests/chat-targets.spec.ts) checks at 1440×900 and 390×844 that a webhook offers only sending, says in words that it was removed, takes a new address that is never shown, sends a test and is removed, and that no address reaches the page. Not compared with a Google screen: there is none, and no Google page was measured for this step.
 
+### Default member avatar
+
+Directory settings offers two radio options for the default member avatar. Each shows four 32 px examples. In the account panel and personal onboarding, the portrait picker groups 44 px images in 48 px buttons by collection. The [member avatar scenario](../../tests/default-avatars.spec.ts) covers the directory, profile picker and both policy states.
+
 ### HTTPS and device trust
 
 Account › HTTPS and device trust uses the console’s 828px detail column. A two-column DNS form becomes one column below 640px. An administrator can test staging before confirming production. The panel shows the current served fingerprint, expiry and most recent challenge outcome. Device enrollment presents the QR code beside its SHA-256 fingerprint. Google Workspace hosts its own TLS termination; the console’s other deployment forms provide the relevant layout reference.

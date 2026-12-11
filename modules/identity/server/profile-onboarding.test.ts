@@ -70,6 +70,7 @@ function makeHarness(options: {
   let clock = NOW;
 
   const repository = {
+    atomically: <T,>(change: (store: AccountsRepository) => Promise<T>) => change(repository),
     async putUser(user: { id: string; name: string; email?: string; picture?: string }) {
       const existing = profiles.get(user.id);
       if (existing) {
@@ -131,11 +132,11 @@ function makeHarness(options: {
       profiles.set(avatar.userId, { ...existing, picture: pictureUrl, avatarCustomized: true });
       return true;
     },
-    async removeUserAvatar(userId: string) {
+    async removeUserAvatar(userId: string, portraitUrl?: string) {
       const existing = profiles.get(userId);
       if (!existing) return false;
       avatars.delete(userId);
-      profiles.set(userId, { ...existing, picture: undefined, avatarCustomized: false });
+      profiles.set(userId, { ...existing, picture: portraitUrl, avatarCustomized: Boolean(portraitUrl) });
       return true;
     },
     async personalOnboarding(workspace: string, userId: string) {

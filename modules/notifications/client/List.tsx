@@ -1,5 +1,6 @@
 import { useEffect, useState, type MouseEvent } from "react";
 import { useSession } from "@open-workspace/client-core/account";
+import { Avatar } from "@open-workspace/client-core/PersonAvatar";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
 import { appFor, appName, StaticIdentity, type AppIdentity } from "@open-workspace/client-core/apps";
 import { openAttentionDetail } from "@open-workspace/client-core/attention";
@@ -120,8 +121,7 @@ function Rows({ unreadOnly = false, status, kind, limit, more = false, identity 
                   size={40}
                   owner={entry.personalAgent.owner ?? sessionOwner}
                 />
-              ) : entry.actor?.picture ? <img src={entry.actor.picture} alt=""/>
-                : entry.actor ? <span className="nt-initial">{[...entry.actor.name][0]?.toUpperCase()}</span> : <ProductIcon kind={entry.app} size={40}/>}
+              ) : entry.actor ? <Avatar user={entry.actor} size={40} className="nt-initial"/> : <ProductIcon kind={entry.app} size={40}/>}
             </span>
             <span className="nt-text">
               <span className="nt-title-row">

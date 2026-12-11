@@ -3,6 +3,7 @@ import {
   fromDirectoryEntry, type AddressBookEntry, type AddressBookKind, type AddressBookSource,
 } from "@open-workspace/core/address-book";
 import { SEARCH_LIMIT, type DirectoryEntry, type DirectoryKind, type DirectoryMemberState } from "@open-workspace/core/people";
+import { Avatar as PersonAvatar } from "../PersonAvatar";
 import { useT } from "../i18n";
 import { Tag, Users } from "../ui/icons";
 import { recentPeople, rememberPick, searchAddressBook, searchPeople } from "./directory";
@@ -91,11 +92,14 @@ export function usePeopleSearch(query: string | undefined, { kinds, sources, inc
   return state;
 }
 
-/** A person's picture, or the first letter of their name on a tint. Departed/erased members render in grayscale (OFF2). */
-export function Avatar({ entry, size = 32 }: { entry: { name: string; picture?: string; kind: AddressBookKind; memberState?: DirectoryMemberState }; size?: number }) {
+/** Directory members use the workspace fallback. Departed/erased members render in grayscale (OFF2). */
+export function Avatar({ entry, size = 32 }: { entry: { id?: string; name: string; picture?: string; kind: AddressBookKind; source?: AddressBookSource; memberState?: DirectoryMemberState }; size?: number }) {
   const departed = entry.memberState === "departed" || entry.memberState === "erased";
   const erased = entry.memberState === "erased";
   const first = [...(entry.name.trim() || "?")][0].toLocaleUpperCase();
+  if (entry.kind === "person" && !departed && (!entry.source || entry.source === "directory")) {
+    return <PersonAvatar user={entry} size={size} className="pp-avatar person"/>;
+  }
   if (!erased && entry.picture) {
     return <img className={`pp-avatar${departed ? " pp-avatar-departed" : ""}`} src={entry.picture} alt="" width={size} height={size} referrerPolicy="no-referrer" data-member-state={entry.memberState}/>;
   }

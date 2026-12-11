@@ -121,7 +121,8 @@ The page is Admin › Security › SCIM provisioning. Administrators manage orga
 Administrators can decide whether members may edit their own display name or upload a custom raster profile photo (PNG, JPEG, GIF, or WebP; SVG is rejected):
 
 - `setting:identity.memberCanEditName`: whether members may change their own display name (`true` by default; when left unset in an organization with an active OIDC/SAML SSO provider or active SCIM provisioning token, display names stay managed centrally until an administrator explicitly turns this on). Ask first before loosening name controls in an SSO/SCIM-managed directory.
-- `setting:identity.memberCanEditAvatar`: whether members may upload or remove their own profile photo (`true` by default). Turn off for organizations that enforce corporate badge photos centrally.
+- `setting:identity.memberCanEditAvatar` controls whether members can choose a built-in portrait, upload a photo or remove their choice. It defaults to `true`.
+- `setting:identity.defaultAvatarStyle` sets the fallback for members without a picture. Choose `portraits` (default) for built-in 3D office portraits or `initials` for name initials. Existing member pictures take precedence.
 
 ### Bulk employee account activation (CSV onboarding)
 

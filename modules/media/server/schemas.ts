@@ -24,7 +24,7 @@ export const stateSchema = {
     revision: { type: "integer", description: "The revision of the file's content this state was read at. Give it back as `base` to change only what you read." },
     source: {
       type: "object", required: ["type", "width", "height"],
-      description: `The picture as it arrived, upright. Its bytes are not sent: they are a part of the file, named by part and read at url or with ${filePartOperations.get}. A file whose picture is still kept inside its content has neither until its next change.`,
+      description: `The picture the result is drawn from, upright: as it arrived, or as a model last made it, and then original names the one that arrived. Its bytes are not sent: they are a part of the file, named by part and read at url or with ${filePartOperations.get}. A file whose picture is still kept inside its content has neither until its next change.`,
       properties: {
         type: { type: "string", description: "Its media type, such as image/png." },
         width: { type: "integer", description: "Pixels across." }, height: { type: "integer", description: "Pixels down." },
@@ -41,6 +41,14 @@ export const stateSchema = {
       },
     },
     output: size("The result's size in pixels."),
+    original: {
+      type: "object", required: ["type", "width", "height", "part", "url"],
+      description: "The picture as it arrived, when a model has changed the file since: source is then what the model made. media.image.reset returns to it. Absent otherwise.",
+      properties: {
+        type: { type: "string", description: "Its media type." }, width: { type: "integer", description: "Pixels across." }, height: { type: "integer", description: "Pixels down." },
+        part: { type: "string", description: "The name of the part of the file that holds its bytes." }, url: { type: "string", description: "The address of its bytes on the workspace server." },
+      },
+    },
   },
 } as const;
 

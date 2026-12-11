@@ -4,8 +4,9 @@ import type { EditorContext, EditorModule, EditorSession, MountOptions } from "@
 import { can, type WorkspaceFile } from "@open-workspace/client-core/model";
 import { partsHere, putFilePart } from "@open-workspace/client-core/storage";
 import { Crop, Download, Redo2, Rotate90Ccw, Undo2 } from "@open-workspace/client-core/ui/icons";
-import type { MenuGroup } from "@open-workspace/client-core/ui/menu";
+import type { MenuEntry, MenuGroup } from "@open-workspace/client-core/ui/menu";
 import type { ToolEntry } from "@open-workspace/client-core/ui/Toolbar";
+import { change, offered } from "./changes";
 import { ImageEditor } from "./ImageEditor";
 import { refusalText } from "./make";
 import { importImage, inlineDocument, pictureBlob, sourceBlob, type Picture } from "./render";
@@ -32,6 +33,8 @@ type Context = EditorContext<ImageSession>;
 
 /** Someone who may only read the file changes nothing in it. */
 const held = ({ session }: Context) => session.store.readOnly ? "access" as const : false;
+/** The picture that arrived is returned to in one step, with what a model made of it. */
+const resetAll = ({ session }: Context) => { void session.store.resetAll(); };
 
 /** Whether this opening may put the picture into a part of the file: on a server, by someone who may edit it, in the editor itself. */
 const keepsParts = (file: WorkspaceFile, options: MountOptions) =>
@@ -59,7 +62,12 @@ function upgrade(store: ImageStore, file: WorkspaceFile) {
 
 const ZOOMS = [50, 75, 100, 150, 200];
 
-const menus = (): MenuGroup<Context>[] => [
+/** What a model can do, in the Image menu where the workspace has one for it and nowhere otherwise (decision 0054). */
+const modelEntries = ({ store }: ImageSession): MenuEntry<Context>[] => [
+  ...(store.offers.has("background") ? [{ id: "image.background", label: "Remove background", run: ({ session }: Context) => { void change(session.store, "background"); }, blocked: held }] : []),
+];
+
+const menus = (session: ImageSession): MenuGroup<Context>[] => [
   { id: "file", label: "File", entries: [
     { id: "file.copy", label: "Make a copy", run: ({ app }) => app.makeCopy() },
     { id: "file.download", label: "Download", icon: Download, children: [
@@ -86,8 +94,9 @@ const menus = (): MenuGroup<Context>[] => [
     { id: "image.transform", label: "Crop and rotate", icon: Crop, run: ({ session }) => session.store.setMode(session.store.mode === "transform" ? "view" : "transform"),
       checked: ({ session }) => session.store.mode === "transform", blocked: held },
     { id: "image.turn", label: "Rotate 90° counterclockwise", icon: Rotate90Ccw, run: ({ session }) => session.store.turn(), blocked: held },
+    ...modelEntries(session),
     "separator",
-    { id: "image.reset", label: "Reset to the original picture", run: ({ session }) => session.store.reset(), blocked: held },
+    { id: "image.reset", label: "Reset to the original picture", run: resetAll, blocked: held },
   ] },
 ];
 
@@ -130,6 +139,8 @@ const imageEditor: EditorModule<ImageSession> = {
     };
     window.addEventListener("beforeunload", unsaved);
     if (parts) upgrade(store, file);
+    // Someone who may change the file is shown what a model can do to it, once the workspace has answered.
+    if (parts && store.document) void offered(store).catch((error: unknown) => console.error(error));
     return {
       store,
       // A content this editor cannot read is kept as it is: opening a file never empties it.

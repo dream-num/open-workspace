@@ -1,7 +1,7 @@
 import { filePartOperations } from "@open-workspace/core/file-parts";
 import { WorkspaceError } from "@open-workspace/core/errors";
 import {
-  ANGLE_LIMIT, checkedTransform, identity, largest, shrunk, turned, turnedSize, type ImageFrame,
+  ANGLE_LIMIT, checkedTransform, largest, resetDocument, shrunk, turned, turnedSize, type ImageFrame,
 } from "@open-workspace/media-contracts/image";
 import { AI_DISCLOSURE_PORT } from "@open-workspace/server-core/ai-disclosure";
 import type { Capability } from "@open-workspace/server-core/capabilities";
@@ -10,6 +10,9 @@ import { EVENTS } from "@open-workspace/server-core/events";
 import { PLATFORM_API, type ServerModule } from "@open-workspace/server-core/module";
 import { BLOB_STORAGE } from "@open-workspace/server-core/storage";
 import { TASKS } from "@open-workspace/server-core/tasks";
+import { MODELS } from "@open-workspace/server-core/models";
+import { imageAsks } from "./asks.ts";
+import { changeCapabilities, mediaFeatures, mediaUses } from "./changes.ts";
 import { mediaEvents } from "./events.ts";
 import { imageFiles, stateOf, type ImageFiles, type State } from "./files.ts";
 import { pictureCapabilities } from "./pictures.ts";
@@ -19,9 +22,9 @@ import { frameSchema, idInput, shared, stateSchema } from "./schemas.ts";
 /*
  * An image editor and a video editor, as ordinary apps that make files. Of the two the image editor is built
  * (decision 0092), and this is its side for programs: an image file's state, its frame set or reset by the same rules
- * the page checks a drag by (../contracts/image.ts), and, in ./pictures.ts, an image file made from a picture and its
- * result written out. Setting a frame reads and writes no pixels: an image file keeps its source as it arrived and a
- * frame over it, so it is a save of the file, which Drive tells as `files.file.saved`.
+ * the page checks a drag by (../contracts/image.ts), in ./pictures.ts an image file made from a picture and its result
+ * written out, and in ./changes.ts what a model is asked to do to one. Setting a frame reads and writes no pixels: an
+ * image file keeps its source and a frame over it, so it is a save of the file, which Drive tells as `files.file.saved`.
  *
  * The source's bytes are a part of the file in content version 2 and inside the content in version 1 (OD2, decision
  * 0093). Both are read here, by the size the content states. A change to a version 1 file puts its source as a part
@@ -80,26 +83,26 @@ function capabilities(files: ImageFiles): Capability<any, State>[] {
     definition: {
       ...shared, execution: "inline", id: "media.image.reset", kind: "command", effect: "write", idempotent: true, requires: { scopes: ["write"] },
       acts: [{ act: "edit", resource: "drive.file", target: "id" }],
-      description: "Returns an image file to its source as it arrived: no turns, no angle, and the whole picture in the frame. The source was never changed, so nothing is lost by editing and nothing by resetting; the file's earlier versions stay in Drive. Answers with the new state. A file whose picture is still kept inside its content has it put into a part of the file by the change. Needs edit access to the file.",
+      description: "Returns an image file to its picture as it arrived: no turns, no angle, the whole picture in the frame, and without what a model made of it. The picture that arrived was never changed, so nothing is lost by editing; the file's earlier versions stay in Drive. Answers with the new state. A file whose picture is still kept inside its content has it put into a part of the file by the change. Needs edit access to the file.",
       input: { type: "object", required: ["id"], additionalProperties: false, properties: { id: idInput, base: baseInput } },
       output: stateSchema,
     },
     run: async ({ id, base }, context) => {
       const file = await files.opened(context, id, true);
-      return files.kept(file, identity(file.source), base);
+      return files.saved(file, resetDocument(await files.onParts(file)), base);
     },
   };
   return [get, transform, reset];
 }
 
 export const media: ServerModule = {
-  manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS], optional: [TASKS, EVENTS, BLOB_STORAGE, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], events: Object.values(mediaEvents) },
+  manifest: { id: "media", version: "0.1.0", platform: PLATFORM_API, requires: [DOCUMENTS], optional: [TASKS, EVENTS, BLOB_STORAGE, MODELS, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }], models: mediaUses, aiFeatures: mediaFeatures, events: Object.values(mediaEvents) },
   start(context, services) {
     const documents = services.get(DOCUMENTS), renderer = pictureRenderer(context.config.coversUrl);
     const files = imageFiles({ documents, blobs: services.find(BLOB_STORAGE)?.area("blobs"), tasks: services.find(TASKS), renderer, log: context.app.log });
+    const working = { files, documents, renderer, events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) };
     return { capabilities: [
-      ...capabilities(files),
-      ...pictureCapabilities({ files, documents, renderer, events: services.find(EVENTS), disclosure: () => services.find(AI_DISCLOSURE_PORT) }),
+      ...capabilities(files), ...pictureCapabilities(working), ...changeCapabilities(imageAsks({ ...working, tasks: services.find(TASKS), models: services.find(MODELS) })),
     ] };
   },
 };

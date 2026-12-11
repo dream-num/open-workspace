@@ -15,6 +15,10 @@
  * names, so a save carries the frame and not the picture. Version 1 carried them in the content, in base64; such files
  * are read for good; on a workspace server the editor puts one's source as a part when someone who may edit it opens
  * it, and their next save writes version 2. A page without a server has no parts and keeps writing version 1.
+ *
+ * A change a model made (P1.4) makes a new source, a part of its own, and the content names the one that arrived as
+ * `original`: it is never changed or removed, and resetting the file returns to it. Version 2 only, and left out of a
+ * file no model has changed, so every reader that asks for the result reads both the same way.
  */
 import { FILE_PART_NAME } from "@open-workspace/core/file-parts";
 
@@ -53,7 +57,13 @@ export interface InlineSource extends ImageSize { type: SourceType; data: string
 export interface ImageFrame extends ImageSize { cx: number; cy: number }
 export interface ImageTransform { turns: 0 | 1 | 2 | 3; angle: number; frame: ImageFrame }
 /** The content of an image file, as the editor saves it where files own parts. */
-export interface ImageDocument { version: 2; source: ImageSource; transform: ImageTransform }
+export interface ImageDocument {
+  version: 2;
+  source: ImageSource;
+  transform: ImageTransform;
+  /** The picture as it arrived, where `source` is one a model has changed (P1.4). */
+  original?: ImageSource;
+}
 /** The content of an image file of version 1, with its source inside. Read for good; written only where files own no parts. */
 export interface InlineImageDocument { version: 1; source: InlineSource; transform: ImageTransform }
 /** What an image file may hold: either version. */
@@ -149,12 +159,21 @@ export function checkedTransform(source: ImageSize, value: unknown): { transform
   return { transform: { turns, angle, frame: kept } };
 }
 
+/** A picture that is a part of the file, as a content names it, or nothing when it is not one. */
+function partSource(value: unknown): ImageSource | undefined {
+  const given = value as Partial<ImageSource> | null | undefined;
+  if (!given || typeof given !== "object" || !SOURCE_TYPES.includes(given.type as SourceType)) return undefined;
+  if (!number(given.width) || !number(given.height) || given.width < 1 || given.height < 1) return undefined;
+  if (typeof given.part !== "string" || !FILE_PART_NAME.test(given.part)) return undefined;
+  return { type: given.type as SourceType, part: given.part, width: Math.round(given.width), height: Math.round(given.height) };
+}
+
 /**
  * What an image file holds, when it is one, of either version: a saved content of another shape is `undefined`. A
  * broken frame falls back to the whole picture, so a file always opens.
  */
 export function imageDocument(value: unknown): ImageContent | undefined {
-  const given = value as { version?: unknown; source?: unknown; transform?: unknown } | null | undefined;
+  const given = value as { version?: unknown; source?: unknown; transform?: unknown; original?: unknown } | null | undefined;
   const source = given?.source as Partial<ImageSource & InlineSource> | undefined;
   if (!given || typeof given !== "object" || (given.version !== 1 && given.version !== 2) || !source || typeof source !== "object") return undefined;
   if (!SOURCE_TYPES.includes(source.type as SourceType)) return undefined;
@@ -162,8 +181,8 @@ export function imageDocument(value: unknown): ImageContent | undefined {
   const type = source.type as SourceType, size = { width: Math.round(source.width), height: Math.round(source.height) };
   const checked = checkedTransform(size, given.transform), transform = "transform" in checked ? checked.transform : identity(size);
   if (given.version === 2) {
-    if (typeof source.part !== "string" || !FILE_PART_NAME.test(source.part)) return undefined;
-    return { version: 2, source: { type, part: source.part, ...size }, transform };
+    const part = partSource(source), original = partSource(given.original);
+    return part && { version: 2, source: part, transform, ...(original ? { original } : {}) };
   }
   if (typeof source.data !== "string" || !source.data) return undefined;
   return { version: 1, source: { type, data: source.data, ...size }, transform };
@@ -175,6 +194,16 @@ export const isInline = (document: ImageContent): document is InlineImageDocumen
 /** A new image file's content, its source the part named `part` and the whole of it in the frame. */
 export const partDocument = (type: SourceType, size: ImageSize, part: string): ImageDocument =>
   ({ version: 2, source: { type, part, width: size.width, height: size.height }, transform: identity(size) });
+
+/** What a file holds once a model has made a new picture of its result: that one whole, and still the one that arrived. */
+export const changedDocument = (document: ImageDocument, source: ImageSource): ImageDocument =>
+  ({ ...partDocument(source.type, source, source.part), original: document.original ?? document.source });
+
+/** The content of a file returned to its picture as it arrived, whole and unturned. */
+export function resetDocument<Content extends ImageContent>(document: Content): Content | ImageDocument {
+  const original = isInline(document) ? undefined : (document as ImageDocument).original;
+  return original ? partDocument(original.type, original, original.part) : { ...document, transform: identity(document.source) };
+}
 
 /**
  * A version 1 content as version 2, once its source's bytes are the part named `part` of the same file. Nothing but

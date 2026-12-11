@@ -6,7 +6,7 @@ import { CatalogError, type WorkspaceFile } from "@open-workspace/core/files";
 import { THUMBNAIL_WIDTH } from "@open-workspace/media-contracts/draw";
 import {
   identity, IMAGE_KIND, imageDocument, isInline, outputSize, partDocument, SOURCE_TYPES, upgraded,
-  type ImageContent, type ImageSize, type ImageTransform, type SourceType,
+  type ImageContent, type ImageDocument, type ImageSize, type ImageSource, type ImageTransform, type SourceType,
 } from "@open-workspace/media-contracts/image";
 import { animated, MAX_PIXELS, MAX_SIDE, pictureHeader, sniffed, type PictureRefusal } from "@open-workspace/media-contracts/pictures";
 import { callerOf, type Caller, type Documents } from "@open-workspace/server-core/documents";
@@ -37,16 +37,21 @@ export interface OpenedImage {
   blob?: string;
 }
 
+export interface PictureState { type: string; width: number; height: number; part?: string; url?: string }
 export interface State {
   id: string; name: string; revision: number;
-  source: { type: string; width: number; height: number; part?: string; url?: string };
+  source: PictureState;
   transform: ImageTransform; output: { width: number; height: number };
+  /** The picture as it arrived, where a model has made the source of it since (P1.4). */
+  original?: PictureState;
 }
+const pictureState = (id: string, { type, width, height, part }: ImageSource): PictureState => ({ type, width, height, part, url: routes.filePart(id, part) });
 /** What a program is told of an image file: where its picture is, never the picture itself. */
 export const stateOf = ({ entry: { id, name }, revision, source: { type, width, height }, transform, content }: OpenedImage): State => ({
   id, name, revision,
-  source: !content || isInline(content) ? { type, width, height } : { type, width, height, part: content.source.part, url: routes.filePart(id, content.source.part) },
+  source: !content || isInline(content) ? { type, width, height } : pictureState(id, content.source),
   transform, output: outputSize(transform),
+  ...(content && !isInline(content) && content.original ? { original: pictureState(id, content.original) } : {}),
 });
 
 /** How much of a picture is read for its header: past the colour profile and the thumbnail a camera writes before the size. */
@@ -144,20 +149,29 @@ export function imageFiles({ documents, blobs, tasks, renderer, log }: ImageFile
     }
   }
 
+  /** The file's content with its picture a part of it: what a change has to have whose result names that picture. */
+  async function withParts(file: OpenedImage): Promise<ImageDocument> {
+    const content = await onParts(file);
+    if (isInline(content)) throw new WorkspaceError("precondition_failed", "This image file keeps its picture inside its content, and the picture could not be put into a part of the file, which this change needs. An administrator may have set how large a part of a file may be, or the file is locked.");
+    return content;
+  }
+
   /** Keeps a transform as the file's content, over the revision it was made from. */
-  async function kept(file: OpenedImage, transform: ImageTransform, base?: number): Promise<State> {
-    const { caller, entry, revision, source } = file;
-    const content: ImageContent = { ...await onParts(file), transform };
+  const kept = async (file: OpenedImage, transform: ImageTransform, base?: number): Promise<State> => saved(file, { ...await onParts(file), transform }, base);
+
+  /** Keeps a content, over the revision it was made from. `onSaved` runs in the save's own transaction. */
+  async function saved({ caller, entry, revision }: OpenedImage, content: ImageContent, base?: number, onSaved?: () => Promise<void>): Promise<State> {
     try {
       // The small picture of a file list stays until the renderer has drawn the new one, or the file is next opened.
-      await documents.save(caller, entry.id, { snapshot: content, preview: entry.preview ?? "" }, base ?? revision);
+      await documents.save(caller, entry.id, { snapshot: content, preview: entry.preview ?? "" }, base ?? revision, onSaved);
     } catch (error) {
       if (error instanceof CatalogError) throw new WorkspaceError("conflict", error.message);
       throw error;
     }
-    const saved = (await documents.read(caller, entry.id)).revision;
-    await redraw(caller.workspace, entry.id, saved);
-    return stateOf({ caller, entry, revision: saved, source, transform, content });
+    const now = (await documents.read(caller, entry.id)).revision;
+    await redraw(caller.workspace, entry.id, now);
+    const { type, width, height } = content.source;
+    return stateOf({ caller, entry, revision: now, source: { type, width, height }, transform: content.transform, content });
   }
 
   /** Asks for a file's small picture at this revision, where there is a renderer. A failure to ask leaves the old one. */
@@ -200,6 +214,6 @@ export function imageFiles({ documents, blobs, tasks, renderer, log }: ImageFile
     });
   }
 
-  return { opened, kept, sourceBytes, read, thumbnail, redraw };
+  return { opened, kept, saved, withParts, onParts, sourceBytes, read, thumbnail, redraw };
 }
 export type ImageFiles = ReturnType<typeof imageFiles>;

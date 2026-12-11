@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  animated, checkedTransform, fits, identity, IMAGE_VERSION, imageDocument, isInline, largest, limit, outputSize, partDocument, shrunk, sniffed,
+  animated, changedDocument, checkedTransform, fits, identity, IMAGE_VERSION, imageDocument, isInline, largest, limit, outputSize, partDocument, resetDocument, shrunk, sniffed,
   turned, turnedSize, upgraded, wholeFrame,
 } from "./image.ts";
 
@@ -133,4 +133,18 @@ test("a moving picture is recognized before it is opened for editing", () => {
   assert.equal(animated(bytes("RIFF", [0, 0, 0, 0], "WEBP", "VP8X", [10, 0, 0, 0], [0x10])), false);
   assert.equal(animated(bytes([0, 0, 0, 28], "ftypavis")), true);
   assert.equal(animated(bytes([0xff, 0xd8, 0xff, 0xe0])), false);
+});
+
+test("a picture a model made takes the place of the source, and the one that arrived is named for good", () => {
+  const [arrived, first, second] = ["a", "b", "c"].map((letter) => letter.repeat(64));
+  const file = { ...partDocument("image/jpeg", wide, arrived), transform: turned(wide, identity(wide)) };
+  const once = changedDocument(file, { type: "image/png", part: first, width: 1000, height: 1600 });
+  assert.deepEqual(once, { ...partDocument("image/png", { width: 1000, height: 1600 }, first), original: file.source });
+  const twice = changedDocument(once, { type: "image/png", part: second, width: 100, height: 160 });
+  assert.deepEqual([twice.source.part, twice.original], [second, file.source]);
+  assert.deepEqual(imageDocument(JSON.parse(JSON.stringify(twice))), twice);
+  // A broken word of the original loses that word alone: the file still opens.
+  assert.deepEqual(imageDocument({ ...twice, original: { ...file.source, part: "../x" } }), partDocument("image/png", { width: 100, height: 160 }, second));
+  assert.deepEqual(resetDocument(twice), partDocument("image/jpeg", wide, arrived));
+  assert.deepEqual(resetDocument(file), partDocument("image/jpeg", wide, arrived));
 });

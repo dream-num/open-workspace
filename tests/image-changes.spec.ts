@@ -1,0 +1,140 @@
+import { crc32, deflateSync } from "node:zlib";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { turnOnWithDefaults } from "./support/features";
+import { freshServer, makeAdministrator, WITH_AI } from "./support/first-run";
+import { STUB_KEY, startModelStub } from "./support/model-stub.mjs";
+import { saved, startEmpty, SERVER } from "./support/workspace";
+
+/*
+ * What a model does to a picture in the image editor (modules/media, P1.4), in the browser, with the picture renderer
+ * that draws what is sent and puts the answer in its place:
+ *  1. "Remove background" sends the picture as it is shown, shows the new one with its mark, and Undo, Redo and "Reset
+ *     to the original picture" go between the two.
+ * The model is the stand-in of tests/support, which answers a small picture of one colour. The drawing needs the
+ * optional covers service, as tests/image-server.spec.ts does. Without a model nothing of this is in the editor.
+ */
+
+/** A PNG `width` by `height`: its left half red, its right half blue. */
+function picture(width: number, height: number) {
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) rows.set(x < width / 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], y * (width * 4 + 1) + 1 + x * 4);
+  const chunk = (name: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(name, "latin1"), data]), framed = Buffer.alloc(body.length + 8);
+    framed.writeUInt32BE(data.length, 0);
+    body.copy(framed, 4);
+    framed.writeUInt32BE(crc32(body), body.length + 4);
+    return framed;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
+}
+
+interface Asked { path: string; prompt: string; size: string; background: string; image: string; mask?: string }
+async function studio(page: Page, features: string[]) {
+  const site = await freshServer(`${WITH_AI},media`, "embedded");
+  const model = await startModelStub();
+  await page.goto(site.link);
+  await makeAdministrator(page);
+  await expect(page.getByRole("heading", { name: "A model that works" })).toBeVisible();
+  const call = async <T = any>(id: string, input: object = {}): Promise<T> => {
+    const response = await page.request.post(`${site.origin}/workspace-api/capabilities/${id}`, { data: input });
+    expect(response.status(), `${id}: ${response.ok() ? "" : await response.text()}`).toBe(200);
+    return response.json();
+  };
+  const connection = await call("models.connection.create", { preset: "openai-compatible", name: "Stand-in", address: model.url, key: STUB_KEY });
+  await call("models.connection.test", { id: connection.id });
+  await call("models.default.set", { kind: "image", model: { connection: connection.id, model: "gpt-image-1" } });
+  await turnOnWithDefaults(call, features);
+  const control = `http://127.0.0.1:${model.port}/stub/`;
+  const asked = async () => (await (await page.request.get(`${control}requests`)).json() as Asked[]).filter((request) => request.path === "/v1/images/edits");
+  const script = (...responses: object[]) => page.request.post(`${control}script`, { data: { model: "gpt-image-1", responses } });
+  /** An image file of this picture, opened in the editor. */
+  const open = async (bytes: Buffer) => {
+    let task = await call("media.image.create", { data: bytes.toString("base64"), name: "Mug" });
+    await expect.poll(async () => (task = await call("workspace.task.get", { id: task.id })).state, { timeout: 30_000 }).toBe("done");
+    await page.goto(`${site.origin}/#/file/${task.output.id}`);
+    await expect(page.getByTestId("image-canvas")).toBeVisible({ timeout: 30_000 });
+    return task.output.id as string;
+  };
+  return { site, call, asked, script, open, async stop() { await site.stop(); await model.close(); } };
+}
+
+/** Colours of the picture on the stage, at shares of its width and height. */
+const colours = (canvas: Locator, ...points: [number, number][]) => canvas.evaluate((element: HTMLCanvasElement, points) => {
+  const context = element.getContext("2d")!;
+  return points.map(([x, y]) => [...context.getImageData(Math.floor(element.width * x), Math.floor(element.height * y), 1, 1).data]);
+}, points);
+const RED = [255, 0, 0, 255], BLUE = [0, 0, 255, 255];
+const size = (canvas: Locator) => canvas.evaluate((element) => `${element.dataset.width} ${element.dataset.height}`);
+const menuItem = async (page: Page, name: string) => {
+  await page.getByRole("menuitem", { name: "Image", exact: true }).click();
+  await page.getByRole("menuitem", { name }).click();
+};
+
+test.describe("with a model and the picture service", () => {
+  test.skip(process.env.WORKSPACE_TEST_EXPECT_COVERS !== "ready", "The optional covers service is not running.");
+
+  test("a background is removed, taken back, and returned to", async ({ page }) => {
+    test.setTimeout(180_000);
+    const { call, asked, script, open, stop } = await studio(page, ["media.backgroundRemoval"]);
+    try {
+      const id = await open(picture(600, 400)), canvas = page.getByTestId("image-canvas"), bar = page.getByTestId("image-change");
+      await expect(bar.getByText("without what was cropped away")).toBeVisible();
+
+      // While the model works the picture is shown and not edited, and the work can be stopped.
+      await script({ delayMs: 4000 });
+      await bar.getByRole("button", { name: "Remove background" }).click();
+      await expect(bar.getByRole("status")).toHaveText("Removing the background…");
+      await page.getByTestId("image-canvas").click();
+      await bar.getByRole("button", { name: "Cancel" }).click();
+      await expect(bar.getByRole("button", { name: "Remove background" })).toBeEnabled({ timeout: 20_000 });
+      expect(await size(canvas)).toBe("600 400");
+
+      await script({ size: [768, 512] });
+      await bar.getByRole("button", { name: "Remove background" }).click();
+      await expect.poll(() => size(canvas), { timeout: 30_000 }).toBe("768 512");
+      const [corner, middle] = await colours(canvas, [0.02, 0.05], [0.5, 0.5]);
+      expect(corner[3]).toBe(0);
+      expect(middle[3]).toBeGreaterThan(200);
+      expect((await asked()).at(-1)).toMatchObject({ size: "1536x1024", background: "transparent" });
+      expect((await call("media.image.get", { id })).original).toMatchObject({ width: 600, height: 400 });
+
+      // One step back is the picture as it was, and the file is saved as that; one on is the new one again.
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Undo" }).click();
+      await expect.poll(() => size(canvas)).toBe("600 400");
+      expect(await colours(canvas, [0.25, 0.5], [0.75, 0.5])).toEqual([RED, BLUE]);
+      await expect.poll(async () => (await call("media.image.get", { id })).output.width).toBe(600);
+      await page.getByRole("menuitem", { name: "Edit", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Redo" }).click();
+      await expect.poll(() => size(canvas)).toBe("768 512");
+      await saved(page);
+      await menuItem(page, "Reset to the original picture");
+      await expect.poll(() => size(canvas)).toBe("600 400");
+      await expect.poll(async () => (await call("media.image.get", { id })).original).toBe(undefined);
+    } finally {
+      await stop();
+    }
+  });
+});
+
+test("without a model the editor offers nothing that needs one", async ({ page, request }) => {
+  await startEmpty({ request });
+  const made = await (await request.post(`${SERVER}/workspace-api/capabilities/media.image.create`, { data: { data: picture(60, 40).toString("base64"), name: "Mug" } })).json() as { id: string };
+  let id = "";
+  await expect.poll(async () => {
+    const task = await (await request.post(`${SERVER}/workspace-api/capabilities/workspace.task.get`, { data: { id: made.id } })).json() as { output?: { id: string } };
+    return id = task.output?.id ?? "";
+  }).not.toBe("");
+  const catalog = page.waitForResponse((response) => response.url().endsWith("/workspace-api/capabilities"));
+  await page.goto(`/#/file/${id}`);
+  await expect(page.getByTestId("image-canvas")).toBeVisible({ timeout: 30_000 });
+  await catalog;
+  await expect(page.getByTestId("image-change")).toHaveCount(0);
+  await page.getByRole("menuitem", { name: "Image", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: "Reset to the original picture" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Remove background" })).toHaveCount(0);
+});

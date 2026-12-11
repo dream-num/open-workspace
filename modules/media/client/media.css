@@ -41,6 +41,14 @@
 .mi .mi-outlined { border: 1px solid var(--ow-color-preview-outline); background: transparent; }
 .mi .mi-done { background: var(--ow-color-primary-container); color: var(--ow-color-on-primary-container); }
 
+/* What a model can do, under the picture: one line that wraps, and the last problem above it. */
+.mi-change { flex: 0 0 auto; display: grid; justify-items: center; gap: 8px; padding: 12px 16px 16px; }
+.mi-change p { margin: 0; }
+.mi-sent { font-size: var(--ow-font-size-12); line-height: var(--ow-font-line-16); color: var(--ow-color-on-preview-stage-variant); text-align: center; }
+.mi-working, .mi-problem { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: var(--ow-control-height-40); max-width: 100%; }
+.mi-plain { display: inline-grid; place-items: center; flex: 0 0 auto; width: 32px; height: var(--ow-control-height-32); padding: 0; border: 0; border-radius: var(--ow-radius-16); background: transparent; }
+.mi-plain:hover { background: var(--ow-color-preview-hover); }
+
 /* On a phone the proportions wrap and the ruler keeps the full width under the quarter turn and Reset. */
 @media (max-width: 599px) {
   .mi-turning { flex-wrap: wrap; justify-content: space-between; gap: 12px; }

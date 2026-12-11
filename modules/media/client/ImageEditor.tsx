@@ -9,6 +9,7 @@ import {
   type ImageFrame, type ImageSize, type ImageTransform,
 } from "@open-workspace/media-contracts/image";
 import { drawPicture, drawResult } from "@open-workspace/media-contracts/draw";
+import { ChangeBar } from "./ChangeBar";
 import type { ImageStore } from "./store";
 import "./media.css";
 
@@ -243,5 +244,6 @@ export function ImageEditor({ store, name }: { store: ImageStore; name: string }
       </div>
       <button type="button" className="mi-pill mi-done" data-testid="image-done" onClick={() => store.setMode("view")}>{t("images.transform.done")}</button>
     </footer>}
+    {mode === "view" && <ChangeBar store={store}/>}
   </div>;
 }

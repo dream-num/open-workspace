@@ -1,14 +1,24 @@
-import { identity, imageDocument, isInline, turned, upgraded, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
+import { identity, imageDocument, isInline, resetDocument, turned, upgraded, type ImageContent, type ImageTransform } from "@open-workspace/media-contracts/image";
 import type { EditorEvents } from "@open-workspace/client-core/editor/session";
+import { translate } from "@open-workspace/client-core/i18n";
 import { readFilePart } from "@open-workspace/client-core/storage";
+import type { Change } from "./changes";
 import { decoded, exported, sourceBlob, thumbnail } from "./render";
 
 /*
  * One open image file: its content, the steps that can be taken back, and what the interface shows of it. The
  * editor's interface reads it and the shell's menus act on it, so both stay in step without knowing each other.
+ *
+ * A step is a whole content: most change the frame alone, and one a model made (P1.4, ./changes.ts) changes the picture
+ * too. Only the picture that is shown is held in memory; one a step returns to is read from its part again.
  */
 
 const same = (one: ImageTransform, other: ImageTransform) => JSON.stringify(one) === JSON.stringify(other);
+/** Whether two contents draw from one picture. A version 1 file has one, whatever is done to its frame. */
+const onePicture = (one: ImageContent, other: ImageContent) => isInline(one) || isInline(other) || one.source.part === other.source.part;
+
+/** What a model is doing to the file, while it does (./changes.ts). */
+export interface Working { change: Change; cancelling: boolean; cancel(): void }
 
 export class ImageStore {
   document: ImageContent | undefined;
@@ -17,8 +27,18 @@ export class ImageStore {
   zoom = 1;
   readOnly = false;
   events: EditorEvents | undefined;
-  private past: ImageTransform[] = [];
-  private future: ImageTransform[] = [];
+  /** What a model can be asked for here: nothing until the workspace says so, and then the interface offers nothing. */
+  offers: ReadonlySet<Change> = new Set();
+  working: Working | undefined;
+  /** Why the last change did not happen, in the person's words. */
+  problem = "";
+  /** The file the store has open, and whether it still does. */
+  file = "";
+  closed = false;
+  private past: ImageContent[] = [];
+  private future: ImageContent[] = [];
+  /** A step's picture is on its way. */
+  private loading = false;
   private listeners = new Set<() => void>();
   private changes = 0;
   /** The part a version 1 file's picture is being put into, while it is on its way. */
@@ -50,8 +70,50 @@ export class ImageStore {
   async open(saved: unknown, file: string) {
     const document = imageDocument(saved);
     if (!document) return;
-    this.picture = await decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(file, document.source.part));
+    this.file = file;
+    this.picture = await this.read(document);
     this.document = document;
+    this.changed();
+  }
+  private read = async (document: ImageContent) =>
+    decoded(isInline(document) ? sourceBlob(document.source) : await readFilePart(this.file, document.source.part));
+  /** Shows another content, with its picture when it has another one. Answers whether it is shown. */
+  private async put(next: ImageContent) {
+    const before = this.document;
+    if (!before) return false;
+    if (!onePicture(before, next)) {
+      this.loading = true;
+      this.changed();
+      try {
+        const picture = await this.read(next);
+        if (this.closed) {
+          picture.close();
+          return false;
+        }
+        this.picture?.close();
+        this.picture = picture;
+      } catch (error) {
+        console.error(error);
+        this.problem = translate("images.change.unread");
+        return false;
+      } finally {
+        this.loading = false;
+        this.changed();
+      }
+    }
+    this.document = next;
+    this.changed();
+    return true;
+  }
+  /**
+   * Takes what the workspace server saved in the file, after a model changed it there. What was shown is one step back,
+   * and nothing is left to save.
+   */
+  async adopt(saved: unknown) {
+    const next = imageDocument(saved), before = this.document;
+    if (!next || !before || !await this.put(next)) return;
+    this.past.push(before);
+    this.future = [];
     this.changed();
   }
   /**
@@ -63,7 +125,10 @@ export class ImageStore {
    */
   upgrade(part: Promise<string>) {
     const arriving = part.then((name) => {
-      if (this.document && isInline(this.document)) this.document = upgraded(this.document, name);
+      const named = (content: ImageContent) => isInline(content) ? upgraded(content, name) : content;
+      if (this.document) this.document = named(this.document);
+      this.past = this.past.map(named);
+      this.future = this.future.map(named);
     }, (error: unknown) => {
       console.warn("The image file keeps its picture inside its content for now.", error);
     }).finally(() => {
@@ -84,26 +149,30 @@ export class ImageStore {
     this.events?.edited();
   }
   close() {
+    this.closed = true;
     this.picture?.close();
     this.picture = undefined;
     this.listeners.clear();
   }
 
   get transform() { return this.document?.transform; }
+  /** Whether nothing may be changed now: for someone who may only read, or while something else changes the file. */
+  get locked() { return this.readOnly || this.loading || Boolean(this.working); }
   get canUndo() { return this.past.length > 0; }
   get canRedo() { return this.future.length > 0; }
+  /** Whether the frame shows the whole picture, unturned. */
   get untouched() { return !this.document || same(this.document.transform, identity(this.document.source)); }
 
   /** Shows a transform while a drag goes on. It is kept by `commit`. */
   show(transform: ImageTransform) {
-    if (!this.document || this.readOnly) return;
+    if (!this.document || this.locked) return;
     this.document = { ...this.document, transform };
     this.changed();
   }
   /** Keeps what `show` left, as one step after `before`. */
   commit(before: ImageTransform) {
-    if (!this.document || this.readOnly || same(before, this.document.transform)) return;
-    this.past.push(before);
+    if (!this.document || this.locked || same(before, this.document.transform)) return;
+    this.past.push({ ...this.document, transform: before });
     this.future = [];
     this.changed();
     this.edited();
@@ -115,21 +184,54 @@ export class ImageStore {
     this.show(transform);
     this.commit(before);
   }
-  private step(from: ImageTransform[], to: ImageTransform[]) {
-    const transform = from.pop();
-    if (!transform || !this.document || this.readOnly) return;
-    to.push(this.document.transform);
-    this.document = { ...this.document, transform };
+  private async step(back: boolean) {
+    const before = this.document, next = (back ? this.past : this.future).at(-1);
+    if (!before || !next || this.locked || !await this.put(next)) return;
+    const [from, to] = back ? [this.past, this.future] : [this.future, this.past];
+    from.pop();
+    to.push(before);
     this.changed();
     this.edited();
   }
-  undo() { this.step(this.past, this.future); }
-  redo() { this.step(this.future, this.past); }
+  undo() { void this.step(true); }
+  redo() { void this.step(false); }
   turn() { if (this.document) this.apply(turned(this.document.source, this.document.transform)); }
+  /** The whole picture in the frame, unturned. */
   reset() { if (this.document) this.apply(identity(this.document.source)); }
+  /** The picture as it arrived, whole and without what a model made of it. */
+  async resetAll() {
+    const before = this.document;
+    if (!before || this.locked) return;
+    const next = resetDocument(before);
+    if (onePicture(before, next)) return this.reset();
+    if (!await this.put(next)) return;
+    this.past.push(before);
+    this.future = [];
+    this.changed();
+    this.edited();
+  }
+
+  /** What a model can be asked for, once the workspace has said. The menus offer it from then on. */
+  offer(changes: Iterable<Change>) {
+    this.offers = new Set(changes);
+    this.changed();
+    this.events?.grew();
+  }
+  /** A model starts to change the file: it is shown as it is and edited by nobody until `rest`. */
+  work(working: Working) {
+    this.working = working;
+    this.problem = "";
+    this.mode = "view";
+    this.changed();
+  }
+  rest(problem = "") {
+    this.working = undefined;
+    this.problem = problem;
+    this.changed();
+  }
 
   setMode(mode: "view" | "transform") {
-    if (this.mode === mode || (mode === "transform" && (this.readOnly || !this.document))) return;
+    if (this.mode === mode || (mode === "transform" && (this.locked || !this.document))) return;
     this.mode = mode;
     this.changed();
   }

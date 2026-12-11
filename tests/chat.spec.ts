@@ -755,7 +755,7 @@ test("RAT-01: where the organization turned calls off, a conversation's call but
     await openConversation(ada, room.id);
     const start = ada.getByRole("button", { name: "Start a call" });
     await expect(start).toBeDisabled();
-    await expect(start).toHaveAttribute("title", "Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.");
+    await expect(start).toHaveAccessibleDescription("Your organization has turned calls off. An administrator can turn Calls on in Admin › Apps.");
     const text = `Calls are off ${Date.now()}`;
     await send(ada, text);
     await expect(message(timeline(ada), text)).toBeVisible();
@@ -809,6 +809,21 @@ test("Chat's capabilities answer over HTTP and to MCP clients, and its events re
   // Administering Chat is for people in Admin and the command line, not for assistants.
   expect(names).not.toContain("chat_admin_overview_get");
   expect((await tool(grace, "chat_unread_get", {})).conversations).toBeGreaterThanOrEqual(0);
+});
+
+test("the composer emoji button toggles its picker and Escape restores keyboard focus", async () => {
+  const [, ada] = accounts;
+  const room = await call<Conversation>(ada, "chat.conversation.create", { kind: "space", name: `Emoji ${Date.now()}`, people: [ids.grace] });
+  await openConversation(ada, room.id);
+  const trigger = ada.getByRole("button", { name: "Add emoji", exact: true });
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "true");
+  await trigger.click();
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await trigger.press("Enter");
+  await ada.keyboard.press("Escape");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
 });
 
 test("CHAT-010: keyboard formatting previews the selected words, edits a message and carries into a thread reply", async () => {

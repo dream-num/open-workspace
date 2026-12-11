@@ -313,6 +313,8 @@ export interface InvitationView {
   call: string;
   invitee: { id: string; name: string };
   invitedBy: string;
+  invitedByName?: string;
+  invitedByPicture?: string;
   state: InvitationState;
   offeredAt: number;
   expiresAt: number;
@@ -485,7 +487,7 @@ export const participantViewSchema = {
 export const invitationViewSchema = {
   type: "object", required: ["call", "invitee", "invitedBy", "state", "offeredAt", "expiresAt"],
   properties: {
-    call: text, invitee: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, invitedBy: text, state: { enum: [...invitationStates] },
+    call: text, invitee: { type: "object", required: ["id", "name"], properties: { id: text, name: text } }, invitedBy: text, invitedByName: text, invitedByPicture: text, state: { enum: [...invitationStates] },
     offeredAt: integer, expiresAt: integer, answeredAt: integer, answeredEndpoint: text,
   },
 } as const;

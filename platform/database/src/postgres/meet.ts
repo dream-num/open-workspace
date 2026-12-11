@@ -18,18 +18,24 @@ import {
 } from "../schema/meet.ts";
 import { repositoryOf, type PostgresDatabase } from "./database.ts";
 
-const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)`;
+const insert = `INSERT INTO meet_meetings (${meetingColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)`;
 
 export function postgresMeet(database: PostgresDatabase): MeetRepository {
   return repositoryOf<MeetRepository>(database, {
     meeting: async (on, workspace, id) => { const row = (await on.query<MeetingRow>("SELECT * FROM meet_meetings WHERE workspace_id = $1 AND id = $2", [workspace, id])).rows[0]; return row && meetingRow(row); },
     meetingByCode: async (on, code) => { const row = (await on.query<MeetingRow>("SELECT * FROM meet_meetings WHERE code = $1", [code])).rows[0]; return row && meetingRow(row); },
+    async projectSchedule(on, workspace, id, change) {
+      const row = (await on.query<MeetingRow>("SELECT * FROM meet_meetings WHERE workspace_id = $1 AND id = $2 FOR UPDATE", [workspace, id])).rows[0];
+      const next = row && change(meetingRow(row));
+      if (next) await on.query(`${insert} ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`, meetingValues(next));
+      return next;
+    },
     insertMeeting: async (on, entry) => Boolean((await on.query(`${insert} ON CONFLICT DO NOTHING`, meetingValues(entry))).rowCount),
     async putMeeting(on, entry) {
       await on.query(`${insert} ON CONFLICT (id) DO UPDATE SET ${meetingUpdate}`, meetingValues(entry));
     },
     meetingsOf: async (on, workspace, user, limit) => (await on.query<MeetingRow>(`SELECT * FROM meet_meetings WHERE workspace_id = $1
-      AND (host = $2 OR cohosts::jsonb ? $2 OR invitees::jsonb ? $2) ORDER BY created_at DESC, id DESC LIMIT $3`, [workspace, user, limit])).rows.map(meetingRow),
+      AND COALESCE((calendar_schedule::jsonb->>'cancelled')::boolean, false) = false AND (host = $2 OR cohosts::jsonb ? $2 OR invitees::jsonb ? $2) ORDER BY created_at DESC, id DESC LIMIT $3`, [workspace, user, limit])).rows.map(meetingRow),
     messages: async (on, workspace, call, limit) => (await on.query<MessageRow>(`SELECT * FROM (SELECT * FROM meet_messages WHERE workspace_id = $1 AND call_id = $2
       ORDER BY at DESC, id DESC LIMIT $3) latest ORDER BY at, id`, [workspace, call, limit])).rows.map(messageRow),
     agentAppointment: async (on, workspace, id) => {
@@ -247,5 +253,5 @@ export function postgresMeet(database: PostgresDatabase): MeetRepository {
       await on.query(`INSERT INTO meet_user_preferences (${userPreferencesColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         ON CONFLICT (workspace_id, user_id) DO UPDATE SET ${userPreferencesUpdate}`, userPreferencesValues(entry));
     },
-  }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom", "externalInviteByEmail"], joinMethods: ["insertMeeting"] });
+  }, { lock: "meet", readJoins: ["meeting", "meetingByCode", "breakoutByRoom", "externalInviteByEmail"], joinMethods: ["insertMeeting", "projectSchedule"] });
 }

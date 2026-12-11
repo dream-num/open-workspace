@@ -94,7 +94,7 @@ export function meetingPreparation(options: { registry: Pick<CapabilityRegistry,
   }
   work.routine({ id: "meetingPreparation", due: async context => Boolean(tasks && (await settings(context)).enabled), run: (context, at) => scan(context, at) });
   // A newly invited employee can have a meeting before their next hourly wake.
-  if (tasks) events?.subscribe({ name: "copilot.personal-meeting-briefs", types: ["calendar.event.created", "calendar.event.updated"],
+  if (tasks) events?.subscribe({ name: "copilot.personal-meeting-briefs", types: ["calendar.event.created", "calendar.event.updated", "calendar.event.responded"],
     async handle(change) {
       if (change.module !== "calendar" || change.actorkind !== "person") return;
       const id = (change.data as { event: string }).event;

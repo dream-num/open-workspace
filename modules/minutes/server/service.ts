@@ -123,14 +123,19 @@ export function meetingMinutes(store: MeetingSummaryRepository, reader: MeetingT
     const { transcript } = await reader.read(context, row.transcriptRef.id, row.sourceRevision);
     if (transcript.revision !== row.sourceRevision) throw changed();
     let state = row.state;
+    let modelAccessDenied = false;
     if (state !== "ready") {
       const task = await tasks.get(row.task);
-      if (!task || task.state === "failed") state = "failed";
+      if (!task || task.state === "failed") {
+        state = "failed";
+        const detail = task?.error?.detail;
+        modelAccessDenied = typeof detail === "object" && detail.providerStatus === 403;
+      }
       if (task?.state === "cancelled" || task?.state === "running") state = task.state;
     }
     const enriched = await enrich(context.workspace, row.call, row.structuredResult);
     return {
-      id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, revision: row.revision, state, ...enriched,
+      id, transcriptRef: row.transcriptRef, sourceRevision: row.sourceRevision, revision: row.revision, state, ...(modelAccessDenied ? { modelAccessDenied: true as const } : {}), ...enriched,
     };
   }
   async function find(context: ExecutionContext, id: string, revision?: number, shared?: {

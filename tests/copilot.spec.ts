@@ -229,7 +229,7 @@ test("from an app without a context provider the panel says Copilot does not see
   await page.goto("/#/contacts");
   const entry = page.locator('button[data-panel="copilot"]');
   await expect(entry.locator("img")).toHaveCSS("width", "20px");
-  await expect(entry).toHaveCSS("width", "44px");
+  await expect(entry).toHaveCSS("width", "40px");
   await entry.hover();
   await expect.poll(() => entry.evaluate(button => getComputedStyle(button, "::before").opacity)).toBe("1");
   await page.emulateMedia({ reducedMotion: "reduce" });

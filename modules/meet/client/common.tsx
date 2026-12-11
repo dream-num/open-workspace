@@ -4,6 +4,8 @@ import type { ListeningState } from "@open-workspace/core/call";
 import type { AttendeeAgentView } from "@open-workspace/core/call-agent";
 import type { MeetExternalInvite, MeetingAutoCapture } from "@open-workspace/core/call-management";
 
+import "./avatar.css";
+
 /*
  * Names that look like messages and are not: the module's events and the origin of its calls. Written in parts so that
  * the check of the page's messages (scripts/messages.mjs) does not take them for message ids.
@@ -36,6 +38,7 @@ export interface MeetingView {
   attendingAgents?: AttendeeAgentView[];
   createdAt: number; revision: number; you: "host" | "cohost" | "invited" | "none"; call?: { id: string; state: string; startedAt?: number; listening?: ListeningState[] };
   /** G7: the schedule as instants, on the meeting's own wall clock, and the occurrence it is held at now or next. */
+  calendarEventId?: string;
   startAt?: string; endAt?: string; local?: { start: string; end?: string }; occurrence?: { start: string; end?: string; local: string };
   /** G7: the languages of its captions and transcript, each its own. */
   languages?: { caption?: string; transcription?: string };

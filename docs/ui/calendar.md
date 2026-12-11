@@ -138,3 +138,11 @@ The occurrence details use an ordinary document link alongside the agenda and at
 Adding one guest to an unsaved timed event on the organizer’s primary calendar exposes **Suggest a time** under the guest list. In production Chrome at 1440 × 900, the event dialog is 448 px wide. The proposed start and end each include their time zone. **Use this time** fills the draft; **Save** sends the invitation. A change to the guest, duration, date or zone discards a pending answer. The [two-account browser scenario](../../tests/calendar-scheduling.spec.ts) attaches the current desktop capture and the measured control bounds.
 
 Google shows suggested times after guests are added to an event and lets the organizer select one before saving. It also documents editing existing events and asking for more suggestions. The two-person Workspace scenario covers one suggested start on the selected date. A live measurement of Google’s suggested-times panel remains open. [Google Calendar guide](https://support.google.com/calendar/answer/16690875)
+
+### Linked meetings and invitation responses
+
+An organizer opens the event from Meet to reschedule or cancel it. An invitee opens the same event to respond. A series split keeps earlier calls with their original room and gives the later event its own room and join link. Removing the linked meeting retires that room. A shared card then loses its join action.
+
+The guest list uses a 32 px avatar and a 16 px response badge with a 2 px surface border. Accepted and declined invitations use a check and a cross. A pending invitation keeps the avatar clear. Text accompanies each state, including tentative responses and delegated attendance. The meeting action is shown near the time and guests, following the Google Calendar event surface.
+
+![Chat controls and invitation responses before and after, and meeting actions in Google Calendar and Open Calendar](screens/meeting-controls.png)

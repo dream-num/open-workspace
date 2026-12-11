@@ -82,6 +82,7 @@ export function calendarResourceLinkResolver(options: {
         const time = event.series.time;
         const details: Record<string, unknown> = {
           calendarId: event.calendar,
+          meetingId: event.attachments.find(item => item.type === "meet.meeting")?.id,
           start: time.start,
           end: time.end,
           allDay: time.kind === "allDay",

@@ -81,7 +81,7 @@ const ModalDialog = lazy(() => overlays.then((module) => ({ default: module.Moda
 const ShareDialogPart = lazy(() => Promise.all([import("./sharing/ShareDialog"), loadSkinPart("sharing"), loadSkinPart("people")]).then(([module]) => module));
 
 /** Google's Share dialog for a file the workspace server keeps (sharing/ShareDialog.tsx), loaded when first opened. */
-export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {
+export function ShareDialog(props: { file: WorkspaceFile; files: WorkspaceFile[]; initialRole?: "viewer" | "editor"; onClose: () => void }) {
   return <Suspense fallback={null}><ShareDialogPart {...props}/></Suspense>;
 }
 
@@ -124,11 +124,15 @@ export function Popover(props: PopoverProps) {
  * the interface pack arranges them in (navigation.ts), each group a card of tiles. It closes when an app is chosen, on
  * Escape, and on a click anywhere else.
  */
-export function AppsLauncher({ current }: { current: string }) {
+export function AppsLauncher({ current, help }: { current: string; help?: { label: string; action: string; open(): void } }) {
   const t = useT();
   const session = useSession();
   const headers = apps().filter((app) => app.header && !turnedOff(app, session?.servicesOff));
-  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}<a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button"><CircleHelp size={22}/></a><Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
+  return <><PanelButtons/>{headers.map(({id, header: Header}) => Header && <Suspense key={id} fallback={null}><Header/></Suspense>)}{help ?
+    <Popover className="workspace-help" label={help.label} icon={<CircleHelp size={24}/>}>
+      <button type="button" onClick={help.open}>{help.action}</button>
+      <a href="#/help">{t("workspace.help.title")}</a>
+    </Popover> : <a className="ow-help-trigger" href="#/help" aria-label={t("workspace.help.title")} title={t("workspace.help.title")} data-testid="topbar-help-button"><CircleHelp size={24}/></a>}<Popover className="apps" label={t("workspace.apps")} icon={<Grip size={24}/>} offset={8}>
     <LauncherApps current={current}/>
   </Popover></>;
 }

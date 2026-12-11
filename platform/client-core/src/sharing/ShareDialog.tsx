@@ -43,7 +43,7 @@ const initial = (name: string) => (name.trim()[0] ?? "?").toUpperCase();
 /** The roles a file may be shared with in the dialog: up to the giver's own, as the server allows. */
 const offered = (mine: Role | undefined) => roles.filter((role) => role !== "manager" || mine === "manager").filter((role) => atLeast(mine, role));
 
-export default function ShareDialog({ file, files, onClose }: { file: WorkspaceFile; files: WorkspaceFile[]; onClose: () => void }) {
+export default function ShareDialog({ file, files, initialRole = "editor", onClose }: { file: WorkspaceFile; files: WorkspaceFile[]; initialRole?: "viewer" | "editor"; onClose: () => void }) {
   const t = useT();
   const title = useId();
   const who = useSession();
@@ -65,7 +65,7 @@ export default function ShareDialog({ file, files, onClose }: { file: WorkspaceF
   const [addressSuggestions, setAddressSuggestions] = useState<AddressBookEntry[] | null>(null);
   const [addressFallback, setAddressFallback] = useState(false);
   const [picked, setPicked] = useState<Person[]>([]);
-  const [role, setRole] = useState<Role>("editor");
+  const [role, setRole] = useState<Role>(initialRole);
   const [copied, setCopied] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const mine = file.role;

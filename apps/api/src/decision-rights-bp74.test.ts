@@ -244,7 +244,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const projectId = "portfolio-signoff";
     const routed = await okHttp<DecisionRecord>(DECISION_CAPABILITIES.decisionCreate, {
       question: "Approve the portfolio change?", projectId, typeId: portfolio.decisionTypeId,
-      fields: { amount: 30 }, deciderIds: [adaId], options: [{ title: "Approve" }],
+      fields: { amount: 30 }, deciderIds: [adaId], options: [{ title: "Approve", summary: "Fund the change" }],
     }, ada);
     type Overview = { projects: { total: number; waiting: number }[] };
     const ownerView = await okHttp<Overview>(DECISION_CAPABILITIES.decisionList, { projectId, overviewOnly: true }, ada);

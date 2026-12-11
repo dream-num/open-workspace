@@ -78,7 +78,7 @@ const SHARING_OR_INVITE_CAPS = new Set([
   "mail.message.send",
 ]);
 
-const DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export"]);
+const DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export", "media.image.export"]);
 
 export interface SecurityAlertServiceOptions {
   repository?: SecurityAlertRepository;

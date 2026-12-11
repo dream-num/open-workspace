@@ -91,7 +91,7 @@ const FILE_CREATE_CAPS = new Set([
 const FILE_SHARE_CAPS = new Set([
   "drive.access.grant", "drive.admin.access.grant", "drive.drive.member.add", "drive.access.settings.update", "drive.drive.create",
 ]);
-const FILE_DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export"]);
+const FILE_DOWNLOAD_CAPS = new Set(["drive.file.download", "office.document.export", "media.image.export"]);
 const MEETING_CAPS = new Set(["meet.meeting.create", "meet.session.start", "rtc.call.start", "rtc.call.join"]);
 const MESSAGE_CAPS = new Set(["chat.message.send", "chat.message.post", "mail.message.send"]);
 

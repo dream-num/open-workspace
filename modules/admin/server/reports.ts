@@ -151,7 +151,8 @@ function accumulate(target: TrendMetrics, users: Set<string>, record: AuditRecor
   if (record.outcome === "done") {
     if (FILE_CREATE_CAPS.has(cap)) target.filesCreated++;
     if (FILE_SHARE_CAPS.has(cap)) target.filesShared++;
-    if (FILE_DOWNLOAD_CAPS.has(cap)) target.filesDownloaded++;
+    // An export is recorded when it is asked for and when its task has made the copy: the second is the download.
+    if (FILE_DOWNLOAD_CAPS.has(cap) && !record.operation?.queued) target.filesDownloaded++;
     if (MEETING_CAPS.has(cap)) target.meetingsHeld++;
     if (MESSAGE_CAPS.has(cap)) target.messagesSent++;
   }

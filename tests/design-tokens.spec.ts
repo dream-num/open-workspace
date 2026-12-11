@@ -45,3 +45,90 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(frame).toHaveCSS("background-color", "rgb(19, 19, 20)");
   });
 }
+
+test("the launcher and product bar render the same app artwork in both themes", async ({ page }) => {
+  await page.goto("/#/files");
+  const driveMark = page.locator(".dr-logo use");
+  await expect(driveMark).toHaveAttribute("href", /#app-drive$/);
+  await page.getByRole("button", { name: "Apps", exact: true }).click();
+  const launcher = page.locator(".apps-card");
+  const drive = launcher.getByRole("link", { name: "Drive", exact: true }).locator("use");
+  const docs = launcher.getByRole("link", { name: "Docs", exact: true }).locator(".product-icon");
+  const sheets = launcher.getByRole("link", { name: "Sheets", exact: true }).locator(".product-icon");
+  await expect(drive).toHaveAttribute("href", /#app-drive$/);
+  await expect(docs).toHaveCSS("--product", "#5c99ff");
+  await expect(sheets).toHaveCSS("--product", "#33ba70");
+  await expect(sheets.locator("use")).toHaveAttribute("href", /#app-sheets$/);
+  const inks: string[] = [];
+  for (const theme of ["light", "dark"]) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await expect.poll(() => drive.evaluate(mark => (mark as SVGUseElement).getBBox().width)).toBeGreaterThan(0);
+    inks.push(await drive.evaluate(mark => getComputedStyle(mark).color));
+  }
+  expect(inks[0]).not.toBe(inks[1]);
+});
+
+test("Decisions, Forms and Sites show their own product marks on their home pages", async ({ page }) => {
+  for (const [app, color] of [["decisions", "#3267da"], ["forms", "#7746c0"], ["sites", "#5069ca"]]) {
+    await page.goto(`/#/${app}`);
+    const mark = page.locator(".ph-logo .product-icon");
+    await expect(mark).toHaveCSS("--product", color);
+    const artwork = mark.locator("use");
+    await expect(artwork).toHaveAttribute("href", new RegExp(`#app-${app}$`));
+    await expect.poll(() => artwork.evaluate(use => (use as SVGUseElement).getBBox().width)).toBeGreaterThan(0);
+  }
+});
+
+test("My agents and the header's assistant button use the same star artwork", async ({ page }) => {
+  await page.goto("/#/agents");
+  const header = page.locator('button[data-panel="copilot"] img');
+  const pageMark = page.locator(".ph-logo img");
+  const navMark = page.getByRole("navigation").getByRole("link", { name: "My agents", exact: true }).locator("img");
+  await expect(header).toBeVisible();
+  const star = await header.evaluate(image => (image as HTMLImageElement).currentSrc);
+  expect(star).toBeTruthy();
+  for (const mark of [pageMark, navMark]) {
+    await expect(mark).toBeVisible();
+    await expect.poll(() => mark.evaluate(image => (image as HTMLImageElement).currentSrc)).toBe(star);
+  }
+});
+
+test("narrow product bars keep the home link named and the account reachable", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  for (const [id, name] of [["decisions", "Decisions"], ["agents", "My agents"]]) {
+    await page.goto(`/#/${id}`);
+    const bar = page.locator(".ph-bar");
+    await expect(bar.getByRole("link", { name, exact: true })).toBeVisible();
+    const account = bar.locator(".account button").first();
+    await expect(account).toBeInViewport({ ratio: 1 });
+    await account.click();
+    await expect(page.locator(".account-row").first()).toBeVisible();
+  }
+});
+
+test("the phone account drawer keeps its group typography and application colors", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/agents");
+  await page.locator(".ac-drawer-toggle").click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer.locator(".ac-nav-label").first()).toHaveCSS("font-size", "11px");
+  const settings = drawer.getByRole("link", { name: "Settings", exact: true });
+  const glyph = settings.locator(".product-icon svg");
+  await expect(glyph).toHaveCSS("color", await glyph.locator("..").evaluate(el => getComputedStyle(el).color));
+  await settings.click();
+  await expect(drawer).toHaveCount(0);
+  await expect(page.locator(".ph-logo")).toHaveAccessibleName("Settings");
+});
+
+test("the decision search can use the full filter width on a phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/#/decisions");
+  const filters = page.locator(".dc-list-filters");
+  const search = filters.getByRole("searchbox", { name: "Search" });
+  await expect(search).toBeVisible();
+  const searchWidth = await search.evaluate(input => input.getBoundingClientRect().width);
+  const stateWidth = await filters.getByRole("combobox", { name: "State", exact: true }).evaluate(input => input.getBoundingClientRect().width);
+  expect(searchWidth).toBeGreaterThan(stateWidth * 2);
+  await search.fill("Budget review");
+  await expect(search).toHaveValue("Budget review");
+});

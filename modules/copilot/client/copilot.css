@@ -53,6 +53,7 @@ p.cp-context[data-sight="file"]::before { background: var(--ow-color-on-surface-
   transition: background-color var(--ow-motion-duration-short) var(--ow-motion-easing), border-color var(--ow-motion-duration-short) var(--ow-motion-easing), transform var(--ow-motion-duration-short) var(--ow-motion-easing); }
 .cp-chip:hover:not(:disabled) { background: var(--ow-color-surface-container-low); border-color: var(--ow-color-outline); transform: translateY(-1px); }
 .cp-chip:disabled { opacity: 0.48; cursor: default; }
+.cp-flow-preview { text-decoration: none; }
 .cp-turn .cp-chip { width: auto; align-self: flex-start; }
 
 .cp-agent-notice { margin-bottom: 16px; padding: 12px 16px; background: var(--ow-color-surface-container); border-radius: var(--ow-radius-16); }

@@ -100,7 +100,16 @@ export const api = {
   starters: () => callCapability<FlowStarter[]>("automation.starter.list", {}),
   // A spreadsheet's tables and named ranges, through the office module's capability, as the person choosing one (F4).
   tables: (file: string) => callCapability<SheetRanges>("office.range.list", { id: file }),
-  events: (type: string) => callCapability<EventPage>("workspace.event.list", { types: [type], limit: 100 }),
+  async recentEvents(type: string, signal: AbortSignal) {
+    const recent: EventPage["events"] = [];
+    let after: string | undefined;
+    do {
+      const page: EventPage = await callCapability("workspace.event.list", { types: [type], newestFirst: true, limit: 20 - recent.length, after }, { signal });
+      recent.push(...page.events);
+      after = page.more ? page.cursor : undefined;
+    } while (after && recent.length < 20 && !signal.aborted);
+    return recent;
+  },
   adminFlows: () => callCapability<AdminFlow[]>("automation.admin.flow.list", {}),
   pause: (id: string, reason?: string) => callCapability<AdminFlow>("automation.admin.flow.pause", { id, ...(reason ? { reason } : {}) }),
   // Outside connections (X6): what a step may name, and what the organization's administrators manage.
@@ -184,17 +193,19 @@ export function useAutomationAdminPrivileges() {
 }
 
 /** An answer read when a page opens and again on `reload`; a newer reading wins over an older one. */
-export function useLoaded<T>(load: () => Promise<T>, keys: unknown[]) {
+export function useLoaded<T>(load: (signal: AbortSignal) => Promise<T>, keys: unknown[]) {
   const [value, setValue] = useState<T>();
   const [error, setError] = useState<unknown>();
-  const pass = useRef(0);
+  const controller = useRef<AbortController | undefined>(undefined);
   const reload = useCallback(() => {
-    const version = ++pass.current;
-    return load().then((answer) => { if (pass.current === version) { setValue(answer); setError(undefined); } return answer; })
-      .catch((problem: unknown) => { if (pass.current === version) setError(problem); return undefined; });
+    controller.current?.abort();
+    const request = new AbortController();
+    controller.current = request;
+    return load(request.signal).then((answer) => { if (!request.signal.aborted) { setValue(answer); setError(undefined); } return answer; })
+      .catch((problem: unknown) => { if (!request.signal.aborted) setError(problem); return undefined; });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, keys);
-  useEffect(() => { void reload(); return () => { pass.current++; }; }, [reload]);
+  useEffect(() => { void reload(); return () => controller.current?.abort(); }, [reload]);
   return { value, error, reload, setValue };
 }
 

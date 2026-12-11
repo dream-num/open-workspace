@@ -179,7 +179,7 @@ jobs:
       - name: Enable persistent Node compile cache
         run: echo "NODE_COMPILE_CACHE=$HOME/.cache/ow-node-compile" >> "$GITHUB_ENV"
       - name: Verify the PR reuse and scheduling rules
-        run: node --test .github/scripts/*.test.mjs
+        run: node --test .github/scripts/*.test.mjs .github/scripts/__tests__/verified-pr-tree.spec.mjs
       - run: pnpm install --frozen-lockfile --prefer-offline
       - run: pnpm check
         env:

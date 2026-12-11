@@ -144,5 +144,26 @@ for (const database of ["sqlite", "postgres"] as const) {
       await caughtUp("corruption recovery");
       await allPages("Jasperite");
       assert.deepEqual((await search("Jasperite", member)).passages, []);
+
+      // A contributor can be erased without deleting someone else's current document.
+      const hit = (await search("Jasperite")).passages[0];
+      const { knowledge } = api.database;
+      await knowledge.replace(hit.resource, await knowledge.begin(hit.resource), {
+        module: "drive", resource: hit.resource, revision: hit.revision, places: [], updatedAt: hit.updatedAt,
+        passages: [{ passage: { ...hit, people: ["bob", "carol"] }, words: ["jasperite"] }],
+      });
+      const byPerson = async (person: string) => (await ok("knowledge.search", { query: "Jasperite", person, ranking: "keyword" })).passages;
+      assert.equal((await byPerson("bob"))[0]?.id, hit.id);
+      await caughtUp("participant publication");
+      const ranked = sql.mock.callCount();
+      assert.equal((await byPerson("bob"))[0]?.id, hit.id);
+      assert.equal(sql.mock.callCount(), ranked);
+      await ok("knowledge.person.erase", { reason: "Remove personal attribution" }, member);
+      assert.deepEqual(await byPerson("bob"), []);
+      await caughtUp("personal erasure");
+      const afterErase = sql.mock.callCount();
+      assert.deepEqual(await byPerson("bob"), []);
+      assert.equal((await byPerson("carol"))[0]?.id, hit.id);
+      assert.equal(sql.mock.callCount(), afterErase);
     });
 }

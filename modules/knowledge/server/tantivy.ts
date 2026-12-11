@@ -138,6 +138,9 @@ export function tantivy(store: KnowledgeRepository, engine: SearchEngine | undef
           acls.push({ resource: change.key, aclTokens: allow, labels });
           continue;
         }
+        // An erasure published by a different host must compact this replica too, even if the
+        // surviving document has since been updated and still exports ordinary passages.
+        if (change.purge) purge = true;
         resources.push(change.key);
         let after = "";
         for (;;) {

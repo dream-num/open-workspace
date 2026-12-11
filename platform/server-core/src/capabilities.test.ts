@@ -828,6 +828,27 @@ test("source read receipts stay with the actor, workspace and grant that receive
   assert.equal(new Set(consumed).size, 4);
 });
 
+test("an app's items are asked about a resource its call came upon, whatever the call itself was admitted for", async () => {
+  const registry = createRegistry();
+  const consumed: string[] = [];
+  registry.registerGrantStore({ items: async context => [
+    { id: "notes", grant: context.delegation!.grant, acts: ["read"], resource: { kind: "test.fixture" }, confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 },
+    { id: "room", grant: context.delegation!.grant, acts: ["read"], resource: { kind: "chat.conversation", id: "r1" }, confirm: false, source: "consent", grantedBy: context.actor.id, createdAt: 1 },
+    { id: "asked", grant: context.delegation!.grant, acts: ["read"], resource: { kind: "mail.mailbox" }, confirm: true, source: "consent", grantedBy: context.actor.id, createdAt: 1 },
+  ], consume: async (_context, _at, items) => { consumed.push(...items.keys()); }, bindTask: async () => {} });
+  const reached: boolean[] = [];
+  registry.register([note({ definition: definition({ kind: "query", effect: "none", acts: [{ act: "read", resource: "test.fixture", target: "text" }] }), async run(_input, context) {
+    const ask = (type: string, id: string, act = "read") => registry.grantAllows(context, { workspace: context.workspace, type, id }, act);
+    reached.push(...await Promise.all([ask("chat.conversation", "r1"), ask("chat.conversation", "r2"), ask("chat.conversation", "r1", "post"), ask("mail.mailbox", "ada@example.com"), ask("test.fixture", "another")]));
+    return { id: "n1" };
+  } })]);
+  await registry.execute("notes.note.add", { text: "n1" }, { ...person(), delegation: { grant: "app-grant", client: "app", name: "Notes app" } });
+  assert.deepEqual(reached.splice(0), [true, false, false, false, true]);
+  assert.deepEqual([...new Set(consumed)], ["notes"], "asking consumes nothing");
+  await registry.execute("notes.note.add", { text: "n1" }, person());
+  assert.deepEqual(reached, [true, true, true, true, true], "a person holds no app's grant to be asked about");
+});
+
 test("a step its module runs itself makes the request, and claims the approved confirmation once before its act (AGP-031, #485)", async () => {
   const { registry, requests, sent, app, signedIn, refused } = confirming();
   const quote = { to: ["chen@example.com"] };

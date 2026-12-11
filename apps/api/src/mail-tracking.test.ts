@@ -15,7 +15,7 @@ import type { ServerModule } from "@open-workspace/server-core/module";
 import { MENTION_TASK_RECORD, TASK_BEARER } from "@open-workspace/server-core/task-credentials";
 import { installed } from "./modules.ts";
 import { withoutTaskProviders } from "./task-stand-in.testing.ts";
-import { accountsServer, almostNothing, bearer, PAGE, type Headers } from "./testing.ts";
+import { accountsServer, almostNothing, kindGrant, bearer, PAGE, type Headers } from "./testing.ts";
 
 /** A task's bearer for Ada and its recorded reach, standing in for Identity's and Automation's (AGP-084). */
 const credentials = new Map<string, { task: string; grant: string; reach: TaskReach }>();
@@ -151,6 +151,16 @@ for (const engine of ["sqlite", "postgres"] as const) {
     const sentIn = await ok<{ app: string; place: string; by: { id: string }; times: number }[]>("drive.file.sent.list", { id: sheet }, ada);
     assert.deepEqual(sentIn.map((entry) => [entry.app, entry.place, entry.by.id, entry.times]), [["mail", ALICE, "ada", 1]]);
     assert.deepEqual(await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, ada), sentIn);
+    // An app of Ada's reads it where it was given the mailbox to read beside the file, over HTTP and MCP.
+    for (const [items, seen] of [
+      [[kindGrant("drive.file", "read")], []],
+      [[kindGrant("drive.file", "read"), kindGrant("mail.message", "read")], []],
+      [[kindGrant("drive.file", "read"), kindGrant("mail.mailbox", "read")], [ALICE]],
+    ] as const) {
+      const { headers } = await app(`Files and ${items.at(-1)!.resource.kind}`, ada, { scope: "read", items: [...items] });
+      assert.deepEqual((await ok<typeof sentIn>("drive.file.sent.list", { id: sheet }, headers)).map((entry) => entry.place), seen);
+      assert.deepEqual((await tool<typeof sentIn>("drive_file_sent_list", { id: sheet }, headers)).map((entry) => entry.place), seen);
+    }
     // OD3: an upload from the composer goes to Mail/<mailbox> in Ada's Drive, the same folder each time, over HTTP and MCP.
     const folder = await ok<{ mailbox: string; folder: string }>("mail.upload.prepare", { mailbox: ALICE }, ada);
     assert.equal(folder.mailbox, ALICE);

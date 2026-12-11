@@ -14,7 +14,7 @@ import { startTestPostgres } from "@open-workspace/database/testing/postgres";
 import { callerOf, DOCUMENTS, type Caller, type Documents } from "@open-workspace/server-core/documents";
 import type { ServerModule } from "@open-workspace/server-core/module";
 import { installed } from "./modules.ts";
-import { accountsServer, type Headers } from "./testing.ts";
+import { accountsServer, kindGrant, type Headers } from "./testing.ts";
 
 /*
  * Sending files from any app (OD3, decision 0093) through the composed server, over HTTP and as MCP tools, on SQLite
@@ -171,7 +171,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
   });
 
   test(`OD3-AT-06 on ${where}: where a file was sent is recorded by the app and read by its sender and whoever may read the place, over HTTP and MCP`, async (context) => {
-    const { as, capability, documents, file, person, tool, database } = await on(context, engine);
+    const { app, as, capability, documents, file, person, tool, database } = await on(context, engine);
     const ada = await person("ada", "member");
     const grace = await person("grace", "member");
     const lee = await person("lee", "member");
@@ -233,6 +233,31 @@ for (const engine of ["sqlite", "postgres"] as const) {
     // A place that is not one, or not a resource, is refused.
     await assert.rejects(port.sent!(as("ada"), [plan.id], { app: "chat", place: "", resource: "chat.conversation" }), /place/);
     await assert.rejects(port.sent!(as("ada"), [plan.id], { app: "chat", place: "c1", resource: "conversation" }), /resource/);
+
+    // An app Ada connected reads the records of the places it was given, beside the file: her own sendings count no
+    // more than anyone's. A space and a direct conversation here; a mailbox she reads is in mail-tracking.test.ts.
+    const note = await file(ada, "Note");
+    const direct = await ok<{ id: string }>("chat.conversation.create", { kind: "direct", people: ["lee"] }, ada);
+    for (const each of [chat(shared, "Launch"), chat(direct, "Lee"), { app: "mail", place: "ada@example.com", resource: "mail.mailbox", name: "ada@example.com" }]) await port.sent!(as("ada"), [note.id], each);
+    const placesFor = async (...items: Parameters<typeof kindGrant>[]) => {
+      const { headers } = await app(`Files ${items.length} ${JSON.stringify(items.at(-1))}`, ada, { items: [kindGrant("drive.file", "read"), ...items.map((item) => kindGrant(...item))] });
+      const found = await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: note.id }, headers);
+      const asTool = await tool(fileSendingOperations.sentList, { id: note.id }, headers);
+      assert.deepEqual([asTool.refused, asTool.body], [false, found], JSON.stringify(asTool.body));
+      return { headers, places: found.map((entry) => entry.place).sort() };
+    };
+    const filesOnly = await placesFor();
+    assert.deepEqual(filesOnly.places, []);
+    assert.notEqual((await capability("workspace.event.list", { types: [fileSentEvent.type], limit: 20 }, filesOnly.headers)).status, 200, "what happens is a grant of its own");
+    assert.deepEqual((await placesFor(["chat.conversation", "read"])).places, [shared.id, direct.id].sort());
+    assert.deepEqual((await placesFor(["chat.conversation", "mark_read"])).places, [], "another act on the place is not reading it");
+    const { headers: oneRoom } = await app("One space", ada, { scope: "read", items: [kindGrant("drive.file", "read"), { ...kindGrant("chat.conversation", "read"), resource: { kind: "chat.conversation", id: shared.id } }] });
+    assert.deepEqual((await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: note.id }, oneRoom)).map((entry) => entry.place), [shared.id]);
+    // An app given everything reads what its person may read, and no more.
+    const { headers: wide } = await app("Everything", ada);
+    const all = await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: note.id }, wide);
+    assert.deepEqual(all.filter((entry) => entry.app === "chat").map((entry) => entry.place).sort(), [shared.id, direct.id].sort());
+    assert.equal((await ok<FileSentRecord[]>(fileSendingOperations.sentList, { id: note.id }, ada)).length, 3);
   });
 
   test(`OD3-AT-07 on ${where}: Drive says who cannot open each file and which roles the sender may give, over HTTP and MCP`, async (context) => {

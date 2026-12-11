@@ -1484,7 +1484,8 @@ export const files: ServerModule = {
     capabilities.push(...uploadCapabilities(uploads, repository));
     capabilities.push(...partCapabilities(parts, repository, blobs, taken));
     // Where a file was sent, and who cannot open files before they are sent (OD3).
-    capabilities.push(...sendingCapabilities({ repository, access, authorization, memberships, directory: () => services.find(ADDRESS_BOOK_DIRECTORY) }));
+    capabilities.push(...sendingCapabilities({ repository, access, authorization, memberships, directory: () => services.find(ADDRESS_BOOK_DIRECTORY),
+      grantAllows: async (context, resource, act) => await services.find(CAPABILITIES)?.grantAllows(context, resource, act) ?? false }));
     capabilities.push(...unusedPartCapabilities(unused, repository));
     capabilities.push(driveStorageSummaryCap(storageQuota, repository));
     capabilities.push(...sharedDriveGovernanceCapabilities({ repository, configuration, storageQuota }));

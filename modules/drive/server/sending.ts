@@ -11,7 +11,7 @@ import {
 import { agentCall } from "@open-workspace/server-core/agents";
 import type { AddressBookDirectoryPort } from "@open-workspace/server-core/address-book";
 import type { Authorization } from "@open-workspace/server-core/authorization";
-import type { Capability } from "@open-workspace/server-core/capabilities";
+import type { Capability, CapabilityRegistry } from "@open-workspace/server-core/capabilities";
 import { callerOf, type Caller } from "@open-workspace/server-core/documents";
 import type { Memberships } from "@open-workspace/server-core/memberships";
 import type { WorkspaceRole } from "@open-workspace/core/organization";
@@ -34,7 +34,8 @@ import type { FilesRepository, StoredSentPlace } from "./repository.ts";
  *   and sender, and tells the sender as `files.file.sent`. Of a file they may read, a person reads the records of
  *   their own sendings and of the places they may read too, which the authorization service decides by the type of
  *   resource the app registered for its places; of any other they are not told that it exists, since it would name a
- *   private conversation or someone's mailbox.
+ *   private conversation or someone's mailbox. An app or an agent acting for them reads only those of places it may
+ *   read itself.
  * - Who cannot open. Before sending, the platform's dialog asks which recipients cannot open each file and which
  *   roles the sender may give them; sharing itself stays with `drive.access.grant`, which is not offered to agents.
  */
@@ -142,8 +143,10 @@ export function sendingCapabilities(options: {
   authorization?: Authorization;
   memberships?: Memberships;
   directory?: () => AddressBookDirectoryPort | undefined;
+  /** Whether an app acting for someone was given this act on a resource: the capability pipeline's `grantAllows`. */
+  grantAllows?: CapabilityRegistry["grantAllows"];
 }): Capability[] {
-  const { repository, access, authorization, memberships } = options;
+  const { repository, access, authorization, memberships, grantAllows } = options;
   const base = { version: 1, module: "drive", channels: ["http", "mcp", "cli", "automation"], execution: "inline", openWorld: false, kind: "query", effect: "none", idempotent: true, requires: { scopes: ["read"] } } as const;
   const names = async (workspace: string, ids: string[]) => {
     const directory = options.directory?.();
@@ -156,7 +159,7 @@ export function sendingCapabilities(options: {
   const sentList: CapabilityDefinition = {
     ...base, id: fileSendingOperations.sentList,
     acts: [{ act: "read", resource: "drive.file", target: "id" }],
-    description: "Lists where a file was sent: each app and place it was shared in through the workspace's picker or an app's upload, such as a Chat conversation or a mail, with who sent it there, when first and last, and how often, the most recent first. It holds the caller's own sendings and those in places the caller may read; a place they may not read is not mentioned. Someone who may not read the file is told there is no such file.",
+    description: "Lists where a file was sent: each app and place it was shared in through the workspace's picker or an app's upload, such as a Chat conversation or a mail, with who sent it there, when first and last, and how often, the most recent first. It holds the caller's own sendings and those in places the caller may read; a place they may not read is not mentioned. An app or an agent gets only the records of places it may read itself, its person's own sendings among them: an app needs the grant to read that conversation, mailbox or assistant's conversation beside the one to read the file. Someone who may not read the file is told there is no such file.",
     input: { type: "object", additionalProperties: false, required: ["id"], properties: { id: { type: "string", description: "The id of the file, as drive.file.list gives it." } } },
     output: { type: "array", items: fileSentRecordSchema },
   };
@@ -182,21 +185,23 @@ export function sendingCapabilities(options: {
 
   /**
    * Which of a file's records the caller may read: those of their own sendings, and those in a place they may read
-   * themselves, as the authorization service answers for the resource the place is. A person's agent reads its person's
-   * sendings only where its rules let it reach the place.
+   * themselves, as the authorization service answers for the resource the place is. Whoever acts for a person, their
+   * Workspace Agent, an app they connected or a service account, has no sendings of its own here: it reads a record only
+   * where it may read the place itself, the agent by its rules and the app by what it was given.
    */
   async function readable(context: ExecutionContext, records: StoredSentPlace[]): Promise<StoredSentPlace[]> {
     const seen = new Map<string, Promise<boolean>>();
     const reads = (type: string, id: string) => {
       const key = JSON.stringify([type, id]);
+      const place = { workspace: context.workspace, type, id };
       const asked = seen.get(key) ?? (authorization
-        ? authorization.check(context, { workspace: context.workspace, type, id }, "read").then(() => true, () => false) : Promise.resolve(false));
+        ? authorization.check(context, place, "read").then(() => context.delegation ? grantAllows?.(context, place, "read") ?? false : true).catch(() => false) : Promise.resolve(false));
       seen.set(key, asked);
       return asked;
     };
     const out: StoredSentPlace[] = [];
     for (const record of records) {
-      if (record.by === context.actor.id && !context.actor.agent || await reads(record.resource, record.place)) out.push(record);
+      if (record.by === context.actor.id && !agentCall(context) || await reads(record.resource, record.place)) out.push(record);
     }
     return out;
   }

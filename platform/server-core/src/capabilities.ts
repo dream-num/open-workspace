@@ -198,6 +198,13 @@ export interface CapabilityRegistry {
   /** Admit a program's source-owned projection of a query. Candidates do not spend grants. Rechecks within one call use its exact receipt. */
   admitRead(id: string, input: Record<string, unknown>, context: ExecutionContext, mode?: "candidate"): Promise<boolean>;
   /**
+   * Whether what its person gave an app lets it do this act on a resource a running call came upon, beyond those the
+   * call was admitted for. `Authorization.check` answers for the person and not for the app's items, so a module that
+   * is about to name another module's resource to an app asks both. It consumes nothing. Who acts without an app's
+   * grant, a person, their Workspace Agent or a service account, is held by `Authorization.check` alone: `true`.
+   */
+  grantAllows(context: ExecutionContext, resource: ResourceRef, act: string): Promise<boolean>;
+  /**
    * For a plan of an administrator's own agent (section 13.1): takes one of its acts through the pipeline as `check`
    * does, without asking anyone, and answers the act as it would run, with what its capability resolved it to do and
    * the fingerprint a plan binds it by. A refusal other than being asked first is thrown.
@@ -865,6 +872,19 @@ export function createRegistry(options: RegistryOptions = {}): CapabilityRegistr
       const result = admit();
       if (!mode) reads?.set(key, result);
       return Boolean(await result);
+    },
+
+    async grantAllows(caller: GrantContext, resource, act) {
+      if (!caller.delegation || caller.actor.kind === "service") return true;
+      // The targets bound to the call's own acts say nothing of this one.
+      const context: GrantContext = { ...caller, [boundTargets]: undefined };
+      try {
+        await checkItems(grants, resources?.covers, context, [{ act, resource: resource.type }], [resource], now, false);
+        return true;
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === "forbidden") return false;
+        throw error;
+      }
     },
 
     async ask(id, input, context) {

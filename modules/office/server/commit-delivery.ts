@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { IWorkbookData } from "@univerjs/core";
+import type { IDocumentData, IWorkbookData } from "@univerjs/core";
 import { parseProtocolChangeset } from "@univerjs-pro/collaboration";
 import type { ChangesetRecord, CommitChangesetMiddlewareContext, UniverCollabService, UnitLoadDataWithBlocks } from "@univerjs-pro/collaboration-service";
 import type { IWorktreeDatabaseAdapter, UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
@@ -8,6 +8,7 @@ import { SYSTEM_ACTOR, type ExecutionContext } from "@open-workspace/core/contex
 import type { Events } from "@open-workspace/server-core/events";
 import { RetryLater, type Tasks } from "@open-workspace/server-core/tasks";
 import { commitNotices } from "./commit-events.ts";
+import { compareMentions, documentMentions, mayChangeMentions, officeMentionEvents, publishMentionChanges, workbookMentions, type MentionTelling } from "./mentions.ts";
 import { officeEvents } from "./tools/events.ts";
 
 interface Intent {
@@ -21,7 +22,7 @@ const submission = (record: ChangesetRecord) => digest([record.userID, record.me
 /** A durable intent precedes the SDK's CAS. Only its winner's stored changeset is delivered, even after a restart. */
 export function registerCommitDelivery(service: UniverCollabService, worktrees: UniverCollabWorktreeService,
   drafts: IWorktreeDatabaseAdapter, dataOf: (type: UniverType, data: UnitLoadDataWithBlocks) => Promise<unknown>,
-  events: Events, tasks: Tasks, log: (error: unknown) => void) {
+  events: Events, tasks: Tasks, log: (error: unknown) => void, mentions?: Omit<MentionTelling, "events">) {
   const kind = "office.commit.deliver";
   const database = { userID: "workspace", customData: {}, request: {} };
   const queued = new WeakMap<object, string>();
@@ -39,25 +40,38 @@ export function registerCommitDelivery(service: UniverCollabService, worktrees: 
         return;
       }
       if (submission(record) !== intent.submission) return;
-      const load = (revision: number) => service.getUnitLoadDataWithBlocks({ unitID: file, type: UniverType.UNIVER_SHEET, revision },
+      const type = record.type === UniverType.UNIVER_DOC ? UniverType.UNIVER_DOC : UniverType.UNIVER_SHEET;
+      const load = (revision: number) => service.getUnitLoadDataWithBlocks({ unitID: file, type, revision },
         { userID: database.userID, customData: { trusted: true } });
       let current: UnitLoadDataWithBlocks | undefined;
-      async function workbook(at: number) {
+      async function unitData(at: number) {
         current ??= await load(revision);
         let source = current;
-        if (source.targetRevision !== revision) throw new Error(`The requested sheet revision ${revision} is unavailable.`);
+        if (source.targetRevision !== revision) throw new Error(`The requested revision ${revision} is unavailable.`);
         if (at !== revision) {
           // Reuse the same snapshot and blocks when the SDK has both revisions in one load.
           source = source.snapshot.rev <= at ? { ...source, targetRevision: at, changesets: source.changesets.filter((entry) => entry.revision <= at) } : await load(at);
-          if (source.targetRevision !== at) throw new Error(`The requested sheet revision ${at} is unavailable.`);
+          if (source.targetRevision !== at) throw new Error(`The requested revision ${at} is unavailable.`);
         }
-        return await dataOf(UniverType.UNIVER_SHEET, source) as IWorkbookData;
+        return await dataOf(type, source);
       }
+      const workbook = async (at: number) => await unitData(at) as IWorkbookData;
+      const { mutations } = parseProtocolChangeset(record);
       const notices = draft ? [{ type: officeEvents.draftUpdated.type, key: [draft], data: { id: draft, file, revision } }]
-        : [{ type: officeEvents.committed.type, key: [], data: { id: file, revision } }, ...await commitNotices(file, revision, parseProtocolChangeset(record).mutations, workbook)];
+        : [{ type: officeEvents.committed.type, key: [], data: { id: file, revision } }, ...await commitNotices(file, revision, mutations, workbook)];
       for (const notice of notices) {
         const id = digest([actor.workspace, file, revision, notice.type, ...notice.key ?? []]);
         await events.publish({ ...actor, scopes: [] }, notice.type, notice.data, { subject: file, id });
+      }
+      // Mentions in the text (MN2): what the main document's committed content holds now against the revision before.
+      // A draft of a worktree tells nobody; its merge is a commit of the main document, compared like any other.
+      const kind = record.type === UniverType.UNIVER_DOC ? "doc" : record.type === UniverType.UNIVER_SHEET ? "sheet" : undefined;
+      if (!draft && mentions && kind && revision > 0 && mayChangeMentions(kind, mutations)
+        && events.definitions().some((event) => event.type === officeMentionEvents.created.type)) {
+        const found = (data: unknown) => kind === "doc" ? documentMentions(file, data as IDocumentData) : workbookMentions(file, data as IWorkbookData);
+        const change = compareMentions(found(await unitData(revision - 1)), found(await unitData(revision)));
+        await publishMentionChanges({ ...mentions, events }, actor, file, change,
+          (type, key) => digest([actor.workspace, file, revision, type, key]));
       }
     },
   });

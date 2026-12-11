@@ -48,6 +48,7 @@ import { guardWorktrees, sdkWorktrees } from "./review/sdk.ts";
 import { worktreeHidden } from "./review/service.ts";
 import { UniverCollabWorktreeEndpoint } from "@univerjs-pro/collaboration-worktree-endpoint";
 import { UniverCollabWorktreeService } from "@univerjs-pro/collaboration-worktree-service";
+import { AUTHORIZATION } from "@open-workspace/server-core/authorization";
 import { MEMBERSHIPS } from "@open-workspace/server-core/memberships";
 import { SERVICE_ACCOUNTS } from "@open-workspace/server-core/service-accounts";
 import { peopleOf } from "./people.ts";
@@ -96,7 +97,7 @@ const settings: ConfigDefinition[] = [officeLicenseSetting, {
  */
 export const exchange: ServerModule = {
   manifest: {
-    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
+    id: "exchange", version: "0.1.0", platform: 1, requires: [COLLABORATION_STORAGE, CONFIGURATION], optional: [DOCUMENTS, MEMBERSHIPS, { ...AUTHORIZATION, lookup: "on-use" }, SERVICE_ACCOUNTS, TASKS, EVENTS, PASSAGE_SOURCES, BUS, OFFICE_REPOSITORY, CAPABILITIES, SERVER_SKILLS, { ...CALL_PRESENTATIONS, lookup: "on-use" }, { ...PENDING_CHANGES_PORT, lookup: "on-use" }, { ...BASE_RECORD_LOCKS, lookup: "on-use" }, { ...APPROVAL_BASE_RECORD_LOCKS, lookup: "on-use" }, { ...AI_DISCLOSURE_PORT, lookup: "on-use" }],
     provides: [COLLABORATION, DOCUMENT_EXPORT, EDITOR_SNAPSHOTS, WORKTREE_ENGINE, PDF_PASSAGES, PRESENTATION_COLLAB, EMBEDDED_FILES], configuration: translateSettings(settings, { "zh-CN": settingsZhCN }),
     privileges: [
       {
@@ -375,7 +376,9 @@ export const exchange: ServerModule = {
       },
     });
     if (events && tasks) {
-      registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error));
+      // Mentions in the text are read from what each commit holds (MN2), and told to members who may read the file.
+      registerCommitDelivery(service, worktreeService, storage.worktrees, collaborating.dataOf, events, tasks, (error) => app.log.error(error),
+        { ...(memberships ? { memberships } : {}), authorization: () => services.find(AUTHORIZATION) });
       registerCommentDelivery(commentService, canonical, events, tasks);
     }
     services.provide(WORKTREE_ENGINE, sdkWorktrees({ worktrees: worktreeService, main: collaborating.collaboration, dataOf: collaborating.dataOf }));

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useSession } from "@open-workspace/client-core/account";
 import { AgentAvatar } from "@open-workspace/client-core/AgentAvatar";
-import { attentionDefaultText, attentionKindName, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
+import { attentionDefaultText, attentionSource, notifyAttentionChanged, openAttentionDetail, showAttentionSnackbar, useAttentionCardHost } from "@open-workspace/client-core/attention";
 import { MaterialButton, MaterialIconButton } from "@open-workspace/client-core/ui/MaterialButton";
 import { callCapability } from "@open-workspace/client-core/capabilities";
 import { useT } from "@open-workspace/client-core/i18n";
@@ -198,7 +198,6 @@ export default function AttentionCard() {
 
   const isP0 = item.level === "P0";
   const factsText = formatFacts(item, t);
-  const kind = attentionKindName(t, item.kind, t("notifications.title"));
 
   const content = <section
     className={`nt-at-card nt-at-card-${item.level.toLowerCase()}`}
@@ -215,19 +214,17 @@ export default function AttentionCard() {
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
   >
     <div className="nt-at-card-head">
-      {item.personalAgent ? (
-          <AgentAvatar
-            agentId={item.personalAgent.id}
-            agentName={item.personalAgent.name}
-            face={item.personalAgent.face}
-            state={item.personalAgent.state}
-            size={32}
-            owner={personalOwner}
-          />
-        ) : <span className="nt-at-card-symbol"><Bell size={18} aria-hidden/></span>}
+      {item.personalAgent ? <AgentAvatar
+        agentId={item.personalAgent.id}
+        agentName={item.personalAgent.name}
+        face={item.personalAgent.face}
+        state={item.personalAgent.state}
+        size={32}
+        owner={personalOwner}
+      /> : <span className="nt-at-card-symbol"><Bell size={18} aria-hidden/></span>}
       <div className="nt-at-card-badges">
         {item.personalAgent && <strong><UserText>{item.personalAgent.name}</UserText></strong>}
-        <span className="nt-at-card-kind">{kind}</span>
+        <span className="nt-at-card-kind">{attentionSource(t, item)}</span>
         {(isP0 || item.level === "P1") && <span className={`nt-level nt-level-${item.level.toLowerCase()}`}>
           {isP0 ? t("notifications.attention.urgent") : t("notifications.attention.important")}
         </span>}

@@ -119,6 +119,8 @@ export default {
   "workspace.attention.kindName.notifications.digest": "Notification digests",
   "workspace.attention.kindName.notifications.mention": "Mentions",
   "workspace.attention.kindName.notifications.notice": "Workspace notices",
+  "workspace.attention.notification": "Notification",
+  "workspace.attention.privateAgent": "Personal agent",
   "workspace.attention.kindName.notifications.request.pending": "Pending requests",
   "workspace.attention.kindName.notifications.test": "Test notifications",
   "workspace.attention.kindName.todos.task.due": "Tasks due",

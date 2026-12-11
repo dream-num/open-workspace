@@ -119,6 +119,8 @@ export default {
   "workspace.attention.kindName.notifications.digest": "通知摘要",
   "workspace.attention.kindName.notifications.mention": "提及我",
   "workspace.attention.kindName.notifications.notice": "工作区公告",
+  "workspace.attention.notification": "通知",
+  "workspace.attention.privateAgent": "个人助理",
   "workspace.attention.kindName.notifications.request.pending": "待处理请求",
   "workspace.attention.kindName.notifications.test": "测试通知",
   "workspace.attention.kindName.todos.task.due": "到期任务",

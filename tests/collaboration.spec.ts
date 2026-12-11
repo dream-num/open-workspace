@@ -102,10 +102,15 @@ test("Grace follows Ada's spreadsheet as a viewer, comments once she may, and is
   await ada.getByRole("button", { name: "Comments", exact: true }).click();
   await expect(ada.getByText("Ship it on Friday?", { exact: true })).toBeVisible({ timeout: 20_000 });
 
-  // The thread she reads is one card: who wrote it and when, her reply and Resolve.
+  // The thread she reads is one card: who wrote it and when, her reply and Resolve. What a decision may use it for
+  // stays in its More menu, out of the way of people working together.
   const thread = ada.locator('[id^="PANEL-"]').filter({ hasText: "Ship it on Friday?" });
   await thread.getByText("Ship it on Friday?", { exact: true }).click();
   await expect(thread.getByText(/^\d{1,2}:\d{2}\s[AP]M Today$/)).toBeVisible();
+  await expect(thread.getByText("Use as evidence…")).toHaveCount(0);
+  await thread.getByRole("button", { name: "More options" }).first().click();
+  await expect(ada.getByTestId("office-comment-use-as-evidence").filter({ visible: true })).toHaveCount(1);
+  await ada.keyboard.press("Escape");
   await thread.locator("canvas").click();
   await ada.keyboard.type("Friday it is.");
   await thread.getByRole("button", { name: "Reply", exact: true }).last().click();

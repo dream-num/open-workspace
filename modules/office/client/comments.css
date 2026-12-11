@@ -222,3 +222,31 @@
 [data-slot="popover-content"] > div > ul.univer-list-none { padding: 8px 0; }
 [data-slot="popover-content"] > div > ul.univer-list-none > li > button { min-height: 36px; padding: 0 16px; border-radius: 0; color: var(--ow-color-on-surface); font: var(--ow-font-weight-regular) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-body); }
 [data-slot="popover-content"] > div > ul.univer-list-none > li > button:hover { background: var(--ow-color-state-hover) !important; }
+
+/* What the workspace adds (comment-stances.tsx): its entries in the comment's More menu, or in one of its own, drawn in
+ * the same place, where the SDK gives none; and, on a comment a decision follows, the stances at the card's foot. */
+:root[data-office-comment-entries] :is([id^="PANEL-"], [id^="CELL-"]):not(:has(> .univer-max-h-80 > div:first-child button[aria-haspopup])) { --office-comment-more: 32px; }
+[data-office-comment-more] { position: absolute; z-index: 2; inset-block-start: 42px; inset-inline-end: 8px; }
+.ow-office-comment-menu .popover-trigger { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; color: var(--ow-color-on-surface-variant); }
+.ow-office-comment-menu .popover-trigger:hover,
+.ow-office-comment-menu.open .popover-trigger { background: var(--ow-color-state-hover-variant); }
+[data-office-comment-stances] { order: 9; }
+.ow-office-comment-stances { margin: 12px -16px -4px; padding: 12px 16px 4px; border-top: 1px solid var(--ow-color-outline-variant); }
+.ow-office-comment-propose { display: grid; gap: 12px; color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.ow-office-comment-propose label { display: grid; gap: 4px; color: var(--ow-color-on-surface-variant); font-size: var(--ow-font-size-12); }
+.ow-office-comment-propose select { height: 40px; padding: 0 12px; border: 1px solid var(--ow-color-outline); border-radius: var(--ow-radius-8); background: var(--ow-color-surface); color: var(--ow-color-on-surface); font-size: var(--ow-font-size-14); }
+.ow-office-comment-propose p { margin: 0; }
+.ow-office-comment-buttons { display: flex; justify-content: flex-end; gap: 4px; }
+.ow-office-comment-buttons > button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 18px;
+  background: transparent;
+  color: var(--ow-color-primary);
+  font: var(--ow-font-weight-medium) var(--ow-font-size-14)/var(--ow-font-line-20) var(--ow-font-family-display);
+  cursor: pointer;
+}
+.ow-office-comment-buttons > button:hover { background: var(--ow-color-primary-hover); }
+.ow-office-comment-buttons > [type="submit"] { padding: 0 16px; background: var(--ow-color-primary); color: var(--ow-color-on-primary); }
+.ow-office-comment-buttons > [type="submit"]:disabled { background: var(--ow-color-surface-disabled); color: var(--ow-color-on-surface-disabled); cursor: default; }

@@ -224,7 +224,7 @@ for (const engine of ["sqlite", "postgres"] as const) {
     await deniedPassage(transcriptHit.id, bob);
 
     // Editing another segment bumps transcriptRevision and refreshes prefix context.
-    const editedPrev = "Updated opening remark right before approval.";
+    const editedPrev = "Updated résumé right before approval.";
     const editRes = await ok<{ transcript: string; revision: number }>("transcription.transcript.edit", {
       transcript: transcriptId,
       expectedRevision: transcriptView.revision,
@@ -237,6 +237,8 @@ for (const engine of ["sqlite", "postgres"] as const) {
       assert.equal(updatedHit.anchor.transcriptRevision, String(editRes.revision));
       assert.equal(updatedHit.anchor.quote?.prefix, editedPrev.slice(-QUOTE_CONTEXT_MAX_CHARS));
     }
+    const [folded] = await find("resume", { module: "transcription" });
+    assert.equal(folded?.text, editedPrev, "The English search alias must preserve the original spelling in the citation.");
 
     // Protected-place exclusion: protecting the filed recording's Drive file immediately excludes its `transcriptSegment` passages.
     await ok("authorization.protection.set", {

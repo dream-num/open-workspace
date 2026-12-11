@@ -10,6 +10,9 @@
 //   POST /v1/images/generations  OpenAI's images API, for pictures (BP19): one PNG of a single colour as `b64_json`,
 //                                a 64th of the `size` asked for in each direction, so a test sees the shape without
 //                                a large file. Nothing is drawn; the request is kept with its `prompt` and `size`
+//   POST /v1/images/edits        a picture changed (BP28, P1.4): the same single colour, or with a transparent background
+//                                when one is asked for, an opaque middle on nothing. A script's `size` ([width, height])
+//                                answers another size. The request is kept with its `image` and `mask` in base64
 //   POST /stub/script            { model, responses: [{ status: 500 } | { status: 429, retryAfter: 1 } | { text } | { toolCalls }] }:
 //                                what the next calls of a model answer instead, in order. `text` is the answer to give,
 //                                `toolCalls` ([{ name, arguments }]) the calls of tools to make, and `delayMs` the pause
@@ -169,10 +172,13 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         const prompt = String(form.get("prompt") ?? "");
         const size = String(form.get("size") ?? "1024x1024");
         const background = String(form.get("background") ?? "");
+        const mask = form.get("mask");
         if (!image || typeof image === "string") return json(response, 400, { error: { message: "An image file is required.", type: "invalid_request_error" } });
         const sourceBytes = new Uint8Array(await image.arrayBuffer());
         const digest = createHash("sha256").update(sourceBytes).digest("hex");
-        requests.push({ path: url.pathname, model, at: Date.now(), keyed, prompt, size, background, digest, bytes: sourceBytes.byteLength });
+        // The picture and the mask are kept in base64, so a test sees exactly what left for the provider.
+        requests.push({ path: url.pathname, model, at: Date.now(), keyed, prompt, size, background, digest, bytes: sourceBytes.byteLength,
+          image: Buffer.from(sourceBytes).toString("base64"), ...(mask && typeof mask !== "string" ? { mask: Buffer.from(await mask.arrayBuffer()).toString("base64") } : {}) });
         // As OpenAI's GPT image models answer, which always give base64.
         if (form.has("response_format") && /^gpt-image/.test(model)) return json(response, 400, { error: { message: "Unknown parameter: 'response_format'.", type: "invalid_request_error" } });
         const queue = scripts.get(model);
@@ -185,7 +191,8 @@ export async function startModelStub({ port = 0, key = STUB_KEY, onTranscription
         if (model !== "gpt-image-1") return json(response, 400, { error: { message: `The model ${model} edits no images.`, type: "invalid_request_error" } });
         const [width, height] = size.split("x").map(Number);
         if (scripted?.delayMs) await new Promise((resolve) => setTimeout(resolve, scripted.delayMs));
-        return json(response, 200, { created: 0, data: [{ b64_json: transparentPicture(Math.round((width || 1024) / 64), Math.round((height || 1024) / 64)).toString("base64") }] });
+        const drawn = scripted?.size ? scripted.size : [Math.round((width || 1024) / 64), Math.round((height || 1024) / 64)];
+        return json(response, 200, { created: 0, data: [{ b64_json: (background === "transparent" ? transparentPicture : picture)(drawn[0], drawn[1]).toString("base64") }] });
       }
       if (request.method !== "POST" || !["/v1/chat/completions", "/v1/embeddings", "/v1/audio/speech", "/v1/images/generations"].includes(url.pathname)) return json(response, 404, { error: { message: "Not here." } });
       const body = await read(request);

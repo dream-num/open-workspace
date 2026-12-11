@@ -6,7 +6,8 @@ import type { EditorDialogProps } from "@open-workspace/client-core/editor/sessi
 import { Dialog } from "@open-workspace/client-core/home/dialogs";
 import { useT } from "@open-workspace/client-core/i18n";
 import { AskForPart } from "@open-workspace/client-core/PartsRefused";
-import { PersonChip } from "@open-workspace/client-core/people/PersonCard";
+import { readCard } from "@open-workspace/client-core/people/directory";
+import { Avatar } from "@open-workspace/client-core/people/PeoplePicker";
 import { can } from "@open-workspace/client-core/model";
 import { PartPeople, type NamedSubject } from "./parts-people";
 import "./settings.css";
@@ -25,6 +26,18 @@ interface PartView extends Pick<Part, "id" | "kind" | "name" | "line" | "created
 }
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** Who protected a part, without the card other lists open on a name: it would be cut off at the dialog's edge. */
+function Maker({ id }: { id: string }) {
+  const t = useT();
+  const [name, setName] = useState<string>();
+  useEffect(() => {
+    let live = true;
+    void readCard(id).then((card) => { if (live) setName(card?.name ?? t("workspace.people.unknown")); });
+    return () => { live = false; };
+  }, [id, t]);
+  return name === undefined ? <>…</> : <><Avatar entry={{ kind: "person", id, name }} size={20}/> {name}</>;
+}
 
 export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps) {
   const t = useT();
@@ -63,7 +76,7 @@ export function ProtectedPartsDialog({ file, flush, onClose }: EditorDialogProps
       return <li key={part.id} aria-label={name}>
         <div className="parts-name">{name}
           <span className="parts-hint">{[t(`office.parts.kind.${part.kind}`), part.where?.sheet, part.where?.ranges?.join(", ")].filter(Boolean).join(" · ")}</span>
-          <span className="parts-hint">{t("office.parts.by")} <PersonChip id={part.createdBy} size={20}/></span>
+          <span className="parts-hint">{t("office.parts.by")} <Maker id={part.createdBy}/></span>
         </div>
         {part.you.edit ? <span className="part-mark open">{t("office.parts.youEdit")}</span> : <span className="part-mark">{t("office.parts.youDoNot")}</span>}
         {!part.you.passes && can(file, "canEdit") && <AskForPart file={file.id} part={part} ask={(input) => callCapability("office.part.request", input)}/>}
